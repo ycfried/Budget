@@ -121,6 +121,17 @@ final class OnBudgetUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        // UI-test launch flags (Nov 28, 2026):
+        // -uitest-no-video-tutorial suppresses the video-tutorial
+        // auto-show — tests create/join households, which sets
+        // the pending flag, and the popup would block every test
+        // that reaches Home. -uitest-replay-starts-tour makes
+        // Settings → Replay Tutorial start the interactive tour
+        // instead of the video, so testTourVideo (the recording
+        // driver) keeps working — the video has no Next buttons
+        // to drive.
+        app.launchArguments.append("-uitest-no-video-tutorial")
+        app.launchArguments.append("-uitest-replay-starts-tour")
         // The CI script opens onbudget://gmail-callback before the
         // tests (Gmail scheme check). iOS answers with a SpringBoard
         // "Open in 'STAGE'?" alert, and XCTest's default

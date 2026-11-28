@@ -1066,9 +1066,9 @@ public struct HomeView: View {
         // ("Replay Tutorial"). The onAppear covers an already-loaded
         // week (returning to Home); the onChange covers the load
         // finishing while Home is showing.
-        .onAppear { maybeStartTour() }
+        .onAppear { maybeStartTour(); maybeShowVideoTutorial() }
         .onChange(of: viewModel.week.isLoaded) { _, isLoaded in
-            if isLoaded { maybeStartTour() }
+            if isLoaded { maybeStartTour(); maybeShowVideoTutorial() }
         }
         // The tour's Weekly sheet (Nov 26, 2026 — the tour
         // walks THROUGH the sheet): `appState.tourSheet`
@@ -1134,6 +1134,13 @@ public struct HomeView: View {
                 PastWeeksView(context: context, toast: pastWeeksToast, filter: pastWeeksFilter, onBack: { showPastWeeks = false })
                     .toastOverlay(pastWeeksToast)
             }
+        }
+        // The narrated video tutorial (owner Nov 28, 2026):
+        // full-screen cover, same as Past Weeks above. Shown
+        // by Home's first-entry check (new sign-ups only) and
+        // by Settings → App → Replay Tutorial.
+        .fullScreenCover(isPresented: $appState.showVideoTutorial) {
+            VideoTutorialView(appState: appState)
         }
         .alert(notLoadedAlertTitle, isPresented: $showNotLoadedAlert) {
             Button("Close", role: .cancel) {}
@@ -1243,6 +1250,38 @@ public struct HomeView: View {
             guard !tour.isActive, !appState.tourSeen else { return }
             guard appState.selectedTab == .home else { return }
             tour.start()
+        }
+    }
+
+    /// Show the narrated video tutorial once (owner Nov 28,
+    /// 2026 — the v4 video replaces the interactive tour's
+    /// auto-show for new sign-ups): first entry to Home after
+    /// the household is set, ONLY when a household was just
+    /// created or joined in the app (`videoTutorialPending`)
+    /// and the video has never been seen on this device. An
+    /// existing user with an established household has no
+    /// pending flag, so the popup never springs on them. Same
+    /// trigger shape as `maybeStartTour` (week loaded, Home
+    /// tab, short delay so the user sees Home first, guards
+    /// re-run after the delay). Skipping or finishing marks
+    /// it seen, so it shows once; re-playable from Settings
+    /// ("Replay Tutorial"). UI tests launch with
+    /// `-uitest-no-video-tutorial` (set in setUp): tests
+    /// create/join households, which sets the pending flag,
+    /// and the popup would block every test that reaches Home.
+    private func maybeShowVideoTutorial() {
+        guard !ProcessInfo.processInfo.arguments.contains("-uitest-no-video-tutorial") else { return }
+        guard appState.videoTutorialPending, !appState.videoTutorialSeen else { return }
+        guard viewModel.week.isLoaded else { return }
+        guard !appState.showVideoTutorial, !appState.tour.isActive else { return }
+        guard appState.selectedTab == .home, appState.householdId != nil else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            guard appState.videoTutorialPending, !appState.videoTutorialSeen else { return }
+            guard viewModel.week.isLoaded else { return }
+            guard !appState.showVideoTutorial, !appState.tour.isActive else { return }
+            guard appState.selectedTab == .home else { return }
+            appState.showVideoTutorial = true
         }
     }
 

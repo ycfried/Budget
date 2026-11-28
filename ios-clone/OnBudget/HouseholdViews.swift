@@ -304,6 +304,10 @@ public struct HouseholdView: View {
         HouseholdNamePanel(
             onBack: { showNamePanel = false; message = nil },
             onCreated: { id in
+                // New sign-up (owner Nov 28, 2026): the video
+                // tutorial is pending — Home shows it once on
+                // first entry.
+                appState.videoTutorialPending = true
                 Task { await appState.enterHousehold(id: id, role: .admin) }
             },
             onError: { text in
@@ -343,6 +347,10 @@ public struct HouseholdView: View {
             // No "Joined. Loading…" message (build 74, B5):
             // loading is skeletons, never a "Loading…" line —
             // the Home skeletons take over as enterHousehold runs.
+            // New sign-up (owner Nov 28, 2026): the video
+            // tutorial is pending — Home shows it once on
+            // first entry.
+            appState.videoTutorialPending = true
             await appState.enterHousehold(id: householdId, role: .member)
             // Member-joined notification (Nov 16, 2026): the server
             // notifies the other members. Best-effort — joining

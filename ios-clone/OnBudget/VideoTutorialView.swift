@@ -1,0 +1,73 @@
+// STAGE — VideoTutorialView.swift
+//
+// The narrated video walkthrough (owner Nov 28, 2026 — the v4
+// video replaces the interactive tour's auto-show for new
+// sign-ups): a full-screen popup playing the bundled
+// StageWalkthrough.mp4 (the owner-approved v4 narrated tour,
+// ~3.5 min). It shows once, on first Home entry after a
+// household is created or joined in the app
+// (AppState.videoTutorialPending), and on demand from
+// Settings → App → Replay Tutorial. Skip dismisses at any
+// time; when playback ends the button becomes Done. Either
+// dismissal marks the video seen (per device), so it never
+// shows again. Standard player controls (play/pause/seek)
+// come from VideoPlayer. No new onboarding flows — this is
+// the one popup, and nothing else changes.
+import SwiftUI
+import AVKit
+
+struct VideoTutorialView: View {
+    @ObservedObject var appState: AppViewModel
+    @State private var player: AVPlayer?
+    @State private var finished = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 0) {
+                if let player {
+                    VideoPlayer(player: player)
+                        .aspectRatio(contentMode: .fit)
+                } else {
+                    // The bundled file is always present; this is
+                    // only a guard against a packaging slip.
+                    Text("The tutorial video is missing from this build.")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                // The one action, below the video (the app's rule:
+                // action buttons sit below the thing they act on):
+                // Skip while playing, Done once it ends. Both
+                // dismiss and mark the video seen.
+                Button(finished ? "Done" : "Skip") { dismiss() }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .accessibilityIdentifier(finished ? "videoTutorial.done" : "videoTutorial.skip")
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+            }
+        }
+        .onAppear {
+            guard player == nil else { return }
+            guard let url = Bundle.main.url(forResource: "StageWalkthrough", withExtension: "mp4") else { return }
+            let newPlayer = AVPlayer(url: url)
+            player = newPlayer
+            newPlayer.play()
+        }
+        .onDisappear {
+            player?.pause()
+        }
+        // Playback finished: swap Skip for Done. Identity check
+        // so another player's end event (there is only one, but
+        // be exact) cannot flip the button.
+        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { note in
+            guard let item = note.object as? AVPlayerItem, item === player?.currentItem else { return }
+            finished = true
+        }
+    }
+
+    private func dismiss() {
+        appState.markVideoTutorialSeen()
+        appState.showVideoTutorial = false
+    }
+}

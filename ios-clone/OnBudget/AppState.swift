@@ -301,6 +301,55 @@ public final class AppViewModel: ObservableObject {
         }
     }
 
+    /// Whether the narrated video tutorial popup is showing
+    /// (owner Nov 28, 2026 — the v4 video replaces the
+    /// interactive tour's auto-show for new sign-ups). Driven
+    /// by Home's first-entry check and by Settings → App →
+    /// Replay Tutorial.
+    @Published public var showVideoTutorial = false
+
+    /// Whether the video tutorial is pending for this device
+    /// (owner Nov 28, 2026): set when a household is created
+    /// or joined in the app (HouseholdViews), so ONLY a new
+    /// sign-up ever sees the popup — an existing user with an
+    /// established household never gets it sprung on them.
+    /// Per-device UserDefaults, not household data (same
+    /// pattern as `tourAutoShow`).
+    public var videoTutorialPending: Bool {
+        get { UserDefaults.standard.bool(forKey: "hb-video-tutorial-pending") }
+        set { UserDefaults.standard.set(newValue, forKey: "hb-video-tutorial-pending") }
+    }
+
+    /// Whether the video tutorial has been seen on this device:
+    /// set on ANY dismissal — Skip or Done — so the popup
+    /// shows once per device. Per-device UserDefaults.
+    public var videoTutorialSeen: Bool {
+        get { UserDefaults.standard.bool(forKey: "hb-video-tutorial-seen") }
+        set { UserDefaults.standard.set(newValue, forKey: "hb-video-tutorial-seen") }
+    }
+
+    /// Mark the video tutorial seen (and clear the pending
+    /// flag): called on Skip or Done.
+    public func markVideoTutorialSeen() {
+        videoTutorialSeen = true
+        videoTutorialPending = false
+    }
+
+    /// Start the tutorial from Settings → App → Replay Tutorial
+    /// (owner Nov 28, 2026): the video, not the interactive
+    /// tour. Test-only: the UI-test suite launches with
+    /// `-uitest-replay-starts-tour`, under which Replay starts
+    /// the interactive tour instead, so testTourVideo (the
+    /// recording driver) keeps working — the video has no Next
+    /// buttons to drive. No user-facing difference.
+    public func replayTutorial() {
+        if ProcessInfo.processInfo.arguments.contains("-uitest-replay-starts-tour") {
+            tour.start()
+        } else {
+            showVideoTutorial = true
+        }
+    }
+
     /// The Home dashboard's view model, owned here (not by HomeView)
     /// so boot can preload it behind the loading screen (owner,
     /// Nov 15, 2026). Created once the household is known

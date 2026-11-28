@@ -372,18 +372,18 @@ private struct SettingsSubpageScaffold<Content: View>: View {
 /// walkthrough from Settings ("Replay Tutorial" — renamed from
 /// "Take the Tour" in build 54, the owner's words; "Take the Tour"
 /// reads as first-time, "Replay Tutorial" reads as on-demand).
-/// Auto-show is OFF (build 73, owner Nov 24, 2026 — "keep it off
-/// for now"), so the tour shows only on demand from this row —
-/// it starts again any time, from the beginning. Dismisses
-/// Settings, lands on Home, and starts the tour after a short
-/// delay so the cover is gone first. Replay works regardless of
-/// the "Show on first open" toggle, and completing/skipping a
-/// replay still marks the tour seen (existing `finish()`
-/// behaviour). Build 54: the toggle to disable the auto-show
-/// lives in this card. Build 64 (F-40): the Home Layout
-/// (Simple / Classic) switch that used to sit above this card
-/// is gone — Simple is the Home, no decision to make (the
-/// per-device `homeLayout` default is `.simple`; the stored
+/// Owner Nov 28, 2026: the tutorial is now the narrated video
+/// (the v4 walkthrough), not the interactive tour — the button
+/// below plays the video, with Skip / Done. Dismisses Settings,
+/// lands on Home, and shows the video after a short delay so
+/// the cover is gone first. The interactive tour's "Show on
+/// first open" toggle lived in this card (build 54); it is
+/// gone — the interactive tour no longer auto-shows (default
+/// OFF since build 113), and the video auto-shows only once
+/// for new sign-ups, with no toggle. Build 64 (F-40): the Home
+/// Layout (Simple / Classic) switch that used to sit above
+/// this card is gone — Simple is the Home, no decision to make
+/// (the per-device `homeLayout` default is `.simple`; the stored
 /// value stays respected for anyone who had picked Classic,
 /// they just cannot switch anymore).
 private struct ReplayTutorialSettingsCard: View {
@@ -392,26 +392,15 @@ private struct ReplayTutorialSettingsCard: View {
 
     var body: some View {
         SettingsCard(title: "Replay Tutorial") {
-            Text("A quick walk through the app — your spending number, charity, adding, transactions, and funds.")
+            Text("Watch the 3-minute video walkthrough — your spending number, charity, adding, transactions, and funds.")
                 .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.muted)
-            // Build 54 (owner, Nov 21, 2026): the auto-show
-            // toggle — default ON (reversed Nov 26, 2026; build
-            // 73 had turned it OFF, owner Nov 24, 2026: "keep it
-            // off for now"), per device (UserDefaults,
-            // `hb-tour-auto-show`, same per-device UserDefaults
-            // pattern).
-            // When OFF, the tour never auto-shows on first Home
-            // entry; the button below still replays it on demand.
-            Toggle("Show on first open", isOn: $appState.tourAutoShow)
-                .font(.system(size: 15))
-                .accessibilityIdentifier("settings.tourAutoShowToggle")
             Button("Replay Tutorial") {
                 onBack()
                 appState.selectedTab = .home
                 Task {
                     try? await Task.sleep(for: .milliseconds(350))
-                    appState.tour.start()
+                    appState.replayTutorial()
                 }
             }
             .buttonStyle(PrimaryButtonStyle())
