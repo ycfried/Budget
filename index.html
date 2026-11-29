@@ -87,11 +87,14 @@
 <script>
   // Password-reset fallback (Nov 29, 2026): the auth service sometimes
   // falls back to the site URL instead of the reset page, so a recovery
-  // link lands here with ?code=... instead of on reset.html. Send it
-  // there with the code intact so the reset form opens.
+  // link lands here instead of on reset.html. Send it there with the
+  // code intact so the reset form opens. Recovery links arrive two ways:
+  // PKCE (?code=...) or hash (#access_token=...&type=recovery) — handle both.
   (function () {
     var code = new URLSearchParams(window.location.search).get('code');
-    if (code) { window.location.replace('reset.html?code=' + encodeURIComponent(code)); }
+    var hash = window.location.hash;
+    if (code) { window.location.replace('reset.html?code=' + encodeURIComponent(code) + hash); }
+    else if (hash && hash.indexOf('access_token=') !== -1) { window.location.replace('reset.html' + hash); }
   })();
 </script>
 </head>
