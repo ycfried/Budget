@@ -6,5 +6,9 @@
 	<array>
 		<string>group.com.onbudget.ios</string>
 	</array>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:getstag.us</string>
+	</array>
 </dict>
 </plist>

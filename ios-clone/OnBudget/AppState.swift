@@ -929,8 +929,15 @@ public final class AppViewModel: ObservableObject {
     /// Handles onbudget://reset-password?code=… (and the hash-style
     /// #access_token=… form). A bad code shows the reset page's exact
     /// message; the reset screen itself is ResetPasswordView.
+    /// Also handles the Universal Link form
+    /// https://getstag.us/reset.html (owner, Nov 29, 2026): the
+    /// same recovery code (?code= PKCE or #access_token hash) —
+    /// the query/fragment parsing below is scheme-agnostic, so
+    /// the same handling covers both. Anything else is ignored.
     public func handleResetDeepLink(_ url: URL) async {
-        guard url.scheme == "onbudget", url.host == "reset-password" else { return }
+        let isResetLink = (url.scheme == "onbudget" && url.host == "reset-password")
+            || (url.scheme == "https" && url.host == "getstag.us" && url.path == "/reset.html")
+        guard isResetLink else { return }
         if let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "code" })?.value {
             pendingResetCode = code

@@ -129,6 +129,22 @@ struct OnBudgetApp: App {
                         Task { await appState.handleEmailConfirmationDeepLink(url) }
                     }
                 }
+                // Universal Link (owner, Nov 29, 2026 — password
+                // reset should open the app, not the site): a
+                // https://getstag.us/reset.html link opens the
+                // app when the associated-domains entitlement +
+                // the site's apple-app-site-association file are
+                // in place. It carries the same recovery code
+                // (?code= PKCE or #access_token hash) as the
+                // onbudget:// link, so it reuses the exact same
+                // recovery handling — no duplicated logic. If the
+                // app is not installed, or the link does not open
+                // the app, Safari falls back to the website
+                // reset.html, which keeps working unchanged.
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    guard let url = activity.webpageURL else { return }
+                    Task { await appState.handleResetDeepLink(url) }
+                }
         }
     }
 }
