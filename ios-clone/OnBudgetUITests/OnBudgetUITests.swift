@@ -2780,20 +2780,29 @@ final class OnBudgetUITests: XCTestCase {
         add(attachment)
     }
 
-    /// Dismisses a sheet that is covering the current screen, if
-    /// one is open — the sheet header's Close (X). The settle
-    /// loop's centre taps can open one on a fresh household's Home
+    /// Dismisses sheets covering the current screen, if any are
+    /// open — the sheet header's Close (X). The settle loop's
+    /// centre taps can open a sheet on a fresh household's Home
     /// (see testDarkModeTheme): the tap that follows would hit the
     /// sheet instead of the content behind it. No-op when no sheet
-    /// is open. Only the FIRST Close is tapped — a sheet over a
-    /// sheet is not a state this suite produces.
+    /// is open.
+    /// Sheets can STACK (run 46295903766: the settle taps opened
+    /// the Weekly sheet, then its "Set New Allowance" row opened a
+    /// second sheet on top — two "Close" X buttons, and
+    /// app.buttons["Close"] throws on multiple matches). Dismiss
+    /// topmost-first: the last Close in the query is the topmost
+    /// sheet's X (later sheets sit later in the hierarchy). Loop
+    /// until none remain (max 3 — two stacked sheets plus one).
     private func dismissOpenSheetIfPresent() {
-        let close = app.buttons["Close"]
-        guard close.waitForExistence(timeout: 3) else { return }
-        close.tap()
-        let deadline = Date().addingTimeInterval(5)
-        while Date() < deadline, close.exists {
-            Thread.sleep(forTimeInterval: 0.25)
+        for _ in 0..<3 {
+            let closes = app.buttons.matching(NSPredicate(format: "label == 'Close'"))
+            let before = closes.count
+            guard before > 0 else { return }
+            closes.element(boundBy: before - 1).tap()
+            let deadline = Date().addingTimeInterval(5)
+            while Date() < deadline, closes.count >= before {
+                Thread.sleep(forTimeInterval: 0.25)
+            }
         }
     }
 
