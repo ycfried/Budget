@@ -13,6 +13,7 @@ const html = readFileSync(new URL('../live.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
 const js = readFileSync(new URL('../live.js', import.meta.url), 'utf8');
 const plaidSync = readFileSync(new URL('../supabase/functions/plaid-sync/index.ts', import.meta.url), 'utf8');
+const canonicalTs = readFileSync(new URL('../supabase/functions/_shared/canonical.ts', import.meta.url), 'utf8');
 const weekClose = readFileSync(new URL('../supabase/functions/week-close/index.ts', import.meta.url), 'utf8');
 const computeWeekTs = readFileSync(new URL('../supabase/functions/compute-week/index.ts', import.meta.url), 'utf8');
 const kindSql = readFileSync(new URL('../supabase/merged-audit-kind-constraint.sql', import.meta.url), 'utf8');
@@ -122,7 +123,14 @@ test('A13: Add popup card has background + own scroll', () => {
 // ---- A14/A15: plaid-sync guards (source-text assertions; Deno functions are not executed here) ----
 test('A14: plaid-sync update never overwrites kind, never overwrites Trash state', () => {
   assert.match(plaidSync, /trashed = existing\.excluded === true/);
-  assert.match(plaidSync, /if \(!trashed\) update\.state = state;/);
+  // Nov 29, 2026: the update object moved into buildBankClaimUpdate
+  // (canonical.ts) — the Trash-state guard lives there now, and the
+  // main path still routes through the helper. The helper never puts
+  // kind in the update (kind is insert-only), and it only sets state
+  // on a live row.
+  assert.match(plaidSync, /const update = await buildBankClaimUpdate\(existing, \{/);
+  assert.match(canonicalTs, /if \(!trashed\) update\.state = incoming\.state;/);
+  assert.doesNotMatch(canonicalTs, /kind: incoming/);
   assert.doesNotMatch(plaidSync, /state, kind, external_id: txId/);
 });
 test('A15: plaid-sync hash match claims Gmail-alert rows only', () => {
