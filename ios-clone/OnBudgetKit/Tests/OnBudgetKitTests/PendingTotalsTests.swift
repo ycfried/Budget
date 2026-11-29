@@ -16,14 +16,16 @@ final class PendingTotalsTests: XCTestCase {
         source: TransactionSource = .plaid,
         excluded: Bool = false,
         dedupeHash: String = "h",
+        externalId: String? = nil,
+        plaidTransactionId: String? = nil,
         createdAt: String? = nil
     ) -> Transaction {
         Transaction(id: UUID(), householdId: UUID(), date: date, merchant: "AMAZON",
                     amountCents: amount, cardSuffix: "1005", source: source, state: state,
                     kind: kind, fundAllocationCents: 0, excluded: excluded, excludeReason: "",
-                    late: false, externalId: nil, dedupeHash: dedupeHash, originalPurchaseId: nil,
+                    late: false, externalId: externalId, dedupeHash: dedupeHash, originalPurchaseId: nil,
                     preExclusionState: nil, plaidPendingTransactionId: nil,
-                    plaidTransactionId: nil, createdAt: createdAt ?? "\(date)T00:00:00Z")
+                    plaidTransactionId: plaidTransactionId, createdAt: createdAt ?? "\(date)T00:00:00Z")
     }
 
     // MARK: - Pending counts toward spending
@@ -135,5 +137,50 @@ final class PendingTotalsTests: XCTestCase {
         let c = txn(kind: .charge, amount: 300, date: "2026-11-20", dedupeHash: "hash-c")
         let kept = TransactionDedupe.byHash([a, b1, b2, c])
         XCTAssertEqual(kept.map(\.id), [a.id, b2.id, c.id])
+    }
+
+    // MARK: - Distinct provider records never collapse (owner, Nov 29, 2026)
+
+    func testTwoPlaidRowsDifferentTransactionIdsBothKept() {
+        // The live AMAZON $9.53 pair (Nov 26, 2026): same hash, two
+        // different plaid_transaction_ids — two real purchases, both
+        // must show, even though the pair was resolved Separate.
+        let first = txn(kind: .charge, amount: 953, date: "2026-11-26", source: .plaid, dedupeHash: "hash-953", plaidTransactionId: "plaid-tx-1", createdAt: "2026-11-26T23:14:15Z")
+        let second = txn(kind: .charge, amount: 953, date: "2026-11-26", source: .plaid, dedupeHash: "hash-953", plaidTransactionId: "plaid-tx-2", createdAt: "2026-11-26T23:14:16Z")
+        let kept = TransactionDedupe.byHash([first, second])
+        XCTAssertEqual(kept.count, 2)
+        XCTAssertEqual(kept.map(\.id), [first.id, second.id])
+    }
+
+    func testSameAlertTwiceSameExternalIdCollapses() {
+        // The Nov 22 case, with the provider id populated: the same
+        // alert ingested twice — same source, same hash, same
+        // provider id — still one row.
+        let first = txn(kind: .charge, amount: 4496, date: "2026-11-22", state: .provisional, source: .amexAlert, dedupeHash: "hash-4496", externalId: "alert-1", createdAt: "2026-11-22T10:00:00Z")
+        let second = txn(kind: .charge, amount: 4496, date: "2026-11-22", state: .provisional, source: .amexAlert, dedupeHash: "hash-4496", externalId: "alert-1", createdAt: "2026-11-22T10:05:00Z")
+        let kept = TransactionDedupe.byHash([first, second])
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertEqual(kept[0].id, first.id)
+    }
+
+    func testEmailBankPairWithIdsCollapsesToBank() {
+        // The bank+email pair, with provider ids populated: still
+        // one row, the bank row kept — cross-source rows are one
+        // purchase seen twice.
+        let email = txn(kind: .charge, amount: 4496, date: "2026-11-22", state: .provisional, source: .amexAlert, dedupeHash: "hash-4496", externalId: "alert-1", createdAt: "2026-11-22T10:00:00Z")
+        let bank = txn(kind: .charge, amount: 4496, date: "2026-11-22", state: .verified, source: .plaid, dedupeHash: "hash-4496", plaidTransactionId: "plaid-1", createdAt: "2026-11-23T09:00:00Z")
+        let kept = TransactionDedupe.byHash([email, bank])
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertEqual(kept[0].id, bank.id)
+    }
+
+    func testTwoAlertsDifferentIdsBothKept() {
+        // Two separate alerts for two identical purchases — same
+        // source, same hash, different provider ids — two purchases.
+        let first = txn(kind: .charge, amount: 4496, date: "2026-11-22", state: .provisional, source: .amexAlert, dedupeHash: "hash-4496", externalId: "alert-1", createdAt: "2026-11-22T10:00:00Z")
+        let second = txn(kind: .charge, amount: 4496, date: "2026-11-22", state: .provisional, source: .amexAlert, dedupeHash: "hash-4496", externalId: "alert-2", createdAt: "2026-11-22T10:05:00Z")
+        let kept = TransactionDedupe.byHash([first, second])
+        XCTAssertEqual(kept.count, 2)
+        XCTAssertEqual(kept.map(\.id), [first.id, second.id])
     }
 }

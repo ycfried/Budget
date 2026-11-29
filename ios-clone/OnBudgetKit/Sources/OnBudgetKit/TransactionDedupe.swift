@@ -80,24 +80,79 @@ public extension Transaction {
 /// without a hash (empty string) cannot be grouped, so they are
 /// always kept. Input order is preserved — the kept row stays
 /// where the first row of its group was.
+///
+/// Owner, Nov 29, 2026 — two identical Plaid purchases are two
+/// REAL purchases: flag for review, never auto-resolve. Two rows
+/// with the same hash are therefore NOT collapsed when they are
+/// provably distinct provider records: same source, both carrying
+/// a non-empty provider ID (`plaidTransactionId ?? externalId`),
+/// and the IDs differ. That is the live AMAZON $9.53 pair (Nov 26,
+/// 2026): same hash, two different `plaid_transaction_id`s, the
+/// pair resolved Separate — the old collapse hid the second row
+/// even after the resolution, so the feed showed one. When either
+/// provider ID is missing, the rows may be the same ingestion, so
+/// the old collapse applies (the Nov 22 safety net for the same
+/// alert ingested twice and the email+bank pair).
 public enum TransactionDedupe {
     public static func byHash(_ rows: [Transaction]) -> [Transaction] {
-        var bestIndexByHash: [String: Int] = [:]
+        // One subgroup per purchase, grouped by hash. A row joins
+        // the first subgroup it is the same purchase as — i.e. it
+        // is not a distinct purchase from ANY member of that
+        // subgroup. A row distinct from every subgroup of its hash
+        // starts its own subgroup and is kept too. Subgroups are
+        // per-hash, so rows of different hashes never interact.
+        // The kept row of a subgroup is its best row (see
+        // `prefers`); the rest are hidden.
+        var membersByHash: [String: [[Int]]] = [:]
         for (index, row) in rows.enumerated() {
             let hash = row.dedupeHash
             guard !hash.isEmpty else { continue }
-            if let bestIndex = bestIndexByHash[hash] {
-                if prefers(row, over: rows[bestIndex]) {
-                    bestIndexByHash[hash] = index
-                }
+            var subgroups = membersByHash[hash] ?? []
+            if let at = subgroups.firstIndex(where: { members in
+                members.allSatisfy { !isDistinctPurchase(row, rows[$0]) }
+            }) {
+                subgroups[at].append(index)
             } else {
-                bestIndexByHash[hash] = index
+                subgroups.append([index])
+            }
+            membersByHash[hash] = subgroups
+        }
+        var keptIndices = Set<Int>()
+        for subgroups in membersByHash.values {
+            for members in subgroups {
+                let best = members.reduce(members[0]) { current, candidate in
+                    prefers(rows[candidate], over: rows[current]) ? candidate : current
+                }
+                keptIndices.insert(best)
             }
         }
-        let keptIndices = Set(bestIndexByHash.values)
         return rows.enumerated().filter { index, row in
             row.dedupeHash.isEmpty || keptIndices.contains(index)
         }.map { $0.element }
+    }
+
+    /// True when `a` and `b` are provably two different purchases:
+    /// same source, both carrying a non-empty provider record ID,
+    /// and the IDs differ. A pending Plaid row and its posted
+    /// version are one database row (the server updates the pending
+    /// row in place on posting), so they never meet here as two
+    /// rows. Cross-source pairs (email + bank) are never distinct
+    /// by this test — they are one purchase seen twice, and the
+    /// bank+email merge rule owns them.
+    static func isDistinctPurchase(_ a: Transaction, _ b: Transaction) -> Bool {
+        guard a.source == b.source else { return false }
+        guard let idA = providerId(a), let idB = providerId(b) else { return false }
+        return idA != idB
+    }
+
+    /// The provider's own record ID for this row: the Plaid
+    /// transaction id for bank rows (`external_id` holds the same
+    /// value), the alert id for email rows. Nil when the row
+    /// carries no provider id (manual / CSV rows).
+    static func providerId(_ row: Transaction) -> String? {
+        let raw = row.plaidTransactionId ?? row.externalId
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return raw
     }
 
     /// True when `candidate` should replace `current` as the kept
