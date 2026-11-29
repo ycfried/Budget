@@ -727,14 +727,24 @@ final class OnBudgetUITests: XCTestCase {
             "Dark Home Spending card missing (home.weeklyBudget)"
         )
         tapCoordinate(weeklyCard)
+        // The Adjust row is a SheetActionRow with title +
+        // subtitle, so its AX label is the combined string
+        // "Adjust This Week's Allowance, Add a one-time amount or
+        // set a new total" — an exact-label lookup never matches
+        // (run 46304507643: the Weekly sheet WAS open and the row
+        // WAS in the hierarchy, but the wait still failed). Match
+        // by CONTAINS instead.
+        let adjustRow = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS 'Adjust This Week'")
+        ).firstMatch
         XCTAssertTrue(
-            app.buttons["Adjust This Week's Allowance"].waitForExistence(timeout: 15),
+            adjustRow.waitForExistence(timeout: 15),
             "Weekly Allowance page did not open in Dark Mode (no Adjust row)"
         )
         attachScreenshot(named: "dark-02-weekly-allowance")
 
         // -- Adjust sheet: type, do NOT submit -------------------------
-        app.buttons["Adjust This Week's Allowance"].tap()
+        adjustRow.tap()
         // DollarTextField's placeholder is its AX identifier (no
         // explicit identifier on the field). Only one field is
         // visible at a time (Add vs Set Total mode).
@@ -748,15 +758,11 @@ final class OnBudgetUITests: XCTestCase {
         // screenshot is the proof the digits are VISIBLE in Dark
         // Mode, with the dark keyboard up.
         attachScreenshot(named: "dark-03-adjust-typed")
-        // Dismiss WITHOUT submitting — no state change. The
-        // Adjust sheet's header X and the Weekly sheet's header X
-        // both read "Close"; the Adjust one goes first.
-        app.buttons["Close"].tap()
-        XCTAssertTrue(
-            app.buttons["Close"].waitForExistence(timeout: 10),
-            "Weekly sheet Close missing after the Adjust sheet dismissed"
-        )
-        app.buttons["Close"].tap()
+        // Dismiss WITHOUT submitting — no state change. Two sheets
+        // are open (Adjust over Weekly), so two "Close" X buttons
+        // exist and app.buttons["Close"] would throw on multiple
+        // matches — dismiss topmost-first until none remain.
+        dismissOpenSheetIfPresent()
 
         // -- Transactions in Dark Mode ---------------------------------
         // Fresh household: no rows — the empty state is the proof
