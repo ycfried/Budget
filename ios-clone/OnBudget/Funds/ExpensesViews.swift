@@ -23,11 +23,11 @@ private struct ExpenseDangerButtonStyle: ButtonStyle {
     func makeBody(configuration: ButtonStyle.Configuration) -> some View {
         configuration.label
             .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(Color(hex: "#dc2626"))
+            .foregroundStyle(DesignTokens.errorText)
             .padding(.vertical, 13)
             .padding(.horizontal, 18)
             .frame(maxWidth: .infinity)
-            .background(Color(hex: "#fef2f2"))
+            .background(DesignTokens.errorBackground)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .opacity(configuration.isPressed ? 0.85 : 1)
     }
@@ -193,11 +193,11 @@ public struct ExpensesListView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 16)
-                        .background(Color.white)
+                        .background(DesignTokens.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                                .stroke(DesignTokens.border, lineWidth: 1)
                         )
                         .fundCardShadow()
                         if displayedExpenses.isEmpty {
@@ -215,11 +215,11 @@ public struct ExpensesListView: View {
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
-                            .background(Color.white)
+                            .background(DesignTokens.surface)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12)
-                                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                                    .stroke(DesignTokens.border, lineWidth: 1)
                             )
                             .fundCardShadow()
                         }
@@ -266,7 +266,7 @@ public struct ExpensesListView: View {
         .frame(width: horizontalSizeClass == .regular ? 600 : nil)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(.white)
+        .presentationBackground(DesignTokens.surface)
         // Loading mandate (owner, Nov 26, 2026): make sure the
         // expenses (and the transactions the tag picker reads)
         // are loaded before the list reveals — a list opened
@@ -366,11 +366,11 @@ public struct ExpensesListView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
-            .background(Color.white)
+            .background(DesignTokens.surface)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             .fundCardShadow()
             VStack(spacing: 0) {
@@ -390,11 +390,11 @@ public struct ExpensesListView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            .background(Color.white)
+            .background(DesignTokens.surface)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             .fundCardShadow()
         }
@@ -446,7 +446,7 @@ public struct ExpensesListView: View {
                 if isAdmin {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
             }
             .padding(.vertical, 10)
@@ -567,11 +567,11 @@ public struct ExpenseEditorSheet: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 4)
-                        .background(Color.white)
+                        .background(DesignTokens.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                                .stroke(DesignTokens.border, lineWidth: 1)
                         )
                     }
                     if let error {
@@ -651,7 +651,7 @@ public struct ExpenseEditorSheet: View {
         // Save; fitted keeps that fix and removes the empty bottom.)
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
-        .presentationBackground(.white)
+        .presentationBackground(DesignTokens.surface)
     }
 }
 
@@ -834,7 +834,7 @@ public struct ExpenseTagPickerSheet: View {
                 }
             }
             .padding(14)
-            .background(Color(hex: "#f3f4f6"))
+            .background(DesignTokens.chip)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             if !viewModel.calculatorDataReady || cachedCandidates == nil {
                 // Still loading — or still computing the list
@@ -958,7 +958,7 @@ public struct ExpenseTagPickerSheet: View {
         // that fix and lands on whole rows.)
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
-        .presentationBackground(.white)
+        .presentationBackground(DesignTokens.surface)
         // Loading mandate (owner, Nov 26, 2026): make sure the
         // transactions are loaded before the list reveals — a
         // picker opened from the Expenses list can beat its view

@@ -168,6 +168,13 @@ final class OnBudgetUITests: XCTestCase {
             }
             return false
         }
+        // Dark theme (owner, Nov 29, 2026 — Abi's phone in Dark
+        // Mode): the dark-mode test launches in Dark Mode; every
+        // other test launches in Light Mode, so a dark run can
+        // never poison the next test (tests run alphabetically;
+        // the simulator keeps the last appearance). Set before
+        // launch so the launch screens render in the right mode.
+        XCUIDevice.shared.appearance = name.contains("testDarkModeTheme") ? .dark : .light
         app.launch()
         // A previous test in this run may have left a session behind:
         // XCTest runs tests alphabetically, so the first test signs
@@ -179,6 +186,15 @@ final class OnBudgetUITests: XCTestCase {
         // the auth screen. No-op when the auth screen is already
         // showing (first launch on a fresh simulator).
         ensureSignedOut()
+    }
+
+    override func tearDownWithError() throws {
+        // Dark theme (owner, Nov 29, 2026): leave the simulator
+        // in Light Mode after the dark-mode test, so nothing after
+        // this run inherits a dark simulator. setUpWithError sets
+        // the appearance for the next test anyway; this is the
+        // belt-and-braces restore.
+        XCUIDevice.shared.appearance = .light
     }
 
     /// Leaves the app on the auth screen, signing out first when a
@@ -649,6 +665,111 @@ final class OnBudgetUITests: XCTestCase {
             "Simple Home quiet Debt row did not appear (home.quietCard / Debt)"
         )
         attachScreenshot(named: "13-simple-home-layout")
+    }
+
+    /// Dark theme (owner, Nov 29, 2026 — Abi's phone in Dark
+    /// Mode): the app renders a proper dark theme — page
+    /// backgrounds dark, cards a step lighter, ink text white —
+    /// and typed text is VISIBLE in fields. Runs with the
+    /// simulator appearance set to .dark in setUpWithError (this
+    /// test only; restored to light in tearDown). Creates its own
+    /// household (owner = admin, so the Adjust sheet's amount
+    /// field is reachable — it is admin-only). Types "5000" into
+    /// the Adjust sheet's amount field WITHOUT submitting, so no
+    /// state changes; the typed value settling is asserted, and
+    /// the screenshots are the proof the digits are visible in
+    /// Dark Mode (the TF 108 bug was white-on-white typed text —
+    /// AX cannot see colour, so a human reads the screenshots).
+    /// Walks Home → Weekly Allowance page → Adjust sheet (typed,
+    /// keyboard up) → Transactions → Funds → Settings.
+    func testDarkModeTheme() throws {
+        let householdName = signInAndCreateTestHousehold()
+        XCTAssertFalse(householdName.isEmpty, "Household creation failed — cannot run the dark-theme walk")
+
+        // -- Home in Dark Mode -----------------------------------------
+        XCTAssertTrue(
+            app.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS 'left this week' OR label CONTAINS 'over budget'")
+            ).firstMatch.waitForExistence(timeout: 60),
+            "Dark Home hero amount did not appear"
+        )
+        attachScreenshot(named: "dark-01-home")
+
+        // -- Weekly Allowance page -------------------------------------
+        // The Spending hero card opens the Weekly sheet; its
+        // identifier lands on the card container, whose AX type
+        // varies, so match by identifier across all types.
+        let weeklyCard = app.descendants(matching: .any)
+            .matching(identifier: "home.weeklyBudget").firstMatch
+        XCTAssertTrue(
+            weeklyCard.waitForExistence(timeout: 15),
+            "Dark Home Spending card missing (home.weeklyBudget)"
+        )
+        tapCoordinate(weeklyCard)
+        XCTAssertTrue(
+            app.buttons["Adjust This Week's Allowance"].waitForExistence(timeout: 15),
+            "Weekly Allowance page did not open in Dark Mode (no Adjust row)"
+        )
+        attachScreenshot(named: "dark-02-weekly-allowance")
+
+        // -- Adjust sheet: type, do NOT submit -------------------------
+        app.buttons["Adjust This Week's Allowance"].tap()
+        // DollarTextField's placeholder is its AX identifier (no
+        // explicit identifier on the field). Only one field is
+        // visible at a time (Add vs Set Total mode).
+        let amountField = app.textFields["0.00"]
+        XCTAssertTrue(
+            amountField.waitForExistence(timeout: 15),
+            "Adjust sheet amount field missing in Dark Mode"
+        )
+        tapAndTypeText(amountField, "5000", fieldName: "adjust.amount")
+        // The typed value settled (tapAndTypeText verifies) — the
+        // screenshot is the proof the digits are VISIBLE in Dark
+        // Mode, with the dark keyboard up.
+        attachScreenshot(named: "dark-03-adjust-typed")
+        // Dismiss WITHOUT submitting — no state change. The
+        // Adjust sheet's header X and the Weekly sheet's header X
+        // both read "Close"; the Adjust one goes first.
+        app.buttons["Close"].tap()
+        XCTAssertTrue(
+            app.buttons["Close"].waitForExistence(timeout: 10),
+            "Weekly sheet Close missing after the Adjust sheet dismissed"
+        )
+        app.buttons["Close"].tap()
+
+        // -- Transactions in Dark Mode ---------------------------------
+        // Fresh household: no rows — the empty state is the proof
+        // the page rendered.
+        tapTab(identifier: "tab.transactions", label: "Transactions")
+        XCTAssertTrue(
+            app.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS 'No transactions here yet'")
+            ).firstMatch.waitForExistence(timeout: 30),
+            "Transactions did not render in Dark Mode (no empty state)"
+        )
+        attachScreenshot(named: "dark-04-transactions")
+
+        // -- Funds in Dark Mode ----------------------------------------
+        tapTab(identifier: "tab.funds", label: "Funds")
+        XCTAssertTrue(
+            app.buttons.matching(identifier: "funds.extraFund").firstMatch.waitForExistence(timeout: 90),
+            "Funds did not render in Dark Mode (no Extra Fund card)"
+        )
+        attachScreenshot(named: "dark-05-funds")
+
+        // -- Settings hub in Dark Mode ---------------------------------
+        tapCoordinate(app.buttons["Profile"])
+        let settingsItem = app.buttons["Settings"]
+        XCTAssertTrue(
+            settingsItem.waitForExistence(timeout: 10),
+            "Profile menu did not offer Settings in Dark Mode"
+        )
+        tapCoordinate(settingsItem)
+        XCTAssertTrue(
+            app.buttons["settings.hub.profile"].waitForExistence(timeout: 30),
+            "Settings hub did not render in Dark Mode"
+        )
+        attachScreenshot(named: "dark-06-settings")
     }
 
     /// How-to video v1 (Nov 19, 2026): captures the clean STAGE

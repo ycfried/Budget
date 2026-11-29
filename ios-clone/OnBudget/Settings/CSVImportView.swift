@@ -295,7 +295,7 @@ struct CSVImportView: View {
                 .buttonStyle(PrimaryButtonStyle())
                 Text(viewModel.fileName)
                     .font(.subheadline)
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                     .lineLimit(1)
             }
 
@@ -319,7 +319,7 @@ struct CSVImportView: View {
             if viewModel.hasPreview {
                 Text("\(viewModel.newRows.count) new, \(viewModel.duplicateCount) duplicate(s) skipped, \(viewModel.parseErrors.count) unparseable row(s).")
                     .font(.subheadline)
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 // Parse errors are errors: soft-red box, never the
                 // grey muted line they used to render in (audit
                 // CF-5, Nov 12 2026).
@@ -335,7 +335,7 @@ struct CSVImportView: View {
                     let amountText = MoneyFormat.amountText(cents: preview.row.amountCents, isMoneyIn: TransactionKind.moneyInKindNames.contains(kind))
                     Text("\(index + 1). \(preview.row.date) · \(preview.row.merchant) · \(amountText) · ••\(preview.row.suffix) — \(preview.isDuplicate ? "Duplicate, will be skipped" : "New")")
                         .font(.subheadline)
-                        .foregroundStyle(preview.isDuplicate ? Color(hex: "#6b7280") : DesignTokens.ink)
+                        .foregroundStyle(preview.isDuplicate ? DesignTokens.muted : DesignTokens.ink)
                 }
             }
 

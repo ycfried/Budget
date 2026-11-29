@@ -576,13 +576,13 @@ struct ConnectedAccountsView: View {
                 if viewModel.autoSyncUnknown {
                     Text("Could not check automatic sync.")
                         .font(.subheadline)
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
             }
 
             Text(viewModel.syncLine)
                 .font(.subheadline)
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
             if viewModel.syncStale {
                 Text("Bank sync is stale — the last sync was over 3 hours ago.")
                     .font(.subheadline)
@@ -739,13 +739,13 @@ struct ConnectedAccountsView: View {
                 if !row.metaLine.isEmpty {
                     Text(row.metaLine)
                         .font(.subheadline)
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 } else if row.account == nil {
                     MutedLine(text: "Account details unavailable.")
                 }
                 Text(row.connectedLine)
                     .font(.subheadline)
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 if row.syncFailed {
                     Text("Sync failed")
                         .font(.subheadline)
@@ -783,7 +783,7 @@ struct ConnectedAccountsView: View {
             HStack(spacing: 6) {
                 Text("A short name for this account.")
                     .font(.subheadline)
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 Button { showingNicknameInfo = true } label: {
                     Image(systemName: "info.circle")
                         .font(.system(size: 16, weight: .semibold))

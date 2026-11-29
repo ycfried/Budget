@@ -40,7 +40,7 @@ public struct SmallPrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(.white)
             .padding(.vertical, 8)
             .padding(.horizontal, 12)
-            .background(DesignTokens.primary)
+            .background(DesignTokens.primaryFill)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .opacity(configuration.isPressed ? 0.85 : 1)
     }
@@ -68,7 +68,7 @@ public struct QuietButtonStyle: ButtonStyle {
     public func makeBody(configuration: ButtonStyle.Configuration) -> some View {
         configuration.label
             .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(Color(hex: "#6b7280"))
+            .foregroundStyle(DesignTokens.muted)
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }

@@ -901,7 +901,7 @@ private struct FittedSheetOnIPad<SheetContent: View>: ViewModifier {
                         tourOverlay(anchors: anchors)
                     }
                     .presentationSizing(.fitted)
-                    .presentationBackground(.white)
+                    .presentationBackground(DesignTokens.surface)
                     .presentationDragIndicator(.visible)
             }
         } else {
@@ -1626,7 +1626,7 @@ private struct HomeCardSkeletonBody: View {
             // (iPhone stacked layout), so nothing else moves.
             Spacer(minLength: 0)
         }
-        .background(Color.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         // Build 41 (owner, Nov 16, 2026): a small shadow below
         // the card — the shared fundCardShadow, so the hero lifts
@@ -1830,7 +1830,7 @@ private struct HomeCardSkeletonBody: View {
         if let mathLine = result.debtMathLine(baseAllowanceCents: viewModel.allowanceCents) {
             Text(mathLine)
                 .font(.system(size: 14))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
         }
 
         // Allowance-read failure (audit H-P1-4): the hero numbers
@@ -1868,7 +1868,7 @@ private struct HomeCardSkeletonBody: View {
             HStack(alignment: .top, spacing: 4) {
                 Text("No transactions this week yet.")
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 Button { showEmptyWeekHint.toggle() } label: {
                     Image(systemName: "info.circle")
                         .font(.system(size: 16, weight: .semibold))
@@ -1882,7 +1882,7 @@ private struct HomeCardSkeletonBody: View {
             if showEmptyWeekHint {
                 Text("The full allowance is still available. Add one by hand, or connect a bank account in Settings.")
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
         }
     }
@@ -2004,7 +2004,7 @@ private struct HomeCardSkeletonBody: View {
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.ink)
@@ -2027,7 +2027,7 @@ private struct HomeCardSkeletonBody: View {
         let percent = Int((fraction * 100).rounded())
         return ZStack {
             Circle()
-                .stroke(Color(hex: "#dbeafe"), lineWidth: lineWidth)
+                .stroke(DesignTokens.paleBlue, lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: fraction)
                 .stroke(
@@ -2326,7 +2326,7 @@ private struct HomeCardSkeletonBody: View {
             // space when no extra height is offered.
             Spacer(minLength: 0)
         }
-        .background(Color.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .fundCardShadow()
         .contentShape(Rectangle())
@@ -2394,7 +2394,7 @@ private struct HomeCardSkeletonBody: View {
         let percent = Int((fraction * 100).rounded())
         return ZStack {
             Circle()
-                .stroke(Color(hex: "#dbeafe"), lineWidth: lineWidth)
+                .stroke(DesignTokens.paleBlue, lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: fraction)
                 .stroke(
@@ -2470,13 +2470,13 @@ private struct HomeCardSkeletonBody: View {
                     quietRow(section)
                     if index < quiet.count - 1 {
                         Rectangle()
-                            .fill(Color(hex: "#e7eaee"))
+                            .fill(DesignTokens.track)
                             .frame(height: 0.5)
                             .padding(.horizontal, 16)
                     }
                 }
             }
-            .background(Color.white)
+            .background(DesignTokens.surface)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .fundCardShadow()
             .accessibilityIdentifier("home.quietCard")
@@ -2500,13 +2500,13 @@ private struct HomeCardSkeletonBody: View {
                     eventFundRow(fund)
                     if index < viewModel.activeEventFunds.count - 1 {
                         Rectangle()
-                            .fill(Color(hex: "#e7eaee"))
+                            .fill(DesignTokens.track)
                             .frame(height: 0.5)
                             .padding(.horizontal, 16)
                     }
                 }
             }
-            .background(Color.white)
+            .background(DesignTokens.surface)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .fundCardShadow()
             .accessibilityIdentifier("home.eventFunds")
@@ -2528,7 +2528,7 @@ private struct HomeCardSkeletonBody: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(fund.name)
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Color(hex: "#3c4654"))
+                        .foregroundStyle(DesignTokens.slate)
                         .lineLimit(1)
                     Text("Spent \(MoneyFormat.formatCents(spent)) of \(MoneyFormat.formatCents(fund.amountCents))")
                         .font(.system(size: 13))
@@ -2586,7 +2586,7 @@ private struct HomeCardSkeletonBody: View {
                     .frame(width: 22, height: 22)
                 Text(name)
                     .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color(hex: "#3c4654"))
+                    .foregroundStyle(DesignTokens.slate)
                     .lineLimit(1)
                 Spacer()
                 if failed {
@@ -2998,7 +2998,7 @@ private struct HomeCardSkeletonBody: View {
             .padding(.top, 22)
             .padding(.bottom, 22)
         }
-        .background(Color.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         // Build 41 (owner, Nov 16, 2026): a small shadow below
         // the card — the shared fundCardShadow, so the stat cards
@@ -3133,7 +3133,7 @@ private struct HomeCardSkeletonBody: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(Color.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .fundCardShadow()
         .accessibilityIdentifier("home.pastWeeks")
@@ -3300,7 +3300,7 @@ private struct HomeCardSkeletonBody: View {
             if rows.isEmpty {
                 Text("No transactions yet.")
                     .font(.system(size: 15))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             } else {
                 // The fitted prefix (owner, Nov 26, 2026): the
                 // view model keeps the whole fetched page, so
@@ -3368,7 +3368,7 @@ private struct HomeCardSkeletonBody: View {
                         StatePill(row)
                         Text("\(AppDates.relativeDay(row.date)) · \(cardLabel(row))")
                             .font(.system(size: 13))
-                            .foregroundStyle(Color(hex: "#6b7280"))
+                            .foregroundStyle(DesignTokens.muted)
                     }
                 }
                 Spacer()
@@ -3516,7 +3516,7 @@ private struct SheetActionRow: View {
 struct SheetActionDivider: View {
     var body: some View {
         Rectangle()
-            .fill(Color(hex: "#e7eaee"))
+            .fill(DesignTokens.track)
             .frame(height: 0.5)
             .padding(.horizontal, 16)
     }
@@ -3653,11 +3653,11 @@ public struct WeeklySheet: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
-            .background(Color.white)
+            .background(DesignTokens.surface)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             .fundCardShadow()
             // Walkthrough anchors (Nov 26, 2026): the numbers
@@ -3744,7 +3744,7 @@ public struct WeeklySheet: View {
                     // Build 68 (item 6): a light airy sheet — white
                     // presentation background, so the sheet sits
                     // bright against a lighter backdrop.
-                    .presentationBackground(.white)
+                    .presentationBackground(DesignTokens.surface)
             }
         }
         // Owner, Nov 26, 2026: "Set New Allowance" — the direct
@@ -3756,7 +3756,7 @@ public struct WeeklySheet: View {
         .sheet(isPresented: $showSetBaseAllowance, onDismiss: { onChanged?() }) {
             if let fundsViewModel {
                 SetBaseAllowanceSheet(viewModel: fundsViewModel, currentBaseCents: baseAllowanceCents, onClose: { showSetBaseAllowance = false })
-                    .presentationBackground(.white)
+                    .presentationBackground(DesignTokens.surface)
             }
         }
         // Weekly Budget Calculator (FundsView.
@@ -3874,11 +3874,11 @@ public struct WeeklySheet: View {
                 .id(TourAnchor.weeklyCalcRow)
             }
         }
-        .background(Color.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
         .fundCardShadow()
     }
@@ -4065,11 +4065,11 @@ public struct TzedakaSheet: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
-            .background(Color.white)
+            .background(DesignTokens.surface)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             .fundCardShadow()
             // Nov 26, 2026 (owner — Given did not match the
@@ -4152,7 +4152,7 @@ public struct TzedakaSheet: View {
             if let fundsViewModel {
                 TzedakaActionSheet(viewModel: fundsViewModel, fundName: charityName, initialMode: .add, onClose: { showAddToCharity = false })
                     // Build 68 (item 6): white presentation background.
-                    .presentationBackground(.white)
+                    .presentationBackground(DesignTokens.surface)
             }
         }
     }
@@ -4181,11 +4181,11 @@ public struct TzedakaSheet: View {
                 }
             }
         }
-        .background(Color.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
         .fundCardShadow()
     }

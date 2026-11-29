@@ -320,7 +320,7 @@ public struct TransactionExportView: View {
             // scope switch. Updates as the user picks.
             Text(filterSummary)
                 .font(.system(size: 13))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
             // Kind — the picker value says it.
             Picker("Kind", selection: kindBinding) {
                 Text("All kinds").tag(nil as TransactionKind?)
@@ -332,10 +332,10 @@ public struct TransactionExportView: View {
             .tint(DesignTokens.ink)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .padding(.horizontal, 14)
-            .background(.white)
+            .background(DesignTokens.surface)
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .accessibilityIdentifier("export.filter.kind")
@@ -353,15 +353,15 @@ public struct TransactionExportView: View {
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                .background(.white)
+                .background(DesignTokens.surface)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(DesignTokens.border, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
@@ -382,10 +382,10 @@ public struct TransactionExportView: View {
             .tint(DesignTokens.ink)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .padding(.horizontal, 14)
-            .background(.white)
+            .background(DesignTokens.surface)
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .accessibilityIdentifier("export.filter.card")
@@ -417,17 +417,17 @@ public struct TransactionExportView: View {
                             .font(.system(size: 17))
                             .foregroundStyle(DesignTokens.ink)
                         TextField("0.00", text: $minText)
-                            .foregroundStyle(DesignTokens.ink)
+                            .foregroundColor(DesignTokens.ink)
                             .keyboardType(.decimalPad)
                             .focused($focusedField, equals: .min)
                             .accessibilityIdentifier("export.filter.min")
                     }
                     .padding(.horizontal, 14)
                     .frame(maxWidth: 140, minHeight: 48, alignment: .leading)
-                    .background(.white)
+                    .background(DesignTokens.fieldBackground)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                            .stroke(DesignTokens.border, lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
@@ -440,17 +440,17 @@ public struct TransactionExportView: View {
                             .font(.system(size: 17))
                             .foregroundStyle(DesignTokens.ink)
                         TextField("0.00", text: $maxText)
-                            .foregroundStyle(DesignTokens.ink)
+                            .foregroundColor(DesignTokens.ink)
                             .keyboardType(.decimalPad)
                             .focused($focusedField, equals: .max)
                             .accessibilityIdentifier("export.filter.max")
                     }
                     .padding(.horizontal, 14)
                     .frame(maxWidth: 140, minHeight: 48, alignment: .leading)
-                    .background(.white)
+                    .background(DesignTokens.fieldBackground)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                            .stroke(DesignTokens.border, lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
@@ -494,7 +494,7 @@ public struct TransactionExportView: View {
                 .accessibilityLabel("About This Format")
                 Text(format == .pdf ? "Preview it before sharing." : "Opens in any spreadsheet.")
                     .font(.system(size: 13))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             .alert("Format", isPresented: $showingFormatInfo) {
                 Button("OK") {}
@@ -538,7 +538,7 @@ public struct TransactionExportView: View {
             if !draftAmountInvalid {
                 Text("No transactions match the current filters — change the filters or clear them.")
                     .font(.system(size: 13))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .accessibilityIdentifier("export.empty")
             }
@@ -552,7 +552,7 @@ public struct TransactionExportView: View {
             let totals = TransactionExport.totals(transactions: rowsForScope)
             Text("\(rowsForScope.count) transactions · Net \(TransactionFormatting.formatCents(totals.netCents))")
                 .font(.system(size: 13))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .accessibilityIdentifier("export.count")
         }

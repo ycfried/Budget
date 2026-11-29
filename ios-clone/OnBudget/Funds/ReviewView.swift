@@ -76,23 +76,23 @@ public struct ReviewView: View {
         HStack(spacing: 12) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 28))
-                .foregroundStyle(Color(hex: "#16a34a"))
+                .foregroundStyle(DesignTokens.charity)
             VStack(alignment: .leading, spacing: 2) {
                 Text("All clear — nothing to review")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
                 Text("You're all caught up.")
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             Spacer()
         }
         .padding(14)
-        .background(Color(hex: "#f0fdf4"))
+        .background(DesignTokens.successBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .stroke(Color(hex: "#bbf7d0"), lineWidth: 1)
+                .stroke(DesignTokens.successBorder, lineWidth: 1)
         )
     }
 
@@ -136,11 +136,11 @@ public struct ReviewView: View {
                 content
             }
             .padding(14)
-            .background(.white)
+            .background(DesignTokens.surface)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
         }
     }
@@ -177,7 +177,7 @@ public struct ReviewView: View {
                 ForEach(Array(viewModel.restorations.enumerated()), id: \.offset) { _, entry in
                     Text("Week of \(MoneyFormat.fmtLong(entry.weekStart)) · Restored \(MoneyFormat.formatCents(entry.restoredSurplusCents)) · Debt cut \(MoneyFormat.formatCents(entry.debtReductionCents))\(entry.fundCreditCents != 0 ? " · Fund +\(MoneyFormat.formatCents(entry.fundCreditCents))" : "")")
                         .font(.system(size: 14))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
             }
             if let error = viewModel.heldError {
@@ -279,7 +279,7 @@ public struct ReviewView: View {
                     Spacer()
                     Text("\(viewModel.resolvedDuplicates.count) resolved")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
@@ -332,11 +332,11 @@ public struct ReviewView: View {
             }
         }
         .padding(14)
-        .background(.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
     }
 
@@ -395,7 +395,7 @@ private struct HeldRefundRow: View {
                     .font(.system(size: 15, weight: .semibold))
                 Text(statusText)
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             Spacer()
             // PR #62 (live Nov 9, 2026): the server releases on
@@ -441,7 +441,7 @@ private struct ResolvedDuplicateRow: View {
                     .font(.system(size: 15, weight: .semibold))
                 Text(statusLine)
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             Spacer()
             if row.status == "separate" {
@@ -514,7 +514,7 @@ private struct RefundLinkCard: View {
             }
         }
         .padding(12)
-        .background(Color(hex: "#f9fafb"))
+        .background(DesignTokens.inset)
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
@@ -539,7 +539,7 @@ private struct RefundLinkCard: View {
 
     private func labeledRow(_ label: String, _ value: String, valueColor: Color? = nil) -> some View {
         HStack {
-            Text(label).foregroundStyle(Color(hex: "#6b7280"))
+            Text(label).foregroundStyle(DesignTokens.muted)
             Spacer()
             Text(value).fontWeight(.medium).foregroundStyle(valueColor ?? DesignTokens.ink)
         }
@@ -622,7 +622,7 @@ public struct DuplicatePairCard: View {
             if isCharityPair {
                 Text("Both rows are charity gifts — the same gift reported twice.")
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             HStack(alignment: .top, spacing: 16) {
                 DuplicateSide(label: "Keep", transaction: keep, fallback: "Keep: transaction not found")
@@ -672,7 +672,7 @@ public struct DuplicatePairCard: View {
             }
         }
         .padding(12)
-        .background(Color(hex: "#f9fafb"))
+        .background(DesignTokens.inset)
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 }
@@ -726,7 +726,7 @@ public struct DuplicateDetailRow: View {
 
     public var body: some View {
         HStack {
-            Text(label).foregroundStyle(Color(hex: "#6b7280"))
+            Text(label).foregroundStyle(DesignTokens.muted)
             Spacer()
             Text(value).fontWeight(.medium).foregroundStyle(valueColor ?? DesignTokens.ink)
         }

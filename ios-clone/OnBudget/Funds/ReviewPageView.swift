@@ -127,7 +127,7 @@ private struct ReviewPageSkeleton: View {
                             }
                         }
                         .padding(12)
-                        .background(Color(hex: "#f9fafb"))
+                        .background(DesignTokens.inset)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                     } else {
                         SkeletonBlock(width: 240, height: 14)
@@ -135,11 +135,11 @@ private struct ReviewPageSkeleton: View {
                     }
                 }
                 .padding(14)
-                .background(.white)
+                .background(DesignTokens.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14)
-                        .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(DesignTokens.border, lineWidth: 1)
                 )
             }
         }

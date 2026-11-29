@@ -844,7 +844,7 @@ private struct TourArrow: View {
             }
             path.closeSubpath()
         }
-        .fill(Color.white)
+        .fill(DesignTokens.surface)
         .frame(width: 16, height: 10)
     }
 }
@@ -1149,7 +1149,7 @@ public struct TourOverlayView: View {
             }
         }
         .padding(16)
-        .background(.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .shadow(color: Color.black.opacity(0.2), radius: 12, x: 0, y: 4)
         .background(

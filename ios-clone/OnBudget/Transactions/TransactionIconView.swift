@@ -440,7 +440,7 @@ public struct TransactionIconView: View {
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
         .accessibilityHidden(true)
         // Build 52 (owner, Nov 20, 2026 — the smart plan's

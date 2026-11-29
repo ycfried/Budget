@@ -76,7 +76,7 @@ public struct TrashView: View {
                     } else if viewModel.trashTransactions.isEmpty {
                         Text("Trash is empty.")
                             .font(.system(size: 15))
-                            .foregroundStyle(Color(hex: "#6b7280"))
+                            .foregroundStyle(DesignTokens.muted)
                             .padding(.top, 8)
                     } else {
                         // ONE continuous list, like the main
@@ -116,7 +116,7 @@ public struct TrashView: View {
                                                 .lineLimit(1)
                                             Text("\(TransactionFormatting.displayDay(transaction.date)) · \(TransactionFormatting.cardLabel(for: transaction))")
                                                 .font(.system(size: 13))
-                                                .foregroundStyle(Color(hex: "#6b7280"))
+                                                .foregroundStyle(DesignTokens.muted)
                                         }
                                         Spacer()
                                         Text(display.text)
@@ -147,7 +147,7 @@ public struct TrashView: View {
                                 }
                             }
                         }
-                        .background(.white)
+                        .background(DesignTokens.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 20))
                         .shadow(color: Color.black.opacity(0.05), radius: 2, x: 0, y: 1)
                     }

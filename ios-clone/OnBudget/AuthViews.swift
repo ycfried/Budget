@@ -110,7 +110,7 @@ public struct AuthFooter: View {
             .padding(.top, 8)
         }
         .font(.system(size: 13))
-        .foregroundStyle(Color(hex: "#6b7280"))
+        .foregroundStyle(DesignTokens.muted)
         .multilineTextAlignment(.center)
         // Full width so the centered text actually centers on the
         // screen (owner, Nov 11, 2026): the footer was only as wide
@@ -231,7 +231,7 @@ public struct AuthView: View {
                 // field background is hardcoded white, so the typed
                 // text must be explicit ink — the system default is
                 // white in Dark Mode and invisible on white.
-                .foregroundStyle(DesignTokens.ink)
+                .foregroundColor(DesignTokens.ink)
                 // Password AutoFill (owner, Nov 11, 2026): the email
                 // field is the username field, so iOS offers to save
                 // the login to the passwords app on sign-in and offers
@@ -248,8 +248,8 @@ public struct AuthView: View {
                 // buttons stretched its padding).
                 .padding(.horizontal, 14)
                 .frame(height: 48, alignment: .leading)
-                .background(.white)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                .background(DesignTokens.surface)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
             FieldLabel("Password", required: true, weight: .bold)
@@ -267,7 +267,7 @@ public struct AuthView: View {
                 // field background is hardcoded white, so the typed
                 // text must be explicit ink — the system default is
                 // white in Dark Mode and invisible on white.
-                .foregroundStyle(DesignTokens.ink)
+                .foregroundColor(DesignTokens.ink)
                 .textContentType(.password)
                 // Eye icon, not "Show"/"Hide" text (owner, Nov 12,
                 // 2026). The 12pt spacing keeps it clear of the
@@ -309,8 +309,8 @@ public struct AuthView: View {
             // around them made this row ~68pt tall.
             .padding(.horizontal, 14)
             .frame(height: 48, alignment: .leading)
-            .background(.white)
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+            .background(DesignTokens.fieldBackground)
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 12))
 
             if let message {
@@ -347,12 +347,18 @@ public struct AuthView: View {
                 HStack(spacing: 8) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 6)
-                            .fill(rememberMe ? DesignTokens.primary : .white)
+                            // Dark theme (owner, Nov 29, 2026): the
+                            // white checkmark sits on the checked
+                            // fill, so it takes the fixed primary
+                            // fill — white on the lightened
+                            // dark-mode primary would fail contrast.
+                            // The unchecked box is the card surface.
+                            .fill(rememberMe ? DesignTokens.primaryFill : DesignTokens.surface)
                             .frame(width: 22, height: 22)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6)
                                     .stroke(
-                                        rememberMe ? DesignTokens.primary : Color(hex: "#9ca3af"),
+                                        rememberMe ? DesignTokens.primaryFill : Color(hex: "#9ca3af"),
                                         lineWidth: 1.5
                                     )
                             )
@@ -593,14 +599,14 @@ public struct NameStepView: View {
                     // the typed text must be explicit ink — the
                     // system default is white in Dark Mode and
                     // invisible on white.
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundColor(DesignTokens.ink)
                     .textContentType(.givenName)
                     .textInputAutocapitalization(.words)
                     .accessibilityIdentifier("auth.firstName")
                     .padding(.horizontal, 14)
                     .padding(.vertical, 14)
-                    .background(.white)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                    .background(DesignTokens.fieldBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .onChange(of: firstName) { message = nil }
                 FieldLabel("Last Name", required: true, weight: .bold)
@@ -610,14 +616,14 @@ public struct NameStepView: View {
                     // the typed text must be explicit ink — the
                     // system default is white in Dark Mode and
                     // invisible on white.
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundColor(DesignTokens.ink)
                     .textContentType(.familyName)
                     .textInputAutocapitalization(.words)
                     .accessibilityIdentifier("auth.lastName")
                     .padding(.horizontal, 14)
                     .padding(.vertical, 14)
-                    .background(.white)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                    .background(DesignTokens.fieldBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .onChange(of: lastName) { message = nil }
                 if let message { DismissableErrorBox(message) { self.message = nil } }
@@ -773,7 +779,7 @@ public struct ForgotPasswordSheet: View {
                     // the typed text must be explicit ink — the
                     // system default is white in Dark Mode and
                     // invisible on white.
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundColor(DesignTokens.ink)
                     .textContentType(.emailAddress)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
@@ -782,8 +788,8 @@ public struct ForgotPasswordSheet: View {
                     .onChange(of: email) { message = nil }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 14)
-                    .background(.white)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                    .background(DesignTokens.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 if let message { DismissableErrorBox(message) { self.message = nil } }
                 HStack(spacing: 12) {
@@ -898,10 +904,10 @@ public struct ResetPasswordView: View {
                         .font(.system(size: 22, weight: .bold))
                     Text("Step 3 of the reset: you asked for a link, checked your inbox, and opened it here. Now choose a new password, then return to sign-in with it. If this link has expired, go back to sign-in and use Forgot password? again for a fresh link.")
                         .font(.system(size: 15))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                     Text("Password requirements: at least 8 characters. Both fields must match.")
                         .font(.system(size: 15))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                     if exchanging {
                         // Nov 26, 2026 (loading audit): while the
                         // link is being checked the page showed a
@@ -986,7 +992,7 @@ public struct ResetPasswordView: View {
                 // field background is hardcoded white, so the typed
                 // text must be explicit ink — the system default is
                 // white in Dark Mode and invisible on white.
-                .foregroundStyle(DesignTokens.ink)
+                .foregroundColor(DesignTokens.ink)
                 .textContentType(.newPassword)
                 // Eye icon, not "Show"/"Hide" text (audit A-P2-4):
                 // the reset fields match the sign-in field. 44pt hit
@@ -1004,8 +1010,8 @@ public struct ResetPasswordView: View {
             // horizontal padding — matches the sign-in fields.
             .padding(.horizontal, 14)
             .frame(height: 48, alignment: .leading)
-            .background(.white)
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+            .background(DesignTokens.fieldBackground)
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 12))
         }
     }
@@ -1060,7 +1066,7 @@ public struct SessionExpiredView: View {
                         .font(.system(size: 22, weight: .bold))
                     Text("Sign in again to see your household.")
                         .font(.system(size: 15))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                     Button("Sign In Again") { appState.signInAgain() }
                         .buttonStyle(PrimaryButtonStyle())
                         .frame(maxWidth: 320)

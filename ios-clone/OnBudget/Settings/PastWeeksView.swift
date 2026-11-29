@@ -270,7 +270,7 @@ struct PastWeeksView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12)
-                                .background(Color.white)
+                                .background(DesignTokens.surface)
                                 .cornerRadius(12)
                                 .fundCardShadow()
                             }
@@ -352,7 +352,7 @@ struct PastWeeksView: View {
             // Build 42 item 26 (owner, Nov 17, 2026): regular
             // white cards with a shadow, not the pale-blue info
             // background.
-            .background(Color.white)
+            .background(DesignTokens.surface)
             .cornerRadius(12)
             .fundCardShadow()
             // Whole-area tap target (owner, Nov 15, 2026 app-wide

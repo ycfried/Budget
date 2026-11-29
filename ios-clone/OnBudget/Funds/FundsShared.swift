@@ -66,7 +66,7 @@ public struct FundsPrimaryButton: View {
                 // blue (#2f6bff) — the deep blue (#1d4ed8) was a
                 // second primary. Build 64 (P-3): full-width
                 // buttons are 10pt radius.
-                .background(DesignTokens.primary)
+                .background(DesignTokens.primaryFill)
                 .foregroundStyle(.white)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
         }
@@ -98,7 +98,7 @@ public struct FundsTertiaryButton: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, isLarge ? 16 : 13)
                 .padding(.horizontal, 18)
-                .background(Color(hex: "#e5e7eb"))
+                .background(DesignTokens.tertiary)
                 .foregroundStyle(DesignTokens.ink)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
         }
@@ -206,7 +206,7 @@ public struct FundsSmallPrimaryButton: View {
                     .font(.system(size: 14, weight: .semibold))
                     .padding(.vertical, 8)
                     .padding(.horizontal, 12)
-                    .background(DesignTokens.primary)
+                    .background(DesignTokens.primaryFill)
                     .foregroundStyle(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             } else {
@@ -214,7 +214,7 @@ public struct FundsSmallPrimaryButton: View {
                     .font(.system(size: 14, weight: .semibold))
                     .padding(.vertical, 8)
                     .padding(.horizontal, 12)
-                    .background(DesignTokens.primary)
+                    .background(DesignTokens.primaryFill)
                     .foregroundStyle(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             }
@@ -250,7 +250,7 @@ public struct FundsSmallTertiaryButton: View {
                 .font(.system(size: isLarge ? 17 : 14, weight: .semibold))
                 .padding(.vertical, isLarge ? 12 : 8)
                 .padding(.horizontal, isLarge ? 16 : 12)
-                .background(Color(hex: "#e5e7eb"))
+                .background(DesignTokens.tertiary)
                 .foregroundStyle(DesignTokens.ink)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
         }
@@ -277,7 +277,7 @@ public struct FundsQuietButton: View {
         Button(action: action) {
             Text(TitleCase.apply(to: label))
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
                 .padding(.vertical, 8)
                 .padding(.horizontal, 12)
         }
@@ -292,7 +292,9 @@ public struct FundsQuietButton: View {
 /// defined, so the two outline buttons below and their call sites
 /// never hard-code the hex.
 public extension DesignTokens {
-    static var outlineSlate: Color { Color(hex: "#4b5563") }
+    /// Dark theme (owner, Nov 29, 2026): a light slate in Dark
+    /// Mode so outlines stay visible on dark surfaces.
+    static var outlineSlate: Color { Color(lightHex: "#4b5563", darkHex: "#94a3b8") }
 }
 
 /// B3 outline buttons (owner, Nov 23, 2026 — build 64): the two
@@ -322,7 +324,7 @@ public struct FundsInkOutlineButton: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, isLarge ? 16 : 13)
                 .padding(.horizontal, 18)
-                .background(.white)
+                .background(DesignTokens.surface)
                 .foregroundStyle(DesignTokens.ink)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
@@ -355,7 +357,7 @@ public struct FundsSlateOutlineButton: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, isLarge ? 16 : 13)
                 .padding(.horizontal, 18)
-                .background(.white)
+                .background(DesignTokens.surface)
                 .foregroundStyle(DesignTokens.outlineSlate)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
@@ -433,11 +435,11 @@ public struct SquarishPicker<Option: Hashable>: View {
             }
         }
         .padding(4)
-        .background(Color.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
         .animation(.easeInOut(duration: 0.25), value: selection)
     }
@@ -476,7 +478,7 @@ public struct FundsEditorPrimaryButton: View {
                 .font(.system(size: 17, weight: .semibold))
                 .padding(.vertical, 13)
                 .padding(.horizontal, 18)
-                .background(DesignTokens.primary)
+                .background(DesignTokens.primaryFill)
                 .foregroundStyle(.white)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
         }
@@ -509,7 +511,7 @@ public struct FundsEditorTertiaryButton: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .padding(.horizontal, 16)
-                .background(Color(hex: "#e5e7eb"))
+                .background(DesignTokens.tertiary)
                 .foregroundStyle(DesignTokens.ink)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
         }
@@ -536,7 +538,7 @@ public struct FundsEditorQuietButton: View {
         Button(action: action) {
             Text(TitleCase.apply(to: label))
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
                 .padding(.vertical, 13)
                 .padding(.horizontal, 14)
         }
@@ -616,15 +618,15 @@ public struct FundsTextField: View {
             // background is hardcoded white, so the typed text must
             // be explicit ink — the system default is white in Dark
             // Mode and invisible on white.
-            .foregroundStyle(DesignTokens.ink)
+            .foregroundColor(DesignTokens.ink)
             .font(.system(size: 17))
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .background(.white)
+            .background(DesignTokens.fieldBackground)
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 12))
     }
@@ -699,7 +701,7 @@ public struct FundsEditorDangerButton: View {
         Button(action: action) {
             Text(TitleCase.apply(to: label))
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color(hex: "#dc2626"))
+                .foregroundStyle(DesignTokens.errorText)
                 .padding(.vertical, 13)
                 .padding(.horizontal, 14)
         }
@@ -761,7 +763,7 @@ public struct FundsActivityRow<Summary: View, Detail: View>: View {
                 detail
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(hex: "#f8fafc"))
+                    .background(DesignTokens.inset)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }
@@ -829,7 +831,7 @@ public struct FundTransactionRow: View {
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
                 Text("·")
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 Text(display.text)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(display.color)
@@ -863,7 +865,7 @@ public struct FundTransactionRow: View {
                     }
                 }
                 .font(.system(size: 14))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
                 // Build 46 (owner, Nov 18, 2026): Delete from the
                 // feed itself — admin only, two-step, with a reason
                 // for bank-synced rows (the Trash flow requires one),
@@ -946,7 +948,9 @@ public struct FundsCard<Content: View>: View {
     public let outline: Color?
     public let outlineWidth: CGFloat
 
-    public init(background: Color = .white, padding: CGFloat = 16, outline: Color? = nil, outlineWidth: CGFloat = 2, @ViewBuilder content: () -> Content) {
+    /// Dark theme (owner, Nov 29, 2026): the default is the
+    /// adaptive surface, not hardcoded white.
+    public init(background: Color = DesignTokens.surface, padding: CGFloat = 16, outline: Color? = nil, outlineWidth: CGFloat = 2, @ViewBuilder content: () -> Content) {
         self.content = content()
         self.background = background
         self.padding = padding
@@ -1017,7 +1021,7 @@ public struct FundsBreakdownRow: View {
     public var body: some View {
         HStack {
             Text(label)
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
             Spacer()
             Text(value)
                 .fontWeight(.semibold)
@@ -1231,7 +1235,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
                                 if isHiddenFromHome {
                                     Text("Hidden from Home — it won't appear on Home.")
                                         .font(.system(size: 13))
-                                        .foregroundStyle(Color(hex: "#6b7280"))
+                                        .foregroundStyle(DesignTokens.muted)
                                 }
                             }
                             Spacer()
@@ -1251,7 +1255,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
                 .padding(.bottom, 28)
             }
         }
-        .background(Color.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         // Build 41 (owner, Nov 16, 2026): a small shadow below
         // the card — the shared fundCardShadow, so the Funds cards
@@ -1567,7 +1571,7 @@ public struct FundsMuted: View {
     public var body: some View {
         Text(text)
             .font(.system(size: 14))
-            .foregroundStyle(Color(hex: "#6b7280"))
+            .foregroundStyle(DesignTokens.muted)
     }
 }
 
@@ -1594,7 +1598,7 @@ public struct FieldLabel: View {
             Text(text)
             if required {
                 Text("*")
-                    .foregroundStyle(Color(hex: "#dc2626"))
+                    .foregroundStyle(DesignTokens.errorText)
             }
         }
         .font(.system(size: 14, weight: weight))

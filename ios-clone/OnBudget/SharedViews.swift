@@ -32,7 +32,7 @@ public struct PrimaryButtonStyle: ButtonStyle {
             .padding(.vertical, 13)
             .padding(.horizontal, 18)
             .frame(maxWidth: .infinity)
-            .background(DesignTokens.primary)
+            .background(DesignTokens.primaryFill)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .opacity(configuration.isPressed ? 0.85 : 1)
     }
@@ -175,7 +175,7 @@ public struct PageSelectControl: View {
         .padding(6)
         .background(
             RoundedRectangle(cornerRadius: 16)
-                .fill(Color.white)
+                .fill(DesignTokens.surface)
                 // Owner, Nov 26, 2026 (approved treatment): more
                 // lift — a stronger, softer shadow — plus a
                 // hairline border, so the pill reads as floating
@@ -204,7 +204,7 @@ public struct OutlineButtonStyle: ButtonStyle {
             .padding(.vertical, 13)
             .padding(.horizontal, 18)
             .frame(maxWidth: .infinity)
-            .background(.white)
+            .background(DesignTokens.surface)
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
                     .stroke(DesignTokens.primary, lineWidth: 1.5)
@@ -377,20 +377,25 @@ public struct DollarTextField: View {
                 .font(.system(size: 17))
                 .foregroundStyle(DesignTokens.ink)
             TextField(placeholder, text: $text)
-                // Dark Mode (owner's father, Nov 26, 2026): the
-                // field background is hardcoded white, so the typed
-                // text must be explicit ink — the system default is
-                // white in Dark Mode and invisible on white.
-                .foregroundStyle(DesignTokens.ink)
+                // Dark theme (owner, Nov 29, 2026): the typed text
+                // must use .foregroundColor, not .foregroundStyle —
+                // foregroundStyle does not reliably reach
+                // UITextField's textColor, so in Dark Mode the typed
+                // text fell back to the system label colour (white)
+                // on the field background and was invisible. The
+                // field background and the foreground are set
+                // together (fieldBackground + ink) so they always
+                // adapt as a pair.
+                .foregroundColor(DesignTokens.ink)
                 .keyboardType(.decimalPad)
                 .focused($isFocused)
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: maxWidth, minHeight: minHeight, alignment: .leading)
-        .background(.white)
+        .background(DesignTokens.fieldBackground)
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
@@ -429,14 +434,14 @@ public struct DateField: View {
                 Spacer()
                 Image(systemName: "calendar")
                     .font(.system(size: 15))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .background(.white)
+            .background(DesignTokens.surface)
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 12))
             // Whole-area tap target (owner, Nov 15, 2026 app-wide
@@ -1072,11 +1077,13 @@ public struct ToastBanner: View {
     /// can never drift from it again (build 33: the banner had its
     /// own success colour, solid #22c55e with white text, while the
     /// spec said the Posted badge treatment #dcfce7 / #166534).
+    /// Dark theme (owner, Nov 29, 2026): the adaptive Color API,
+    /// not the hex strings — the hexes are the light values only.
     private var bannerBackground: Color {
-        Color(hex: ToastStyle.backgroundHex(for: toast.kind))
+        ToastStyle.background(for: toast.kind)
     }
     private var bannerText: Color {
-        Color(hex: ToastStyle.textHex(for: toast.kind))
+        ToastStyle.text(for: toast.kind)
     }
     /// The leading status icon: a green check for success, a red X
     /// for error, a blue info mark for info (owner, Nov 20, 2026).
@@ -1290,11 +1297,11 @@ public struct AppConfirmDialog: View {
             }
         }
         .padding(20)
-        .background(Color.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(
             RoundedRectangle(cornerRadius: 16)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
         .fundCardShadow()
         .padding(.horizontal, 20)
@@ -1315,7 +1322,11 @@ private struct AppConfirmPrimaryButtonStyle: ButtonStyle {
             .padding(.vertical, 13)
             .padding(.horizontal, 18)
             .frame(maxWidth: .infinity)
-            .background(tone == .destructive ? DesignTokens.errorBackground : DesignTokens.primary)
+            // Dark theme (owner, Nov 29, 2026): the non-destructive
+            // button carries white text, so it takes the fixed
+            // primary fill — white on the lightened dark-mode
+            // primary would fail contrast.
+            .background(tone == .destructive ? DesignTokens.errorBackground : DesignTokens.primaryFill)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .opacity(configuration.isPressed ? 0.85 : 1)
     }
@@ -1359,7 +1370,7 @@ public struct Card<Content: View>: View {
     public var body: some View {
         content
             .padding(16)
-            .background(.white)
+            .background(DesignTokens.surface)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .shadow(color: Color(red: 16 / 255, green: 24 / 255, blue: 40 / 255, opacity: 0.05),
                     radius: 2, x: 0, y: 1)
@@ -1486,7 +1497,10 @@ public enum StatCardTheme {
         case .charity: return DesignTokens.pale
         case .fund: return DesignTokens.tertiary
         case .debt: return DesignTokens.ink
-        case .spending: return DesignTokens.deep
+        // Dark theme (owner, Nov 29, 2026): the banner is a FILL
+        // with white text, so it takes the fixed deep fill — white
+        // on the lightened dark-mode `deep` would fail contrast.
+        case .spending: return DesignTokens.deepFill
         }
     }
 
@@ -1508,7 +1522,13 @@ public enum StatCardTheme {
     public var onBanner: Color {
         switch self {
         case .charity, .fund: return DesignTokens.ink
-        case .debt, .spending: return .white
+        // Dark theme (owner, Nov 29, 2026): the Debt banner is
+        // `ink`, which is white in Dark Mode — so its text takes
+        // `background` (white in Light Mode, black in Dark Mode),
+        // the inverse of ink, and stays readable on the banner in
+        // both modes. Spending keeps white on the fixed deep fill.
+        case .debt: return DesignTokens.background
+        case .spending: return .white
         }
     }
 

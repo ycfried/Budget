@@ -613,7 +613,7 @@ public struct TransactionActionsSheet: View {
                         .foregroundStyle(Color(hex: DesignTokens.inkHex))
                     Text(subline)
                         .font(.system(size: 14))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 Spacer()
                 Image(systemName: "checkmark")
@@ -636,12 +636,12 @@ public struct TransactionActionsSheet: View {
                             .foregroundStyle(Color(hex: DesignTokens.inkHex))
                         Text(subline)
                             .font(.system(size: 14))
-                            .foregroundStyle(Color(hex: "#6b7280"))
+                            .foregroundStyle(DesignTokens.muted)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 .padding(.vertical, 12)
                 .contentShape(Rectangle())
@@ -661,7 +661,7 @@ public struct TransactionActionsSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Event Fund")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 VStack(spacing: 0) {
                     let funds = viewModel.activeEventFunds
                     ForEach(funds) { fund in
@@ -861,11 +861,11 @@ public struct TransactionActionsSheet: View {
         // Build 74 (owner, Nov 25, 2026 — "why is it so dark?"):
         // the one sheet in the app without an explicit white
         // background — every other sheet sets
-        // `.presentationBackground(.white)`, so this one rendered
+        // `.presentationBackground(DesignTokens.surface)`, so this one rendered
         // with the system default and read dark against the
         // dimmed list behind it. The dim itself is the system
         // sheet scrim (no public API to lighten it).
-        .presentationBackground(.white)
+        .presentationBackground(DesignTokens.surface)
         .presentationDragIndicator(.visible)
         // T-P2-1: the failure alert lives on this sheet, not on the
         // Transactions parent — an alert attached behind a presented
@@ -938,7 +938,7 @@ public struct TransactionActionsSheet: View {
                                 Spacer()
                                 Image(systemName: moreExpanded ? "chevron.up" : "chevron.down")
                                     .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Color(hex: "#6b7280"))
+                                    .foregroundStyle(DesignTokens.muted)
                             }
                             .padding(.vertical, 12)
                             .contentShape(Rectangle())
@@ -974,7 +974,7 @@ public struct TransactionActionsSheet: View {
                         if let label = group.label {
                             Text(label)
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Color(hex: "#6b7280"))
+                                .foregroundStyle(DesignTokens.muted)
                         }
                         VStack(spacing: 0) {
                             ForEach(mainActions) { action in
@@ -997,7 +997,7 @@ public struct TransactionActionsSheet: View {
             if showsNonCountingNote {
                 Text("This row does not count toward weekly spending.")
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             // Event funds (owner, Nov 28, 2026 — core): the fund
             // picker lives below the counting actions, in its own
@@ -1039,7 +1039,7 @@ public struct TransactionActionsSheet: View {
                         .foregroundStyle(Color(hex: action.colorHex))
                     Text(action.subline)
                         .font(.system(size: 14))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 Spacer()
                 Image(systemName: "checkmark")
@@ -1064,12 +1064,12 @@ public struct TransactionActionsSheet: View {
                             .foregroundStyle(Color(hex: action.colorHex))
                         Text(action.subline)
                             .font(.system(size: 14))
-                            .foregroundStyle(Color(hex: "#6b7280"))
+                            .foregroundStyle(DesignTokens.muted)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 .padding(.vertical, 12)
                 .contentShape(Rectangle())
@@ -1384,14 +1384,14 @@ public struct TransactionActionsSheet: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
                 TextField("", text: $renameName)
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundColor(DesignTokens.ink)
                     // Build 68 (item 7/13): 48pt field, 14pt
                     // horizontal padding, 12pt radius — same height
                     // as every other field in this sheet.
                     .padding(.horizontal, 14)
                     .frame(minHeight: 48, alignment: .leading)
-                    .background(.white)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                    .background(DesignTokens.fieldBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -1415,11 +1415,11 @@ public struct TransactionActionsSheet: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
                     TextField("", text: $renameMatchWords)
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundColor(DesignTokens.ink)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 48, alignment: .leading)
-                        .background(.white)
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                        .background(DesignTokens.fieldBackground)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .accessibilityIdentifier("rename.matchWords")
                     // One short plain line, muted hint style — it
@@ -1486,7 +1486,7 @@ public struct TransactionActionsSheet: View {
                         "No charge on the same card in the 90 days before \(TransactionFormatting.fmtLong(transaction.date)). If the purchase was older, on another card, or under a different name, it cannot be linked from here."
                     )
                     .font(.system(size: 15))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 } else {
                     Text("Choose the purchase this refund came from.")
                         .font(.system(size: 15))
@@ -1508,12 +1508,12 @@ public struct TransactionActionsSheet: View {
                                             .foregroundStyle(DesignTokens.ink)
                                         Text("\(TransactionFormatting.formatCents(purchase.amountCents)) · \(TransactionFormatting.displayDay(purchase.date))")
                                             .font(.system(size: 14))
-                                            .foregroundStyle(Color(hex: "#6b7280"))
+                                            .foregroundStyle(DesignTokens.muted)
                                     }
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(Color(hex: "#6b7280"))
+                                        .foregroundStyle(DesignTokens.muted)
                                 }
                                 .padding(.vertical, 10)
                                 .contentShape(Rectangle())
@@ -1626,15 +1626,15 @@ public struct TransactionActionsSheet: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
                 TextField("Reason", text: $excludeReason, axis: .vertical)
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundColor(DesignTokens.ink)
                     // Build 68 (item 7/13): 48pt minimum height,
                         // 14pt horizontal / 12pt vertical padding,
                         // 12pt radius — matches the other fields.
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                     .frame(minHeight: 48, alignment: .leading)
-                    .background(.white)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                    .background(DesignTokens.fieldBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             if let excludeReasonError {
@@ -1682,15 +1682,15 @@ public struct TransactionActionsSheet: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
                 TextField("Reason", text: $reclassifyReason, axis: .vertical)
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundColor(DesignTokens.ink)
                     // Build 68 (item 7/13): 48pt minimum height,
                         // 14pt horizontal / 12pt vertical padding,
                         // 12pt radius — matches the other fields.
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                     .frame(minHeight: 48, alignment: .leading)
-                    .background(.white)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                    .background(DesignTokens.fieldBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             if let reclassifyReasonError {
@@ -1770,15 +1770,15 @@ public struct TransactionActionsSheet: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
                     TextField("Reason", text: $deleteReason, axis: .vertical)
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundColor(DesignTokens.ink)
                         // Build 68 (item 7/13): 48pt minimum height,
                         // 14pt horizontal / 12pt vertical padding,
                         // 12pt radius — matches the other fields.
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
                         .frame(minHeight: 48, alignment: .leading)
-                        .background(.white)
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                        .background(DesignTokens.fieldBackground)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 if let deleteReasonError {

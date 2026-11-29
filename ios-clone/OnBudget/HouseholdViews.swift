@@ -145,7 +145,7 @@ public struct HouseholdView: View {
             } else {
                 Text("Could not load your household.")
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             Button("Try Again") { Task { await appState.boot() } }
                 .buttonStyle(PrimaryButtonStyle())
@@ -178,7 +178,7 @@ public struct HouseholdView: View {
             if let email = appState.client.currentSession?.user.email, !email.isEmpty {
                 Text("Signed in as \(email)")
                     .font(.system(size: 13))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                     .multilineTextAlignment(.center)
             }
             // Owner, Nov 24, 2026 — "sign out should always be
@@ -202,7 +202,7 @@ public struct HouseholdView: View {
                 .foregroundStyle(DesignTokens.ink)
             Text("Create a household as its owner, or join one with an invite code.")
                 .font(.system(size: 15))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
 
             Button(busy == "create" ? "Creating…" : "Create Household") {
                 showNamePanel = true
@@ -236,7 +236,7 @@ public struct HouseholdView: View {
                 // field background is hardcoded white, so the typed
                 // text must be explicit ink — the system default is
                 // white in Dark Mode and invisible on white.
-                .foregroundStyle(DesignTokens.ink)
+                .foregroundColor(DesignTokens.ink)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("household.inviteCode")
@@ -246,8 +246,8 @@ public struct HouseholdView: View {
                 // padding rendered a taller, flatter box.
                 .padding(.horizontal, 14)
                 .frame(height: 48, alignment: .leading)
-                .background(.white)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                .background(DesignTokens.surface)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .onChange(of: joinCode) { message = nil }
 
@@ -274,11 +274,11 @@ public struct HouseholdView: View {
         // hairline border, soft shadow), 16pt radius for a form
         // card — instead of floating loose on the background.
         .padding(20)
-        .background(Color.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(
             RoundedRectangle(cornerRadius: 16)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
         .fundCardShadow()
     }
@@ -287,13 +287,13 @@ public struct HouseholdView: View {
     private var orDivider: some View {
         HStack(spacing: 12) {
             Rectangle()
-                .fill(Color(hex: "#e5e7eb"))
+                .fill(DesignTokens.border)
                 .frame(height: 1)
             Text("or")
                 .font(.system(size: 13))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
             Rectangle()
-                .fill(Color(hex: "#e5e7eb"))
+                .fill(DesignTokens.border)
                 .frame(height: 1)
         }
     }
@@ -422,7 +422,7 @@ public struct HouseholdNamePanel: View {
                 // field background is hardcoded white, so the typed
                 // text must be explicit ink — the system default is
                 // white in Dark Mode and invisible on white.
-                .foregroundStyle(DesignTokens.ink)
+                .foregroundColor(DesignTokens.ink)
                 .accessibilityIdentifier("household.nameField")
                 .onChange(of: householdName) { _, newValue in
                     if newValue.count > 80 { householdName = String(newValue.prefix(80)) }
@@ -431,8 +431,8 @@ public struct HouseholdNamePanel: View {
                 // exactly 48pt tall, 14pt horizontal padding.
                 .padding(.horizontal, 14)
                 .frame(height: 48, alignment: .leading)
-                .background(.white)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                .background(DesignTokens.fieldBackground)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             if let localError { ErrorBox(localError) }
             Button(busy ? "Creating…" : "Create Household") { Task { await create() } }
@@ -445,11 +445,11 @@ public struct HouseholdNamePanel: View {
         // complete card instead of one field floating on a vast
         // background. The Back chevron sits top-left inside it.
         .padding(20)
-        .background(Color.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(
             RoundedRectangle(cornerRadius: 16)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
         .fundCardShadow()
     }

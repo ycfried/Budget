@@ -193,7 +193,7 @@ public struct TransactionRowView: View {
                                 .strikethrough(isRefunded)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Color(hex: "#6b7280"))
+                                .foregroundStyle(DesignTokens.muted)
                                 // Fixed slot (owner, Nov 25, 2026): the
                                 // chevron's width no longer shifts with
                                 // the row — the amount and the date line
@@ -258,7 +258,7 @@ public struct TransactionRowView: View {
                             // badge widths (owner, Nov 11, 2026).
                             Text("\(TransactionFormatting.displayDay(transaction.date)) · \(TransactionFormatting.cardLabel(for: transaction))")
                                 .font(.system(size: 13))
-                                .foregroundStyle(Color(hex: "#6b7280"))
+                                .foregroundStyle(DesignTokens.muted)
                                 .lineLimit(1)
                                 // Same trailing inset as the amount's
                                 // chevron slot + gap (owner, Nov 25,
@@ -407,7 +407,7 @@ public struct TransactionDetailView: View {
                     HStack {
                         Text("Edit")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#475569"))
+                            .foregroundStyle(DesignTokens.actionSlate)
                         Spacer()
                         Text("Actions")
                             .font(.system(size: 14, weight: .semibold))
@@ -429,7 +429,7 @@ public struct TransactionDetailView: View {
         HStack {
             Text(label)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(hex: "#475569"))
+                .foregroundStyle(DesignTokens.actionSlate)
             Spacer()
             Text(value)
                 .font(.system(size: 14, weight: .medium))
@@ -445,7 +445,7 @@ public struct TransactionDetailView: View {
         HStack {
             Text(label)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(hex: "#475569"))
+                .foregroundStyle(DesignTokens.actionSlate)
             Spacer()
             value()
         }

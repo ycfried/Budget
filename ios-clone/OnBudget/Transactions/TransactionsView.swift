@@ -683,7 +683,7 @@ public struct TransactionsView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
             TextField("Search transactions", text: $searchText)
                 .font(.system(size: 17))
                 .textInputAutocapitalization(.never)
@@ -753,7 +753,7 @@ public struct TransactionsView: View {
                             // middle tier of a three-button row, and
                             // this is a tappable filter chip. Same
                             // fill as the grey tertiary buttons.
-                            .background(Color(hex: "#e5e7eb"))
+                            .background(DesignTokens.tertiary)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
                         .buttonStyle(.plain)
@@ -788,7 +788,7 @@ public struct TransactionsView: View {
             // and size, just centered on the page.
             Text(viewModel.countLine)
                 .font(.system(size: 13))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .accessibilityIdentifier("transactions.countLine")
@@ -815,7 +815,12 @@ public struct TransactionsView: View {
                 HStack(spacing: 10) {
                     ZStack {
                         Circle()
-                            .fill(DesignTokens.primary)
+                            // Dark theme (owner, Nov 29, 2026): the
+                            // white checkmark sits on this fill, so
+                            // it takes the fixed primary fill — white
+                            // on the lightened dark-mode primary
+                            // would fail contrast.
+                            .fill(DesignTokens.primaryFill)
                             .frame(width: 22, height: 22)
                         Image(systemName: "checkmark")
                             .font(.system(size: 11, weight: .bold))
@@ -894,7 +899,7 @@ public struct TransactionsView: View {
                 }
             }
         }
-        .background(.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .accessibilityLabel("Loading transactions")
     }
@@ -1008,7 +1013,7 @@ public struct TransactionsView: View {
                         }
                     }
                 }
-                .background(.white)
+                .background(DesignTokens.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 20))
                 .shadow(color: Color.black.opacity(0.05), radius: 2, x: 0, y: 1)
                 // Walkthrough anchor (build 48): the list itself.
@@ -1023,7 +1028,7 @@ public struct TransactionsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(emptyStateText)
                 .font(.system(size: 15))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
             if viewModel.filters.isSearchOrFilterActive {
                 Button("Clear Search and Filters") {
                     viewModel.clearSearchAndFilters()
@@ -1033,7 +1038,7 @@ public struct TransactionsView: View {
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white)
+        .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .shadow(color: Color.black.opacity(0.05), radius: 2, x: 0, y: 1)
     }
@@ -1088,10 +1093,10 @@ public struct SmallGreyOutlineButtonStyle: ButtonStyle {
             .foregroundStyle(DesignTokens.ink)
             .padding(.vertical, 8)
             .padding(.horizontal, 12)
-            .background(.white)
+            .background(DesignTokens.surface)
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(Color(hex: "#6b7280"), lineWidth: 1)
+                    .stroke(DesignTokens.muted, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .opacity(configuration.isPressed ? 0.85 : 1)
@@ -1205,10 +1210,10 @@ public struct TransactionsFilterSheet: View {
                     // tapping the empty right side did nothing.
                     .contentShape(Rectangle())
                     .padding(.horizontal, 14)
-                    .background(.white)
+                    .background(DesignTokens.surface)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                            .stroke(DesignTokens.border, lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12))
 
@@ -1225,15 +1230,15 @@ public struct TransactionsFilterSheet: View {
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Color(hex: "#6b7280"))
+                                .foregroundStyle(DesignTokens.muted)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                        .background(.white)
+                        .background(DesignTokens.surface)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                                .stroke(DesignTokens.border, lineWidth: 1)
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
@@ -1253,10 +1258,10 @@ public struct TransactionsFilterSheet: View {
                     // the Status picker above).
                     .contentShape(Rectangle())
                     .padding(.horizontal, 14)
-                    .background(.white)
+                    .background(DesignTokens.surface)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                            .stroke(DesignTokens.border, lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12))
 
@@ -1317,7 +1322,7 @@ public struct TransactionsFilterSheet: View {
                         .buttonStyle(OutlineButtonStyle())
                 }
                 .padding()
-                .background(.white)
+                .background(DesignTokens.surface)
             }
             // Dragging the sheet dismisses the keyboard too — the
             // number pad has no return key, so Done + drag are
@@ -1388,16 +1393,16 @@ public struct TransactionsFilterSheet: View {
                             .font(.system(size: 17))
                             .foregroundStyle(DesignTokens.ink)
                         TextField("0.00", text: $minText)
-                            .foregroundStyle(DesignTokens.ink)
+                            .foregroundColor(DesignTokens.ink)
                             .keyboardType(.decimalPad)
                             .focused($focusedField, equals: .min)
                     }
                         .padding(.horizontal, 14)
                         .frame(maxWidth: 140, minHeight: 48, alignment: .leading)
-                        .background(.white)
+                        .background(DesignTokens.fieldBackground)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                                .stroke(DesignTokens.border, lineWidth: 1)
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
@@ -1410,16 +1415,16 @@ public struct TransactionsFilterSheet: View {
                             .font(.system(size: 17))
                             .foregroundStyle(DesignTokens.ink)
                         TextField("0.00", text: $maxText)
-                            .foregroundStyle(DesignTokens.ink)
+                            .foregroundColor(DesignTokens.ink)
                             .keyboardType(.decimalPad)
                             .focused($focusedField, equals: .max)
                     }
                         .padding(.horizontal, 14)
                         .frame(maxWidth: 140, minHeight: 48, alignment: .leading)
-                        .background(.white)
+                        .background(DesignTokens.fieldBackground)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                                .stroke(DesignTokens.border, lineWidth: 1)
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
@@ -1446,10 +1451,10 @@ public struct TransactionsFilterSheet: View {
         // menu, not just the label text (see the Status picker).
         .contentShape(Rectangle())
         .padding(.horizontal, 14)
-        .background(.white)
+        .background(DesignTokens.surface)
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
@@ -1554,7 +1559,7 @@ struct DateRangeCalendarView: View {
                             .foregroundStyle(.white)
                             .padding(.vertical, 6)
                             .padding(.horizontal, 10)
-                            .background(DesignTokens.primary)
+                            .background(DesignTokens.primaryFill)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         Button("This Month") { choose(.thisMonth) }
                             .font(.system(size: 15, weight: .semibold))
@@ -1699,7 +1704,7 @@ struct DateRangeCalendarView: View {
             ForEach(weekdaySymbols, id: \.self) { symbol in
                 Text(symbol)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                     .frame(maxWidth: .infinity)
             }
         }
@@ -1762,11 +1767,16 @@ struct DateRangeCalendarView: View {
         return Button { pick(day) } label: {
             ZStack {
                 if inRange {
-                    Rectangle().fill(Color(hex: "#dbeafe"))
+                    Rectangle().fill(DesignTokens.paleBlue)
                 }
                 if isStart || isEnd {
                     Circle()
-                        .fill(DesignTokens.primary)
+                        // Dark theme (owner, Nov 29, 2026): the
+                        // white day number sits on this fill, so it
+                        // takes the fixed primary fill — white on
+                        // the lightened dark-mode primary would
+                        // fail contrast.
+                        .fill(DesignTokens.primaryFill)
                         .frame(width: 36, height: 36)
                 }
                 Text("\(calendar.component(.day, from: day))")

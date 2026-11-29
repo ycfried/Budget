@@ -261,11 +261,11 @@ struct SettingsCard<Content: View>: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, verticalPadding)
-        .background(.white)
+        .background(DesignTokens.surface)
         .cornerRadius(20)
         .overlay(
             RoundedRectangle(cornerRadius: 20)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.05), radius: 2, x: 0, y: 1)
     }
@@ -341,7 +341,7 @@ struct HistoryDateFilterCard: View {
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 // Build 68 (item 7/13): 48pt tall, 14pt horizontal /
                 // 12pt vertical padding, 12pt radius — matches the
@@ -349,10 +349,10 @@ struct HistoryDateFilterCard: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                .background(.white)
+                .background(DesignTokens.surface)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(DesignTokens.border, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 // Whole-area tap target (owner, Nov 15, 2026
@@ -520,20 +520,24 @@ struct LabeledField: View {
                     .textInputAutocapitalization(autocapitalization)
             }
         }
-        // Dark Mode (owner's father, Nov 26, 2026): the field
-        // background is hardcoded white, so the typed text must be
-        // explicit ink — the system default is white in Dark Mode
-        // and invisible on white.
-        .foregroundStyle(DesignTokens.ink)
+        // Dark theme (owner, Nov 29, 2026): the typed text must
+        // use .foregroundColor, not .foregroundStyle —
+        // foregroundStyle does not reliably reach UITextField's
+        // textColor, so in Dark Mode the typed text fell back to
+        // the system label colour (white) on the field background
+        // and was invisible. The field background and the
+        // foreground are set together (fieldBackground + ink) so
+        // they always adapt as a pair.
+        .foregroundColor(DesignTokens.ink)
         .font(.system(size: 17))
         // Build 68 (item 7/13): 14pt horizontal padding, 12pt
         // radius, 48pt minimum height — the shared field standard.
         .padding(.horizontal, 14)
         .frame(maxWidth: maxWidth, minHeight: 48, alignment: .leading)
-        .background(.white)
+        .background(DesignTokens.fieldBackground)
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
         if let focused {
@@ -554,7 +558,7 @@ struct RolePill: View {
             .fontWeight(.semibold)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Color(hex: "#eef4ff"))
+            .background(DesignTokens.infoBackground)
             .foregroundStyle(DesignTokens.ink)
             .cornerRadius(6)
     }
@@ -591,7 +595,7 @@ struct BankLogoView: View {
                             .scaledToFill()
                             .frame(width: size, height: size)
                             .clipped()
-                            .background(Color.white)
+                            .background(DesignTokens.surface)
                     default:
                         monogram
                             .onAppear {
@@ -607,7 +611,7 @@ struct BankLogoView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
     }
 

@@ -367,7 +367,7 @@ struct MerchantNamesSettingsView: View {
                                         Spacer()
                                         Image(systemName: "chevron.right")
                                             .font(.system(size: 13, weight: .semibold))
-                                            .foregroundStyle(Color(hex: "#6b7280"))
+                                            .foregroundStyle(DesignTokens.muted)
                                     }
                                     .padding(.vertical, 10)
                                     .contentShape(Rectangle())
@@ -526,7 +526,7 @@ struct MerchantNamesSettingsView: View {
                                         Spacer()
                                         Image(systemName: "chevron.right")
                                             .font(.system(size: 13, weight: .semibold))
-                                            .foregroundStyle(Color(hex: "#6b7280"))
+                                            .foregroundStyle(DesignTokens.muted)
                                     }
                                     .padding(.vertical, 6)
                                     .contentShape(Rectangle())
@@ -599,7 +599,7 @@ struct MerchantNamesSettingsView: View {
                                         }
                                         Image(systemName: "chevron.right")
                                             .font(.system(size: 13, weight: .semibold))
-                                            .foregroundStyle(Color(hex: "#6b7280"))
+                                            .foregroundStyle(DesignTokens.muted)
                                     }
                                     .padding(.vertical, 6)
                                     .contentShape(Rectangle())
@@ -685,7 +685,7 @@ struct MerchantNamesSettingsView: View {
     /// money in deep blue, charity primary blue, transfers and
     /// payments grey, spending ink. No new colours, no pills.
     private func ruleDetailLine(_ rule: MerchantRule) -> Text {
-        let grey = Color(hex: "#6b7280")
+        let grey = DesignTokens.muted
         var line = Text("“\(rule.patternText)”").foregroundStyle(grey)
         line = line + Text(" · \(rule.matchType == "includes" ? "Includes" : "Exact")").foregroundStyle(grey)
         if let fixedKind = rule.fixedKind,
@@ -788,7 +788,7 @@ struct MerchantNamesSettingsView: View {
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(Color(hex: "#6b7280"))
+                                        .foregroundStyle(DesignTokens.muted)
                                 }
                                 .padding(.vertical, 6)
                                 .contentShape(Rectangle())
@@ -1043,25 +1043,25 @@ struct MerchantNamesSettingsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 FieldLabel("Pattern", required: true)
                 TextField("", text: $editablePatternText)
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundColor(DesignTokens.ink)
                     // Build 68 (item 7/13): 48pt field, 14pt
                     // horizontal padding, 12pt radius.
                     .padding(.horizontal, 14)
                     .frame(minHeight: 48, alignment: .leading)
-                    .background(.white)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                    .background(DesignTokens.fieldBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             VStack(alignment: .leading, spacing: 6) {
                 FieldLabel("Show As", required: true)
                 TextField("", text: $displayNameText)
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundColor(DesignTokens.ink)
                     // Build 68 (item 7/13): 48pt field, 14pt
                     // horizontal padding, 12pt radius.
                     .padding(.horizontal, 14)
                     .frame(minHeight: 48, alignment: .leading)
-                    .background(.white)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                    .background(DesignTokens.fieldBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             VStack(alignment: .leading, spacing: 6) {

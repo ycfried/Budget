@@ -77,10 +77,10 @@ public struct TemporaryAllowanceView: View {
                     }
                     .pickerStyle(.menu)
                     .frame(width: 64, height: 52)
-                    .background(.white)
+                    .background(DesignTokens.surface)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                            .stroke(DesignTokens.border, lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
@@ -107,7 +107,7 @@ public struct TemporaryAllowanceView: View {
             } else if !previewText.isEmpty {
                 Text(previewText)
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             if let fieldError {
                 FundsErrorBox(fieldError)

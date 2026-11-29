@@ -182,42 +182,141 @@ public enum DesignTokens {
     public static let successTextHex = "#15803d"
     public static let successBorderHex = "#bbf7d0"
 
+    // MARK: - Dark theme (owner, Nov 29, 2026 — full dark theme)
+    //
+    // The light values above are UNCHANGED (kit tests pin the
+    // *Hex strings, and light mode must look exactly as today).
+    // These dark values pair with them: the Color vars below
+    // resolve to the light hex in Light Mode and the dark hex in
+    // Dark Mode. The palette follows the iOS system dark values:
+    // page black, cards #1c1c1e, fields #2c2c2e, hairlines
+    // #38383a, primary text white, secondary text #9ca3af.
+    // Brand blues stay #2f6bff for FILLS (white text on them);
+    // as TEXT they lighten in dark (primaryDarkHex/deepDarkHex)
+    // so they keep contrast on dark surfaces. `primaryFill` is
+    // the fixed fill for solid blue buttons.
+    public static let backgroundDarkHex = "#000000"
+    public static let surfaceHex = "#ffffff"
+    public static let surfaceDarkHex = "#1c1c1e"
+    public static let fieldBackgroundHex = "#ffffff"
+    public static let fieldBackgroundDarkHex = "#2c2c2e"
+    public static let borderHex = "#e5e7eb"
+    public static let borderDarkHex = "#38383a"
+    public static let inkDarkHex = "#ffffff"
+    public static let mutedDarkHex = "#9ca3af"
+    public static let tertiaryDarkHex = "#2c2c2e"
+    public static let bannerLightGreyDarkHex = "#2c2c2e"
+    public static let loadingBannerDarkHex = "#1c1c1e"
+    public static let infoBackgroundDarkHex = "#16233d"
+    public static let errorBackgroundDarkHex = "#2d1215"
+    public static let errorTextDarkHex = "#f87171"
+    public static let errorBorderDarkHex = "#7f1d1d"
+    public static let heroOverBudgetDarkHex = "#f87171"
+    public static let successBackgroundDarkHex = "#0d2b18"
+    public static let successTextDarkHex = "#4ade80"
+    public static let successBorderDarkHex = "#14532d"
+    public static let toastSuccessBackgroundDarkHex = "#0d2b18"
+    public static let toastSuccessTextDarkHex = "#4ade80"
+    public static let toastInfoBackgroundDarkHex = "#16233d"
+    public static let toastInfoTextDarkHex = "#7db3ff"
+    public static let skeletonDarkHex = "#2c2c2e"
+    public static let softFillDarkHex = "#1c2b4d"
+    public static let softBorderDarkHex = "#2c3d5c"
+    public static let trackDarkHex = "#3a3a3c"
+    public static let segmentInactiveDarkHex = "#9ca3af"
+    public static let actionSlateDarkHex = "#94a3b8"
+    public static let primaryDarkHex = "#7aa5ff"
+    public static let deepDarkHex = "#60a5fa"
+    public static let paleDarkHex = "#1c2b4d"
+    /// Inset sub-panels inside cards (Review cards, Funds
+    /// section header + expanded detail): #f9fafb in Light Mode
+    /// (a hair below the white card), #2c2c2e in Dark Mode (a
+    /// hair above the #1c1c1e card).
+    public static let insetHex = "#f9fafb"
+    public static let insetDarkHex = "#2c2c2e"
+    /// Grey chip / search-box fill (icon-picker unselected
+    /// icons, the Expenses search box): #f3f4f6 in Light Mode,
+    /// #2c2c2e in Dark Mode.
+    public static let chipHex = "#f3f4f6"
+    public static let chipDarkHex = "#2c2c2e"
+    /// Pale-blue track (spending donut track, date-range
+    /// in-range highlight): #dbeafe in Light Mode, #1c2b4d in
+    /// Dark Mode (white day numbers still read on it).
+    public static let paleBlueHex = "#dbeafe"
+    public static let paleBlueDarkHex = "#1c2b4d"
+    /// Dark-slate secondary titles (event-fund row names):
+    /// #3c4654 in Light Mode, #cbd5e1 in Dark Mode.
+    public static let slateHex = "#3c4654"
+    public static let slateDarkHex = "#cbd5e1"
+
     // MARK: - SwiftUI colours
 
     #if canImport(SwiftUI)
-    public static var primary: Color { Color(hex: primaryHex) }
-    public static var deep: Color { Color(hex: deepHex) }
+    /// Primary blue as TEXT / accent: #2f6bff in Light Mode, a
+    /// lighter #7aa5ff in Dark Mode so it keeps contrast on dark
+    /// surfaces. Solid blue BUTTON fills must use `primaryFill`
+    /// instead — white text on the lightened dark blue would fail
+    /// contrast.
+    public static var primary: Color { Color(lightHex: primaryHex, darkHex: primaryDarkHex) }
+    /// The solid primary fill (blue buttons): fixed #2f6bff in
+    /// both modes — white text on it passes contrast either way.
+    public static var primaryFill: Color { Color(hex: primaryHex) }
+    /// The solid Income deep-blue fill (the Spending fund-card
+    /// banner): fixed #1d4ed8 in both modes — white text on the
+    /// lightened dark-mode `deep` would fail contrast.
+    public static var deepFill: Color { Color(hex: deepHex) }
+    /// Income deep blue as TEXT / accent: #1d4ed8 in Light Mode,
+    /// #60a5fa in Dark Mode.
+    public static var deep: Color { Color(lightHex: deepHex, darkHex: deepDarkHex) }
     public static var mid: Color { Color(hex: midHex) }
     public static var light: Color { Color(hex: lightHex) }
-    public static var pale: Color { Color(hex: paleHex) }
+    public static var pale: Color { Color(lightHex: paleHex, darkHex: paleDarkHex) }
     public static var brandGreen: Color { Color(hex: brandGreenHex) }
     public static var brandGold: Color { Color(hex: brandGoldHex) }
     public static var stageBlue: Color { Color(hex: stageBlueHex) }
-    public static var background: Color { Color(hex: backgroundHex) }
-    public static var ink: Color { Color(hex: inkHex) }
-    public static var muted: Color { Color(hex: mutedHex) }
-    public static var tertiary: Color { Color(hex: tertiaryHex) }
-    public static var bannerLightGrey: Color { Color(hex: bannerLightGreyHex) }
-    public static var loadingBanner: Color { Color(hex: loadingBannerHex) }
-    public static var infoBackground: Color { Color(hex: infoBackgroundHex) }
-    public static var errorBackground: Color { Color(hex: errorBackgroundHex) }
-    public static var errorText: Color { Color(hex: errorTextHex) }
-    public static var errorBorder: Color { Color(hex: errorBorderHex) }
-    public static var heroOverBudget: Color { Color(hex: heroOverBudgetHex) }
+    public static var background: Color { Color(lightHex: backgroundHex, darkHex: backgroundDarkHex) }
+    /// Card / sheet / top-bar surface: white in Light Mode,
+    /// #1c1c1e in Dark Mode — always a step above `background`.
+    public static var surface: Color { Color(lightHex: surfaceHex, darkHex: surfaceDarkHex) }
+    /// Text-field fill: white in Light Mode, #2c2c2e in Dark
+    /// Mode — a step above `surface`, so fields read as fields
+    /// on dark cards and sheets too.
+    public static var fieldBackground: Color { Color(lightHex: fieldBackgroundHex, darkHex: fieldBackgroundDarkHex) }
+    /// Hairline borders / dividers: #e5e7eb in Light Mode,
+    /// #38383a in Dark Mode.
+    public static var border: Color { Color(lightHex: borderHex, darkHex: borderDarkHex) }
+    public static var ink: Color { Color(lightHex: inkHex, darkHex: inkDarkHex) }
+    public static var muted: Color { Color(lightHex: mutedHex, darkHex: mutedDarkHex) }
+    public static var tertiary: Color { Color(lightHex: tertiaryHex, darkHex: tertiaryDarkHex) }
+    public static var bannerLightGrey: Color { Color(lightHex: bannerLightGreyHex, darkHex: bannerLightGreyDarkHex) }
+    public static var loadingBanner: Color { Color(lightHex: loadingBannerHex, darkHex: loadingBannerDarkHex) }
+    public static var infoBackground: Color { Color(lightHex: infoBackgroundHex, darkHex: infoBackgroundDarkHex) }
+    public static var errorBackground: Color { Color(lightHex: errorBackgroundHex, darkHex: errorBackgroundDarkHex) }
+    public static var errorText: Color { Color(lightHex: errorTextHex, darkHex: errorTextDarkHex) }
+    public static var errorBorder: Color { Color(lightHex: errorBorderHex, darkHex: errorBorderDarkHex) }
+    public static var heroOverBudget: Color { Color(lightHex: heroOverBudgetHex, darkHex: heroOverBudgetDarkHex) }
     public static var success: Color { Color(hex: successHex) }
-    public static var successBackground: Color { Color(hex: successBackgroundHex) }
-    public static var successText: Color { Color(hex: successTextHex) }
-    public static var successBorder: Color { Color(hex: successBorderHex) }
-    public static var skeleton: Color { Color(hex: skeletonHex) }
+    public static var successBackground: Color { Color(lightHex: successBackgroundHex, darkHex: successBackgroundDarkHex) }
+    public static var successText: Color { Color(lightHex: successTextHex, darkHex: successTextDarkHex) }
+    public static var successBorder: Color { Color(lightHex: successBorderHex, darkHex: successBorderDarkHex) }
+    public static var toastSuccessBackground: Color { Color(lightHex: toastSuccessBackgroundHex, darkHex: toastSuccessBackgroundDarkHex) }
+    public static var toastSuccessText: Color { Color(lightHex: toastSuccessTextHex, darkHex: toastSuccessTextDarkHex) }
+    public static var toastInfoBackground: Color { Color(lightHex: toastInfoBackgroundHex, darkHex: toastInfoBackgroundDarkHex) }
+    public static var toastInfoText: Color { Color(lightHex: toastInfoTextHex, darkHex: toastInfoTextDarkHex) }
+    public static var skeleton: Color { Color(lightHex: skeletonHex, darkHex: skeletonDarkHex) }
     public static var charity: Color { Color(hex: charityHex) }
     public static var charityDeep: Color { Color(hex: charityDeepHex) }
     public static var fund: Color { Color(hex: fundHex) }
     public static var fundDeep: Color { Color(hex: fundDeepHex) }
-    public static var actionSlate: Color { Color(hex: actionSlateHex) }
-    public static var softFill: Color { Color(hex: softFillHex) }
-    public static var softBorder: Color { Color(hex: softBorderHex) }
-    public static var track: Color { Color(hex: trackHex) }
-    public static var segmentInactive: Color { Color(hex: segmentInactiveHex) }
+    public static var actionSlate: Color { Color(lightHex: actionSlateHex, darkHex: actionSlateDarkHex) }
+    public static var softFill: Color { Color(lightHex: softFillHex, darkHex: softFillDarkHex) }
+    public static var softBorder: Color { Color(lightHex: softBorderHex, darkHex: softBorderDarkHex) }
+    public static var track: Color { Color(lightHex: trackHex, darkHex: trackDarkHex) }
+    public static var segmentInactive: Color { Color(lightHex: segmentInactiveHex, darkHex: segmentInactiveDarkHex) }
+    public static var inset: Color { Color(lightHex: insetHex, darkHex: insetDarkHex) }
+    public static var chip: Color { Color(lightHex: chipHex, darkHex: chipDarkHex) }
+    public static var paleBlue: Color { Color(lightHex: paleBlueHex, darkHex: paleBlueDarkHex) }
+    public static var slate: Color { Color(lightHex: slateHex, darkHex: slateDarkHex) }
     #endif
 }
 
@@ -238,6 +337,27 @@ public extension Color {
         let green = Double((value >> 8) & 0xFF) / 255.0
         let blue = Double(value & 0xFF) / 255.0
         self.init(red: red, green: green, blue: blue)
+    }
+
+    /// Adaptive colour: `light` in Light Mode, `dark` in Dark
+    /// Mode (owner, Nov 29, 2026 — full dark theme). Built on a
+    /// UIColor dynamic provider, so the colour follows the live
+    /// trait collection — including a device that switches mode
+    /// while the app is running. Where UIKit is unavailable
+    /// (macOS kit tests) it resolves to the light colour.
+    init(light: Color, dark: Color) {
+#if canImport(UIKit)
+        self.init(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light)
+        })
+#else
+        self = light
+#endif
+    }
+
+    /// Adaptive colour from two "#rrggbb" hex strings.
+    init(lightHex: String, darkHex: String) {
+        self.init(light: Color(hex: lightHex), dark: Color(hex: darkHex))
     }
 }
 #endif

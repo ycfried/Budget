@@ -477,7 +477,7 @@ struct WidgetView: View {
             configuration.label
                 .background(
                     Circle()
-                        .fill(Color(hex: "#bfdbfe"))
+                        .fill(DesignTokens.pale)
                         .opacity(configuration.isPressed ? 1 : 0)
                 )
         }
@@ -499,7 +499,7 @@ struct WidgetView: View {
                     // "Updating…" footer.
                     ZStack {
                         Circle()
-                            .fill(Color(hex: "#dbeafe"))
+                            .fill(DesignTokens.paleBlue)
                             .frame(width: 28, height: 28)
                         ProgressView()
                             .progressViewStyle(.circular)
@@ -606,7 +606,7 @@ struct WidgetView: View {
         let overBudget = snapshot.availableCents < 0
         return ZStack {
             Circle()
-                .stroke(Color(hex: "#dbeafe"), lineWidth: actualLineWidth)
+                .stroke(DesignTokens.paleBlue, lineWidth: actualLineWidth)
             // While loading there is no real spent figure to show:
             // the placeholder snapshot's 70% arc is sample data, so
             // the ring stays a plain pale-blue track with a skeleton bar
@@ -897,7 +897,7 @@ struct WidgetView: View {
                     progressBar(
                         fraction: snapshot.spentFraction ?? 0,
                         fill: snapshot.availableCents < 0 ? DesignTokens.heroOverBudget : DesignTokens.deep,
-                        track: Color(hex: "#dbeafe"))
+                        track: DesignTokens.paleBlue)
                 }
             }
             .widgetURL(transactionsURL)
@@ -910,7 +910,7 @@ struct WidgetView: View {
                     progressBar(
                         fraction: snapshot.charityGivenFraction ?? 0,
                         fill: DesignTokens.primary,
-                        track: Color(hex: "#dbeafe"))
+                        track: DesignTokens.paleBlue)
                 }
             }
             .widgetURL(tzedakaURL)
@@ -970,7 +970,7 @@ struct WidgetView: View {
                         progressBar(
                             fraction: snapshot.spentFraction ?? 0,
                             fill: snapshot.availableCents < 0 ? DesignTokens.heroOverBudget : DesignTokens.deep,
-                            track: Color(hex: "#dbeafe"))
+                            track: DesignTokens.paleBlue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -985,7 +985,7 @@ struct WidgetView: View {
                         progressBar(
                             fraction: snapshot.charityGivenFraction ?? 0,
                             fill: DesignTokens.primary,
-                            track: Color(hex: "#dbeafe"))
+                            track: DesignTokens.paleBlue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1072,7 +1072,7 @@ struct WidgetView: View {
                         progressBar(
                             fraction: snapshot.spentFraction ?? 0,
                             fill: snapshot.availableCents < 0 ? DesignTokens.heroOverBudget : DesignTokens.deep,
-                            track: Color(hex: "#dbeafe"))
+                            track: DesignTokens.paleBlue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1099,7 +1099,7 @@ struct WidgetView: View {
                     progressBar(
                         fraction: snapshot.charityGivenFraction ?? 0,
                         fill: DesignTokens.primary,
-                        track: Color(hex: "#dbeafe"))
+                        track: DesignTokens.paleBlue)
                 }
             }
             .widgetURL(tzedakaURL)
@@ -1183,7 +1183,7 @@ struct WidgetView: View {
                         progressBar(
                             fraction: snapshot.spentFraction ?? 0,
                             fill: snapshot.availableCents < 0 ? DesignTokens.heroOverBudget : DesignTokens.deep,
-                            track: Color(hex: "#dbeafe"))
+                            track: DesignTokens.paleBlue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1208,7 +1208,7 @@ struct WidgetView: View {
                         progressBar(
                             fraction: snapshot.charityGivenFraction ?? 0,
                             fill: DesignTokens.primary,
-                            track: Color(hex: "#dbeafe"))
+                            track: DesignTokens.paleBlue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

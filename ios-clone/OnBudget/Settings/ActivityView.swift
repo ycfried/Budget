@@ -437,11 +437,16 @@ struct ActivityView: View {
                 .fontWeight(.semibold)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(selected ? DesignTokens.primary : .white)
+                // Dark theme (owner, Nov 29, 2026): the selected
+                // chip carries white text, so its fill and border
+                // take the fixed primary fill — white on the
+                // lightened dark-mode primary would fail contrast.
+                // The unselected chip is the card surface.
+                .background(selected ? DesignTokens.primaryFill : DesignTokens.surface)
                 .foregroundStyle(selected ? .white : DesignTokens.ink)
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
-                        .stroke(selected ? DesignTokens.primary : Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(selected ? DesignTokens.primaryFill : DesignTokens.border, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 8))
         }

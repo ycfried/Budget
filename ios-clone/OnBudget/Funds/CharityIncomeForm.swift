@@ -140,7 +140,7 @@ public struct CharityIncomeForm: View {
                     HStack(spacing: 6) {
                         Text("Correcting an earlier entry.")
                             .font(.system(size: 14))
-                            .foregroundStyle(Color(hex: "#6b7280"))
+                            .foregroundStyle(DesignTokens.muted)
                         Button(action: { showingCorrectionInfo = true }) {
                             Image(systemName: "info.circle")
                                 .font(.system(size: 14, weight: .semibold))
@@ -197,7 +197,7 @@ public struct CharityIncomeForm: View {
                 } else {
                     Text(previewText)
                         .font(.system(size: 14))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 if let fieldError {
                     FundsErrorBox(fieldError)
@@ -556,7 +556,7 @@ public struct TzedakaActionSheet: View {
         .frame(width: horizontalSizeClass == .regular ? 600 : nil)
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
-        .presentationBackground(.white)
+        .presentationBackground(DesignTokens.surface)
         .alert(mode == .add ? "Add Money" : "Record a Donation", isPresented: $showModeInfo) {
             Button("OK") {}
         } message: {
@@ -883,7 +883,7 @@ public struct CharityIncomeHistory: View {
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
                 Text("·")
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 Text(display.text)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(display.color)
@@ -892,7 +892,7 @@ public struct CharityIncomeHistory: View {
                 if row.status == "reversed" {
                     Text("(Reversed)")
                         .font(.system(size: 13))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
             }
         } detail: {
@@ -906,7 +906,7 @@ public struct CharityIncomeHistory: View {
                 }
             }
             .font(.system(size: 14))
-            .foregroundStyle(Color(hex: "#6b7280"))
+            .foregroundStyle(DesignTokens.muted)
             if row.status == "active" {
                 // Build 48 (owner, Nov 19, 2026 — the Correct
                 // button is "tiny pill-shaped"): a proper-size
@@ -929,7 +929,7 @@ public struct CharityIncomeHistory: View {
                         .foregroundStyle(DesignTokens.ink)
                         .padding(.vertical, 12)
                         .padding(.horizontal, 16)
-                        .background(Color(hex: "#e5e7eb"))
+                        .background(DesignTokens.tertiary)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
@@ -957,7 +957,7 @@ public struct CharityIncomeHistory: View {
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
                 Text("·")
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 Text(MoneyFormat.formatCents(gift.amountCents))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.charity)
@@ -973,7 +973,7 @@ public struct CharityIncomeHistory: View {
                     }
                 }
                 .font(.system(size: 14))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
                 if viewModel.context.isAdmin, gift.status == "active" {
                     if confirmingCashGiftId == gift.id {
                         VStack(alignment: .leading, spacing: 8) {
@@ -1159,7 +1159,7 @@ public struct FundTopupsHistory: View {
                 if row.isPending {
                     Text("· Pending")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
             }
         } detail: {
@@ -1185,7 +1185,7 @@ public struct FundTopupsHistory: View {
                 }
             }
             .font(.system(size: 14))
-            .foregroundStyle(Color(hex: "#6b7280"))
+            .foregroundStyle(DesignTokens.muted)
         }
     }
 
@@ -1204,7 +1204,7 @@ public struct FundTopupsHistory: View {
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
                 Text("·")
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 Text("−\(MoneyFormat.formatCents(-entry.amountCents))")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
@@ -1220,7 +1220,7 @@ public struct FundTopupsHistory: View {
                 Text("No transaction row — recorded on the fund only.")
             }
             .font(.system(size: 14))
-            .foregroundStyle(Color(hex: "#6b7280"))
+            .foregroundStyle(DesignTokens.muted)
         }
     }
 }

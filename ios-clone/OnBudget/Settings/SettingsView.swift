@@ -273,7 +273,7 @@ private struct SettingsHubRow: View {
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             .padding(.vertical, 12)
             .frame(minHeight: 48, alignment: .leading)

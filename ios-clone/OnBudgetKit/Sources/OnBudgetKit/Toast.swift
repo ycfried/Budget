@@ -1,3 +1,6 @@
+#if canImport(SwiftUI)
+import SwiftUI
+#endif
 import Foundation
 
 /// Toast style spec — owner rules: transient popup notifications
@@ -59,6 +62,36 @@ public enum ToastStyle {
             return DesignTokens.errorTextHex
         }
     }
+
+#if canImport(SwiftUI)
+    /// Toast background as an adaptive colour (owner, Nov 29,
+    /// 2026 — dark theme): the same soft tints as the hex spec
+    /// above, darkened in Dark Mode. The hex-string API above
+    /// stays (kit tests pin it); screens must use this one.
+    public static func background(for kind: Kind) -> SwiftUI.Color {
+        switch kind {
+        case .info:
+            return DesignTokens.toastInfoBackground
+        case .success:
+            return DesignTokens.toastSuccessBackground
+        case .error:
+            return DesignTokens.errorBackground
+        }
+    }
+
+    /// Toast text as an adaptive colour (owner, Nov 29, 2026 —
+    /// dark theme): same rule as `background(for:)`.
+    public static func text(for kind: Kind) -> SwiftUI.Color {
+        switch kind {
+        case .info:
+            return DesignTokens.toastInfoText
+        case .success:
+            return DesignTokens.toastSuccessText
+        case .error:
+            return DesignTokens.errorText
+        }
+    }
+#endif
 
     /// Toasts sit at the top of the screen as a popup (owner,
     /// Nov 20, 2026 — build 50: top, where it looks best — never

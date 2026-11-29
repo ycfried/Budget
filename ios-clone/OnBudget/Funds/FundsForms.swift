@@ -84,7 +84,7 @@ public struct AddMoneyForm: View {
                 }
                 Text(previewText)
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 if let fieldError {
                     FundsErrorBox(fieldError)
                 }
@@ -432,11 +432,11 @@ public struct DebtManagementSheet: View {
                         HStack {
                             Text("$0")
                                 .font(.system(size: 13))
-                                .foregroundStyle(Color(hex: "#6b7280"))
+                                .foregroundStyle(DesignTokens.muted)
                             Spacer()
                             Text(MoneyFormat.formatCents(debt))
                                 .font(.system(size: 13))
-                                .foregroundStyle(Color(hex: "#6b7280"))
+                                .foregroundStyle(DesignTokens.muted)
                         }
                         HStack(spacing: 8) {
                             // Build 37 (owner, Nov 16, 2026): a 100%
@@ -694,11 +694,11 @@ public struct FundRequestQueue: View {
             primaryTitle: "Approve Anyway",
             extra: AnyView(
                 TextField("Reason for overriding", text: $overrideReason)
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundColor(DesignTokens.ink)
                     .padding(.horizontal, 14)
                     .frame(height: 48, alignment: .leading)
-                    .background(.white)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+                    .background(DesignTokens.fieldBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             ),
             onPrimary: {
@@ -798,7 +798,7 @@ public struct FundRequestQueue: View {
                     Text(statusSentence(request))
                 }
                 .font(.system(size: 14))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
                 if viewModel.context.isAdmin && request.status == "pending" {
                     HStack(spacing: 12) {
                         FundsSmallPrimaryButton("Approve", isBusy: viewModel.busyAction != nil) {
@@ -1045,7 +1045,7 @@ public struct RenameFundSheet: View {
                                     .font(.system(size: 20, weight: .semibold))
                                     .foregroundStyle(symbol == effectiveIcon ? DesignTokens.primary : DesignTokens.ink)
                                     .frame(width: 52, height: 52)
-                                    .background(symbol == effectiveIcon ? DesignTokens.pale : Color(hex: "#f3f4f6"))
+                                    .background(symbol == effectiveIcon ? DesignTokens.pale : DesignTokens.chip)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                             }
                             .buttonStyle(.plain)

@@ -315,7 +315,7 @@ private struct InkOutlineButtonStyle: ButtonStyle {
             .padding(.vertical, 13)
             .padding(.horizontal, 18)
             .frame(maxWidth: .infinity)
-            .background(.white)
+            .background(DesignTokens.surface)
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
                     .stroke(DesignTokens.ink, lineWidth: 1.5)
@@ -395,24 +395,24 @@ private struct CardAccountField: View {
             .tint(DesignTokens.ink)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .padding(.horizontal, 14)
-            .background(.white)
+            .background(DesignTokens.surface)
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 12))
 
             if showingAddCustom {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Last 4 digits", text: $customText)
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundColor(DesignTokens.ink)
                         .keyboardType(.numberPad)
                         .padding(.horizontal, 14)
                         .frame(maxWidth: 220, minHeight: 48, alignment: .leading)
-                        .background(.white)
+                        .background(DesignTokens.fieldBackground)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                                .stroke(DesignTokens.border, lineWidth: 1)
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .onChange(of: customText) { _, new in
@@ -491,17 +491,17 @@ public struct AddPurchaseForm: View {
                     .foregroundStyle(DesignTokens.ink)
                 Text("Counts as pending until the bank confirms it.")
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
 
                 FormField("Merchant", required: true) {
                     TextField("Merchant", text: $merchant)
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundColor(DesignTokens.ink)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 48, alignment: .leading)
-                        .background(.white)
+                        .background(DesignTokens.fieldBackground)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                                .stroke(DesignTokens.border, lineWidth: 1)
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .textInputAutocapitalization(.words)
@@ -541,7 +541,7 @@ public struct AddPurchaseForm: View {
 
                 Text("Never enter a full card number.")
                     .font(.system(size: 13))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
         }
         .scrollIndicators(.hidden)
@@ -676,17 +676,17 @@ public struct AddDonationForm: View {
                     .foregroundStyle(DesignTokens.ink)
                 Text("Counts as given at once, never as weekly spending. Admin only.")
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
 
                 FormField("Organization", required: true) {
                     TextField("Organization", text: $organization)
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundColor(DesignTokens.ink)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 48, alignment: .leading)
-                        .background(.white)
+                        .background(DesignTokens.fieldBackground)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                                .stroke(DesignTokens.border, lineWidth: 1)
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .textInputAutocapitalization(.words)
@@ -714,13 +714,13 @@ public struct AddDonationForm: View {
 
                 FormField("Note") {
                     TextField("Note", text: $note, axis: .vertical)
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundColor(DesignTokens.ink)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 48, alignment: .leading)
-                        .background(.white)
+                        .background(DesignTokens.fieldBackground)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                                .stroke(DesignTokens.border, lineWidth: 1)
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }

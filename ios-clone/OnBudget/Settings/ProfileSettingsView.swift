@@ -325,7 +325,7 @@ struct ProfileSettingsView: View {
             if let pending = viewModel.pendingEmailConfirmation {
                 Text("Confirmation pending — check your inbox to confirm \(pending). Your sign-in email stays as it is until then.")
                     .font(.subheadline)
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
 
             Text("Password")
@@ -468,7 +468,7 @@ struct ProfileSettingsView: View {
             })
             Text("Enter a new password for this account. Password requirement: at least 8 characters.")
                 .font(.subheadline)
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
             HStack {
                 Group {
                     if viewModel.showNewPassword {
@@ -481,7 +481,7 @@ struct ProfileSettingsView: View {
                 // field background is hardcoded white, so the typed
                 // text must be explicit ink — the system default is
                 // white in Dark Mode and invisible on white.
-                .foregroundStyle(DesignTokens.ink)
+                .foregroundColor(DesignTokens.ink)
                 Button(viewModel.showNewPassword ? "Hide" : "Show") {
                     viewModel.showNewPassword.toggle()
                 }
@@ -492,8 +492,8 @@ struct ProfileSettingsView: View {
             // .roundedBorder style was shorter than the other fields.
             .padding(.horizontal, 14)
             .frame(minHeight: 48, alignment: .leading)
-            .background(.white)
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#e5e7eb"), lineWidth: 1))
+            .background(DesignTokens.fieldBackground)
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 12))
             // Build 70, item 5 (owner, Nov 24, 2026): the Cancel
             // button is gone — the SheetHeader X + swipe-right

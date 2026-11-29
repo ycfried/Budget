@@ -222,7 +222,7 @@ public struct CharityRateSection: View {
                         // Dark Mode (owner's father, Nov 26, 2026):
                         // the field background is hardcoded white,
                         // so the typed text must be explicit ink.
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundColor(DesignTokens.ink)
                         .keyboardType(.decimalPad)
                         .font(.system(size: 17))
                 }
@@ -236,10 +236,10 @@ public struct CharityRateSection: View {
                 // height (52pt) — the small Apply was shorter
                 // than its field.
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                .background(.white)
+                .background(DesignTokens.fieldBackground)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(DesignTokens.border, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 FundsEditorPrimaryButton("Apply", isBusy: viewModel.busyAction == "rate") {
@@ -335,7 +335,7 @@ public struct HowItWorksContent: View {
                 .font(.system(size: 15, weight: .semibold))
             Text(text)
                 .font(.system(size: 14))
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
         }
     }
 }
@@ -520,16 +520,16 @@ public struct DebtRuleSection: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
                     TextField(MoneyFormat.formatRateBp(savedRule.percentBp), text: $percentText)
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundColor(DesignTokens.ink)
                         .keyboardType(.decimalPad)
                         .font(.system(size: 17))
                 }
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                .background(.white)
+                .background(DesignTokens.fieldBackground)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(DesignTokens.border, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             } else if selectedMode == .fixed {
@@ -909,13 +909,13 @@ public struct SpendingAllowanceSection: View {
                     }
                     Text(tempOverrideCents.map { MoneyFormat.formatCents($0) } ?? "Not set")
                         .font(.system(size: 15))
-                        .foregroundStyle(tempOverrideCents == nil ? Color(hex: "#6b7280") : DesignTokens.ink)
+                        .foregroundStyle(tempOverrideCents == nil ? DesignTokens.muted : DesignTokens.ink)
                 }
                 Spacer()
                 if isAdmin {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                         .padding(.top, 2)
                 }
             }
@@ -949,7 +949,7 @@ public struct SpendingAllowanceSection: View {
                     .padding(.horizontal, 18)
                     // Build 74 (B3): the one primary blue (#2f6bff)
                     // — the deep blue (#1d4ed8) was a second primary.
-                    .background(DesignTokens.primary)
+                    .background(DesignTokens.primaryFill)
                     .foregroundStyle(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
@@ -1033,7 +1033,7 @@ public struct AddToBudgetSheet: View {
         // buttons, and the full screen left a huge empty area.
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
-        .presentationBackground(.white)
+        .presentationBackground(DesignTokens.surface)
     }
 
     private func add() {
@@ -1166,11 +1166,11 @@ public struct AdjustWeeklyBudgetSheet: View {
                     }
                 }
                 .padding(16)
-                .background(Color.white)
+                .background(DesignTokens.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(DesignTokens.border, lineWidth: 1)
                 )
             } else if let error = viewModel.allowanceError ?? viewModel.debtError {
                 FundsErrorBox(error)
@@ -1191,11 +1191,11 @@ public struct AdjustWeeklyBudgetSheet: View {
                     }
                 }
                 .padding(16)
-                .background(Color.white)
+                .background(DesignTokens.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(DesignTokens.border, lineWidth: 1)
                 )
             }
             // The mode slider (the build-69 unified slider), with
@@ -1244,10 +1244,10 @@ public struct AdjustWeeklyBudgetSheet: View {
                         }
                         .pickerStyle(.menu)
                         .frame(width: 64, height: 52)
-                        .background(.white)
+                        .background(DesignTokens.surface)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                                .stroke(DesignTokens.border, lineWidth: 1)
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
@@ -1270,7 +1270,7 @@ public struct AdjustWeeklyBudgetSheet: View {
                     // stays inline.
                     Text(previewText)
                         .font(.system(size: 14))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
             }
             if let fieldError {
@@ -1291,7 +1291,7 @@ public struct AdjustWeeklyBudgetSheet: View {
         .frame(width: horizontalSizeClass == .regular ? 600 : nil)
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
-        .presentationBackground(.white)
+        .presentationBackground(DesignTokens.surface)
         .alert(mode == .add ? "Add" : "Set Total", isPresented: $showModeInfo) {
             Button("OK") {}
         } message: {

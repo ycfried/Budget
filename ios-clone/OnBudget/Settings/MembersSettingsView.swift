@@ -515,7 +515,7 @@ private struct MemberActionButtonStyle: ButtonStyle {
             .foregroundStyle(tone == .red ? DesignTokens.errorText : DesignTokens.ink)
             .padding(.vertical, 8)
             .padding(.horizontal, 12)
-            .background(tone == .red ? DesignTokens.errorBackground : Color(hex: "#e5e7eb"))
+            .background(tone == .red ? DesignTokens.errorBackground : DesignTokens.tertiary)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .opacity(configuration.isPressed ? 0.85 : 1)
     }
@@ -834,7 +834,7 @@ struct MembersSettingsView: View {
             Text(viewModel.displayRole(for: member).label)
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
             Spacer()
             if let action = viewModel.roleAction(for: member) {
                 Button(action.label) {
@@ -863,10 +863,10 @@ struct MembersSettingsView: View {
             // one-liner; the long role paragraphs moved behind ⓘ.
             Text("Only the owner can share the invite code.")
                 .font(.subheadline)
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
             Text("Members join with this invite code.")
                 .font(.subheadline)
-                .foregroundStyle(Color(hex: "#6b7280"))
+                .foregroundStyle(DesignTokens.muted)
             if !viewModel.inviteCodeLoaded {
                 // Unreachable while the card is gated on
                 // `hasLoaded` (the gate flips only after this
@@ -892,7 +892,7 @@ struct MembersSettingsView: View {
                         .fontWeight(.semibold)
                         .padding(.vertical, 12)
                         .padding(.horizontal, 12)
-                        .background(Color(hex: "#eef4ff"))
+                        .background(DesignTokens.infoBackground)
                         .cornerRadius(10)
                     Button(viewModel.copiedCode ? "Copied" : "Copy") {
                         viewModel.copyInviteCode()

@@ -456,15 +456,15 @@ public struct AppShellView: View {
                     Button("Sign Out") {
                         Task { await appState.signOut() }
                     }
-                    .foregroundStyle(Color(hex: "#dc2626"))
+                    .foregroundStyle(DesignTokens.errorText)
                 } label: {
                     Image(systemName: "person.circle")
                         .font(.system(size: 28))
                         .foregroundStyle(DesignTokens.ink)
                         .frame(width: 44, height: 44)
-                        .background(.white)
+                        .background(DesignTokens.surface)
                         .overlay(
-                            Circle().stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                            Circle().stroke(DesignTokens.border, lineWidth: 1)
                         )
                         .clipShape(Circle())
                         .frame(minHeight: 44)
@@ -475,10 +475,10 @@ public struct AppShellView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.white)
+        .background(DesignTokens.surface)
         .overlay(
             Rectangle()
-                .fill(Color(hex: "#ececf1"))
+                .fill(DesignTokens.skeleton)
                 .frame(height: 1),
             alignment: .bottom
         )

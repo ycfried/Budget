@@ -722,7 +722,7 @@ public struct FundsView: View {
             } else if viewModel.activeEventFunds.isEmpty {
                 Text("Set aside an allowance for one event — an anniversary, a holiday, a vacation — so its purchases don't eat your weekly spending.")
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 if isAdmin {
                     FundsPrimaryButton("Add New Fund") { eventFundForm = .create }
                 }
@@ -1618,7 +1618,7 @@ public struct FundsView: View {
                 }
                 Text("Past \(FundSectionID.fund.displayName(customNames: appState.fundNames))")
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 SavingsSection(viewModel: viewModel)
             }
         }
@@ -1734,11 +1734,11 @@ public struct FundsView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 14)
                     .frame(maxWidth: .infinity)
-                    .background(Color(hex: "#f8fafc"))
+                    .background(DesignTokens.inset)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                            .stroke(DesignTokens.border, lineWidth: 1)
                     )
                     .contentShape(Rectangle())
                 }
@@ -1955,10 +1955,10 @@ public struct SavingsSection: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
                 Text("·")
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
                 Text(isInflow ? amount.text : MoneyFormat.formatCents(row.amountCents))
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(isInflow ? amount.color : Color(hex: "#6b7280"))
+                    .foregroundStyle(isInflow ? amount.color : DesignTokens.muted)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -1973,7 +1973,7 @@ public struct SavingsSection: View {
                 }
             }
             .font(.system(size: 14))
-            .foregroundStyle(Color(hex: "#6b7280"))
+            .foregroundStyle(DesignTokens.muted)
         }
     }
 
@@ -2155,11 +2155,11 @@ public struct DebtActivityView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .background(Color.white)
+                .background(DesignTokens.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(DesignTokens.border, lineWidth: 1)
                 )
                 if entries.count > 20 {
                     FundsMuted("Showing the latest 20 entries.")
@@ -2184,7 +2184,7 @@ public struct DebtActivityView: View {
                     .foregroundStyle(DesignTokens.ink)
                 Text(entry.detail)
                     .font(.system(size: 13))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             Spacer()
         }
@@ -2266,11 +2266,11 @@ public struct DebtLedgerView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .background(Color.white)
+                .background(DesignTokens.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(DesignTokens.border, lineWidth: 1)
                 )
             }
         }
@@ -2298,7 +2298,7 @@ public struct DebtLedgerView: View {
                         .foregroundStyle(DesignTokens.ink)
                     Text(entry.subtitle)
                         .font(.system(size: 13))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 Spacer()
                 Text(signedAmount(entry.amountCents))
@@ -2306,7 +2306,7 @@ public struct DebtLedgerView: View {
                     .foregroundStyle(DesignTokens.ink)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(hex: "#6b7280"))
+                    .foregroundStyle(DesignTokens.muted)
             }
             .padding(.vertical, 10)
             .contentShape(Rectangle())
@@ -2409,11 +2409,11 @@ private struct DebtLedgerWeekDetailSheet: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            .background(Color.white)
+            .background(DesignTokens.surface)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             Spacer()
         }
@@ -2424,7 +2424,7 @@ private struct DebtLedgerWeekDetailSheet: View {
         // Build 74 (owner, Nov 24, 2026 — popup sizing): a read-only detail sheet opens at its content size, not a 0.45 detent the 5-row card already fills.
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
-        .presentationBackground(.white)
+        .presentationBackground(DesignTokens.surface)
     }
 }
 
@@ -2466,11 +2466,11 @@ private struct DebtLedgerPaymentDetailSheet: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            .background(Color.white)
+            .background(DesignTokens.surface)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             Spacer()
         }
@@ -2481,7 +2481,7 @@ private struct DebtLedgerPaymentDetailSheet: View {
         // Build 74 (owner, Nov 24, 2026 — popup sizing): a read-only detail sheet opens at its content size, not a 0.45 detent the 6-row card already fills.
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
-        .presentationBackground(.white)
+        .presentationBackground(DesignTokens.surface)
     }
 }
 
@@ -3410,7 +3410,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                             } label: {
                                 Image(systemName: "trash")
                                     .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(Color(hex: "#dc2626"))
+                                    .foregroundStyle(DesignTokens.errorText)
                                     .padding(6)
                                     .contentShape(Rectangle())
                             }
@@ -3625,7 +3625,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                         } label: {
                             Image(systemName: "trash")
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Color(hex: "#dc2626"))
+                                .foregroundStyle(DesignTokens.errorText)
                                 .padding(6)
                                 .contentShape(Rectangle())
                         }
@@ -3686,7 +3686,7 @@ public struct WeeklyBudgetCalculatorContent: View {
             .frame(width: horizontalSizeClass == .regular ? 600 : nil)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
-            .presentationBackground(.white)
+            .presentationBackground(DesignTokens.surface)
         }
     }
 
@@ -3837,17 +3837,17 @@ public struct WeeklyBudgetCalculatorContent: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
                     TextField("", text: customCharityPercentBinding)
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundColor(DesignTokens.ink)
                         .keyboardType(.decimalPad)
                         .font(.system(size: 17))
                         .focused($isCustomCharityPercentFocused)
                 }
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                .background(.white)
+                .background(DesignTokens.fieldBackground)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(DesignTokens.border, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
@@ -3909,16 +3909,16 @@ public struct WeeklyBudgetCalculatorContent: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
                     TextField("", text: $customHoldbackText)
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundColor(DesignTokens.ink)
                         .keyboardType(.decimalPad)
                         .font(.system(size: 17))
                 }
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                .background(.white)
+                .background(DesignTokens.fieldBackground)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(hex: "#e5e7eb"), lineWidth: 1)
+                        .stroke(DesignTokens.border, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
@@ -4110,7 +4110,7 @@ struct EventFundFormSheet: View {
                     }
                     Text("Purchases on this fund count against it — not against weekly spending, and not against charity. Unspent allowance disappears when the fund ends.")
                         .font(.system(size: 13))
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                     if let fieldError {
                         FundsErrorBox(fieldError)
                     }
@@ -4123,7 +4123,7 @@ struct EventFundFormSheet: View {
         }
         .padding()
         .frame(width: horizontalSizeClass == .regular ? 600 : nil)
-        .presentationBackground(.white)
+        .presentationBackground(DesignTokens.surface)
         .presentationDragIndicator(.visible)
         .onAppear {
             if let fund = target.fund {

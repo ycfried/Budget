@@ -648,29 +648,29 @@ struct EmailAlertsView: View {
                 if connection.status == "error" {
                     Text("Needs reconnect — access was revoked or expired.")
                         .font(.subheadline)
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 } else {
                     // A healthy row shows the bare word "Connected"
                     // (audit S-P2-4; standing rule: email status is
                     // just "Connected").
                     Text("Connected")
                         .font(.subheadline)
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 ForEach(viewModel.warningLines(for: connection), id: \.self) { line in
                     Text(line)
                         .font(.subheadline)
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 if let lastPollAt = connection.lastPollAt {
                     Text("Last checked \(OnBudgetKit.MoneyFormat.fmtDateTime(lastPollAt))")
                         .font(.subheadline)
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
                 if let lastError = connection.lastError {
                     Text(EmailAlertsViewModel.plainLastError(lastError))
                         .font(.subheadline)
-                        .foregroundStyle(Color(hex: "#6b7280"))
+                        .foregroundStyle(DesignTokens.muted)
                 }
             }
             Spacer()
