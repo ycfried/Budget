@@ -84,6 +84,16 @@
     .card .num { width: 34px; height: 34px; font-size: 17px; border-radius: 10px; }
   }
 </style>
+<script>
+  // Password-reset fallback (Nov 29, 2026): the auth service sometimes
+  // falls back to the site URL instead of the reset page, so a recovery
+  // link lands here with ?code=... instead of on reset.html. Send it
+  // there with the code intact so the reset form opens.
+  (function () {
+    var code = new URLSearchParams(window.location.search).get('code');
+    if (code) { window.location.replace('reset.html?code=' + encodeURIComponent(code)); }
+  })();
+</script>
 </head>
 <body>
 <main>
