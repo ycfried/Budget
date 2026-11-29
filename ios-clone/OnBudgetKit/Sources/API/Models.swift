@@ -228,6 +228,48 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
     /// from week math (compute-week contract).
     public var isPendingRefund: Bool { kind == .refund && state == .provisional }
 
+    /// Explicit memberwise init (owner, Nov 28, 2026 — event
+    /// funds): passing `eventFundId:` to the synthesized
+    /// memberwise init fails with "extra argument in call"
+    /// (upload run 116, Xcode 26) — the synthesized init does
+    /// not accept the new property here. This explicit init
+    /// keeps the same parameter order as the old synthesized
+    /// one, with `eventFundId` defaulted to nil, so every
+    /// existing call site (which omits it) keeps compiling
+    /// unchanged.
+    public init(
+        id: UUID, householdId: UUID, date: String, merchant: String,
+        amountCents: Int, cardSuffix: String, source: TransactionSource,
+        state: TransactionState, kind: TransactionKind, fundAllocationCents: Int,
+        excluded: Bool, excludeReason: String, late: Bool,
+        externalId: String?, dedupeHash: String,
+        originalPurchaseId: UUID?, eventFundId: UUID? = nil,
+        preExclusionState: String?, plaidPendingTransactionId: String?,
+        plaidTransactionId: String?, createdAt: String
+    ) {
+        self.id = id
+        self.householdId = householdId
+        self.date = date
+        self.merchant = merchant
+        self.amountCents = amountCents
+        self.cardSuffix = cardSuffix
+        self.source = source
+        self.state = state
+        self.kind = kind
+        self.fundAllocationCents = fundAllocationCents
+        self.excluded = excluded
+        self.excludeReason = excludeReason
+        self.late = late
+        self.externalId = externalId
+        self.dedupeHash = dedupeHash
+        self.originalPurchaseId = originalPurchaseId
+        self.eventFundId = eventFundId
+        self.preExclusionState = preExclusionState
+        self.plaidPendingTransactionId = plaidPendingTransactionId
+        self.plaidTransactionId = plaidTransactionId
+        self.createdAt = createdAt
+    }
+
     /// A copy of this row with a different kind — the optimistic
     /// reclassify in TransactionsViewModel swaps the loaded row's
     /// kind at once, so the list re-renders with the new kind
