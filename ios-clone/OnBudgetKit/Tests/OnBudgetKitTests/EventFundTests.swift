@@ -20,9 +20,9 @@ final class EventFundTests: XCTestCase {
                     amountCents: amount, cardSuffix: "1005", source: .plaid, state: state,
                     kind: kind, fundAllocationCents: 0, excluded: excluded, excludeReason: "",
                     late: false, externalId: nil, dedupeHash: "h", originalPurchaseId: originalPurchaseId,
+                    eventFundId: eventFundId,
                     preExclusionState: nil, plaidPendingTransactionId: nil,
-                    plaidTransactionId: nil, createdAt: "2026-11-09T00:00:00Z",
-                    eventFundId: eventFundId)
+                    plaidTransactionId: nil, createdAt: "2026-11-09T00:00:00Z")
     }
 
     private func fund(
@@ -85,7 +85,7 @@ final class EventFundTests: XCTestCase {
     func testFundSpentIgnoresTrashedAndReversedRows() {
         let live = txn(amount: 10000, eventFundId: fundId)
         let trashed = txn(amount: 10000, eventFundId: fundId, excluded: true)
-        let reversed = txn(amount: 10000, state: .reversed, eventFundId: fundId)
+        let reversed = txn(state: .reversed, amount: 10000, eventFundId: fundId)
         XCTAssertEqual(
             EventFund.spentCents(transactions: [live, trashed, reversed], fundId: fundId),
             10000)
@@ -166,7 +166,7 @@ final class EventFundTests: XCTestCase {
         let client = RPCClient(
             configuration: testConfiguration(),
             tokenProvider: testTokenProvider(),
-            transport: StubTransport(handler: { StubTransport.json([:]) }))
+            transport: StubTransport(handler: { _ in StubTransport.json([:]) }))
         let request = try client.makeRequest(name: "create_event_fund", params: [
             "p_household_id": householdId.uuidString,
             "p_name": "Anniversary",
