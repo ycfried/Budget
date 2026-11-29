@@ -100,6 +100,62 @@ public struct SmallSoftButtonStyle: ButtonStyle {
     }
 }
 
+/// A two-or-more segment pill/slider (owner, Nov 29, 2026 — the
+/// sign-in mode switch and the Appearance picker share it): the
+/// selected segment is a solid primary-blue pill with white text,
+/// the others plain ink on the track, and the pill SLIDES between
+/// segments (matchedGeometryEffect, like PageSelectControl). The
+/// mode is obvious at a glance — one action below, never two
+/// side-by-side buttons to confuse. Each instance owns its
+/// namespace, so two pills never share an indicator.
+public struct SegmentedPill<Selection: Hashable>: View {
+    @Binding var selection: Selection
+    let options: [(Selection, String)]
+    @Namespace private var indicatorNamespace
+
+    public init(selection: Binding<Selection>, options: [(Selection, String)]) {
+        self._selection = selection
+        self.options = options
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let isSelected = selection == option.0
+                Button {
+                    selection = option.0
+                } label: {
+                    Text(option.1)
+                        .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .white : DesignTokens.ink)
+                        .padding(.vertical, 12)
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            Group {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .fill(DesignTokens.primaryFill)
+                                        .matchedGeometryEffect(id: "segmentedPillIndicator", in: indicatorNamespace)
+                                }
+                            }
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("segmented.\(option.1.lowercased().replacingOccurrences(of: " ", with: "-"))")
+            }
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(DesignTokens.fieldBackground)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
+        )
+        .animation(.easeInOut(duration: 0.25), value: selection)
+    }
+}
+
 // MARK: - Page select
 
 /// Page select (build 63, Lean): the top segmented control on

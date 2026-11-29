@@ -124,9 +124,23 @@ public struct AuthFooter: View {
 public struct AuthView: View {
     @ObservedObject var appState: AppViewModel
 
+    /// Sign-in vs create-account mode (owner, Nov 29, 2026 — the
+    /// two side-by-side buttons under the password field confused
+    /// people into tapping the wrong one). One segmented pill at
+    /// the TOP of the form switches the mode; one primary button
+    /// below the form follows it, so the wrong action cannot be
+    /// tapped.
+    private enum AuthMode: Hashable {
+        case signIn
+        case createAccount
+    }
+
+    @State private var authMode: AuthMode = .signIn
     @State private var email = ""
     @State private var password = ""
+    @State private var confirmPassword = ""
     @State private var showPassword = false
+    @State private var showConfirmPassword = false
     @State private var message: String?
     @State private var messageIsError = false
     @State private var busy: String? // label of the running action
@@ -225,6 +239,21 @@ public struct AuthView: View {
 
     private var signInPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
+            // The mode switch (owner, Nov 29, 2026): a segmented
+            // pill at the TOP of the form, above Email — "Sign In"
+            // | "Create Account". The selected segment is solid
+            // blue, so the mode is obvious at a glance; switching
+            // clears any message from the other mode.
+            SegmentedPill(selection: $authMode, options: [
+                (.signIn, "Sign In"),
+                (.createAccount, "Create Account"),
+            ])
+            .onChange(of: authMode) { _, _ in
+                message = nil
+                confirmPassword = ""
+            }
+            .accessibilityIdentifier("auth.mode")
+
             FieldLabel("Email", required: true, weight: .bold)
             TextField("Email", text: $email)
                 // Dark Mode (owner's father, Nov 26, 2026): the
@@ -286,8 +315,9 @@ public struct AuthView: View {
                 // row (owner, Nov 11, 2026) — the manual trigger,
                 // next to the field it unlocks. Shown only when a
                 // protected session exists; the icon follows the
-                // hardware (Face ID / Touch ID).
-                if appState.biometricUnlockAvailable {
+                // hardware (Face ID / Touch ID). Sign In mode only
+                // — unlocking is a sign-in action, not a create one.
+                if authMode == .signIn, appState.biometricUnlockAvailable {
                     Button {
                         Task { await unlockWithBiometrics() }
                     } label: {
@@ -313,22 +343,63 @@ public struct AuthView: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 12))
 
+            // Create Account mode only: Confirm Password, the
+            // same 48pt field as Password above, with its own
+            // eye toggle. The two must match (validated in
+            // createAccountTapped via AuthValidation).
+            if authMode == .createAccount {
+                FieldLabel("Confirm Password", required: true, weight: .bold)
+                HStack(spacing: 12) {
+                    Group {
+                        if showConfirmPassword {
+                            TextField("Confirm Password", text: $confirmPassword)
+                                .accessibilityIdentifier("auth.confirmPassword")
+                        } else {
+                            SecureField("Confirm Password", text: $confirmPassword)
+                                .accessibilityIdentifier("auth.confirmPassword")
+                        }
+                    }
+                    .foregroundColor(DesignTokens.ink)
+                    .textContentType(.newPassword)
+                    Button { showConfirmPassword.toggle() } label: {
+                        Image(systemName: showConfirmPassword ? "eye.slash" : "eye")
+                            .font(.system(size: 18))
+                            .foregroundStyle(DesignTokens.primary)
+                    }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel(showConfirmPassword ? "Hide Confirm Password" : "Show Confirm Password")
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 48, alignment: .leading)
+                .background(DesignTokens.fieldBackground)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+
             if let message {
                 if messageIsError { DismissableErrorBox(message) { self.message = nil } } else { InfoBox(message) }
             }
 
-            // Two-button rule: primary first, grey tertiary second.
-            HStack(spacing: 12) {
-                Button(busy == "signIn" ? "Signing in…" : "Sign In") { Task { await signIn() } }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .accessibilityIdentifier("auth.signIn")
-                    .disabled(busy != nil)
-                Button("Create Account") { createAccountTapped() }
-                    .buttonStyle(TertiaryButtonStyle())
-                    .accessibilityIdentifier("auth.createAccount")
-                    .disabled(busy != nil)
+            // ONE primary button (owner, Nov 29, 2026): its label
+            // follows the mode — "Sign In" in sign-in mode,
+            // "Create Account" in create mode — so the wrong
+            // action cannot be tapped. The old side-by-side pair
+            // (blue Sign In + dark Create Account) is gone.
+            Button(authMode == .signIn ? (busy == "signIn" ? "Signing in…" : "Sign In") : "Create Account") {
+                if authMode == .signIn {
+                    Task { await signIn() }
+                } else {
+                    createAccountTapped()
+                }
             }
+            .buttonStyle(PrimaryButtonStyle())
+            .accessibilityIdentifier(authMode == .signIn ? "auth.signIn" : "auth.createAccount")
+            .disabled(busy != nil)
 
+            // Sign In mode only: Remember me and Forgot Password
+            // belong to signing in, never to creating an account.
+            if authMode == .signIn {
             // Remember me (owner, Nov 12, 2026): the row shows
             // ALWAYS — the Nov 12 hide-when-biometrics-on rule is
             // reversed. The owner was at the sign-in screen with
@@ -408,6 +479,7 @@ public struct AuthView: View {
             .underline()
             .frame(maxWidth: .infinity)
             .padding(.top, 4)
+            } // Sign In mode only (Remember me + Forgot Password).
 
             // The big "Unlock with Touch ID" button is gone (owner,
             // Nov 11, 2026): biometric unlock is now the auto-prompt
@@ -418,6 +490,7 @@ public struct AuthView: View {
         // messages must not stay for good).
         .onChange(of: email) { message = nil }
         .onChange(of: password) { message = nil }
+        .onChange(of: confirmPassword) { message = nil }
     }
 
     private var nameStep: some View {
@@ -537,6 +610,15 @@ public struct AuthView: View {
 
     private func createAccountTapped() {
         if let error = AuthValidation.createAccountError(email: email, password: password) {
+            message = error
+            messageIsError = true
+            return
+        }
+        // Create mode has a Confirm Password field (owner, Nov 29,
+        // 2026): the two must match before the name step. Reuses
+        // the reset-password check — same 8-character rule and the
+        // same "do not match" message.
+        if let error = AuthValidation.newPasswordError(password: password, confirm: confirmPassword) {
             message = error
             messageIsError = true
             return
