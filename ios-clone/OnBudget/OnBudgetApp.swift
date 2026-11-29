@@ -37,6 +37,16 @@ struct OnBudgetApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(appState)
+                // UI tests only (owner, Nov 29, 2026 — dark theme):
+                // the dark-mode test launches with
+                // `-uitest-dark-mode`, and the app forces Dark Mode
+                // at the root. XCUIDevice appearance alone proved
+                // unreliable — the simulator did not apply it before
+                // launch in run 46287163526, and the dark test's
+                // Home screenshot rendered light. The flag is never
+                // passed in production, so shipped behaviour is
+                // unchanged (nil = follow the system).
+                .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-uitest-dark-mode") ? .dark : nil)
                 // Widget timelines (owner, Nov 15, 2026 — the XL
                 // widget sat on its placeholder and never loaded):
                 // Home refresh already reloads timelines after a

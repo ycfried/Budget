@@ -174,7 +174,20 @@ final class OnBudgetUITests: XCTestCase {
         // never poison the next test (tests run alphabetically;
         // the simulator keeps the last appearance). Set before
         // launch so the launch screens render in the right mode.
-        XCUIDevice.shared.appearance = name.contains("testDarkModeTheme") ? .dark : .light
+        // The `-uitest-dark-mode` launch argument is the
+        // deterministic half: XCUIDevice appearance alone proved
+        // unreliable — the simulator did not apply it before launch
+        // in run 46287163526, and the dark test's Home screenshot
+        // rendered light. The app reads the argument at the root
+        // (OnBudgetApp) and forces Dark Mode; the device setting
+        // stays as the belt-and-braces half (it also darkens the
+        // system keyboard).
+        if name.contains("testDarkModeTheme") {
+            XCUIDevice.shared.appearance = .dark
+            app.launchArguments.append("-uitest-dark-mode")
+        } else {
+            XCUIDevice.shared.appearance = .light
+        }
         app.launch()
         // A previous test in this run may have left a session behind:
         // XCTest runs tests alphabetically, so the first test signs
@@ -687,6 +700,14 @@ final class OnBudgetUITests: XCTestCase {
         XCTAssertFalse(householdName.isEmpty, "Household creation failed — cannot run the dark-theme walk")
 
         // -- Home in Dark Mode -----------------------------------------
+        // The settle loop's centre taps (see
+        // settleNotificationAlertIfNeeded) can open a sheet on a
+        // fresh household's Home — the "Set Your Weekly Allowance"
+        // button sits near the centre — and a covering sheet eats
+        // the hero-card tap below (run 46287163526: the Set New
+        // Allowance sheet was already open in dark-01-home, so the
+        // Weekly sheet never opened). Dismiss any open sheet first.
+        dismissOpenSheetIfPresent()
         XCTAssertTrue(
             app.staticTexts.matching(
                 NSPredicate(format: "label CONTAINS 'left this week' OR label CONTAINS 'over budget'")
@@ -2759,6 +2780,23 @@ final class OnBudgetUITests: XCTestCase {
         add(attachment)
     }
 
+    /// Dismisses a sheet that is covering the current screen, if
+    /// one is open — the sheet header's Close (X). The settle
+    /// loop's centre taps can open one on a fresh household's Home
+    /// (see testDarkModeTheme): the tap that follows would hit the
+    /// sheet instead of the content behind it. No-op when no sheet
+    /// is open. Only the FIRST Close is tapped — a sheet over a
+    /// sheet is not a state this suite produces.
+    private func dismissOpenSheetIfPresent() {
+        let close = app.buttons["Close"]
+        guard close.waitForExistence(timeout: 3) else { return }
+        close.tap()
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, close.exists {
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+    }
+
     /// Dismisses the in-app walkthrough (11 steps) when it is
     /// showing, via its Skip button. It triggers on first Home
     /// entry for a fresh account — and every test creates a fresh
@@ -2814,11 +2852,16 @@ final class OnBudgetUITests: XCTestCase {
         Self.notificationAlertSettled = true
     }
 
-    /// True when Home's title (either household the tests join)
-    /// is visible — i.e. no overlay (notifications alert,
-    /// walkthrough) is covering Home.
+    /// True when Home's title (either household the tests join,
+    /// or the household the create-flow tests make) is visible —
+    /// i.e. no overlay (notifications alert, walkthrough) is
+    /// covering Home. The created household ("Cash Gift Test")
+    /// was missing here, so for create-flow tests this was always
+    /// false — the settle loop could never early-break on a
+    /// dismissed alert (dark theme, Nov 29, 2026).
     private func isHomeTitleVisible() -> Bool {
         app.staticTexts[proofHouseholdName].exists
             || app.staticTexts[videoHouseholdName].exists
+            || app.staticTexts["Cash Gift Test"].exists
     }
 }
