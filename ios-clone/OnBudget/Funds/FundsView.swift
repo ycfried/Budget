@@ -492,6 +492,18 @@ public struct FundsView: View {
             viewModel.fundNames = appState.fundNames
             await viewModel.refresh()
         }
+        .onAppear {
+            // Owner, Nov 29, 2026 — refresh the event funds when
+            // the Funds tab appears: the `.task` above loads once,
+            // so a fund created on another device (or a load that
+            // failed the first time) would otherwise sit stale
+            // until a pull-to-refresh or restart. Guarded on
+            // `eventFundsReady` so the first appear doesn't
+            // double-load — the task owns that one.
+            if viewModel.eventFundsReady {
+                Task { await viewModel.refreshEventFunds() }
+            }
+        }
         .onChange(of: appState.fundNames) { _, names in
             viewModel.fundNames = names
         }
@@ -524,10 +536,20 @@ public struct FundsView: View {
     private var rearrangeRow: some View {
         HStack {
             Spacer()
-            if isRearranging {
-                FundsSmallPrimaryButton("Done") { isRearranging = false }
+            // Owner, Nov 29, 2026 — the Reorder button rendered
+            // fully while the fund cards above were still loading
+            // skeletons. The whole page reveals on `cardsReady`
+            // (see eventFundsSection): until then the button's
+            // place is a skeleton of the same size, so nothing
+            // jumps when the cards land.
+            if viewModel.cardsReady {
+                if isRearranging {
+                    FundsSmallPrimaryButton("Done") { isRearranging = false }
+                } else {
+                    FundsSmallPrimaryButton("Reorder", systemImage: "line.3.horizontal") { isRearranging = true }
+                }
             } else {
-                FundsSmallPrimaryButton("Reorder", systemImage: "line.3.horizontal") { isRearranging = true }
+                SkeletonBlock(width: 118, height: 36, cornerRadius: 8)
             }
         }
     }
@@ -671,7 +693,7 @@ public struct FundsView: View {
     /// one small card per active fund (own allowance, spent,
     /// left — exactly like the Spending card), plus the Add
     /// button. No active funds yet: the section reads as one
-    /// "Add Event Fund" button under a short line, never an
+    /// "Add New Fund" button under a short line, never an
     /// empty card. While the funds are still loading, skeletons
     /// shaped like the cards (no "Loading…" text).
     private var eventFundsSection: some View {
@@ -679,14 +701,30 @@ public struct FundsView: View {
             Text("Event Funds")
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)
-            if !viewModel.eventFundsReady {
+            // Owner, Nov 29, 2026 — the section rendered fully
+            // while the four built-in fund cards above were still
+            // loading skeletons. The whole page reveals on
+            // `cardsReady`: until then this section stays a
+            // skeleton, like the cards. Its own `eventFundsReady`
+            // still gates the data (a slow funds load shows the
+            // skeleton, never a false empty state).
+            if !viewModel.eventFundsReady || !viewModel.cardsReady {
                 FundsDetailSkeleton()
+            } else if let error = viewModel.eventFundsError {
+                // Owner, Nov 29, 2026 — a failed funds load must
+                // never render as the empty "Add New Fund" state:
+                // a failed fetch looks exactly like "no funds".
+                // The error says so out loud, with a retry.
+                FundsErrorBox(error)
+                FundsTertiaryButton("Try Again") {
+                    Task { await viewModel.refreshEventFunds() }
+                }
             } else if viewModel.activeEventFunds.isEmpty {
                 Text("Set aside an allowance for one event — an anniversary, a holiday, a vacation — so its purchases don't eat your weekly spending.")
                     .font(.system(size: 14))
                     .foregroundStyle(Color(hex: "#6b7280"))
                 if isAdmin {
-                    FundsPrimaryButton("Add Event Fund") { eventFundForm = .create }
+                    FundsPrimaryButton("Add New Fund") { eventFundForm = .create }
                 }
             } else {
                 VStack(spacing: 16) {
@@ -695,7 +733,7 @@ public struct FundsView: View {
                     }
                 }
                 if isAdmin {
-                    FundsPrimaryButton("Add Event Fund") { eventFundForm = .create }
+                    FundsPrimaryButton("Add New Fund") { eventFundForm = .create }
                 }
             }
         }

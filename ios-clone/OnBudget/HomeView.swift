@@ -124,6 +124,14 @@ public final class HomeViewModel: ObservableObject {
     /// nothing is broken (or the fetch failed — a failed fetch leaves
     /// no banner rather than failing Home).
     @Published public var gmailErrorMessage: String?
+    /// Active event spending funds (owner, Nov 29, 2026 — a fund
+    /// must pop up on Home as soon as it exists, like on Funds).
+    /// Best-effort, like the Plaid map: a failed fetch leaves the
+    /// previous list, never fails Home. Spent per fund, from the
+    /// fund's tagged charges minus their linked refunds
+    /// (EventFund.spentCents) — the same figures as the Funds card.
+    @Published public var activeEventFunds: [EventFund] = []
+    @Published public var eventFundSpentCents: [UUID: Int] = [:]
 
     /// The in-flight refresh, if any — so a second caller (Home
     /// appearing while the boot preload is still running) awaits
@@ -321,6 +329,26 @@ public final class HomeViewModel: ObservableObject {
         let emailTask = Task<[EmailConnectionPublic], Error> {
             try await client.postgrest.emailConnections(householdId: householdId)
         }
+        // Active event spending funds (owner, Nov 29, 2026 — a fund
+        // must pop up on Home as soon as it exists): the funds list
+        // plus, per fund, its tagged charges (eventFundTransactions)
+        // and the household's refunds — the refunds themselves are
+        // not tagged, so spent needs both (EventFund.spentCents).
+        // One small fetch when no fund is active; best-effort like
+        // the Plaid map (a failed fetch leaves the previous list).
+        let eventFundsTask = Task<[(fund: EventFund, spentCents: Int)], Error> {
+            let funds = try await client.postgrest.eventFunds(householdId: householdId)
+            let today = TransactionFormatting.nyTodayString()
+            let active = funds.filter { $0.isActive(asOf: today) }
+            guard !active.isEmpty else { return [] }
+            let refunds = try await client.postgrest.refundRows(householdId: householdId)
+            var result: [(fund: EventFund, spentCents: Int)] = []
+            for fund in active {
+                let tagged = try await client.postgrest.eventFundTransactions(fundId: fund.id)
+                result.append((fund, EventFund.spentCents(transactions: tagged + refunds, fundId: fund.id)))
+            }
+            return result
+        }
 
         // Collect every result FIRST, then assign all sections
         // TOGETHER (owner, Nov 16, 2026 — build 38): the old code
@@ -510,6 +538,15 @@ public final class HomeViewModel: ObservableObject {
         // (or the fetch failed) — the banner only ever appears on a
         // real error connection, never on a load failure.
         gmailErrorMessage = GmailErrorBanner.message(for: gmailConnections ?? [])
+
+        // Active event funds (owner, Nov 29, 2026): best-effort —
+        // a failed fetch leaves the previous list, never fails
+        // Home. A fund that ended (or passed its end date) drops
+        // out of the list here, so its Home row disappears with it.
+        if let pairs = try? await eventFundsTask.value {
+            activeEventFunds = pairs.map(\.fund)
+            eventFundSpentCents = Dictionary(uniqueKeysWithValues: pairs.map { ($0.fund.id, $0.spentCents) })
+        }
 
         // Widget snapshot (build 17): the two numbers the Home-screen
         // widget shows — the same figures as the hero and Charity
@@ -2446,6 +2483,81 @@ private struct HomeCardSkeletonBody: View {
         }
     }
 
+    /// Active event funds on Home (owner, Nov 29, 2026): one
+    /// compact white card, one row per active fund — the same
+    /// quiet-row shape as the Savings / Overspent rows above
+    /// (icon + name + amount + chevron), with the fund's
+    /// Allowance / Spent / Left all visible: "Spent $X of $Y"
+    /// under the name, what is LEFT on the right, like the
+    /// Spending card's Available. Tapping a row opens the Funds
+    /// tab, where the fund's full card lives. Nothing renders
+    /// when there is no active fund.
+    @ViewBuilder
+    private var eventFundRows: some View {
+        if !viewModel.activeEventFunds.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(Array(viewModel.activeEventFunds.enumerated()), id: \.element.id) { index, fund in
+                    eventFundRow(fund)
+                    if index < viewModel.activeEventFunds.count - 1 {
+                        Rectangle()
+                            .fill(Color(hex: "#e7eaee"))
+                            .frame(height: 0.5)
+                            .padding(.horizontal, 16)
+                    }
+                }
+            }
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .fundCardShadow()
+            .accessibilityIdentifier("home.eventFunds")
+        }
+    }
+
+    private func eventFundRow(_ fund: EventFund) -> some View {
+        let spent = viewModel.eventFundSpentCents[fund.id] ?? 0
+        let left = fund.leftCents(spent: spent)
+        return Button { appState.selectedTab = .funds } label: {
+            HStack(spacing: 12) {
+                // The calendar glyph in the Spending theme colour
+                // (deep blue) — the same icon + theme as the
+                // fund's card on the Funds page.
+                Image(systemName: "calendar")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(StatCardTheme.spending.number)
+                    .frame(width: 22, height: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(fund.name)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color(hex: "#3c4654"))
+                        .lineLimit(1)
+                    Text("Spent \(MoneyFormat.formatCents(spent)) of \(MoneyFormat.formatCents(fund.amountCents))")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(MoneyFormat.formatCents(left))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                    Text("left")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#c3cad2"))
+            }
+            .frame(minHeight: 48)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.event-fund-\(fund.id.uuidString)")
+        .accessibilityLabel("\(fund.name), \(MoneyFormat.formatCents(left)) left of \(MoneyFormat.formatCents(fund.amountCents)), show fund")
+    }
+
     /// One quiet row (build 46 — the mockup): build 64 (P-6) — a
     /// small 20pt glyph in the fund's own colour directly on
     /// white, NO coloured circle disc; the fund name, the amount
@@ -3117,6 +3229,14 @@ private struct HomeCardSkeletonBody: View {
             // stuck on Classic now that the Settings switch is
             // gone (see the note above).
             simpleContent
+            // Owner, Nov 29, 2026 — an active event fund pops up
+            // on Home as soon as it exists, like on Funds. It
+            // lives inside `aboveContent` so its height is
+            // measured and the fitted Recent count shrinks to
+            // make room — Home stays non-scrollable, exactly the
+            // rows that fit. Only while active; nothing when
+            // there is no fund.
+            eventFundRows
             // Build 64 (F-18): Past Weeks as a VISIBLE
             // destination from Home — it used to hide behind
             // the Spending card's chevron (the Weekly sheet)

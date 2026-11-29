@@ -198,6 +198,10 @@ public final class FundsViewModel: ObservableObject {
     /// failure), so the Funds section can show its skeletons until
     /// it is known instead of a false empty state.
     @Published public var eventFundsReady = false
+    /// Owner, Nov 29, 2026 — a failed funds load must never read
+    /// as "no funds": the section shows this error + a retry
+    /// instead of the empty state (see eventFundsSection).
+    @Published public var eventFundsError: String?
 
     /// The funds that are live right now (active + not past their
     /// end date). Ended funds and date-expired funds do not show
@@ -463,14 +467,32 @@ public final class FundsViewModel: ObservableObject {
     /// best-effort, like the expenses — on any error the list
     /// reads empty rather than failing the page (the table may
     /// not exist yet on an old server; the load then throws and
-    /// the section is empty).
+    /// the section is empty). Owner, Nov 29, 2026: the failure
+    /// is now RECORDED (`eventFundsError`) so the section shows
+    /// the error + a retry instead of the empty "Add New Fund"
+    /// state — a failed fetch looks exactly like "no funds".
     private func loadEventFunds() async {
         defer { eventFundsReady = true }
         do {
             eventFunds = try await context.client.postgrest.eventFunds(householdId: context.householdId)
+            eventFundsError = nil
         } catch {
             eventFunds = []
+            eventFundsError = "Could not load event funds. Try again."
         }
+    }
+
+    /// Reload just the event funds (owner, Nov 29, 2026): the
+    /// retry after a failed load, and the refresh when the Funds
+    /// tab appears — the Funds view model loads once in `.task`,
+    /// so without this a fund created on another device (or a
+    /// load that failed the first time) would sit stale until a
+    /// pull-to-refresh or restart. The section shows its
+    /// skeleton while the reload runs.
+    public func refreshEventFunds() async {
+        eventFundsReady = false
+        eventFundsError = nil
+        await loadEventFunds()
     }
 
     /// Recurring expenses (build 67): best-effort, like the
@@ -1611,6 +1633,16 @@ public final class FundsViewModel: ObservableObject {
                 id: fundId, householdId: context.householdId, name: name, amountCents: amountCents,
                 durationType: durationType, durationDays: durationDays,
                 startsOn: startsOn ?? TransactionFormatting.nyTodayString(), endsOn: endsOn)
+            // Owner, Nov 29, 2026 — the created fund appears AT
+            // ONCE: the old path waited for the background full
+            // refresh (whole-history transactions first) to land,
+            // so the fund was invisible for seconds after the
+            // success toast — the owner created "Chanuka" and it
+            // appeared nowhere. The new fund is newest, so it
+            // goes first; the background refresh confirms it.
+            if let created {
+                eventFunds.insert(created, at: 0)
+            }
             succeed("Event fund created.")
             Task { await refresh() }
         }
@@ -2203,19 +2235,39 @@ public final class FundsViewModel: ObservableObject {
     /// Merge (Same Purchase) or separate via
     /// `resolve_duplicate_candidate`. Merge keeps the canonical row
     /// and excludes the duplicate — it NEVER deletes a row.
+    /// Optimistic resolve (owner, Nov 29, 2026 — the Same
+    /// Purchase button greyed out and lagged): the old path held
+    /// `guarded("dedupe-<id>")` across the RPC await PLUS a full
+    /// `refresh()`, and ReviewView greys both buttons while
+    /// `busyAction` is set — so the tap sat grey through the
+    /// round-trip and the reload. Now the card leaves the pending
+    /// list and the success toast shows AT ONCE, the RPC runs in
+    /// the background, and the refresh follows it; only a failure
+    /// brings the card back (at its old spot) with the error. The
+    /// synchronous removal is the double-tap guard — a second tap
+    /// finds the candidate already gone. Same path for Same
+    /// Purchase (merge) and Separate.
     public func resolveDuplicate(
         _ candidate: DuplicateCandidate,
         action: DuplicateResolutionAction,
         rememberAlias: Bool
     ) async {
-        await guarded("dedupe-\(candidate.id.uuidString)", title: "Could Not Resolve") {
-            try await context.client.rpcs.resolveDuplicateCandidate(
-                pCandidateId: candidate.id,
-                pAction: action,
-                pNote: "",
-                pRememberAlias: rememberAlias
-            )
-            await refresh()
+        guard let index = pendingDuplicates.firstIndex(where: { $0.id == candidate.id }) else { return }
+        pendingDuplicates.remove(at: index)
+        succeed(action == .merge ? "Marked as the same purchase." : "Kept as separate purchases.")
+        Task {
+            do {
+                try await context.client.rpcs.resolveDuplicateCandidate(
+                    pCandidateId: candidate.id,
+                    pAction: action,
+                    pNote: "",
+                    pRememberAlias: rememberAlias
+                )
+                await refresh()
+            } catch {
+                pendingDuplicates.insert(candidate, at: min(index, pendingDuplicates.count))
+                fail(title: "Could Not Resolve", error: error)
+            }
         }
     }
 
