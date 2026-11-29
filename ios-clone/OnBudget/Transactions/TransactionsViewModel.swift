@@ -65,6 +65,26 @@ public final class TransactionsViewModel {
     /// hardcoded default name.
     public var fundNames: [String: String] = [:]
 
+    /// The household's event spending funds (owner, Nov 28, 2026 —
+    /// core; supabase/event-funds.sql). Loaded best-effort with the
+    /// other extras in load(): a failed read leaves the list empty
+    /// (the table does not exist until the SQL lands) — the Actions
+    /// sheet then simply offers no fund options, never an error.
+    public var eventFunds: [EventFund] = []
+
+    /// The funds that are live right now (active + not past their
+    /// end date) — the only ones a purchase can be tagged to.
+    public var activeEventFunds: [EventFund] {
+        let today = TransactionFormatting.nyTodayString()
+        return eventFunds.filter { $0.isActive(asOf: today) }
+    }
+
+    /// The name of the event fund a row is tagged to, when it is.
+    public func eventFundName(for transaction: Transaction) -> String? {
+        guard let id = transaction.eventFundId else { return nil }
+        return eventFunds.first(where: { $0.id == id })?.name
+    }
+
     /// The funds' CURRENT display names (build 43, item 16).
     public var fundName: String { FundSectionID.fund.displayName(customNames: fundNames) }
     public var charityName: String { FundSectionID.charity.displayName(customNames: fundNames) }
@@ -562,6 +582,7 @@ public final class TransactionsViewModel {
                     guard let self else { return }
                     await self.loadAllowanceState()
                     await self.loadInstitutionMap()
+                    await self.loadEventFunds()
                 }
             } catch let error as OnBudgetError {
                 guard !Task.isCancelled else { return }
@@ -1178,6 +1199,67 @@ public final class TransactionsViewModel {
     private func applyLocalKind(_ kind: TransactionKind, to id: UUID) {
         guard loadedPage.contains(where: { $0.id == id }) else { return }
         loadedPage = loadedPage.map { $0.id == id ? $0.withKind(kind) : $0 }
+        if case .loaded = loadState {
+            loadState = .loaded(loadedPage)
+        }
+    }
+
+    // MARK: - Event spending funds (owner, Nov 28, 2026 — core)
+
+    /// Best-effort event-funds read (see `eventFunds`): a failed
+    /// read leaves the list empty, never an error state.
+    private func loadEventFunds() async {
+        do {
+            eventFunds = try await client.postgrest.eventFunds(householdId: householdId)
+        } catch {
+            eventFunds = []
+        }
+    }
+
+    /// Move a purchase onto an event fund, back to regular
+    /// spending (fund nil), or to a different fund — admin only,
+    /// charge rows only (the server enforces both, plus the fund
+    /// being active and in the same household). Optimistic, like
+    /// reclassify: the row's tag swaps locally and the success
+    /// toast fires at once, so the caller dismisses the Actions
+    /// sheet at once; the RPC + reload run in the background. On
+    /// failure the local tag reverts and the failure path fires.
+    public func setTransactionEventFund(_ transaction: Transaction, to fund: EventFund?) async -> Bool {
+        guard isAdmin else {
+            showAlert(title: "Admin Only", message: "Only the admin can move purchases to event funds.")
+            return false
+        }
+        let previousFundId = transaction.eventFundId
+        applyLocalEventFund(fund?.id, to: transaction.id)
+        if let fund {
+            confirm("Moved to \(fund.name) — it counts against the fund now, not weekly spending.", kind: .success)
+        } else {
+            confirm("Moved back to regular spending.", kind: .success)
+        }
+        Task {
+            do {
+                try await client.rpcs.setTransactionEventFund(pTransactionId: transaction.id, pFundId: fund?.id)
+                await reloadAfterMutation()
+            } catch let error as OnBudgetError {
+                applyLocalEventFund(previousFundId, to: transaction.id)
+                fail(title: "Could Not Move Purchase", message: error.displayMessage)
+                await reloadAfterMutation()
+            } catch {
+                applyLocalEventFund(previousFundId, to: transaction.id)
+                fail(title: "Could Not Move Purchase", message: OnBudgetError.displayMessage(for: error))
+                await reloadAfterMutation()
+            }
+        }
+        return true
+    }
+
+    /// Swap one loaded row's event-fund tag in place (optimistic
+    /// tag above): the list re-renders with the new counts at
+    /// once, and the background reload replaces it with the
+    /// server row.
+    private func applyLocalEventFund(_ fundId: UUID?, to id: UUID) {
+        guard loadedPage.contains(where: { $0.id == id }) else { return }
+        loadedPage = loadedPage.map { $0.id == id ? $0.withEventFundId(fundId) : $0 }
         if case .loaded = loadState {
             loadState = .loaded(loadedPage)
         }

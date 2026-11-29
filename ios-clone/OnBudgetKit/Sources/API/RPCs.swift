@@ -284,6 +284,77 @@ extension RPCClient {
     }
 }
 
+// MARK: - Event spending funds (owner, Nov 28, 2026 — core)
+
+extension RPCClient {
+    /// `create_event_fund(p_household_id, p_name, p_amount_cents,
+    /// p_duration_type, p_duration_days, p_starts_on, p_ends_on)`
+    /// (supabase/event-funds.sql). Admin only. Returns the new
+    /// fund id. Duration: 'lifetime' | 'days' | 'week' | 'month' |
+    /// 'dates'. `days` needs p_duration_days; 'dates' needs
+    /// p_ends_on; the rest ignore the trailing arguments (nil is
+    /// sent as JSON null, which the function treats as "not given").
+    public func createEventFund(
+        pHouseholdId: UUID, pName: String, pAmountCents: Int, pDurationType: String,
+        pDurationDays: Int? = nil, pStartsOn: String? = nil, pEndsOn: String? = nil
+    ) async throws -> UUID {
+        try await callScalar(name: "create_event_fund", params: [
+            "p_household_id": pHouseholdId.uuidString,
+            "p_name": pName,
+            "p_amount_cents": pAmountCents,
+            "p_duration_type": pDurationType,
+            "p_duration_days": pDurationDays ?? NSNull(),
+            "p_starts_on": pStartsOn ?? NSNull(),
+            "p_ends_on": pEndsOn ?? NSNull(),
+        ])
+    }
+
+    /// `update_event_fund(p_fund_id, p_name, p_amount_cents,
+    /// p_duration_type, p_duration_days, p_starts_on, p_ends_on)`
+    /// (supabase/event-funds.sql). Admin only. Any argument left
+    /// nil keeps its current value.
+    public func updateEventFund(
+        pFundId: UUID, pName: String? = nil, pAmountCents: Int? = nil, pDurationType: String? = nil,
+        pDurationDays: Int? = nil, pStartsOn: String? = nil, pEndsOn: String? = nil
+    ) async throws {
+        try await callVoid(name: "update_event_fund", params: [
+            "p_fund_id": pFundId.uuidString,
+            "p_name": pName ?? NSNull(),
+            "p_amount_cents": pAmountCents ?? NSNull(),
+            "p_duration_type": pDurationType ?? NSNull(),
+            "p_duration_days": pDurationDays ?? NSNull(),
+            "p_starts_on": pStartsOn ?? NSNull(),
+            "p_ends_on": pEndsOn ?? NSNull(),
+        ])
+    }
+
+    /// `end_event_fund(p_fund_id)` (supabase/event-funds.sql).
+    /// Admin only. A status change, not a delete: already-tagged
+    /// transactions stay tagged (and out of weekly spending).
+    public func endEventFund(pFundId: UUID) async throws {
+        try await callVoid(name: "end_event_fund", params: ["p_fund_id": pFundId.uuidString])
+    }
+
+    /// `delete_event_fund(p_fund_id)` (supabase/event-funds.sql).
+    /// Admin only. Untags the fund's transactions back to regular
+    /// spending first, then deletes the fund.
+    public func deleteEventFund(pFundId: UUID) async throws {
+        try await callVoid(name: "delete_event_fund", params: ["p_fund_id": pFundId.uuidString])
+    }
+
+    /// `set_transaction_event_fund(p_transaction_id, p_fund_id)`
+    /// (supabase/event-funds.sql). Admin only. A nil fund untags
+    /// the row back to regular spending. Only kind='charge' rows
+    /// can be tagged; the fund must be active and in the same
+    /// household as the transaction.
+    public func setTransactionEventFund(pTransactionId: UUID, pFundId: UUID?) async throws {
+        try await callVoid(name: "set_transaction_event_fund", params: [
+            "p_transaction_id": pTransactionId.uuidString,
+            "p_fund_id": pFundId?.uuidString ?? NSNull(),
+        ])
+    }
+}
+
 // MARK: - Refund linking
 
 extension RPCClient {

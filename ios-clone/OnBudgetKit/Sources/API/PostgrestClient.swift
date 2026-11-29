@@ -875,6 +875,37 @@ public struct PostgrestClient {
         return id
     }
 
+    /// Event spending funds for the household (owner, Nov 28, 2026
+    /// — core; supabase/event-funds.sql). Every row, newest first —
+    /// the client filters to active funds itself (isActive(asOf:)),
+    /// so an ended fund still loads for the "stays as it was"
+    /// history. Fault-tolerant at the call site: the table does not
+    /// exist until the SQL lands, so callers must treat a failure
+    /// as "no event funds yet", never as a page error.
+    public func eventFunds(householdId: UUID) async throws -> [EventFund] {
+        try await fetch(PostgrestQuery(
+            table: "event_funds",
+            columns: "id,household_id,name,amount_cents,duration_type,duration_days,starts_on,ends_on,status,created_at",
+            filters: [.householdId(householdId)],
+            orders: [PostgrestOrder("created_at", ascending: false)]
+        ))
+    }
+
+    /// The transactions tagged to one event fund, for its Spent
+    /// figure (EventFund.spentCents over these rows + their linked
+    /// refunds — the refunds themselves are not tagged, so the
+    /// caller also needs the household's refunds; FundsViewModel
+    /// loads them from the transactions already in memory where
+    /// it can, and falls back to this fetch). Newest first.
+    public func eventFundTransactions(fundId: UUID) async throws -> [Transaction] {
+        try await fetchAllPages(PostgrestQuery(
+            table: "transactions",
+            columns: "*",
+            filters: [.equal("event_fund_id", fundId.uuidString)],
+            orders: [PostgrestOrder("date", ascending: false), PostgrestOrder("created_at", ascending: false)]
+        ))
+    }
+
     /// Fund ledger kinds + amounts (live.js:1609). The select must
     /// include every non-optional `FundLedgerEntry` field
     /// (household_id, note) — a narrower select fails decoding

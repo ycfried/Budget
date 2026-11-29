@@ -108,8 +108,8 @@ async function fetchHouseholdTxns(
   client: any, householdId: string, withLinkage: boolean,
 ): Promise<{ rows: any[]; error: any }> {
   const cols = withLinkage
-    ? 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, original_purchase_id, created_at'
-    : 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, created_at';
+    ? 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, original_purchase_id, event_fund_id, created_at'
+    : 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, event_fund_id, created_at';
   const rows: any[] = [];
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
@@ -364,6 +364,7 @@ Deno.serve(async (req) => {
         const purchase: any = purchaseById.get(purchaseId);
         out.set(purchaseId, linkedRefundSpendingPortionCents(
           purchase.kind, purchase.amount_cents, purchase.fund_allocation_cents, totalRefunded,
+          purchase.event_fund_id != null,
         ));
       }
       return out;
@@ -491,7 +492,7 @@ Deno.serve(async (req) => {
         const w = weekStartOf(t.date);
         return isWeekLocked(w, currentWeekStart) && closeByWeek.has(w)
           && (t.kind === 'charge' || t.kind === 'fund_charge')
-          && t.excluded !== true && t.state !== 'reversed';
+          && t.excluded !== true && t.state !== 'reversed' && !t.event_fund_id;
       })
       .reduce((s: number, t: any) => s + (t.amount_cents ?? 0) - (t.fund_allocation_cents ?? 0), 0);
     const alreadyPostedLate = closes.reduce((s: number, c: any) => s + (c.late_adjustment_cents ?? 0), 0);
@@ -930,6 +931,14 @@ Deno.serve(async (req) => {
           if (purchase.excluded === true || purchase.state === 'excluded' || purchase.state === 'reversed'
             || (purchase.kind !== 'charge' && purchase.kind !== 'fund_charge')) {
             restorationsSkipped.push({ purchase_transaction_id: purchaseId, reason: 'purchase not restorable (excluded, reversed, or not a charge)' });
+            continue;
+          }
+          // Event funds (owner, Nov 28, 2026 — core): a refund on a
+          // purchase tagged to an event fund never counted toward
+          // weekly spending, so there is no spending surplus to
+          // restore — it goes back to the fund, not the week.
+          if (purchase.event_fund_id) {
+            restorationsSkipped.push({ purchase_transaction_id: purchaseId, reason: 'purchase is on an event fund' });
             continue;
           }
           const purchaseWeek = weekStartOf(purchase.date);

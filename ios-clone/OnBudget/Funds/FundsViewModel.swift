@@ -187,6 +187,33 @@ public final class FundsViewModel: ObservableObject {
     /// whose linked transaction is in the Trash.
     @Published public var expenses: [RecurringExpense] = []
 
+    // MARK: - Event spending funds (owner, Nov 28, 2026 — core)
+
+    /// The household's event funds, newest first (supabase/event-funds.sql).
+    /// Loaded best-effort, like `expenses`: a failed read leaves the
+    /// list empty (the table does not exist until the SQL lands) —
+    /// never a failed page.
+    @Published public var eventFunds: [EventFund] = []
+    /// True once the event-funds load has resolved (success or
+    /// failure), so the Funds section can show its skeletons until
+    /// it is known instead of a false empty state.
+    @Published public var eventFundsReady = false
+
+    /// The funds that are live right now (active + not past their
+    /// end date). Ended funds and date-expired funds do not show
+    /// as cards — their tagged purchases stay as they were, out of
+    /// weekly spending, but the card itself is gone.
+    public var activeEventFunds: [EventFund] {
+        let today = TransactionFormatting.nyTodayString()
+        return eventFunds.filter { $0.isActive(asOf: today) }
+    }
+
+    /// What one fund has spent, from the loaded whole-history
+    /// transactions (tagged charges minus their linked refunds).
+    public func eventFundSpentCents(_ fund: EventFund) -> Int {
+        EventFund.spentCents(transactions: allTransactions, fundId: fund.id)
+    }
+
     // MARK: - Calculator income (shared household store)
 
     /// The household's Calculator income sources (build 69,
@@ -370,6 +397,7 @@ public final class FundsViewModel: ObservableObject {
         async let debtLoad: Void = loadDebt()
         async let merchantRulesLoad: Void = loadMerchantRules()
         async let expensesLoad: Void = loadExpenses()
+        async let eventFundsLoad: Void = loadEventFunds()
         // Build 69 (owner, Nov 24, 2026 — "Calculator should be
         // per household"): the shared Calculator income loads here
         // too, so it is ready before the Calculator opens (no flash
@@ -397,6 +425,7 @@ public final class FundsViewModel: ObservableObject {
         await reviewLoad
         await merchantRulesLoad
         await expensesLoad
+        await eventFundsLoad
         // The Calculator's three inputs (transactions first,
         // income in the gate above, expenses just now) are all
         // known — the Calculator and the tag picker can reveal
@@ -427,6 +456,20 @@ public final class FundsViewModel: ObservableObject {
             merchantRules = try await context.client.postgrest.merchantRules(householdId: context.householdId)
         } catch {
             merchantRules = []
+        }
+    }
+
+    /// Event spending funds (owner, Nov 28, 2026 — core):
+    /// best-effort, like the expenses — on any error the list
+    /// reads empty rather than failing the page (the table may
+    /// not exist yet on an old server; the load then throws and
+    /// the section is empty).
+    private func loadEventFunds() async {
+        defer { eventFundsReady = true }
+        do {
+            eventFunds = try await context.client.postgrest.eventFunds(householdId: context.householdId)
+        } catch {
+            eventFunds = []
         }
     }
 
@@ -1542,6 +1585,93 @@ public final class FundsViewModel: ObservableObject {
             Task { await refresh() }
         }
         return created
+    }
+
+    // MARK: - Event spending funds (owner, Nov 28, 2026 — core)
+
+    /// Create an event fund: name + one-time amount + duration.
+    /// The amount is a SEPARATE cap the user puts in — NOT taken
+    /// from the weekly allowance, and no money moves (budget cap,
+    /// not a money pot). Returns the created fund so the caller
+    /// can close the form at once; the refresh runs in the
+    /// background, like createExpense.
+    public func createEventFund(
+        name: String, amountCents: Int, durationType: String,
+        durationDays: Int? = nil, startsOn: String? = nil, endsOn: String? = nil
+    ) async -> EventFund? {
+        var created: EventFund?
+        await guarded("create-event-fund", title: "Could Not Create Event Fund") {
+            guard context.isAdmin else {
+                throw OnBudgetError.forbidden("Only the admin can create event funds.")
+            }
+            let fundId = try await context.client.rpcs.createEventFund(
+                pHouseholdId: context.householdId, pName: name, pAmountCents: amountCents,
+                pDurationType: durationType, pDurationDays: durationDays, pStartsOn: startsOn, pEndsOn: endsOn)
+            created = EventFund(
+                id: fundId, householdId: context.householdId, name: name, amountCents: amountCents,
+                durationType: durationType, durationDays: durationDays,
+                startsOn: startsOn ?? TransactionFormatting.nyTodayString(), endsOn: endsOn)
+            succeed("Event fund created.")
+            Task { await refresh() }
+        }
+        return created
+    }
+
+    /// Change an event fund's name, amount, or duration — anytime,
+    /// while it is active. Any argument left nil keeps its current
+    /// value. The refresh runs in the background.
+    public func updateEventFund(
+        _ fund: EventFund, name: String? = nil, amountCents: Int? = nil, durationType: String? = nil,
+        durationDays: Int? = nil, startsOn: String? = nil, endsOn: String? = nil
+    ) async -> Bool {
+        var succeeded = false
+        await guarded("update-event-fund", title: "Could Not Save Event Fund") {
+            guard context.isAdmin else {
+                throw OnBudgetError.forbidden("Only the admin can change event funds.")
+            }
+            try await context.client.rpcs.updateEventFund(
+                pFundId: fund.id, pName: name, pAmountCents: amountCents, pDurationType: durationType,
+                pDurationDays: durationDays, pStartsOn: startsOn, pEndsOn: endsOn)
+            succeed("Event fund saved.")
+            succeeded = true
+            Task { await refresh() }
+        }
+        return succeeded
+    }
+
+    /// End an event fund: a status change, not a delete — the
+    /// unspent cap disappears with the card and already-tagged
+    /// purchases stay as they were. The refresh runs in the
+    /// background.
+    public func endEventFund(_ fund: EventFund) async -> Bool {
+        var succeeded = false
+        await guarded("end-event-fund", title: "Could Not End Event Fund") {
+            guard context.isAdmin else {
+                throw OnBudgetError.forbidden("Only the admin can end event funds.")
+            }
+            try await context.client.rpcs.endEventFund(pFundId: fund.id)
+            succeed("Event fund ended.")
+            succeeded = true
+            Task { await refresh() }
+        }
+        return succeeded
+    }
+
+    /// Delete an event fund: the server untags its transactions
+    /// back to regular spending first, then deletes the fund.
+    /// The refresh runs in the background.
+    public func deleteEventFund(_ fund: EventFund) async -> Bool {
+        var succeeded = false
+        await guarded("delete-event-fund", title: "Could Not Delete Event Fund") {
+            guard context.isAdmin else {
+                throw OnBudgetError.forbidden("Only the admin can delete event funds.")
+            }
+            try await context.client.rpcs.deleteEventFund(pFundId: fund.id)
+            succeed("Event fund deleted — its purchases count as regular spending again.")
+            succeeded = true
+            Task { await refresh() }
+        }
+        return succeeded
     }
 
     // MARK: - Calculator income (shared household store, build 69)

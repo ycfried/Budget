@@ -126,8 +126,8 @@ async function fetchHouseholdTxns(
   client: any, householdId: string, withLinkage: boolean,
 ): Promise<{ rows: any[]; error: any }> {
   const cols = withLinkage
-    ? 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, original_purchase_id, created_at'
-    : 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, created_at';
+    ? 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, original_purchase_id, event_fund_id, created_at'
+    : 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, event_fund_id, created_at';
   const rows: any[] = [];
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
@@ -398,6 +398,7 @@ Deno.serve(async (req) => {
         const purchase: any = purchaseById.get(purchaseId);
         chargesNet -= linkedRefundSpendingPortionCents(
           purchase.kind, purchase.amount_cents, purchase.fund_allocation_cents, totalRefunded,
+          purchase.event_fund_id != null,
         );
       }
     }
@@ -434,7 +435,7 @@ Deno.serve(async (req) => {
           const w = weekStartOf(t.date);
           return isWeekLocked(w, currentWeekStart) && closeByWeek.has(w)
             && (t.kind === 'charge' || t.kind === 'fund_charge')
-            && t.excluded !== true && t.state !== 'reversed';
+            && t.excluded !== true && t.state !== 'reversed' && !t.event_fund_id;
         })
         .reduce((s: number, t: any) => s + (t.amount_cents ?? 0) - (t.fund_allocation_cents ?? 0), 0);
       const alreadyPosted = closes.reduce((s: number, c: any) => s + (c.late_adjustment_cents ?? 0), 0);

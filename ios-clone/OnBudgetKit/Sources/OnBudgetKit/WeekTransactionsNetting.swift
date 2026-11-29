@@ -102,8 +102,13 @@ public enum WeekTransactionsNetting {
         /// A charge's net contribution to weekly spending:
         /// gross minus whatever the fund covers (0 for a plain
         /// charge, the whole amount for a fund charge).
+        /// Event funds (owner, Nov 28, 2026 — core): a charge
+        /// tagged to an event fund contributes 0 — it counts
+        /// against the fund, not the week (same rule as the
+        /// server engine's chargeContribution).
         func netContribution(of tx: Transaction) -> Int {
-            max(0, tx.amountCents - tx.fundAllocationCents)
+            guard tx.eventFundId == nil else { return 0 }
+            return max(0, tx.amountCents - tx.fundAllocationCents)
         }
         let live = shown.filter {
             !$0.isInTrash && $0.state != .reversed

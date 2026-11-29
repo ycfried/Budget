@@ -571,6 +571,113 @@ public struct TransactionActionsSheet: View {
         }
     }
 
+    /// Event funds (owner, Nov 28, 2026 — core): a purchase can be
+    /// tagged to an active event fund from this sheet — admin only,
+    /// charge rows only, live rows only. The section shows whenever
+    /// there is an active fund to pick, or the row is already
+    /// tagged (so it can be moved back to regular spending even
+    /// after its fund ended — the fund list then offers only the
+    /// "Regular Spending" row).
+    private var showEventFundSection: Bool {
+        guard transaction.kind == .charge, isAdmin,
+              transaction.state != .reversed, !transaction.isInTrash else { return false }
+        return !viewModel.activeEventFunds.isEmpty || transaction.eventFundId != nil
+    }
+
+    /// One event-fund row in the section below: the fund name, what
+    /// it does ("Counts against the fund, not weekly spending"), and
+    /// a checkmark when this row is already on that fund. Tapping a
+    /// fund tags the row at once (optimistic, like reclassify —
+    /// the sheet dismisses and the toast confirms); tapping
+    /// "Regular Spending" untags it.
+    @ViewBuilder
+    private func eventFundRow(fund: EventFund?, isCurrent: Bool) -> some View {
+        let label = fund?.name ?? "Regular Spending"
+        let subline = fund == nil
+            ? "Counts as a purchase against weekly spending"
+            : "Counts against the fund, not weekly spending"
+        let chip = ZStack {
+            RoundedRectangle(cornerRadius: 7)
+                .fill(Color(hex: DesignTokens.inkHex).opacity(0.12))
+                .frame(width: 30, height: 30)
+            Image(systemName: fund == nil ? "bag" : "calendar")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color(hex: DesignTokens.inkHex))
+        }
+        if isCurrent {
+            HStack(spacing: 12) {
+                chip
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(hex: DesignTokens.inkHex))
+                    Text(subline)
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color(hex: "#6b7280"))
+                }
+                Spacer()
+                Image(systemName: "checkmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
+            }
+            .padding(.vertical, 12)
+        } else {
+            Button {
+                Task {
+                    _ = await viewModel.setTransactionEventFund(transaction, to: fund)
+                    onDismiss()
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    chip
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label)
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Color(hex: DesignTokens.inkHex))
+                        Text(subline)
+                            .font(.system(size: 14))
+                            .foregroundStyle(Color(hex: "#6b7280"))
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#6b7280"))
+                }
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// The "Event Fund" section of the list flow (see
+    /// `showEventFundSection`): the active funds first, then
+    /// "Regular Spending" when the row is tagged. Its own small
+    /// muted header, like the "Savings" section — it reads as its
+    /// own group instead of a continuation of the counting rows.
+    @ViewBuilder
+    private var eventFundSection: some View {
+        if showEventFundSection {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Event Fund")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(hex: "#6b7280"))
+                VStack(spacing: 0) {
+                    let funds = viewModel.activeEventFunds
+                    ForEach(funds) { fund in
+                        eventFundRow(fund: fund, isCurrent: transaction.eventFundId == fund.id)
+                        if fund.id != funds.last?.id || transaction.eventFundId != nil {
+                            Divider()
+                        }
+                    }
+                    if transaction.eventFundId != nil {
+                        eventFundRow(fund: nil, isCurrent: false)
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Body
 
     /// Build 75 (owner, Nov 25, 2026 — Actions sheet header):
@@ -892,6 +999,11 @@ public struct TransactionActionsSheet: View {
                     .font(.system(size: 14))
                     .foregroundStyle(Color(hex: "#6b7280"))
             }
+            // Event funds (owner, Nov 28, 2026 — core): the fund
+            // picker lives below the counting actions, in its own
+            // section — tagging a purchase is a counting choice,
+            // and it sits next to the other math-driving actions.
+            eventFundSection
         }
     }
 

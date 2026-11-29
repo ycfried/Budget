@@ -971,6 +971,11 @@ public struct TransactionsView: View {
                             // a row in a pending duplicate pair
                             // carries a blue dot on its icon.
                             isPendingDuplicate: pendingDuplicateIds.contains(transaction.id),
+                            // Event funds (owner, Nov 28, 2026 —
+                            // core): the small label for which fund
+                            // the row is on, resolved from the
+                            // loaded funds (nil when untagged).
+                            eventFundName: viewModel.eventFundName(for: transaction),
                             onToggle: {
                                 if viewModel.expandedTransactionId == transaction.id {
                                     viewModel.expandedTransactionId = nil

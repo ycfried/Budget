@@ -234,6 +234,13 @@ public struct FundsView: View {
     /// 18, 2026): opened by the "Calculate" button in the
     /// expanded Spending card.
     @State private var showCalculator = false
+    /// Event spending funds (owner, Nov 28, 2026 — core): the
+    /// create / edit form target, the expanded event-fund card,
+    /// and the End / Delete confirms. Nil means no form open.
+    @State private var eventFundForm: EventFundFormTarget?
+    @State private var expandedEventFundId: UUID?
+    @State private var endingEventFund: EventFund?
+    @State private var deletingEventFund: EventFund?
     /// The merged Adjust This Week's Budget sheet (build 68,
     /// item 29): the ONE entry point for the one-time top-up
     /// and the temporary total on the Spending card.
@@ -310,6 +317,13 @@ public struct FundsView: View {
                             fundContainer(for: id)
                         }
                     }
+                    // Event spending funds (owner, Nov 28, 2026 —
+                    // core): the active funds sit below the four
+                    // built-in fund cards, each a small card that
+                    // works like the Spending card (own allowance,
+                    // spent, left) — plus the Add button, the one
+                    // Funds-page entry point for creating a fund.
+                    eventFundsSection
                 }
             }
             .padding()
@@ -420,6 +434,54 @@ public struct FundsView: View {
                 },
                 onClose: { renamingFund = nil }
             )
+        }
+        .sheet(item: $eventFundForm) { target in
+            EventFundFormSheet(
+                target: target,
+                viewModel: viewModel,
+                onClose: { eventFundForm = nil }
+            )
+        }
+        // End confirm (owner, Nov 28, 2026 — core): ending is a
+        // status change, not a delete — the unspent cap disappears
+        // with the card and already-tagged purchases stay as they
+        // were. The two buttons are different colours (blue
+        // primary, grey tertiary) — never two alike.
+        .alert(
+            "End This Event Fund?",
+            isPresented: Binding(
+                get: { endingEventFund != nil },
+                set: { if !$0 { endingEventFund = nil } }
+            ),
+            presenting: endingEventFund
+        ) { fund in
+            Button("End Fund") {
+                Task { _ = await viewModel.endEventFund(fund) }
+                endingEventFund = nil
+            }
+            Button("Keep It", role: .cancel) { endingEventFund = nil }
+        } message: { fund in
+            Text("“\(fund.name)” ends. Its unspent allowance disappears with the card — purchases already on it stay as they were.")
+        }
+        // Delete confirm (owner, Nov 28, 2026 — core): deleting
+        // untags the fund's purchases back to regular spending
+        // first — the dialog says so. Delete is the standard
+        // destructive red; Keep It is the cancel role.
+        .alert(
+            "Delete This Event Fund?",
+            isPresented: Binding(
+                get: { deletingEventFund != nil },
+                set: { if !$0 { deletingEventFund = nil } }
+            ),
+            presenting: deletingEventFund
+        ) { fund in
+            Button("Delete", role: .destructive) {
+                Task { _ = await viewModel.deleteEventFund(fund) }
+                deletingEventFund = nil
+            }
+            Button("Keep It", role: .cancel) { deletingEventFund = nil }
+        } message: { fund in
+            Text("“\(fund.name)” is deleted and its purchases move back to regular spending.")
         }
         .task {
             // Build 43 (owner, Nov 17, 2026 — item 16): the view
@@ -602,6 +664,91 @@ public struct FundsView: View {
     // detail sits below it on plain white, so the whole thing reads
     // as one group — the editor used to sit below the card, outside
     // it.
+
+    // MARK: - Event spending funds (owner, Nov 28, 2026 — core)
+
+    /// The event-funds block below the four built-in fund cards:
+    /// one small card per active fund (own allowance, spent,
+    /// left — exactly like the Spending card), plus the Add
+    /// button. No active funds yet: the section reads as one
+    /// "Add Event Fund" button under a short line, never an
+    /// empty card. While the funds are still loading, skeletons
+    /// shaped like the cards (no "Loading…" text).
+    private var eventFundsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Event Funds")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(DesignTokens.ink)
+            if !viewModel.eventFundsReady {
+                FundsDetailSkeleton()
+            } else if viewModel.activeEventFunds.isEmpty {
+                Text("Set aside an allowance for one event — an anniversary, a holiday, a vacation — so its purchases don't eat your weekly spending.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color(hex: "#6b7280"))
+                if isAdmin {
+                    FundsPrimaryButton("Add Event Fund") { eventFundForm = .create }
+                }
+            } else {
+                VStack(spacing: 16) {
+                    ForEach(viewModel.activeEventFunds) { fund in
+                        eventFundCard(fund)
+                    }
+                }
+                if isAdmin {
+                    FundsPrimaryButton("Add Event Fund") { eventFundForm = .create }
+                }
+            }
+        }
+    }
+
+    /// One event-fund card: the face shows what is LEFT of the
+    /// cap (like the Spending card's Available), the expanded
+    /// detail shows Allowance / Spent / Left plus the duration.
+    /// Admin-only Edit / End / Delete live in the detail: Edit
+    /// is the primary blue, End the ink outline, Delete the
+    /// standard destructive red — three buttons, three different
+    /// treatments (standing button rule).
+    private func eventFundCard(_ fund: EventFund) -> some View {
+        let spent = viewModel.eventFundSpentCents(fund)
+        let left = fund.leftCents(spent: spent)
+        return FundsExpandableCard(
+            title: fund.name,
+            amountText: MoneyFormat.formatCents(left),
+            isExpanded: expandedEventFundId == fund.id,
+            isLoading: !viewModel.eventFundsReady,
+            theme: .spending,
+            iconName: "calendar",
+            accessibilityLabel: "\(fund.name), \(MoneyFormat.formatCents(left)) left of \(MoneyFormat.formatCents(fund.amountCents))",
+            onToggle: {
+                expandedEventFundId = expandedEventFundId == fund.id ? nil : fund.id
+            },
+            fundDescription: "A one-time allowance for \(fund.name). Purchases on this fund count against it, not against weekly spending. Unspent allowance disappears when the fund ends.",
+        ) {
+            if !viewModel.eventFundsReady {
+                FundsDetailSkeleton()
+            } else {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        FundsBreakdownRow("Allowance", value: MoneyFormat.formatCents(fund.amountCents))
+                        FundsBreakdownRow("Spent", value: MoneyFormat.formatCents(spent))
+                        FundsBreakdownRow("Left", value: MoneyFormat.formatCents(left))
+                        FundsBreakdownRow("Duration", value: fund.durationLabel)
+                    }
+                    if isAdmin {
+                        Divider()
+                        VStack(alignment: .leading, spacing: 12) {
+                            FundsPrimaryButton("Edit Fund") { eventFundForm = .edit(fund) }
+                            HStack(spacing: 12) {
+                                FundsInkOutlineButton("End Fund") { endingEventFund = fund }
+                                FundsDangerButton("Delete") { deletingEventFund = fund }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("funds.event-fund-\(fund.id.uuidString)")
+    }
 
     private var spendingCard: some View {
         FundsExpandableCard(
@@ -3819,5 +3966,184 @@ public struct WeeklyBudgetCalculatorContent: View {
         // Build 69: the remove deletes from the shared household
         // store through the view model (any member may remove).
         Task { await viewModel.removeCalculatorIncome(item) }
+    }
+}
+
+// MARK: - Event spending funds (owner, Nov 28, 2026 — core)
+
+/// The event-fund form target: create a new fund, or edit an
+/// active one (name, amount, or duration — anytime).
+enum EventFundFormTarget: Identifiable {
+    case create
+    case edit(EventFund)
+
+    var id: String {
+        switch self {
+        case .create: return "create"
+        case .edit(let fund): return fund.id.uuidString
+        }
+    }
+
+    var fund: EventFund? {
+        if case .edit(let fund) = self { return fund }
+        return nil
+    }
+}
+
+/// Create / edit an event spending fund: name, a one-time amount,
+/// and a duration — lifetime, a number of days, a week, a month,
+/// or exact dates on a calendar. The amount is a SEPARATE cap the
+/// user puts in — NOT taken from the weekly allowance, and no
+/// money moves (budget cap, not a money pot). The recurring
+/// funding schedule is NOT built here (core only).
+///
+/// Save is the primary blue; Cancel is the grey tertiary — two
+/// different treatments, never two alike (standing button rule).
+/// Both stay tappable; a bad field shows the soft-red error box
+/// instead of greying the button out. A failed save keeps the
+/// sheet open with the typed input, so the user can retry.
+struct EventFundFormSheet: View {
+    let target: EventFundFormTarget
+    @ObservedObject public var viewModel: FundsViewModel
+    let onClose: () -> Void
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var name: String = ""
+    @State private var amountText: String = ""
+    @State private var durationType: String = "lifetime"
+    @State private var durationDays: Int = 14
+    @State private var startsOn: Date = Date()
+    @State private var endsOn: Date = Date()
+    @State private var fieldError: String?
+
+    private var amountCents: Int? { MoneyFormat.parseDollarsStrict(amountText) }
+    private var isEdit: Bool { target.fund != nil }
+
+    private static let isoFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = TimeZone(identifier: "America/New_York")
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter
+    }()
+
+    private static func date(from iso: String) -> Date? { isoFormatter.date(from: iso) }
+    private static func isoString(from date: Date) -> String { isoFormatter.string(from: date) }
+
+    private var durationOptions: [(value: String, label: String)] {
+        [
+            ("lifetime", "Lifetime"),
+            ("days", "Days"),
+            ("week", "Week"),
+            ("month", "Month"),
+            ("dates", "Exact Dates"),
+        ]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(title: isEdit ? "Edit Event Fund" : "New Event Fund", onClose: onClose)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        FieldLabel("Name", required: true)
+                        FundsTextField("Anniversary", text: $name)
+                    }
+                    FundsMoneyField("Amount", text: $amountText)
+                    VStack(alignment: .leading, spacing: 4) {
+                        FieldLabel("Duration", required: true)
+                        Picker("Duration", selection: $durationType) {
+                            ForEach(durationOptions, id: \.value) { option in
+                                Text(option.label).tag(option.value)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    if durationType == "days" {
+                        Stepper("Number of days: \(durationDays)", value: $durationDays, in: 1...365)
+                            .font(.system(size: 15))
+                            .foregroundStyle(DesignTokens.ink)
+                    }
+                    if durationType == "dates" {
+                        DatePicker("Starts", selection: $startsOn, displayedComponents: .date)
+                            .font(.system(size: 15))
+                        DatePicker("Ends", selection: $endsOn, in: startsOn..., displayedComponents: .date)
+                            .font(.system(size: 15))
+                    }
+                    Text("Purchases on this fund count against it — not against weekly spending, and not against charity. Unspent allowance disappears when the fund ends.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color(hex: "#6b7280"))
+                    if let fieldError {
+                        FundsErrorBox(fieldError)
+                    }
+                    FundsPrimaryButton(isEdit ? "Save Changes" : "Create Event Fund") {
+                        save()
+                    }
+                    FundsTertiaryButton("Cancel") { onClose() }
+                }
+            }
+        }
+        .padding()
+        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .presentationBackground(.white)
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            if let fund = target.fund {
+                name = fund.name
+                amountText = String(format: "%.2f", Double(fund.amountCents) / 100.0)
+                durationType = fund.durationType
+                durationDays = fund.durationDays ?? 14
+                startsOn = Self.date(from: fund.startsOn) ?? Date()
+                endsOn = Self.date(from: fund.endsOn ?? fund.startsOn) ?? Date()
+            }
+        }
+    }
+
+    private func save() {
+        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmedName.isEmpty else {
+            fieldError = "Give the fund a name."
+            return
+        }
+        guard let cents = amountCents, cents > 0 else {
+            fieldError = "Enter an amount more than $0.00."
+            return
+        }
+        let starts = Self.isoString(from: startsOn)
+        let ends: String?
+        let days: Int?
+        switch durationType {
+        case "days":
+            days = durationDays
+            ends = nil
+        case "dates":
+            days = nil
+            ends = Self.isoString(from: endsOn)
+            guard ends! >= starts else {
+                fieldError = "The end date must be on or after the start date."
+                return
+            }
+        default:
+            days = nil
+            ends = nil
+        }
+        fieldError = nil
+        Task {
+            if let fund = target.fund {
+                if await viewModel.updateEventFund(
+                    fund, name: trimmedName, amountCents: cents, durationType: durationType,
+                    durationDays: days, startsOn: starts, endsOn: ends
+                ) {
+                    onClose()
+                }
+            } else {
+                if await viewModel.createEventFund(
+                    name: trimmedName, amountCents: cents, durationType: durationType,
+                    durationDays: days, startsOn: starts, endsOn: ends
+                ) != nil {
+                    onClose()
+                }
+            }
+        }
     }
 }

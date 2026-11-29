@@ -208,6 +208,14 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
     public let dedupeHash: String
     /// The purchase this refund is linked to, if any.
     public let originalPurchaseId: UUID?
+    /// The event spending fund this purchase is tagged to, if any
+    /// (owner, Nov 28, 2026 — core; supabase/event-funds.sql).
+    /// A tagged purchase counts against the fund, NOT against
+    /// weekly spending and NOT against charity. Optional decode so
+    /// rows fetched before the column existed still decode. The
+    /// `= nil` default keeps the memberwise init (and every
+    /// existing call site) compiling without the new argument.
+    public let eventFundId: UUID? = nil
     /// State before the row was excluded (`pre_exclusion_state`,
     /// `n4-pre-exclusion-state.sql`) — what restore puts back.
     public let preExclusionState: String?
@@ -233,7 +241,25 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
             state: state, kind: kind, fundAllocationCents: fundAllocationCents,
             excluded: excluded, excludeReason: excludeReason, late: late,
             externalId: externalId, dedupeHash: dedupeHash,
-            originalPurchaseId: originalPurchaseId, preExclusionState: preExclusionState,
+            originalPurchaseId: originalPurchaseId, eventFundId: eventFundId,
+            preExclusionState: preExclusionState,
+            plaidPendingTransactionId: plaidPendingTransactionId,
+            plaidTransactionId: plaidTransactionId, createdAt: createdAt)
+    }
+
+    /// A copy of this row tagged to (or untagged from) an event
+    /// fund — the optimistic tag in TransactionsViewModel swaps the
+    /// loaded row's tag at once, so the list re-renders with the
+    /// new counts before the server round-trip lands.
+    public func withEventFundId(_ fundId: UUID?) -> Transaction {
+        Transaction(
+            id: id, householdId: householdId, date: date, merchant: merchant,
+            amountCents: amountCents, cardSuffix: cardSuffix, source: source,
+            state: state, kind: kind, fundAllocationCents: fundAllocationCents,
+            excluded: excluded, excludeReason: excludeReason, late: late,
+            externalId: externalId, dedupeHash: dedupeHash,
+            originalPurchaseId: originalPurchaseId, eventFundId: fundId,
+            preExclusionState: preExclusionState,
             plaidPendingTransactionId: plaidPendingTransactionId,
             plaidTransactionId: plaidTransactionId, createdAt: createdAt)
     }
@@ -256,7 +282,13 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
     /// (supabase/transfer-backfill.sql), not papered over here.
     /// Callers filter Trash out first (isInTrash); this helper
     /// only decides the kind/state part.
-    public var countsAsPurchase: Bool { kind == .charge && state != .reversed }
+    public var countsAsPurchase: Bool {
+        // Event funds (owner, Nov 28, 2026 — core): a purchase
+        // tagged to an event fund counts against the fund, not the
+        // week's Purchases — same rule as the server engine
+        // (chargeContribution returns 0 for tagged rows).
+        kind == .charge && state != .reversed && eventFundId == nil
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, date, merchant, state, kind, excluded, late
@@ -269,6 +301,7 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
         case externalId = "external_id"
         case dedupeHash = "dedupe_hash"
         case originalPurchaseId = "original_purchase_id"
+        case eventFundId = "event_fund_id"
         case preExclusionState = "pre_exclusion_state"
         case plaidPendingTransactionId = "plaid_pending_transaction_id"
         case plaidTransactionId = "plaid_transaction_id"

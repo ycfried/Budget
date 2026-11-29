@@ -58,6 +58,12 @@ public struct TransactionRowView: View {
     /// of a pending duplicate pair — a small blue dot sits on
     /// the icon's corner so it can be spotted in the list.
     let isPendingDuplicate: Bool
+    /// Event funds (owner, Nov 28, 2026 — core): the name of the
+    /// event fund this row is tagged to, when it is — the row
+    /// shows a small label for which fund it is on. Nil renders
+    /// nothing. The name comes from the owning view (the view
+    /// model resolves it from the loaded funds).
+    let eventFundName: String?
     let onToggle: () -> Void
     let onActions: () -> Void
 
@@ -69,6 +75,7 @@ public struct TransactionRowView: View {
         searchQuery: String = "",
         isRefunded: Bool = false,
         isPendingDuplicate: Bool = false,
+        eventFundName: String? = nil,
         onToggle: @escaping () -> Void,
         onActions: @escaping () -> Void
     ) {
@@ -79,6 +86,7 @@ public struct TransactionRowView: View {
         self.searchQuery = searchQuery
         self.isRefunded = isRefunded
         self.isPendingDuplicate = isPendingDuplicate
+        self.eventFundName = eventFundName
         self.onToggle = onToggle
         self.onActions = onActions
     }
@@ -232,6 +240,17 @@ public struct TransactionRowView: View {
                                 Text(TransactionFormatting.stateWord(for: transaction))
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(DesignTokens.muted)
+                            }
+                            // Event funds (owner, Nov 28, 2026 —
+                            // core): the small label for which fund
+                            // the row is on. Plain grey text like
+                            // the other badges — no pill (owner,
+                            // Nov 17, 2026 — Version A).
+                            if let eventFundName {
+                                Text("· \(eventFundName)")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.muted)
+                                    .lineLimit(1)
                             }
                             Spacer()
                             // Date + card sit at the row's trailing edge —
