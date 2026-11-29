@@ -190,7 +190,7 @@ function int(v) {
 // ---------------------------------------------------------------------------
 // Transaction counting rules (FINAL A4/A7, audit P0-12, P1-5).
 // A row is a plain object with: amount_cents, kind, state, excluded,
-// fund_allocation_cents. These helpers are pure and shared by
+// fund_allocation_cents, event_fund_id. These helpers are pure and shared by
 // compute-week and week-close; neither function invents its own filter.
 // ---------------------------------------------------------------------------
 
@@ -256,8 +256,14 @@ export function isPostedRefund(t) {
 // and reversed rows contribute 0 here — refunds are applied only via
 // linkage (open weeks) or restoration (locked weeks), never by
 // blindly netting every negative row.
+// Event funds (owner, Nov 28, 2026 — core): a charge tagged to an
+// event fund contributes 0 to weekly spending — it counts against
+// the fund, not the week. The tag is a plain column
+// (transactions.event_fund_id), so rows fetched before the column
+// existed simply have it undefined and count as before.
 export function chargeContribution(t) {
   if (isExcludedFromMath(t)) return 0;
+  if (t.event_fund_id != null) return 0;
   if (t.kind === 'charge' || t.kind === 'fund_charge') {
     return (t.amount_cents ?? 0) - (t.fund_allocation_cents ?? 0);
   }
@@ -306,7 +312,12 @@ export function chargeContribution(t) {
 // the classification helper. Shared fixture for the list side
 // (Swift WeekTransactionsNetting must compute the same total):
 // supabase/tests/f1-owner-refund-rule.test.mjs.
-export function linkedRefundSpendingPortionCents(purchaseKind, purchaseAmountCents, fundAllocationCents, totalRefundedCents) {
+export function linkedRefundSpendingPortionCents(purchaseKind, purchaseAmountCents, fundAllocationCents, totalRefundedCents, isEventFund = false) {
+  // Event funds (owner, Nov 28, 2026 — core): a refund on a purchase
+  // tagged to an event fund nets 0 against weekly spending — the
+  // purchase never counted toward the week, so its refund cannot
+  // reduce the week either (it goes back to the fund).
+  if (isEventFund) return 0;
   const amount = Math.max(0, Math.floor(purchaseAmountCents ?? 0));
   const fund = Math.min(Math.max(0, Math.floor(fundAllocationCents ?? 0)), amount);
   const refunded = Math.max(0, Math.floor(totalRefundedCents ?? 0));
