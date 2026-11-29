@@ -212,10 +212,13 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
     /// (owner, Nov 28, 2026 — core; supabase/event-funds.sql).
     /// A tagged purchase counts against the fund, NOT against
     /// weekly spending and NOT against charity. Optional decode so
-    /// rows fetched before the column existed still decode. The
-    /// `= nil` default keeps the memberwise init (and every
-    /// existing call site) compiling without the new argument.
-    public let eventFundId: UUID? = nil
+    /// rows fetched before the column existed still decode (a
+    /// missing key decodes as nil). No `= nil` default here: a
+    /// `let` with a declaration default cannot also be assigned
+    /// in the explicit init below ("may only be initialized
+    /// once", upload run 117) — the init's own default parameter
+    /// is what keeps existing call sites compiling.
+    public let eventFundId: UUID?
     /// State before the row was excluded (`pre_exclusion_state`,
     /// `n4-pre-exclusion-state.sql`) — what restore puts back.
     public let preExclusionState: String?
