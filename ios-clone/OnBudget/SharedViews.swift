@@ -16,6 +16,7 @@
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
+import ObjectiveC
 #endif
 import OnBudgetKit
 
@@ -320,6 +321,17 @@ public struct BackButton: View {
     public var body: some View {
         Button(action: action) {
             Image(systemName: "chevron.left")
+                // Build 124 (owner, Nov 29, 2026 — fourth report
+                // of a hard-to-tap back chevron): the bare glyph
+                // is ~9x15pt, far below the 44pt HIG minimum, so
+                // the button was nearly untappable. Same chevron,
+                // same colour, same size, same placement — only
+                // the hit area grows to 44x44 (the SheetHeader
+                // chevron already had this; the shared button
+                // never did, so every call site inherited the
+                // tiny target).
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(BackButtonStyle())
         .accessibilityLabel("Back")
@@ -795,12 +807,27 @@ public struct BrandedLoader: View {
 // view controller that finds its navigation controller and forces
 // the gesture recogniser back on whenever its view appears or
 // lays out (SwiftUI re-disables it when a new screen is pushed,
-// so a one-time call is not enough). The delegate is deliberately
-// left alone — SwiftUI owns it, and only the enabled flag is
-// forced. Attach with `.enableSwipeBack()` inside any
-// NavigationStack content (the Transactions tab + its subpages,
-// the Settings cover). No behaviour changes besides the gesture:
-// the back buttons keep working exactly as before.
+// so a one-time call is not enough).
+//
+// Build 124 (owner, Nov 29, 2026 — FOURTH report of a dead edge
+// swipe): forcing the enabled flag alone was NOT enough, and it
+// actively broke the build-111 fallback — the fallback stands
+// down whenever the flag is on, so with the flag forced on and
+// the system gesture never beginning (its delegate refuses while
+// the bar is hidden), NO gesture popped. So the enabler now also
+// installs a forwarding delegate (`PopGestureDelegate`) that
+// permits the gesture to begin whenever there is a page to pop
+// — the only override; every other delegate answer is forwarded
+// to the original delegate, so scroll-view simultaneity and the
+// interactive transition behave exactly as before. The delegate
+// is stored as an associated object on the navigation controller
+// (the gesture holds its delegate weakly), and the install is
+// idempotent: if SwiftUI swaps the delegate back, the next
+// appear/layout re-wraps the new one. Attach with
+// `.enableSwipeBack()` inside any NavigationStack content (the
+// Transactions tab + its subpages, the Settings cover). No
+// behaviour changes besides the gesture: the back buttons keep
+// working exactly as before.
 public struct SwipeBackEnabler: UIViewControllerRepresentable {
     public init() {}
 
@@ -822,10 +849,94 @@ public struct SwipeBackEnabler: UIViewControllerRepresentable {
         }
 
         private func enablePopGesture() {
-            guard let navigationController else { return }
-            navigationController.interactivePopGestureRecognizer?.isEnabled = true
+            guard let navigationController,
+                  let gesture = navigationController.interactivePopGestureRecognizer else { return }
+            gesture.isEnabled = true
+            // Already ours (the associated object may have been
+            // lost while the gesture still holds it) — re-store
+            // it and stop; never wrap our own delegate.
+            if let current = gesture.delegate as? PopGestureDelegate {
+                objc_setAssociatedObject(navigationController, &popGestureDelegateKey, current, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+                return
+            }
+            // Wrap whatever delegate is there now (SwiftUI / the
+            // navigation controller itself) so its other answers
+            // keep working; only `gestureRecognizerShouldBegin`
+            // is overridden, and only to drop the hidden-nav-bar
+            // refusal — the stack-depth and mid-transition guards
+            // are replicated inside the delegate.
+            let delegate = PopGestureDelegate(nav: navigationController, original: gesture.delegate)
+            objc_setAssociatedObject(navigationController, &popGestureDelegateKey, delegate, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            gesture.delegate = delegate
         }
     }
+}
+
+/// The delegate behind `.enableSwipeBack()` (build 124): the one
+/// override is `gestureRecognizerShouldBegin`, which permits the
+/// interactive pop whenever there is a page to pop and no
+/// transition is in flight — the navigation controller's own
+/// delegate refuses while the bar is hidden, which is what killed
+/// the swipe. Every other delegate method is forwarded to the
+/// original delegate, so the gesture's arbitration with scroll
+/// views and other recognisers is unchanged.
+private final class PopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
+    private weak var nav: UINavigationController?
+    private weak var original: UIGestureRecognizerDelegate?
+
+    init(nav: UINavigationController, original: UIGestureRecognizerDelegate?) {
+        self.nav = nav
+        self.original = original
+        super.init()
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let nav, nav.viewControllers.count > 1 else { return false }
+        // Never start a pop mid-transition (a push/pop already in
+        // flight) — the system's own delegate refuses there too.
+        if nav.transitionCoordinator != nil { return false }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        original?.gestureRecognizer?(gestureRecognizer, shouldRecognizeSimultaneouslyWith: otherGestureRecognizer) ?? false
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        original?.gestureRecognizer?(gestureRecognizer, shouldRequireFailureOf: otherGestureRecognizer) ?? false
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        original?.gestureRecognizer?(gestureRecognizer, shouldBeRequiredToFailBy: otherGestureRecognizer) ?? false
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        original?.gestureRecognizer?(gestureRecognizer, shouldReceive: touch) ?? true
+    }
+}
+
+/// Associated-object key holding the installed `PopGestureDelegate`
+/// on its navigation controller (the gesture holds its delegate
+/// weakly, so something must retain it for the life of the stack).
+private var popGestureDelegateKey: UInt8 = 0
+
+/// A touch that starts inside a control which itself consumes a
+/// horizontal drag keeps the touch — the edge swipe must not steal
+/// a drag the user meant for the control (a slider thumb parked
+/// at 0% sits at the left edge; a text field's cursor/selection
+/// is a drag too). A plain button does NOT consume a drag — a
+/// swipe starting on it is not a tap — so it no longer blocks
+/// the edge swipe. The old any-UIControl refusal blocked swipes
+/// starting on the full-width button rows that fill most sheets
+/// (build 124). Used by both edge-swipe enablers below.
+private func edgeSwipeBlockedByControl(in view: UIView, at point: CGPoint) -> Bool {
+    guard let hit = view.hitTest(point, with: nil) else { return false }
+    var current: UIView? = hit
+    while let view = current {
+        if view is UISlider || view is UISwitch || view is UITextField || view is UITextView { return true }
+        current = view.superview
+    }
+    return false
 }
 
 public extension View {
@@ -923,19 +1034,12 @@ public struct PopSwipeBackEnabler: UIViewControllerRepresentable {
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let nav = navigationController, nav.viewControllers.count > 1 else { return false }
-            // A control under the touch (a slider thumb parked at
-            // the left edge, a full-width button) keeps the touch
-            // — the pop must not steal a drag the user meant for
-            // the control.
+            // A drag-consuming control under the touch keeps it —
+            // a plain button does not block the edge swipe
+            // (build 124; see `edgeSwipeBlockedByControl`).
             if let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer {
                 let point = pan.location(in: nav.view)
-                if let hit = nav.view.hitTest(point, with: nil) {
-                    var view: UIView? = hit
-                    while let current = view {
-                        if current is UIControl { return false }
-                        view = current.superview
-                    }
-                }
+                if edgeSwipeBlockedByControl(in: nav.view, at: point) { return false }
             }
             return true
         }
@@ -944,12 +1048,19 @@ public struct PopSwipeBackEnabler: UIViewControllerRepresentable {
             guard gesture.state == .ended else { return }
             guard let nav = navigationController, nav.viewControllers.count > 1 else { return }
             // The system interactive pop gesture owns the swipe
-            // while it is enabled — stand down and let it pop.
-            // Only when SwiftUI has turned it off (hidden nav bar)
-            // does this fallback pop instead. Never a double pop:
-            // a pop that already happened leaves count at 1 and
-            // the guard above stops this one.
-            if nav.interactivePopGestureRecognizer?.isEnabled == true { return }
+            // while a pop transition is actually in flight — stand
+            // down then and never double-pop. But do NOT stand
+            // down merely because the system gesture is *enabled*:
+            // `.enableSwipeBack()` forces that flag on, and with
+            // the nav bar hidden the system gesture never begins
+            // despite being enabled — standing down on the flag
+            // left NO gesture popping (owner, Nov 29, 2026, build
+            // 124 — the fourth report of a dead edge swipe). The
+            // transition coordinator is the true signal: non-nil
+            // only while a pop is actually happening. A pop that
+            // already happened leaves count at 1 and the guard
+            // above stops this one.
+            if nav.transitionCoordinator != nil { return }
             // A real swipe, not a tap-and-wobble at the edge.
             guard gesture.translation(in: nav.view).x > 60 else { return }
             nav.popViewController(animated: true)
@@ -1065,29 +1176,27 @@ public struct SheetSwipeBackEnabler: UIViewControllerRepresentable {
             if let nav = embeddedNavigationController(in: target), nav.viewControllers.count > 1 {
                 return false
             }
-            // A control under the touch (a slider thumb parked at
-            // the left edge, a full-width button) keeps the touch
-            // — the sheet must not steal a drag the user meant for
-            // the control.
+            // A drag-consuming control under the touch keeps it —
+            // a plain button does not block the edge swipe
+            // (build 124; see `edgeSwipeBlockedByControl`).
             let point = pan.location(in: target.view)
-            if let hit = target.view.hitTest(point, with: nil) {
-                var view: UIView? = hit
-                while let current = view {
-                    if current is UIControl { return false }
-                    view = current.superview
-                }
-            }
+            if edgeSwipeBlockedByControl(in: target.view, at: point) { return false }
             return true
         }
 
         @objc private func handleEdgePan(_ gesture: UIScreenEdgePanGestureRecognizer) {
             guard gesture.state == .ended else { return }
+            // A real swipe, not a tap-and-wobble at the edge
+            // (build 124 — same 60pt bar as the pop fallback, so
+            // a stray touch on a form sheet cannot dismiss it).
+            guard let target = presentedViewController(),
+                  gesture.translation(in: target.view).x > 60 else { return }
             // A back step, when the sheet has one (a sub-flow) —
             // otherwise dismiss the sheet/cover.
             if let onBack {
                 onBack()
             } else {
-                presentedViewController()?.dismiss(animated: true)
+                target.dismiss(animated: true)
             }
         }
     }

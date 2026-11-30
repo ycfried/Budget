@@ -1128,6 +1128,14 @@ public struct TourOverlayView: View {
                     Button { back() } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 15, weight: .semibold))
+                            // Build 124 (owner, Nov 29, 2026): the
+                            // bare glyph was ~9x15pt and nearly
+                            // untappable — 44x44 hit area, same
+                            // ink chevron. (Not the shared
+                            // BackButton: that one is blue; the
+                            // tour's Back is deliberately ink.)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     // Nov 26, 2026 (walkthrough refresh — standing
                     // button rule, strengthened Nov 23): the Back

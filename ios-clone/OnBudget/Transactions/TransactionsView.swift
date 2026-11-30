@@ -1623,11 +1623,10 @@ struct DateRangeCalendarView: View {
             // Clear squeeze the leading item — and a truncated
             // button must never ship. A symbol cannot truncate.
             ToolbarItem(placement: .topBarLeading) {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                }
-                .buttonStyle(BackButtonStyle())
-                .accessibilityLabel("Back")
+                // Build 124 (owner, Nov 29, 2026): the shared
+                // BackButton — the bare chevron here was ~9x15pt
+                // and nearly untappable.
+                BackButton(action: { dismiss() })
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button("Clear") { choose(.allTime) }

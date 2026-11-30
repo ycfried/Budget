@@ -47,6 +47,12 @@ struct VideoTutorialView: View {
                     .padding(.vertical, 16)
             }
         }
+        // Build 124 (owner, Nov 29, 2026): swipe-right dismisses
+        // the video too — a full-screen cover has no dismiss
+        // gesture, and Skip/Done was the only way out. The swipe
+        // calls dismiss() (marks the video seen) instead of a raw
+        // dismiss, so it never shows again.
+        .sheetSwipeBack(onBack: { dismiss() })
         .onAppear {
             guard player == nil else { return }
             guard let url = Bundle.main.url(forResource: "StageWalkthrough", withExtension: "mp4") else { return }
