@@ -275,6 +275,12 @@ export type MerchantRule = {
   match_type: 'exact' | 'includes' | 'prefix';
   display_name: string;
   fixed_kind?: string | null;
+  // P2P method the merchant is always paid by (owner, Nov 30, 2026):
+  // the fallback when the bank's raw name carries no P2P word —
+  // Plaid strips the marker from some descriptions (Amex checking
+  // Zelle arrives as just "ELLA SELLEI"), so the rule is the only
+  // memory. Null = no taught method.
+  p2p_method?: string | null;
   created_at?: string;
 };
 
@@ -317,19 +323,22 @@ export function matchMerchantRule(
 }
 
 // Apply the best matching rule to a merchant name. Returns the
-// display merchant (normalized UPPER) and a kind override (null
-// when the rule has no fixed kind or the sign guard blocks it).
+// display merchant (normalized UPPER), a kind override (null
+// when the rule has no fixed kind or the sign guard blocks it),
+// and a P2P method override (null when the rule teaches none —
+// the method has no sign guard: a Zelle payment can be a charge
+// or income, and the tag is a payment-method field, not a kind).
 export function applyMerchantRuleToMerchant(
   rules: MerchantRule[],
   merchant: string,
   amountCents: number,
-): { merchant: string; kindOverride: string | null } {
+): { merchant: string; kindOverride: string | null; p2pMethod: string | null } {
   const rule = matchMerchantRule(rules, merchant);
-  if (!rule) return { merchant: normalizeMerchant(merchant), kindOverride: null };
+  if (!rule) return { merchant: normalizeMerchant(merchant), kindOverride: null, p2pMethod: null };
   const kindOverride = fixedKindApplies(rule.fixed_kind ?? null, amountCents)
     ? String(rule.fixed_kind)
     : null;
-  return { merchant: normalizeMerchant(rule.display_name), kindOverride };
+  return { merchant: normalizeMerchant(rule.display_name), kindOverride, p2pMethod: rule.p2p_method ?? null };
 }
 
 // Best-effort rule load for one household (ingestion path). Never
@@ -341,7 +350,7 @@ export async function loadMerchantRules(
 ): Promise<MerchantRule[]> {
   try {
     const { data, error } = await supabaseAdmin.from('merchant_rules')
-      .select('pattern_key, pattern_squash, match_type, display_name, fixed_kind, created_at')
+      .select('pattern_key, pattern_squash, match_type, display_name, fixed_kind, p2p_method, created_at')
       .eq('household_id', householdId)
       .order('created_at', { ascending: true });
     if (error || !data) return [];
