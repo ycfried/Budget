@@ -555,7 +555,31 @@ Deno.serve(async (req) => {
         console.error('gmail-poll: push-notify call failed');
       }
     }
-    return json({ ...totals, errors, minutes_since_previous_poll: minutesSincePreviousPoll, stale });
+
+    // Auto-merge sweep (owner, Nov 30, 2026 — Pariser's/Sunoco):
+    // an email alert whose bank row already existed should have been
+    // skipped by the bank-first guard above, but a guard miss (or a
+    // future ingest path without one) leaves a Bank+Email pair
+    // sitting in Review for a manual tap. The pending-queue pass
+    // merges exactly the eligible pairs — the same bar as the PR #107
+    // backfill (Bank+Email only, same amount/kind, dates within 2
+    // days, same card, merchants related, never TOIREMORG, never two
+    // bank rows) — so a missed pair heals itself within one poll
+    // cycle (~5 min) instead of waiting on the owner. Best-effort,
+    // never fails the poll.
+    let autoMerged = 0;
+    try {
+      const { data: sweepRows, error: sweepErr } = await supabaseAdmin.rpc(
+        'auto_merge_pending_bank_email_duplicates',
+        { p_household_id: householdId },
+      );
+      if (!sweepErr && Array.isArray(sweepRows)) {
+        autoMerged = sweepRows.filter((r) => r?.outcome === 'merged').length;
+      }
+    } catch {
+      console.error('gmail-poll: auto-merge sweep failed (best-effort)');
+    }
+    return json({ ...totals, auto_merged: autoMerged, errors, minutes_since_previous_poll: minutesSincePreviousPoll, stale });
   } catch (e) {
     console.error('gmail-poll failed:', (e as Error)?.message ?? e);
     return json({ error: 'email check failed' }, 500);
