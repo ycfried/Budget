@@ -164,10 +164,13 @@ def main():
     # Entitlements: exactly the two approved App Groups files (build
     # 17 widget). Nothing else may carry an entitlements file, and
     # each approved file may contain ONLY its approved keys — a stray
-    # key (e.g. push) would silently change what the app can do.
+    # key would silently change what the app can do.
     # The app (OnBudget) also carries Associated Domains (owner, Nov
-    # 29, 2026 — build 122, Universal Links for the password reset);
-    # the widget carries App Groups only — it needs no applinks.
+    # 29, 2026 — build 122, Universal Links for the password reset)
+    # and aps-environment production (owner, Nov 30, 2026 — push
+    # fix: without it APNs refuses to issue a device token, so no
+    # phone ever registered); the widget carries App Groups only —
+    # it needs no applinks and no push.
     approved_entitlements = {
         "OnBudget": "OnBudget/OnBudget.entitlements",
         "OnBudgetWidget": "OnBudgetWidget/OnBudgetWidget.entitlements",
@@ -176,6 +179,7 @@ def main():
         "OnBudget": {
             "com.apple.security.application-groups": ["group.com.onbudget.ios"],
             "com.apple.developer.associated-domains": ["applinks:getstag.us"],
+            "aps-environment": "production",
         },
         "OnBudgetWidget": {
             "com.apple.security.application-groups": ["group.com.onbudget.ios"],
