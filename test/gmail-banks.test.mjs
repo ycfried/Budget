@@ -302,6 +302,12 @@ test('parseEmailAlert: bank sources dispatch to the generic parser; unknown sour
 test('buildAlertQuery: Amex keeps its subject clause; all nine banks are sender-clauses', () => {
   const q = buildAlertQuery();
   assert.ok(q.includes('from:(americanexpress.com) subject:"Large Purchase"'), 'Amex clause unchanged');
+  // Nov 29, 2026: ONE brace group — Gmail treats two { } groups
+  // separated by a space as AND, not OR, so the two-group form
+  // matched nothing at all. Pin the single-group shape.
+  assert.equal(q.includes('} {'), false, 'must be a single brace group, not two');
+  assert.ok(q.startsWith('{('), 'Amex clause parenthesised inside the group');
+  assert.ok(q.endsWith(')}'), 'single closing brace');
   for (const domain of ['chase.com', 'bofa.com', 'bankofamerica.com', 'wellsfargo.com', 'citibank.com', 'citi.com', 'capitalone.com', 'discover.com', 'usbank.com', 'pnc.com', 'td.com', 'tdbank.com']) {
     assert.ok(q.includes(domain), `query missing ${domain}`);
   }

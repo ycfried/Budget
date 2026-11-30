@@ -211,6 +211,6 @@ test('filterNewMessageIds: drops already-processed ids only', () => {
   assert.deepEqual(filterNewMessageIds([], ['a']), []);
 });
 
-test('buildAlertQuery: Amex Large Purchase clause kept; nine banks added as sender clauses (Nov 26, 2026)', () => {
-  assert.equal(buildAlertQuery(), '{from:(americanexpress.com) subject:"Large Purchase"} {from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}');
+test('buildAlertQuery: Amex Large Purchase clause kept; nine banks added as sender clauses (Nov 26, 2026; single brace group Nov 29, 2026)', () => {
+  assert.equal(buildAlertQuery(), '{(from:(americanexpress.com) subject:"Large Purchase") from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}');
 });
