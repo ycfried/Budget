@@ -1304,13 +1304,20 @@ struct WidgetView: View {
 
     /// Rectangular lock screen widget — the main one: two rows,
     /// label left, amount right, in the lock screen's small
-    /// rectangular slot.
+    /// rectangular slot. The labels are static text, so they render
+    /// unredacted in every state — in the sample placeholder the
+    /// gallery preview still names both rows ("Spending" /
+    /// "Tzedaka") beside the skeleton bars, instead of showing
+    /// blank redacted bars. Amounts keep the shared build-48
+    /// behaviour: real numbers for a real-data placeholder, skeleton
+    /// bars only when no snapshot was ever loaded.
     private func accessoryRectangular(snapshot: WidgetSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(spendingLabel(for: snapshot))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(DesignTokens.muted)
+                    .unredacted()
                 Spacer()
                 if isPlaceholder {
                     skeletonBar(width: 56, height: 17)
@@ -1327,6 +1334,7 @@ struct WidgetView: View {
                 Text(charityLabel(for: snapshot))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(DesignTokens.muted)
+                    .unredacted()
                 Spacer()
                 if isPlaceholder {
                     skeletonBar(width: 56, height: 17)
@@ -1345,11 +1353,15 @@ struct WidgetView: View {
 
     /// Inline lock screen widget — one line with both amounts.
     /// A single Text, so the system lays it out as one lock-screen
-    /// line; it shrinks rather than truncating.
+    /// line; it shrinks rather than truncating. The placeholder
+    /// line is static text, so it renders unredacted — the gallery
+    /// preview names both funds ("Spending — · Tzedaka —") even
+    /// before any snapshot exists, instead of a blank redacted bar.
     private func accessoryInline(snapshot: WidgetSnapshot) -> some View {
         Group {
             if isPlaceholder {
                 Text("Spending — · Tzedaka —")
+                    .unredacted()
             } else {
                 Text("\(spendingLabel(for: snapshot)) \(MoneyFormat.wholeDollars(cents: snapshot.availableCents)) · \(charityLabel(for: snapshot)) \(MoneyFormat.wholeDollars(cents: snapshot.charityRemainingCents))")
             }
@@ -1364,7 +1376,16 @@ struct WidgetView: View {
     /// the weekly Spending amount in the middle, with a progress
     /// ring for the spent fraction of the allowance (the same
     /// fraction as the Home widget's donut). Over budget the ring
-    /// is full red, like the donut.
+    /// is full red, like the donut. A small "SPENDING" label sits
+    /// under the amount (owner, Nov 30, 2026 — on the lock screen
+    /// the two circles showed only amounts, so there was no way to
+    /// tell Spending from Tzedaka). The label is static text, not
+    /// data: it renders unredacted in every state, including the
+    /// sample placeholder, so the gallery preview names the widget
+    /// before any snapshot exists. The amount keeps its 13pt bold;
+    /// a real-data placeholder renders it through the shared
+    /// build-48 opt-out (body .unredacted() + isPlaceholder), and
+    /// only the sample — no snapshot ever loaded — skeletons.
     private func accessoryCircular(snapshot: WidgetSnapshot) -> some View {
         let fraction = snapshot.spentFraction ?? 0
         let overBudget = snapshot.availableCents < 0
@@ -1380,15 +1401,23 @@ struct WidgetView: View {
                     )
                     .rotationEffect(.degrees(-90))
             }
-            if isPlaceholder {
-                skeletonBar(width: 28, height: 13)
-            } else {
-                Text(MoneyFormat.wholeDollars(cents: snapshot.availableCents))
-                    .font(.system(size: 13, weight: .bold))
-                    .monospacedDigit()
+            VStack(spacing: 1) {
+                if isPlaceholder {
+                    skeletonBar(width: 28, height: 13)
+                } else {
+                    Text(MoneyFormat.wholeDollars(cents: snapshot.availableCents))
+                        .font(.system(size: 13, weight: .bold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(overBudget ? DesignTokens.errorText : DesignTokens.deep)
+                }
+                Text("SPENDING")
+                    .font(.system(size: 8, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .foregroundStyle(overBudget ? DesignTokens.errorText : DesignTokens.deep)
+                    .foregroundStyle(DesignTokens.deep)
+                    .unredacted()
             }
         }
         .widgetURL(homeURL)
@@ -1401,7 +1430,13 @@ struct WidgetView: View {
     /// fraction as the Tzedaka donut). The ring and the figure are
     /// primary blue, the Tzedaka treatment. No fill is faked: with
     /// nothing committed yet the fraction is nil and the ring is an
-    /// empty track. Tapping opens the Tzedaka fund.
+    /// empty track. Tapping opens the Tzedaka fund. A small
+    /// "TZEDAKA" label sits under the amount, in the same primary
+    /// blue (owner, Nov 30, 2026 — the two circles were otherwise
+    /// identical amounts with no way to tell them apart). Like the
+    /// Spending label it is static text and renders unredacted in
+    /// every state, including the sample placeholder, so the gallery
+    /// preview names the widget before any snapshot exists.
     private func accessoryCircularTzedaka(snapshot: WidgetSnapshot) -> some View {
         let fraction = snapshot.charityGivenFraction ?? 0
         return ZStack {
@@ -1416,15 +1451,23 @@ struct WidgetView: View {
                     )
                     .rotationEffect(.degrees(-90))
             }
-            if isPlaceholder {
-                skeletonBar(width: 28, height: 13)
-            } else {
-                Text(MoneyFormat.wholeDollars(cents: snapshot.charityRemainingCents))
-                    .font(.system(size: 13, weight: .bold))
-                    .monospacedDigit()
+            VStack(spacing: 1) {
+                if isPlaceholder {
+                    skeletonBar(width: 28, height: 13)
+                } else {
+                    Text(MoneyFormat.wholeDollars(cents: snapshot.charityRemainingCents))
+                        .font(.system(size: 13, weight: .bold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(DesignTokens.primary)
+                }
+                Text("TZEDAKA")
+                    .font(.system(size: 8, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .foregroundStyle(DesignTokens.primary)
+                    .unredacted()
             }
         }
         .widgetURL(tzedakaURL)
