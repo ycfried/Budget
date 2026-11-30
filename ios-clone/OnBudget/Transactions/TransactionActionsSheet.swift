@@ -659,7 +659,7 @@ public struct TransactionActionsSheet: View {
     private var eventFundSection: some View {
         if showEventFundSection {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Event Fund")
+                Text("Spending Fund")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(DesignTokens.muted)
                 VStack(spacing: 0) {

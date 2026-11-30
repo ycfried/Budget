@@ -475,11 +475,55 @@ public final class FundsViewModel: ObservableObject {
         defer { eventFundsReady = true }
         do {
             eventFunds = try await context.client.postgrest.eventFunds(householdId: context.householdId)
+            applyStoredEventFundOrder()
             eventFundsError = nil
         } catch {
             eventFunds = []
-            eventFundsError = "Could not load event funds. Try again."
+            eventFundsError = "Could not load spending funds. Try again."
         }
+    }
+
+    /// The user's Spending-fund order, per household (owner, Nov
+    /// 29, 2026 — the Spending fund cards are reorderable among
+    /// themselves in their own section, like the four regular
+    /// funds): the ordered fund ids, stored in UserDefaults —
+    /// the same pattern as the regular funds' `hb-fund-order`
+    /// (FundsView). The server has no order column; the fetch
+    /// returns newest first, and this re-sorts it into the
+    /// stored order. Funds not in the stored list (newly created,
+    /// or created on another device) go first, in fetched order,
+    /// so a new fund still appears at once; ids for funds that
+    /// no longer exist drop out of the stored list.
+    private var eventFundOrderKey: String {
+        "hb-event-fund-order-\(context.householdId.uuidString)"
+    }
+
+    private func saveEventFundOrder() {
+        UserDefaults.standard.set(eventFunds.map(\.id.uuidString), forKey: eventFundOrderKey)
+    }
+
+    private func applyStoredEventFundOrder() {
+        guard let raw = UserDefaults.standard.array(forKey: eventFundOrderKey) as? [String], !raw.isEmpty else { return }
+        let storedIds = raw.compactMap { UUID(uuidString: $0) }
+        guard !storedIds.isEmpty else { return }
+        let byId = Dictionary(uniqueKeysWithValues: eventFunds.map { ($0.id, $0) })
+        let ordered = storedIds.compactMap { byId[$0] }
+        let unlisted = eventFunds.filter { !storedIds.contains($0.id) }
+        eventFunds = unlisted + ordered
+        // Drop ids for funds that no longer exist, so the stored
+        // list never accumulates stale entries.
+        UserDefaults.standard.set(eventFunds.map(\.id.uuidString), forKey: eventFundOrderKey)
+    }
+
+    /// Move one Spending fund to another's slot (the drop
+    /// delegate's live reorder, like the regular funds): the
+    /// order saves at once, so it survives the next fetch.
+    public func moveEventFund(from draggedId: UUID, to targetId: UUID) {
+        guard let from = eventFunds.firstIndex(where: { $0.id == draggedId }),
+              let to = eventFunds.firstIndex(where: { $0.id == targetId }),
+              from != to else { return }
+        eventFunds = FundOrderMove.moved(eventFunds, from: from, to: to)
+        saveEventFundOrder()
     }
 
     /// Reload just the event funds (owner, Nov 29, 2026): the
@@ -1622,9 +1666,9 @@ public final class FundsViewModel: ObservableObject {
         durationDays: Int? = nil, startsOn: String? = nil, endsOn: String? = nil
     ) async -> EventFund? {
         var created: EventFund?
-        await guarded("create-event-fund", title: "Could Not Create Event Fund") {
+        await guarded("create-event-fund", title: "Could Not Create Spending Fund") {
             guard context.isAdmin else {
-                throw OnBudgetError.forbidden("Only the admin can create event funds.")
+                throw OnBudgetError.forbidden("Only the admin can create spending funds.")
             }
             let fundId = try await context.client.rpcs.createEventFund(
                 pHouseholdId: context.householdId, pName: name, pAmountCents: amountCents,
@@ -1642,8 +1686,12 @@ public final class FundsViewModel: ObservableObject {
             // goes first; the background refresh confirms it.
             if let created {
                 eventFunds.insert(created, at: 0)
+                // The new fund goes first — and the stored order
+                // records it there, so the next fetch keeps it
+                // first instead of re-sorting by creation date.
+                saveEventFundOrder()
             }
-            succeed("Event fund created.")
+            succeed("Spending fund created.")
             Task { await refresh() }
         }
         return created
@@ -1657,14 +1705,14 @@ public final class FundsViewModel: ObservableObject {
         durationDays: Int? = nil, startsOn: String? = nil, endsOn: String? = nil
     ) async -> Bool {
         var succeeded = false
-        await guarded("update-event-fund", title: "Could Not Save Event Fund") {
+        await guarded("update-event-fund", title: "Could Not Save Spending Fund") {
             guard context.isAdmin else {
-                throw OnBudgetError.forbidden("Only the admin can change event funds.")
+                throw OnBudgetError.forbidden("Only the admin can change spending funds.")
             }
             try await context.client.rpcs.updateEventFund(
                 pFundId: fund.id, pName: name, pAmountCents: amountCents, pDurationType: durationType,
                 pDurationDays: durationDays, pStartsOn: startsOn, pEndsOn: endsOn)
-            succeed("Event fund saved.")
+            succeed("Spending fund saved.")
             succeeded = true
             Task { await refresh() }
         }
@@ -1677,12 +1725,12 @@ public final class FundsViewModel: ObservableObject {
     /// background.
     public func endEventFund(_ fund: EventFund) async -> Bool {
         var succeeded = false
-        await guarded("end-event-fund", title: "Could Not End Event Fund") {
+        await guarded("end-event-fund", title: "Could Not End Spending Fund") {
             guard context.isAdmin else {
-                throw OnBudgetError.forbidden("Only the admin can end event funds.")
+                throw OnBudgetError.forbidden("Only the admin can end spending funds.")
             }
             try await context.client.rpcs.endEventFund(pFundId: fund.id)
-            succeed("Event fund ended.")
+            succeed("Spending fund ended.")
             succeeded = true
             Task { await refresh() }
         }
@@ -1694,12 +1742,12 @@ public final class FundsViewModel: ObservableObject {
     /// The refresh runs in the background.
     public func deleteEventFund(_ fund: EventFund) async -> Bool {
         var succeeded = false
-        await guarded("delete-event-fund", title: "Could Not Delete Event Fund") {
+        await guarded("delete-event-fund", title: "Could Not Delete Spending Fund") {
             guard context.isAdmin else {
-                throw OnBudgetError.forbidden("Only the admin can delete event funds.")
+                throw OnBudgetError.forbidden("Only the admin can delete spending funds.")
             }
             try await context.client.rpcs.deleteEventFund(pFundId: fund.id)
-            succeed("Event fund deleted — its purchases count as regular spending again.")
+            succeed("Spending fund deleted — its purchases count as regular spending again.")
             succeeded = true
             Task { await refresh() }
         }

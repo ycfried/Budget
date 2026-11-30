@@ -219,6 +219,22 @@ public struct FundsView: View {
     /// Build 44 (owner, Nov 18, 2026): the jiggle wobble is removed
     /// — no jiggle phase state any more.
     @State private var draggingId: FundSectionID?
+    /// The on-screen size of each regular fund card (owner, Nov
+    /// 29, 2026 — the drag preview shrank to a small square):
+    /// the preview renders at its ideal size, and a full-width
+    /// card's ideal width is far narrower than its on-screen
+    /// width, so the tile shrank mid-drag. Measuring each card
+    /// and framing the preview to that exact size keeps the tile
+    /// the same shape and size as the original.
+    @State private var fundCardSizes: [FundSectionID: CGSize] = [:]
+    /// The Spending fund currently being dragged in reorder mode
+    /// (owner, Nov 29, 2026 — the Spending fund cards reorder
+    /// among themselves in their own section, with the same grip
+    /// and the same full-size drag preview as the regular funds).
+    @State private var draggingEventFundId: UUID?
+    /// The on-screen size of each Spending fund card — same
+    /// measured-preview fix as `fundCardSizes` above.
+    @State private var eventFundCardSizes: [UUID: CGSize] = [:]
     /// The Remove from Savings sheet (build 42, owner Nov 17,
     /// 2026): opened by the grey-tertiary "Remove from Savings"
     /// button on the Savings card, admin only.
@@ -448,7 +464,7 @@ public struct FundsView: View {
         // were. The two buttons are different colours (blue
         // primary, grey tertiary) — never two alike.
         .alert(
-            "End This Event Fund?",
+            "End This Spending Fund?",
             isPresented: Binding(
                 get: { endingEventFund != nil },
                 set: { if !$0 { endingEventFund = nil } }
@@ -468,7 +484,7 @@ public struct FundsView: View {
         // first — the dialog says so. Delete is the standard
         // destructive red; Keep It is the cancel role.
         .alert(
-            "Delete This Event Fund?",
+            "Delete This Spending Fund?",
             isPresented: Binding(
                 get: { deletingEventFund != nil },
                 set: { if !$0 { deletingEventFund = nil } }
@@ -515,7 +531,10 @@ public struct FundsView: View {
         // there is no jiggle driver here any more — the cards sit
         // still in reorder mode.
         .onChange(of: isRearranging) { _, rearranging in
-            if !rearranging { draggingId = nil }
+            if !rearranging {
+                draggingId = nil
+                draggingEventFundId = nil
+            }
         }
         .refreshable {
             await viewModel.refresh()
@@ -525,31 +544,63 @@ public struct FundsView: View {
 
     /// Reorder / Done, above the funds (build 30). Reorder mode
     /// shows up/down arrows above each fund's card; Done exits and
-    /// the order is already saved. The Reorder control is a blue
-    /// primary button (owner, Nov 15, 2026 — the grey "Rearrange"
-    /// pill looked ugly); same treatment as Save. Build 41 (owner,
-    /// Nov 16, 2026): the Reorder button keeps the 3-LINES
-    /// (hamburger / drag-handle) glyph. Build 44 (owner, Nov 18,
-    /// 2026): the Reorder button is the ONLY way to enter reorder
-    /// mode — the long-press-on-a-card entry is removed, so the
-    /// cards never jiggle.
+    /// the order is already saved. The Reorder button keeps the
+    /// 3-LINES (hamburger / drag-handle) glyph (build 41, owner,
+    /// Nov 16, 2026). Build 44 (owner, Nov 18, 2026): the Reorder
+    /// button is the ONLY way to enter reorder mode — the
+    /// long-press-on-a-card entry is removed, so the cards never
+    /// jiggle.
+    /// Owner, Nov 29, 2026 — the top-right is two small ICON
+    /// buttons, no text: [reorder] [+] — cleaner, nicer, simpler.
+    /// Reorder is icon-only (the word is gone); the "+" adds a
+    /// new Spending fund (admin only, same action as the old
+    /// full-width "Add New Fund" button below the cards, which
+    /// is removed). Both are compact 36pt squares in the app's
+    /// existing small-button treatments — Reorder solid primary
+    /// blue (white icon), "+" tertiary grey (ink icon) — so they
+    /// are distinct from each other and from the fund card
+    /// buttons, and the same size. In reorder mode only Done
+    /// shows (adding while reordering would confuse the order).
     private var rearrangeRow: some View {
-        HStack {
+        HStack(spacing: 12) {
             Spacer()
             // Owner, Nov 29, 2026 — the Reorder button rendered
             // fully while the fund cards above were still loading
             // skeletons. The whole page reveals on `cardsReady`
-            // (see eventFundsSection): until then the button's
+            // (see eventFundsSection): until then the buttons'
             // place is a skeleton of the same size, so nothing
             // jumps when the cards land.
             if viewModel.cardsReady {
                 if isRearranging {
                     FundsSmallPrimaryButton("Done") { isRearranging = false }
                 } else {
-                    FundsSmallPrimaryButton("Reorder", systemImage: "line.3.horizontal") { isRearranging = true }
+                    Button { isRearranging = true } label: {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(DesignTokens.primaryFill)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Reorder Funds")
+                    .accessibilityIdentifier("funds.reorder")
+                    if isAdmin {
+                        Button { eventFundForm = .create } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(DesignTokens.ink)
+                                .frame(width: 36, height: 36)
+                                .background(DesignTokens.tertiary)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Add New Fund")
+                        .accessibilityIdentifier("funds.addNewFund")
+                    }
                 }
             } else {
-                SkeletonBlock(width: 118, height: 36, cornerRadius: 8)
+                SkeletonBlock(width: isAdmin ? 84 : 36, height: 36, cornerRadius: 8)
             }
         }
     }
@@ -687,18 +738,18 @@ public struct FundsView: View {
     // as one group — the editor used to sit below the card, outside
     // it.
 
-    // MARK: - Event spending funds (owner, Nov 28, 2026 — core)
-
-    /// The event-funds block below the four built-in fund cards:
-    /// one small card per active fund (own allowance, spent,
-    /// left — exactly like the Spending card), plus the Add
-    /// button. No active funds yet: the section reads as one
-    /// "Add New Fund" button under a short line, never an
-    /// empty card. While the funds are still loading, skeletons
-    /// shaped like the cards (no "Loading…" text).
+    /// The spending-funds block below the four built-in fund
+    /// cards: one small card per active fund (own allowance,
+    /// spent, left — exactly like the Spending card). No active
+    /// funds yet: the section reads as one short explainer line,
+    /// never an empty card. Adding a fund lives in the top-right
+    /// "+" beside Reorder (owner, Nov 29, 2026) — the old
+    /// full-width "Add New Fund" button below the cards is gone.
+    /// While the funds are still loading, skeletons shaped like
+    /// the cards (no "Loading…" text).
     private var eventFundsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Event Funds")
+            Text("Spending Funds")
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)
             // Owner, Nov 29, 2026 — the section rendered fully
@@ -720,32 +771,73 @@ public struct FundsView: View {
                     Task { await viewModel.refreshEventFunds() }
                 }
             } else if viewModel.activeEventFunds.isEmpty {
-                Text("Set aside an allowance for one event — an anniversary, a holiday, a vacation — so its purchases don't eat your weekly spending.")
+                Text("Set aside a spending allowance for one occasion — an anniversary, a holiday, a vacation — so its purchases don't eat your weekly spending.")
                     .font(.system(size: 14))
                     .foregroundStyle(DesignTokens.muted)
-                if isAdmin {
-                    FundsPrimaryButton("Add New Fund") { eventFundForm = .create }
-                }
             } else {
                 VStack(spacing: 16) {
                     ForEach(viewModel.activeEventFunds) { fund in
-                        eventFundCard(fund)
+                        eventFundContainer(fund)
                     }
-                }
-                if isAdmin {
-                    FundsPrimaryButton("Add New Fund") { eventFundForm = .create }
                 }
             }
         }
     }
 
-    /// One event-fund card: the face shows what is LEFT of the
+    /// One Spending fund card, wrapped for reorder mode (owner,
+    /// Nov 29, 2026): the Spending fund cards reorder among
+    /// themselves in their own section — the FundSectionID order
+    /// cannot hold them (they are dynamic, not a fixed enum), so
+    /// they carry their own drag/drop + stored order (FundsViewModel
+    /// `moveEventFund` / `hb-event-fund-order`). Same behaviour as
+    /// the regular funds: the drag grip shows in reorder mode (the
+    /// card gets `isReorderMode`, so its info icon hides), the
+    /// preview is a full-size tile framed to the measured card
+    /// size (no shrink), and the dragged card leaves a dashed
+    /// drop slot where it was — one visible tile, no ghost.
+    /// Drag is reorder-mode only, so a normal scroll never starts
+    /// one; the order saves on every move.
+    private func eventFundContainer(_ fund: EventFund) -> some View {
+        eventFundCard(fund)
+            .opacity(draggingEventFundId == fund.id ? 0 : 1)
+            .overlay {
+                if draggingEventFundId == fund.id {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(DesignTokens.muted, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                }
+            }
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+                eventFundCardSizes[fund.id] = size
+            }
+            .if(isRearranging) { view in
+                view
+                    .onDrag {
+                        draggingEventFundId = fund.id
+                        return NSItemProvider(object: fund.id.uuidString as NSString)
+                    } preview: {
+                        eventFundCard(fund)
+                            .frame(width: eventFundCardSizes[fund.id]?.width, height: eventFundCardSizes[fund.id]?.height)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .onDrop(of: [.text], delegate: EventFundReorderDropDelegate(
+                        draggingId: $draggingEventFundId,
+                        targetId: fund.id,
+                        onMove: { draggedId, targetId in
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                viewModel.moveEventFund(from: draggedId, to: targetId)
+                            }
+                        }
+                    ))
+            }
+    }
+
+    /// One Spending fund card: the face shows what is LEFT of the
     /// cap (like the Spending card's Available), the expanded
     /// detail shows Allowance / Spent / Left plus the duration.
     /// Admin-only Edit / End / Delete live in the detail: Edit
     /// is the primary blue, End the ink outline, Delete the
-    /// standard destructive red — three buttons, three different
-    /// treatments (standing button rule).
+    /// standard destructive red text (no fill) — three buttons,
+    /// three different treatments (standing button rule).
     private func eventFundCard(_ fund: EventFund) -> some View {
         let spent = viewModel.eventFundSpentCents(fund)
         let left = fund.leftCents(spent: spent)
@@ -755,7 +847,18 @@ public struct FundsView: View {
             isExpanded: expandedEventFundId == fund.id,
             isLoading: !viewModel.eventFundsReady,
             theme: .spending,
-            iconName: "calendar",
+            // Owner, Nov 29, 2026 — a Spending fund is NOT a
+            // calendar: the tag reads as a custom spending fund
+            // and is distinct from Past Weeks' calendar (Home)
+            // and from the Spending card's S mark. The same icon
+            // on the Home fund card, so the two match.
+            iconName: "tag.fill",
+            // Owner, Nov 29, 2026 — in reorder mode the card
+            // behaves like the four regular funds: the info icon
+            // hides and the drag grip shows (FundsExpandableCard
+            // renders the grip when isReorderMode is true). The
+            // info icon + description still work in normal mode.
+            isReorderMode: isRearranging,
             accessibilityLabel: "\(fund.name), \(MoneyFormat.formatCents(left)) left of \(MoneyFormat.formatCents(fund.amountCents))",
             onToggle: {
                 expandedEventFundId = expandedEventFundId == fund.id ? nil : fund.id
@@ -778,7 +881,18 @@ public struct FundsView: View {
                             FundsPrimaryButton("Edit Fund") { eventFundForm = .edit(fund) }
                             HStack(spacing: 12) {
                                 FundsInkOutlineButton("End Fund") { endingEventFund = fund }
-                                FundsDangerButton("Delete") { deletingEventFund = fund }
+                                // Delete is the standard destructive
+                                // RED TEXT, no fill
+                                // (FundsEditorDangerButton — the
+                                // "Remove Override" / "Remove"
+                                // treatment) — never the soft-red
+                                // fill, which read as a second pale
+                                // button beside End Fund. The
+                                // maxWidth frame centres it in its
+                                // half, so the row keeps the two
+                                // equal halves.
+                                FundsEditorDangerButton("Delete") { deletingEventFund = fund }
+                                    .frame(maxWidth: .infinity)
                             }
                         }
                     }
@@ -1512,9 +1626,27 @@ public struct FundsView: View {
         // expands the card in reorder mode too
         // (FundsExpandableCard); only a press-and-hold drag
         // reorders it, so nothing here needs to guard the tap.
-        // Owner, Nov 27, 2026 (item 10a): NO fade while dragging —
-        // the 0.55 opacity greyed the card out mid-drag and threw
-        // him off. A dragged card stays at full opacity.
+        // Owner, Nov 29, 2026 (drag preview): the dragged card
+        // leaves a GAP where it was — the in-list card becomes a
+        // dashed drop slot at its exact size (opacity 0, so the
+        // floating preview is the ONE visible card, no ghost or
+        // duplicate), and the other cards shift into the slot
+        // smoothly as the drop delegate moves the order live. The
+        // Nov 27 "no fade" note is superseded for the in-list
+        // card: the PREVIEW stays at full opacity (the tile being
+        // moved); only its old spot becomes a slot.
+        .opacity(draggingId == id ? 0 : 1)
+        .overlay {
+            if draggingId == id {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(DesignTokens.muted, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+            }
+        }
+        // Owner, Nov 29, 2026 (drag preview): measure the card's
+        // on-screen size, so the preview below can frame to it.
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+            fundCardSizes[id] = size
+        }
         // Drag to move (owner, Nov 16, 2026 — build 41): only in
         // reorder mode, so a normal scroll never starts a drag. The
         // drop delegate moves the fund live as it is dragged over
@@ -1533,7 +1665,16 @@ public struct FundsView: View {
                     // card with the same rounded clip (cornerRadius
                     // 12, FundsExpandableCard), so it never squares
                     // off mid-drag.
+                    // Owner, Nov 29, 2026: the clip alone did not
+                    // stop the SHRINK — the preview renders at its
+                    // ideal size, and a full-width card's ideal
+                    // width is far narrower than its on-screen
+                    // width, so the tile shrank to a small square.
+                    // Framing the preview to the measured on-screen
+                    // size keeps the tile the exact shape AND size
+                    // of the original.
                     fundCardView(for: id)
+                        .frame(width: fundCardSizes[id]?.width, height: fundCardSizes[id]?.height)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 .onDrop(of: [.text], delegate: FundReorderDropDelegate(
@@ -2482,6 +2623,32 @@ private struct DebtLedgerPaymentDetailSheet: View {
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)
+    }
+}
+
+/// Reorders the Spending fund list as a card is dragged over it
+/// (owner, Nov 29, 2026): the Spending fund cards reorder among
+/// themselves in their own section. Same live-move behaviour as
+/// FundReorderDropDelegate — hovering over another card moves the
+/// dragged fund to that spot, so the list follows the finger.
+/// The order saves through the view model's `moveEventFund`.
+private struct EventFundReorderDropDelegate: DropDelegate {
+    @Binding var draggingId: UUID?
+    let targetId: UUID
+    let onMove: (UUID, UUID) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let draggingId, draggingId != targetId else { return }
+        onMove(draggingId, targetId)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingId = nil
+        return true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
     }
 }
 
@@ -4080,7 +4247,7 @@ struct EventFundFormSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(title: isEdit ? "Edit Event Fund" : "New Event Fund", onClose: onClose)
+            SheetHeader(title: isEdit ? "Edit Spending Fund" : "New Spending Fund", onClose: onClose)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -4114,7 +4281,7 @@ struct EventFundFormSheet: View {
                     if let fieldError {
                         FundsErrorBox(fieldError)
                     }
-                    FundsPrimaryButton(isEdit ? "Save Changes" : "Create Event Fund") {
+                    FundsPrimaryButton(isEdit ? "Save Changes" : "Create Spending Fund") {
                         save()
                     }
                     FundsTertiaryButton("Cancel") { onClose() }

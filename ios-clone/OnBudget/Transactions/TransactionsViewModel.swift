@@ -1226,7 +1226,7 @@ public final class TransactionsViewModel {
     /// failure the local tag reverts and the failure path fires.
     public func setTransactionEventFund(_ transaction: Transaction, to fund: EventFund?) async -> Bool {
         guard isAdmin else {
-            showAlert(title: "Admin Only", message: "Only the admin can move purchases to event funds.")
+            showAlert(title: "Admin Only", message: "Only the admin can move purchases to spending funds.")
             return false
         }
         let previousFundId = transaction.eventFundId
