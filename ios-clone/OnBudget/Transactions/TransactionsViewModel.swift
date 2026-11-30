@@ -630,14 +630,14 @@ public final class TransactionsViewModel {
                         // them together (speed, Nov 30, 2026): the
                         // old sequential awaits cost a second round
                         // trip on every week view.
-                        async let rows = self.client.postgrest.transactionsInDateRange(
+                        async let rowsFetch = self.client.postgrest.transactionsInDateRange(
                             householdId: self.householdId, fromDate: fromDate, toDate: toDate
                         )
-                        async let refunds = self.client.postgrest.refundsFromDate(
+                        async let refundsFetch = self.client.postgrest.refundsFromDate(
                             householdId: self.householdId, fromDate: fromDate
                         )
-                        let rows = try await rows
-                        let refunds = try await refunds
+                        let rows = try await rowsFetch
+                        let refunds = try await refundsFetch
                         // A refund dated inside the week is already
                         // in `rows` — only the out-of-week ones are
                         // added. Merged in date-desc order (the same
