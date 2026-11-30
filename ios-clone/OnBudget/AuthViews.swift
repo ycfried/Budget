@@ -343,11 +343,16 @@ public struct AuthView: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 12))
 
-            // Create Account mode only: Confirm Password, the
-            // same 48pt field as Password above, with its own
-            // eye toggle. The two must match (validated in
-            // createAccountTapped via AuthValidation).
-            if authMode == .createAccount {
+            // Confirm Password (owner, Nov 30, 2026 — the whole
+            // screen jumped when toggling modes): the field is
+            // ALWAYS in the layout, so the form height never
+            // changes between modes and the logo, toggle, Email
+            // and Password never move — only the field itself
+            // appears below the password area. In Sign In mode it
+            // is invisible, disabled (never focusable) and hidden
+            // from VoiceOver. The two fields must match (validated
+            // in createAccountTapped via AuthValidation).
+            VStack(alignment: .leading, spacing: 12) {
                 FieldLabel("Confirm Password", required: true, weight: .bold)
                 HStack(spacing: 12) {
                     Group {
@@ -376,6 +381,9 @@ public struct AuthView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
+            .opacity(authMode == .createAccount ? 1 : 0)
+            .disabled(authMode != .createAccount)
+            .accessibilityHidden(authMode != .createAccount)
 
             if let message {
                 if messageIsError { DismissableErrorBox(message) { self.message = nil } } else { InfoBox(message) }
