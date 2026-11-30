@@ -8,11 +8,16 @@
 // Spec: Nov 3 Amazon case — a lookalike is same date + amount +
 // suffix + related merchant names. Lookalikes NEVER auto-merge; they
 // are flagged for admin review. Two real identical purchases must
-// never be collapsed by similarity alone.
+// never be collapsed by similarity alone — but since the Nov 29 owner
+// rule, two identical charges (same merchant, same amount, same card)
+// ARE flagged for review even when same-source or on different days
+// (flagLookalikes pass 3, 'identical-charge'): flagging is review,
+// not merging, and never auto-resolves.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildBankClaimUpdate,
   canonicalHash,
   flagLookalikes,
   merchantsRelated,
@@ -80,6 +85,8 @@ function fakeDb({ txRows, candRows = [], aliasRows = [], inserted }) {
         select() { return chain; },
         eq(k, v) { chain._filters.push([k, v]); return chain; },
         neq(k, v) { chain._filters.push([`!${k}`, v]); return chain; },
+        gte(k, v) { chain._filters.push([`>=${k}`, v]); return chain; },
+        lte(k, v) { chain._filters.push([`<=${k}`, v]); return chain; },
         or() { return chain; },
         limit() { return chain; },
         maybeSingle() { return chain._exec(); },
@@ -88,14 +95,22 @@ function fakeDb({ txRows, candRows = [], aliasRows = [], inserted }) {
       };
       chain._exec = () => {
         if (table === 'transactions') {
-          const rows = txRows.filter((r) => chain._filters.every(([k, v]) => (
-            k.startsWith('!') ? r[k.slice(1)] !== v : r[k] === v
-          )));
+          const rows = txRows.filter((r) => chain._filters.every(([k, v]) => {
+            if (k.startsWith('!')) return r[k.slice(1)] !== v;
+            if (k.startsWith('>=')) return String(r[k.slice(2)] ?? '') >= v;
+            if (k.startsWith('<=')) return String(r[k.slice(2)] ?? '') <= v;
+            return r[k] === v;
+          }));
           return Promise.resolve({ data: rows });
         }
         if (table === 'merchant_aliases') return Promise.resolve({ data: aliasRows });
         if (table === 'duplicate_candidates') {
-          return Promise.resolve({ data: candRows.length ? candRows[0] : null });
+          // A candidate inserted earlier in this call (pass 1) is
+          // visible to a later prior-check (pass 2/3), as in the real
+          // database — otherwise a pair flagged in pass 1 would be
+          // flagged a second time in a later pass of the same call.
+          const insertedCand = inserted.filter((i) => i.table === 'duplicate_candidates');
+          return Promise.resolve({ data: insertedCand.length ? insertedCand[0].row : (candRows.length ? candRows[0] : null) });
         }
         return Promise.resolve({ data: null });
       };
@@ -143,7 +158,14 @@ test('flag: unrelated merchants do not flag', async () => {
   assert.equal(inserted.length, 0);
 });
 
-test('flag: identical merchant names do not flag (real identical purchases stay separate)', async () => {
+test('flag: identical same-source same-date charges DO flag now (owner Nov 29: identical charges get flagged)', async () => {
+  // SUPERSEDED Nov 29, 2026: this test used to assert that identical
+  // same-source rows never flag ("two real identical purchases stay
+  // separate"). The owner's Nov 29 rule reverses the flagging half
+  // only: two identical charges (same merchant, same amount, same
+  // card) are flagged for review — never auto-merged, never
+  // auto-resolved. The $9.53 pair is exactly this shape: two Plaid
+  // rows, same date, same amount, same merchant.
   const inserted = [];
   const db = fakeDb({
     txRows: [{
@@ -156,8 +178,9 @@ test('flag: identical merchant names do not flag (real identical purchases stay 
     id: 'keren-2', merchant: 'KEREN HATZEDAKA', date: '2026-11-03', amount_cents: 200,
     card_suffix: '1005', source: 'plaid',
   });
-  assert.equal(n, 0);
-  assert.equal(inserted.length, 0);
+  assert.equal(n, 1);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].row.reason, 'identical-charge');
 });
 
 test('flag: excluded rows are never flagged', async () => {
@@ -211,4 +234,209 @@ test('flag: a confirmed alias extends detection beyond substrings', async () => 
   });
   assert.equal(n, 1);
   assert.equal(inserted.length, 1);
+});
+
+// --- flagLookalikes pass 3: the identical-charge rule (owner, Nov 29, 2026) ---
+// Two identical charges (same merchant, same amount, same card) are
+// flagged for review even when same-source or on different days.
+// Flagging is review only; nothing auto-merges, nothing auto-resolves.
+
+test('flag: the live $5.30 pair flags — two email alerts, different days', async () => {
+  // Live shape: AMAZON $5.30, Nov 23 + Nov 24, both amex_alert,
+  // same card 1005, different dedupe_hashes (different dates).
+  // Passes 1–2 never see them (different dates); pass 3 must flag
+  // with reason 'identical-charge', earlier row canonical.
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [{
+      id: 'email-1123', household_id: HH, date: '2026-11-23', merchant: 'AMAZON',
+      amount_cents: 530, card_suffix: '1005', source: 'amex_alert', created_at: '2026-11-23T13:55:03Z',
+    }],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'email-1124', merchant: 'AMAZON', date: '2026-11-24', amount_cents: 530,
+    card_suffix: '1005', source: 'amex_alert', created_at: '2026-11-24T11:10:03Z',
+  });
+  assert.equal(n, 1);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].table, 'duplicate_candidates');
+  assert.equal(inserted[0].row.reason, 'identical-charge');
+  assert.equal(inserted[0].row.canonical_transaction_id, 'email-1123');
+  assert.equal(inserted[0].row.duplicate_transaction_id, 'email-1124');
+});
+
+test('flag: two identical Plaid charges on different days flag', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [{
+      id: 'plaid-1', household_id: HH, date: '2026-11-25', merchant: 'AMAZON',
+      amount_cents: 953, card_suffix: '1005', source: 'plaid', created_at: '2026-11-25T10:00:00Z',
+    }],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'plaid-2', merchant: 'AMAZON', date: '2026-11-26', amount_cents: 953,
+    card_suffix: '1005', source: 'plaid', created_at: '2026-11-26T10:00:00Z',
+  });
+  assert.equal(n, 1);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].row.reason, 'identical-charge');
+});
+
+test('flag: identical charges on DIFFERENT known cards do NOT flag', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [{
+      id: 'a', household_id: HH, date: '2026-11-23', merchant: 'AMAZON',
+      amount_cents: 530, card_suffix: '1005', source: 'amex_alert',
+    }],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'b', merchant: 'AMAZON', date: '2026-11-24', amount_cents: 530,
+    card_suffix: '2005', source: 'amex_alert',
+  });
+  assert.equal(n, 0);
+  assert.equal(inserted.length, 0);
+});
+
+test('flag: identical charges more than 30 days apart do NOT flag', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [{
+      id: 'a', household_id: HH, date: '2026-10-01', merchant: 'AMAZON',
+      amount_cents: 530, card_suffix: '1005', source: 'amex_alert',
+    }],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'b', merchant: 'AMAZON', date: '2026-11-24', amount_cents: 530,
+    card_suffix: '1005', source: 'amex_alert',
+  });
+  assert.equal(n, 0);
+  assert.equal(inserted.length, 0);
+});
+
+test('flag: same amount + card but a different merchant does NOT flag', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [{
+      id: 'a', household_id: HH, date: '2026-11-23', merchant: 'AMAZON',
+      amount_cents: 530, card_suffix: '1005', source: 'amex_alert',
+    }],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'b', merchant: 'WALMART', date: '2026-11-24', amount_cents: 530,
+    card_suffix: '1005', source: 'amex_alert',
+  });
+  assert.equal(n, 0);
+  assert.equal(inserted.length, 0);
+});
+
+test('flag: TOIREMORG identical charges on different days are NEVER flagged', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [{
+      id: 'a', household_id: HH, date: '2026-11-23', merchant: 'TOIREMORG',
+      amount_cents: 200, card_suffix: '1005', source: 'plaid',
+    }],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'b', merchant: 'TOIREMORG CHARITY', date: '2026-11-24', amount_cents: 200,
+    card_suffix: '1005', source: 'amex_alert',
+  });
+  assert.equal(n, 0);
+  assert.equal(inserted.length, 0);
+});
+
+test('flag: a dismissed identical-charge pair is NEVER re-flagged', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [{
+      id: 'email-1123', household_id: HH, date: '2026-11-23', merchant: 'AMAZON',
+      amount_cents: 530, card_suffix: '1005', source: 'amex_alert',
+    }],
+    candRows: [{ id: 'cand-1' }],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'email-1124', merchant: 'AMAZON', date: '2026-11-24', amount_cents: 530,
+    card_suffix: '1005', source: 'amex_alert',
+  });
+  assert.equal(n, 0);
+  assert.equal(inserted.length, 0);
+});
+
+// --- buildBankClaimUpdate: Plaid-over-email (owner, Nov 29, 2026) ------
+// When a bank tx claims an earlier email-alert row, the surviving
+// record becomes the BANK record. Preserved: the purchase (alert)
+// date, kind (never in the update), and Trash state.
+
+test('claim: email row claimed by a bank tx becomes the bank record', async () => {
+  const hash = await canonicalHash('AMAZON', '2026-11-24', 530, '1005');
+  const update = await buildBankClaimUpdate(
+    { source: 'amex_alert', state: 'verified', excluded: false, date: '2026-11-24' },
+    {
+      merchant: 'AMAZON', amountCents: 530, cardSuffix: '1005',
+      txId: 'plaid-tx-1', pendingTxId: null,
+      date: '2026-11-26', state: 'verified', hash,
+    },
+  );
+  assert.equal(update.source, 'plaid');
+  assert.equal(update.external_id, 'plaid-tx-1');
+  assert.equal(update.plaid_transaction_id, 'plaid-tx-1');
+  // The purchase date is the ALERT date, not the bank's posting date.
+  assert.equal(update.date, undefined);
+  // The hash is recomputed from the preserved date.
+  assert.equal(update.dedupe_hash, await canonicalHash('AMAZON', '2026-11-24', 530, '1005'));
+  assert.equal(update.state, 'verified');
+  assert.equal('kind' in update, false);
+});
+
+test('claim: a Plaid row claimed by re-delivery keeps its source and date rule', async () => {
+  const hash = await canonicalHash('AMAZON', '2026-11-24', 530, '1005');
+  const update = await buildBankClaimUpdate(
+    { source: 'plaid', state: 'verified', excluded: false, date: '2026-11-24' },
+    {
+      merchant: 'AMAZON', amountCents: 530, cardSuffix: '1005',
+      txId: 'plaid-tx-1', pendingTxId: null,
+      date: '2026-11-24', state: 'verified', hash,
+    },
+  );
+  assert.equal('source' in update, false);
+  assert.equal(update.date, '2026-11-24');
+  assert.equal(update.dedupe_hash, hash);
+});
+
+test('claim: provisional-to-verified keeps the pending date (Nordstrom rule)', async () => {
+  const update = await buildBankClaimUpdate(
+    { source: 'plaid', state: 'provisional', excluded: false, date: '2026-11-19' },
+    {
+      merchant: 'NORDSTROM', amountCents: 15897, cardSuffix: '1005',
+      txId: 'plaid-tx-2', pendingTxId: 'plaid-pending-2',
+      date: '2026-11-22', state: 'verified',
+      hash: await canonicalHash('NORDSTROM', '2026-11-22', 15897, '1005'),
+    },
+  );
+  assert.equal(update.date, undefined);
+  assert.equal(update.dedupe_hash, await canonicalHash('NORDSTROM', '2026-11-19', 15897, '1005'));
+  assert.equal(update.state, 'verified');
+});
+
+test('claim: a trashed row never has its state overwritten', async () => {
+  const hash = await canonicalHash('AMAZON', '2026-11-24', 530, '1005');
+  const update = await buildBankClaimUpdate(
+    { source: 'amex_alert', state: 'excluded', excluded: true, date: '2026-11-24' },
+    {
+      merchant: 'AMAZON', amountCents: 530, cardSuffix: '1005',
+      txId: 'plaid-tx-1', pendingTxId: null,
+      date: '2026-11-26', state: 'verified', hash,
+    },
+  );
+  // The bank facts still land (source + ids), but the Trash state stands.
+  assert.equal(update.source, 'plaid');
+  assert.equal(update.state, undefined);
 });

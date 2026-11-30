@@ -154,7 +154,7 @@
 // file; no new auth flow is invented.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { accrueCharityForIncomeTx, applyMerchantRuleToMerchant, canonicalHash, classifyKind, decideRemovedRow, EMAIL_SOURCES, flagLookalikes, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, shouldPreserveDate, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
+import { accrueCharityForIncomeTx, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, EMAIL_SOURCES, flagLookalikes, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -957,6 +957,21 @@ Deno.serve(async (req) => {
     } catch (e) {
       console.error('plaid-sync: similar-name backstop failed (best-effort):', (e as Error)?.message ?? e);
     }
+    // Identical-charge rule (owner, Nov 29, 2026): sweep for two
+    // identical charges (same merchant, same amount, same card) the
+    // ingestion-time flag missed — e.g. both rows arrived before
+    // this rule existed (the live AMAZON $5.30 pair, Nov 23 + 24).
+    // Same guards as flagLookalikes (TOIREMORG, dismissed pairs,
+    // suffix rule, 30-day window) live in the SQL
+    // (supabase/identical-charge-review-backstop.sql). Flagging is
+    // for review only; nothing here merges or resolves. Best-effort:
+    // a missing SQL apply must never fail the sync.
+    try {
+      const { error: identicalErr } = await supabaseAdmin.rpc('backstop_identical_charge_duplicates', { p_household_id: householdId });
+      if (identicalErr) console.error('plaid-sync: identical-charge backstop failed (best-effort):', identicalErr.message ?? identicalErr);
+    } catch (e) {
+      console.error('plaid-sync: identical-charge backstop failed (best-effort):', (e as Error)?.message ?? e);
+    }
     await releaseLock?.();
     return json({
       added, updated, reversed, skipped, skipped_by_reason: skipReasons,
@@ -1120,19 +1135,15 @@ async function upsertPlaidTx(
     // dedupe_hash is recomputed from the PRESERVED date so the
     // hash still matches the stored row. Verified→verified
     // re-deliveries still overwrite the date (genuine Plaid
-    // corrections).
+    // corrections). Plaid-over-email (owner, Nov 29, 2026): when
+    // the claimed row is an email-alert row, buildBankClaimUpdate
+    // flips it to source='plaid' with the bank's ids and keeps its
+    // purchase (alert) date — the bank record is canonical.
     const trashed = existing.excluded === true || existing.state === 'excluded';
-    const preserveDate = shouldPreserveDate(existing.state ?? null, state) && !!existing.date;
-    const storedHash = preserveDate
-      ? await canonicalHash(displayMerchant, existing.date as string, signed, suffix)
-      : hash;
-    const update: Record<string, unknown> = {
-      merchant: displayMerchant, amount_cents: signed, card_suffix: suffix,
-      external_id: txId, dedupe_hash: storedHash,
-      plaid_transaction_id: txId, plaid_pending_transaction_id: pendingTxId,
-    };
-    if (!preserveDate) update.date = date;
-    if (!trashed) update.state = state;
+    const update = await buildBankClaimUpdate(existing, {
+      merchant: displayMerchant, amountCents: signed, cardSuffix: suffix,
+      txId, pendingTxId, date, state, hash,
+    });
     const { error } = await supabaseAdmin.from('transactions').update(update)
       .eq('id', existing.id).eq('household_id', householdId);
     if (error) return { result: 'skipped', reason: 'update-failed' };
@@ -1175,18 +1186,13 @@ async function upsertPlaidTx(
         const racedTrashed = raced.excluded === true || raced.state === 'excluded';
         // Build 65: same pending→posted date preservation as the
         // main update path above (Nordstrom $158.97) — the race
-        // winner is re-delivered under the same rule.
-        const racedPreserveDate = shouldPreserveDate(raced.state ?? null, state) && !!raced.date;
-        const racedHash = racedPreserveDate
-          ? await canonicalHash(displayMerchant, raced.date as string, signed, suffix)
-          : hash;
-        const retryUpdate: Record<string, unknown> = {
-          merchant: displayMerchant, amount_cents: signed, card_suffix: suffix,
-          external_id: txId, dedupe_hash: racedHash,
-          plaid_transaction_id: txId, plaid_pending_transaction_id: pendingTxId,
-        };
-        if (!racedPreserveDate) retryUpdate.date = date;
-        if (!racedTrashed) retryUpdate.state = state;
+        // winner is re-delivered under the same rule. Same helper
+        // as the main path, so the Plaid-over-email conversion
+        // applies here too.
+        const retryUpdate = await buildBankClaimUpdate(raced, {
+          merchant: displayMerchant, amountCents: signed, cardSuffix: suffix,
+          txId, pendingTxId, date, state, hash,
+        });
         const { error: retryErr } = await supabaseAdmin.from('transactions').update(retryUpdate)
           .eq('id', raced.id).eq('household_id', householdId);
         if (!retryErr) {

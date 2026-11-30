@@ -640,6 +640,83 @@ export function shouldPreserveDate(
   return existingState === 'provisional' && incomingState === 'verified';
 }
 
+// --- Plaid-over-email (owner, Nov 29, 2026) ---
+// When a bank (Plaid) transaction claims an earlier email-alert row
+// (plaid-sync step 3 hash match / 3b suffix-0000 fallback), the
+// surviving record becomes the BANK record: source flips to 'plaid'
+// with the bank's external_id / plaid_transaction_id. Emails aren't
+// trackable (no stable provider id); Plaid transactions are
+// (transaction_id). Always fold emails INTO bank transactions,
+// never bank into email. The email alert still creates its row
+// immediately for same-day visibility; the conversion happens when
+// the bank tx arrives (upsertPlaidTx's update path).
+//
+// Preserved, exactly like the pre-existing update path:
+//   * the row id (the caller updates by id);
+//   * the purchase date when the claimed row is an email row — the
+//     alert date is when the purchase was made; the bank's posted
+//     date is only when the bank processed it (same rule as the
+//     Nov 23 Nordstrom pending→posted preservation above). The
+//     dedupe_hash is recomputed from the preserved date so the hash
+//     still matches the stored row;
+//   * kind — set at insert only, never overwritten (merged-audit
+//     A14); this helper never puts kind in the update;
+//   * Trash state — a re-delivery never overwrites state='excluded'
+//     / excluded=true (merged-audit A14); state is only set on a
+//     live row.
+// A hash match only ever claims EMAIL_SOURCES rows (step 3/3b), and
+// two identical real purchases still coexist — distinct external_ids
+// (merged-audit A15/B6). This helper is the single place that
+// decides the conversion, so the main update path and the 23505
+// race-retry path in plaid-sync cannot drift apart.
+export type BankClaimExisting = {
+  source?: string | null;
+  state?: string | null;
+  excluded?: boolean | null;
+  date?: string | null;
+};
+
+export type BankClaimIncoming = {
+  merchant: string;
+  amountCents: number;
+  cardSuffix: string;
+  txId: string | null;
+  pendingTxId: string | null;
+  date: string;
+  state: string;
+  hash: string;
+};
+
+export async function buildBankClaimUpdate(
+  existing: BankClaimExisting,
+  incoming: BankClaimIncoming,
+): Promise<Record<string, unknown>> {
+  const trashed = existing.excluded === true || existing.state === 'excluded';
+  const isEmailRow = isEmailSource(existing.source ?? '');
+  // An email row's date is its purchase date — never move it to the
+  // bank's posting date. A non-email row keeps the existing
+  // pending→posted preservation rule.
+  const keepDate =
+    (shouldPreserveDate(existing.state ?? null, incoming.state) || isEmailRow) &&
+    !!existing.date;
+  const storedHash = keepDate
+    ? await canonicalHash(incoming.merchant, existing.date as string, incoming.amountCents, incoming.cardSuffix)
+    : incoming.hash;
+  const update: Record<string, unknown> = {
+    merchant: incoming.merchant,
+    amount_cents: incoming.amountCents,
+    card_suffix: incoming.cardSuffix,
+    external_id: incoming.txId,
+    dedupe_hash: storedHash,
+    plaid_transaction_id: incoming.txId,
+    plaid_pending_transaction_id: incoming.pendingTxId,
+  };
+  if (isEmailRow) update.source = 'plaid';
+  if (!keepDate) update.date = incoming.date;
+  if (!trashed) update.state = incoming.state;
+  return update;
+}
+
 export type LookalikeRow = {
   id: string;
   merchant: string;
@@ -828,6 +905,49 @@ export async function flagLookalikes(
         );
         if (await alreadyHasCandidate(canonical.id, duplicate.id)) continue;
         if (await insertCandidate(canonical, duplicate, 'similar-name')) flagged += 1;
+      }
+    }
+    // Pass 3 — identical-charge rule (owner, Nov 29, 2026): two
+    // identical charges (same merchant, same amount, same card) are
+    // flagged for review even when they are the SAME source on
+    // DIFFERENT days — e.g. the two AMAZON $5.30 email alerts (Nov 23
+    // + Nov 24), or two identical Plaid purchases (the Nov 26 $9.53
+    // pair). Flagging is for review only; nothing auto-merges and
+    // nothing auto-resolves (the Nov 29 plaid rule). Same guards as
+    // the other passes: TOIREMORG never flags, dismissed pairs never
+    // re-flag, different known cards never flag. Window: 30 days
+    // either side of the new row's date, so a re-report a few days
+    // out is caught without scanning the whole history. Same-date
+    // identical pairs are caught here too — passes 1–2 only flag
+    // identical merchants across sources (Bank+Email).
+    if (flagged < 5) {
+      const shiftDays = (iso: string, days: number): string => {
+        const d = new Date(`${iso}T00:00:00Z`);
+        d.setUTCDate(d.getUTCDate() + days);
+        return d.toISOString().slice(0, 10);
+      };
+      const { data: sameChargeRows } = await supabaseAdmin.from('transactions')
+        .select('id, merchant, source, created_at, excluded, state, card_suffix, date')
+        .eq('household_id', householdId)
+        .eq('amount_cents', newRow.amount_cents)
+        .gte('date', shiftDays(newRow.date, -30))
+        .lte('date', shiftDays(newRow.date, 30))
+        .neq('id', newRow.id)
+        .limit(50);
+      for (const r of sameChargeRows ?? []) {
+        if (flagged >= 5) break;
+        if (r.excluded === true || r.state === 'excluded') continue;
+        if (isToiremorgMerchant(r.merchant)) continue;
+        if (merchantRuleSquash(newRow.merchant) !== merchantRuleSquash(r.merchant)) continue;
+        const newSuffix = String(newRow.card_suffix ?? '0000');
+        const oldSuffix = String((r as { card_suffix?: string | null }).card_suffix ?? '0000');
+        if (newSuffix !== '0000' && oldSuffix !== '0000' && newSuffix !== oldSuffix) continue;
+        const [canonical, duplicate] = pickCanonicalPair(
+          { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at },
+          newRow,
+        );
+        if (await alreadyHasCandidate(canonical.id, duplicate.id)) continue;
+        if (await insertCandidate(canonical, duplicate, 'identical-charge')) flagged += 1;
       }
     }
     return flagged;
