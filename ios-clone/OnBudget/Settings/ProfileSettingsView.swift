@@ -42,10 +42,21 @@ final class ProfileSettingsViewModel: ObservableObject {
     @Published var isSavingName = false
     @Published var isSavingEmail = false
     @Published var isSigningOut = false
-    @Published var showChangePassword = false
+    /// Change Password, inline (owner, Nov 29, 2026 — the old
+    /// "Password" label + grey button + full-screen sheet "looks
+    /// off"): the row shows masked dots like a field, and tapping
+    /// Change Password expands the three fields (Current, New,
+    /// Confirm) + Save INSIDE the Profile popup — no separate page,
+    /// no nested popup. Errors stay inline in the soft-red box.
+    @Published var showChangePasswordFields = false
+    @Published var currentPassword = ""
     @Published var newPassword = ""
+    @Published var confirmPassword = ""
+    @Published var showCurrentPassword = false
     @Published var showNewPassword = false
-    @Published var passwordAlert: PasswordAlert?
+    @Published var showConfirmPassword = false
+    @Published var passwordError: String?
+    @Published var isChangingPassword = false
 
     /// Persistent inline save error (audit CF-1, Nov 12 2026):
     /// a name/email save failure used to be toast-only, so the
@@ -67,20 +78,6 @@ final class ProfileSettingsViewModel: ObservableObject {
     /// "Face ID" / "Touch ID", for the explainer line.
     var faceIDBiometryName: String {
         biometricUnlock.biometryKind == .touchID ? "Touch ID" : "Face ID"
-    }
-
-    enum PasswordAlert: Identifiable {
-        case tooShort
-        case changed
-        case failed
-
-        var id: String {
-            switch self {
-            case .tooShort: return "tooShort"
-            case .changed: return "changed"
-            case .failed: return "failed"
-            }
-        }
     }
 
     private let context: SettingsContext
@@ -230,18 +227,67 @@ final class ProfileSettingsViewModel: ObservableObject {
 
     // MARK: - Change Password
 
-    func submitNewPassword() async {
-        guard newPassword.count >= 8 else {
-            passwordAlert = .tooShort
+    /// Show / hide the inline change fields. Collapsing clears
+    /// them, so a half-typed password never lingers.
+    func toggleChangePasswordFields() {
+        showChangePasswordFields.toggle()
+        if !showChangePasswordFields {
+            clearPasswordFields()
+        }
+    }
+
+    private func clearPasswordFields() {
+        currentPassword = ""
+        newPassword = ""
+        confirmPassword = ""
+        passwordError = nil
+    }
+
+    /// Change the password inline (owner, Nov 29, 2026): the
+    /// current password must be correct — verified by signing in
+    /// with the sign-in email + current password (the existing
+    /// signIn path; a fresh session for the same user lands in the
+    /// same store, so Remember-me / Face ID state is untouched) —
+    /// then the new password (at least 8 characters, matching its
+    /// confirmation) is saved via changePassword. Errors stay
+    /// inline in the soft-red box; success is a toast and the
+    /// fields collapse.
+    func submitPasswordChange() async {
+        guard !isChangingPassword else { return }
+        let current = currentPassword
+        guard !current.isEmpty else {
+            passwordError = "Enter your current password."
+            return
+        }
+        if let error = AuthValidation.newPasswordError(password: newPassword, confirm: confirmPassword) {
+            passwordError = error
+            return
+        }
+        // The sign-in email is the account being verified — the
+        // edited Email field above is not, until it is saved and
+        // confirmed. Falls back to the field when the context has
+        // no email (never in practice: Profile always has one).
+        let signInEmail = context.email ?? email
+        guard !signInEmail.isEmpty else {
+            passwordError = "Could not change your password. Try again."
+            return
+        }
+        passwordError = nil
+        isChangingPassword = true
+        defer { isChangingPassword = false }
+        do {
+            _ = try await context.client.signIn(email: signInEmail, password: current)
+        } catch {
+            passwordError = "Your current password is incorrect."
             return
         }
         do {
             try await context.client.changePassword(newPassword)
-            newPassword = ""
-            showChangePassword = false
-            passwordAlert = .changed
+            clearPasswordFields()
+            showChangePasswordFields = false
+            toast.show("Password changed.", kind: .success)
         } catch {
-            passwordAlert = .failed
+            passwordError = "Could not change your password. Try again."
         }
     }
 
@@ -263,7 +309,6 @@ final class ProfileSettingsViewModel: ObservableObject {
 
 struct ProfileSettingsView: View {
     @StateObject private var viewModel: ProfileSettingsViewModel
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// Keyboard focus for the Name / Email fields — the keyboard
     /// toolbar's Done button is the way out (owner, Nov 13, 2026).
     @FocusState private var nameFocused: Bool
@@ -328,21 +373,60 @@ struct ProfileSettingsView: View {
                     .foregroundStyle(DesignTokens.muted)
             }
 
-            Text("Password")
-                .font(.subheadline)
-                .fontWeight(.semibold)
-                .foregroundStyle(DesignTokens.ink)
-                .padding(.top, 4)
-            // Build 74 replan: same compact right-aligned
-            // treatment as the saves above — one small action per
-            // field, instead of a third full-width slab. Grey
-            // tertiary, as the Nov 4 decision intends.
+            // Password (owner, Nov 29, 2026 — the old label + grey
+            // button "looks off"): the row reads like Name and
+            // Email — a field showing masked dots — with one small
+            // action below it. Tapping Change Password expands the
+            // three fields INLINE inside the Profile popup (no
+            // separate page, no nested popup); tapping again (or
+            // Cancel) collapses them.
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Password")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(DesignTokens.ink)
+                Text("••••••••")
+                    .font(.system(size: 17))
+                    .foregroundColor(DesignTokens.ink)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .background(DesignTokens.fieldBackground)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(DesignTokens.border, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityLabel("Password, hidden")
+            }
+            .padding(.top, 4)
             HStack {
                 Spacer()
-                Button("Change Password") {
-                    viewModel.showChangePassword = true
+                Button(viewModel.showChangePasswordFields ? "Cancel" : "Change Password") {
+                    viewModel.toggleChangePasswordFields()
                 }
                 .buttonStyle(SmallTertiaryButtonStyle())
+                .accessibilityIdentifier("settings.changePassword")
+            }
+            if viewModel.showChangePasswordFields {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let passwordError = viewModel.passwordError {
+                        ErrorBox(passwordError)
+                            .onTapGesture { viewModel.passwordError = nil }
+                    }
+                    ProfilePasswordField(label: "Current Password", text: $viewModel.currentPassword, showPassword: $viewModel.showCurrentPassword)
+                        .onChange(of: viewModel.currentPassword) { viewModel.passwordError = nil }
+                    ProfilePasswordField(label: "New Password", text: $viewModel.newPassword, showPassword: $viewModel.showNewPassword)
+                        .onChange(of: viewModel.newPassword) { viewModel.passwordError = nil }
+                    ProfilePasswordField(label: "Confirm New Password", text: $viewModel.confirmPassword, showPassword: $viewModel.showConfirmPassword)
+                        .onChange(of: viewModel.confirmPassword) { viewModel.passwordError = nil }
+                    Button(viewModel.isChangingPassword ? "Saving…" : "Save New Password") {
+                        Task { await viewModel.submitPasswordChange() }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(viewModel.isChangingPassword)
+                    .accessibilityIdentifier("settings.saveNewPassword")
+                }
+                .padding(.top, 4)
             }
 
             // Face ID unlock (native v1, opt-in, default off): hidden
@@ -388,36 +472,6 @@ struct ProfileSettingsView: View {
             .accessibilityIdentifier("settings.signOut")
             .padding(.top, 4)
         }
-        // Build 43 (owner, Nov 17, 2026 — item 17): full-screen
-        // cover, not a detent sheet — popups are always full size.
-        .fullScreenCover(isPresented: $viewModel.showChangePassword) {
-            changePasswordSheet
-                // iPad width (owner, Nov 12, 2026): same treatment
-                // as the Weekly Budget sheet — 600pt width in the
-                // regular size class, in a full-screen cover.
-        }
-        .alert(item: $viewModel.passwordAlert) { alert in
-            switch alert {
-            case .tooShort:
-                return Alert(
-                    title: Text("Password too short"),
-                    message: Text("Enter a password of at least 8 characters."),
-                    dismissButton: .default(Text("Close"))
-                )
-            case .changed:
-                return Alert(
-                    title: Text("Password changed"),
-                    message: Text("Your password is updated."),
-                    dismissButton: .default(Text("Close"))
-                )
-            case .failed:
-                return Alert(
-                    title: Text("Could Not Change Password"),
-                    message: Text("Could not change your password. Try again."),
-                    dismissButton: .default(Text("Close"))
-                )
-            }
-        }
         // Email change confirmation (build 48, owner Nov 19, 2026):
         // the typed address is read back before anything is sent —
         // "Send Confirmation" sends the Supabase confirmation to
@@ -454,65 +508,47 @@ struct ProfileSettingsView: View {
             }
         }
     }
+}
 
-    private var changePasswordSheet: some View {
-        // No NavigationStack root (owner, Nov 14, 2026 — same
-        // sheet-sizing rule as the Actions sheet): a NavigationStack
-        // reports an unbounded ideal height, so the fitted sheet
-        // rendered tall and mostly empty. Plain VStack + SheetHeader
-        // keeps the content at the top of the full-screen popup.
-        VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(title: "Change Password", onClose: {
-                viewModel.newPassword = ""
-                viewModel.showChangePassword = false
-            })
-            Text("Enter a new password for this account. Password requirement: at least 8 characters.")
+/// One password field for the inline change form: label + a 48pt
+/// secure field (the shared field standard) with an eye toggle,
+/// so a typed password can be checked. Mirrors the sign-in
+/// password row.
+private struct ProfilePasswordField: View {
+    let label: String
+    @Binding var text: String
+    @Binding var showPassword: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(TitleCase.apply(to: label))
                 .font(.subheadline)
-                .foregroundStyle(DesignTokens.muted)
-            HStack {
+                .fontWeight(.semibold)
+                .foregroundStyle(DesignTokens.ink)
+            HStack(spacing: 12) {
                 Group {
-                    if viewModel.showNewPassword {
-                        TextField("New password", text: $viewModel.newPassword)
+                    if showPassword {
+                        TextField(label, text: $text)
                     } else {
-                        SecureField("New password", text: $viewModel.newPassword)
+                        SecureField(label, text: $text)
                     }
                 }
-                // Dark Mode (owner's father, Nov 26, 2026): the
-                // field background is hardcoded white, so the typed
-                // text must be explicit ink — the system default is
-                // white in Dark Mode and invisible on white.
                 .foregroundColor(DesignTokens.ink)
-                Button(viewModel.showNewPassword ? "Hide" : "Show") {
-                    viewModel.showNewPassword.toggle()
+                .textContentType(.password)
+                Button { showPassword.toggle() } label: {
+                    Image(systemName: showPassword ? "eye.slash" : "eye")
+                        .font(.system(size: 18))
+                        .foregroundStyle(DesignTokens.primary)
                 }
-                .buttonStyle(QuietButtonStyle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .accessibilityLabel(showPassword ? "Hide \(label)" : "Show \(label)")
             }
-            // Build 68 (item 7/13): the password field is 48pt, 14pt
-            // horizontal padding, 12pt radius — the old
-            // .roundedBorder style was shorter than the other fields.
             .padding(.horizontal, 14)
             .frame(minHeight: 48, alignment: .leading)
             .background(DesignTokens.fieldBackground)
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            // Build 70, item 5 (owner, Nov 24, 2026): the Cancel
-            // button is gone — the SheetHeader X + swipe-right
-            // dismiss without saving, so Cancel was a third
-            // redundant way out.
-            Button("Change Password") {
-                Task { await viewModel.submitNewPassword() }
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            // Build 43 (owner, Nov 17, 2026 — item 18): the
-            // trailing Spacer top-anchors the content in the
-            // full-screen cover — without it the short form
-            // centres itself vertically in the full screen.
-            Spacer()
         }
-        .padding()
-        // iPad width (owner, Nov 12, 2026): 600pt in the regular
-        // size class, full-width on iPhone — same treatment as the
-        // Weekly Budget sheet.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
     }
 }

@@ -1,18 +1,26 @@
-// STAGE — Settings screen (live web v66, §10).
+// STAGE — Settings popup (live web v66, §10).
 //
-// Build 74 (owner, Nov 24, 2026): Settings is a hub now, not one
-// long dense page. The root is a short list — Profile, Household &
-// Members, Connections, Notifications, App — and each row pushes a
-// focused subpage (the same back-button-top-left + swipe-right
-// pattern as the Transactions subpages). Daily flows (Home /
-// Transactions / Funds) stay flat; Settings is a rarely-visited
-// hub, where a short scannable list beats one long page. The
-// section views themselves are unchanged — this file only assembles
-// them, owns the shared toast state, and scaffolds the subpages.
+// Build 74 (owner, Nov 24, 2026): Settings is a hub, not one long
+// dense page. Owner, Nov 29, 2026: the ENTIRE Settings page is a
+// POPUP (a compact fitted sheet sized to its content), not a full
+// page — the full page left the hub card filling only the top
+// third with empty black space below. The hub is a short list —
+// Profile, Household & Members, Connections, Notifications, App,
+// Appearance — and tapping a row drills into that section INSIDE
+// the popup (the content switches, a back chevron returns to the
+// hub). No NavigationStack (a stack reports an unbounded ideal
+// height and the fitted sheet renders tall and mostly empty, the
+// Nov 14 rule); the open section is a @Binding owned by the shell,
+// so the tour can drive it to `.connections` for its Connect
+// steps. Daily flows (Home / Transactions / Funds) stay flat;
+// Settings is a rarely-visited hub, where a short scannable list
+// beats one long page. The section views themselves are unchanged
+// — this file only assembles them, owns the shared toast state,
+// and renders the popup.
 //
-// Entry: profile menu → Settings. Heading "Settings" + "← Back"
-// (returns to `previousView`, or Home after a reload — the
-// coordinator supplies `onBack`).
+// Entry: profile menu → Settings. Hub header is an X (closes the
+// popup); a section header is a back chevron (returns to the hub)
+// + swipe-right-to-go-back (SheetHeader supplies both).
 //
 // Subpage map (build 74):
 // - Profile — ProfileSettingsView (name, email, password,
@@ -24,19 +32,12 @@
 // - Notifications — NotificationsSettingsView (All Notifications
 //   + categories).
 // - App — ReplayTutorialSettingsCard + PrivacyTermsSettingsCard.
+// - Appearance — Light / Dark / System (build 120 dark theme).
 //
-// The Settings cover in AppShellView is already its own
-// NavigationStack, so the hub pushes with NavigationLink(value:)
-// + navigationDestination here — no shell change needed. The stack
-// root (this hub) and every subpage hide the system navigation bar
-// and render their own back chevron, as the Transactions stack
-// does; each subpage also re-enables the edge swipe-back (build 68,
-// item 18: SwiftUI re-disables it when a new screen is pushed).
-// The shared toast overlay rides on the hub AND on every subpage
-// scaffold, so a confirmation fired on a subpage still shows — the
-// hub's copy sits underneath the pushed page and never double
-// renders. The shell's separate appState.toast attachment is a
-// different binding — do not merge them.
+// The shared toast overlay rides on the popup, so a confirmation
+// fired in a section still shows. The shell's separate
+// appState.toast attachment is a different binding — do not merge
+// them.
 //
 // (The Budget card moved to the Funds page's Spending fund, build
 // 30 — ALL fund settings live there now. Merchant Names is NOT
@@ -50,9 +51,9 @@ import SwiftUI
 import OnBudgetKit
 
 /// One Settings hub row / subpage. The hub lists these in order;
-/// each pushes its subpage.
+/// each opens its section inside the popup.
 /// The Settings hub's subpages (Nov 26, 2026 — internal, not
-/// private: the shell drives the cover's NavigationStack path to
+/// private: the shell drives the popup's selected section to
 /// `.connections` for the tour's Connect steps).
 enum SettingsSubpage: Hashable, CaseIterable {
     case profile
@@ -60,6 +61,11 @@ enum SettingsSubpage: Hashable, CaseIterable {
     case connections
     case notifications
     case app
+    /// Appearance (owner, Nov 29, 2026): Light / Dark / System,
+    /// the dark theme shipped in build 120 and users need a way
+    /// to pick it. A hub row like the others — it drills into a
+    /// small picker section inside the popup.
+    case appearance
 
     /// Title Case — the hub row label and the subpage title.
     var title: String {
@@ -69,6 +75,7 @@ enum SettingsSubpage: Hashable, CaseIterable {
         case .connections: "Connections"
         case .notifications: "Notifications"
         case .app: "App"
+        case .appearance: "Appearance"
         }
     }
 
@@ -80,6 +87,7 @@ enum SettingsSubpage: Hashable, CaseIterable {
         case .connections: "Bank and Gmail"
         case .notifications: "Which alerts you get"
         case .app: "Tutorial, privacy, and terms"
+        case .appearance: "Light, dark, or system"
         }
     }
 
@@ -90,6 +98,7 @@ enum SettingsSubpage: Hashable, CaseIterable {
         case .connections: "connections"
         case .notifications: "notifications"
         case .app: "app"
+        case .appearance: "appearance"
         }
     }
 
@@ -98,7 +107,8 @@ enum SettingsSubpage: Hashable, CaseIterable {
     /// page's pattern (the icon alone carries the colour; titles
     /// stay ink). App palette only — Profile primary blue,
     /// Household deep blue, Connections charity green,
-    /// Notifications fund amber, App mid blue.
+    /// Notifications fund amber, App mid blue, Appearance muted
+    /// grey (the half-dark circle reads as light/dark).
     var hubIconName: String {
         switch self {
         case .profile: "person"
@@ -106,6 +116,7 @@ enum SettingsSubpage: Hashable, CaseIterable {
         case .connections: "link"
         case .notifications: "bell"
         case .app: "info.circle"
+        case .appearance: "circle.lefthalf.filled"
         }
     }
 
@@ -116,6 +127,7 @@ enum SettingsSubpage: Hashable, CaseIterable {
         case .connections: DesignTokens.charity
         case .notifications: DesignTokens.fund
         case .app: DesignTokens.mid
+        case .appearance: DesignTokens.muted
         }
     }
 }
@@ -128,6 +140,14 @@ struct SettingsView: View {
     let appState: AppViewModel
     let onBack: () -> Void
     let plaidLauncher: PlaidLinkLauncher
+    /// The open section, owned by the shell (owner, Nov 29, 2026
+    /// — the ENTIRE Settings page is a popup, not a full page):
+    /// nil is the hub; a value drills into that section INSIDE
+    /// the popup, with a back button to the hub — no full page,
+    /// no nested popup. The shell drives it for the tour (the
+    /// Connect steps open `.connections`) and resets it when the
+    /// popup closes.
+    @Binding var selectedSection: SettingsSubpage?
 
     @StateObject private var toast = ToastState()
 
@@ -135,124 +155,123 @@ struct SettingsView: View {
         context: SettingsContext,
         appState: AppViewModel,
         onBack: @escaping () -> Void = {},
-        plaidLauncher: PlaidLinkLauncher = PlaidLinkNotLinkedLauncher()
+        plaidLauncher: PlaidLinkLauncher = PlaidLinkNotLinkedLauncher(),
+        selectedSection: Binding<SettingsSubpage?> = .constant(nil)
     ) {
         self.context = context
         self.appState = appState
         self.onBack = onBack
         self.plaidLauncher = plaidLauncher
+        self._selectedSection = selectedSection
+    }
+
+    /// The app version + build, read from the bundle at runtime —
+    /// never hardcoded. The upload workflow sets the build number
+    /// to the TestFlight build, so the footer reads the real one.
+    private var versionFooter: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty ? "STAGE \(version)" : "STAGE \(version) • Build \(build)"
     }
 
     var body: some View {
-        // Build 111 (owner, Nov 27, 2026): the back row + title
-        // are PINNED above the ScrollView now, not its first rows.
-        // They used to scroll with the content — and the opaque
-        // TopSafeAreaStrip overlay (which kept scrolled content
-        // off the clock) painted above all scroll content, so a
-        // scrolled page's back button slid behind the top bar,
-        // invisible and unreachable; on the Household & Members
-        // subpage the edge swipe was dead too, so there was no
-        // way back at all. The header keeps the exact at-rest
-        // spacing (16pt top pad, 20pt gaps); scrolled content
-        // passes behind its opaque background instead of under
-        // the strip, so the strip itself is gone. Same treatment
-        // on every subpage scaffold below (build 74 already did
-        // "ScrollViews under pinned headers" for the sheets).
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    BackButton(action: onBack)
-                    Spacer()
+        // Owner, Nov 29, 2026 — Settings is a POPUP (a compact
+        // fitted sheet sized to its content), not a full page: the
+        // full page left the hub card filling only the top third
+        // with empty black space below. A plain VStack root (no
+        // NavigationStack — a stack reports an unbounded ideal
+        // height and the fitted sheet renders tall and mostly
+        // empty, the Nov 14 rule). The hub is a plain VStack; a
+        // section is the same header + a ScrollView, so a long
+        // section scrolls inside the popup instead of growing it.
+        // SheetHeader supplies the X (hub) or back chevron
+        // (section) top-left + swipe-right-to-go-back.
+        VStack(alignment: .leading, spacing: 16) {
+            if let section = selectedSection {
+                SheetHeader(title: section.title, onClose: onBack) {
+                    selectedSection = nil
                 }
-                Text("Settings")
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
-                    .foregroundStyle(DesignTokens.ink)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal)
-            .padding(.top)
-            .padding(.bottom, 20)
-            .background(DesignTokens.background)
-            ScrollView {
-                // Build 74: the hub — one row per area, each
-                // pushing its subpage. The section cards live on
-                // the subpages now, not here. No top padding here:
-                // the header's 20pt bottom pad is already the gap
-                // below the title (a full .padding() would double
-                // it to 36pt).
-                // Owner, Nov 27, 2026 (item 6a): the card's vertical
-                // padding is 0 here — the rows carry their own 12pt,
-                // so the top and bottom rows are the same height as
-                // the middle ones instead of 16pt taller.
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            settingsSection(section)
+                        }
+                        .padding(.horizontal)
+                        .padding(.bottom)
+                    }
+                    .onChange(of: appState.tour.stepIndex) { _, _ in
+                        scrollTourSheetAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .settings)
+                    }
+                }
+            } else {
+                SheetHeader(title: "Settings", onClose: onBack)
                 SettingsCard(verticalPadding: 0) {
                     VStack(spacing: 0) {
                         ForEach(Array(SettingsSubpage.allCases.enumerated()), id: \.element) { index, page in
-                            SettingsHubRow(page: page)
+                            SettingsHubRow(page: page) {
+                                selectedSection = page
+                            }
                             if index < SettingsSubpage.allCases.count - 1 {
                                 Divider()
                             }
                         }
                     }
                 }
-                .padding(.horizontal)
-                .padding(.bottom)
+                // Real info, not filler: the version + build the
+                // popup is running, in muted text.
+                Text(versionFooter)
+                    .font(.subheadline)
+                    .foregroundStyle(DesignTokens.muted)
+                    .frame(maxWidth: .infinity, alignment: .center)
             }
         }
+        .padding()
         .toastOverlay(toast) // Top popup toast (owner, Nov 20, 2026 — build 50).
-        .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(for: SettingsSubpage.self) { page in
-            settingsSubpage(page)
-        }
     }
 
     @ViewBuilder
-    private func settingsSubpage(_ page: SettingsSubpage) -> some View {
+    private func settingsSection(_ page: SettingsSubpage) -> some View {
         switch page {
         case .profile:
-            SettingsSubpageScaffold(title: page.title, toast: toast, tour: appState.tour) {
-                ProfileSettingsView(context: context, toast: toast, hideCardTitle: true)
-            }
+            ProfileSettingsView(context: context, toast: toast, hideCardTitle: true)
         case .household:
-            SettingsSubpageScaffold(title: page.title, toast: toast, tour: appState.tour) {
-                MembersSettingsView(context: context, toast: toast, hideCardTitle: true)
-            }
+            MembersSettingsView(context: context, toast: toast, hideCardTitle: true)
         case .connections:
-            SettingsSubpageScaffold(title: page.title, toast: toast, tour: appState.tour) {
-                ConnectedAccountsView(context: context, toast: toast, plaidLauncher: plaidLauncher)
-                    // Walkthrough anchor (Nov 26, 2026): the Bank
-                    // Connection card — the tour's Connect step
-                    // points here (Plaid). The scaffold carries
-                    // the matching `.id`, so the step scrolls it
-                    // into view when it sits below the fold.
-                    .tourAnchor(.bankConnection, tour: appState.tour)
-                    .id(TourAnchor.bankConnection)
-                EmailAlertsView(context: context, toast: toast)
-                    // Walkthrough anchor (Nov 26, 2026): the Email
-                    // Alerts card — the optional second layer.
-                    .tourAnchor(.emailAlerts, tour: appState.tour)
-                    .id(TourAnchor.emailAlerts)
-            }
+            ConnectedAccountsView(context: context, toast: toast, plaidLauncher: plaidLauncher)
+                // Walkthrough anchor (Nov 26, 2026): the Bank
+                // Connection card — the tour's Connect step
+                // points here (Plaid). The scaffold carries
+                // the matching `.id`, so the step scrolls it
+                // into view when it sits below the fold.
+                .tourAnchor(.bankConnection, tour: appState.tour)
+                .id(TourAnchor.bankConnection)
+            EmailAlertsView(context: context, toast: toast)
+                // Walkthrough anchor (Nov 26, 2026): the Email
+                // Alerts card — the optional second layer.
+                .tourAnchor(.emailAlerts, tour: appState.tour)
+                .id(TourAnchor.emailAlerts)
         case .notifications:
-            SettingsSubpageScaffold(title: page.title, toast: toast, tour: appState.tour) {
-                NotificationsSettingsView(context: context, toast: toast, hideCardTitle: true)
-            }
+            NotificationsSettingsView(context: context, toast: toast, hideCardTitle: true)
         case .app:
-            SettingsSubpageScaffold(title: page.title, toast: toast, tour: appState.tour) {
-                ReplayTutorialSettingsCard(appState: appState, onBack: onBack)
-                PrivacyTermsSettingsCard()
-            }
+            ReplayTutorialSettingsCard(appState: appState, onBack: onBack)
+            PrivacyTermsSettingsCard()
+        case .appearance:
+            AppearanceSettingsSection()
         }
     }
 }
 
 /// One hub row: title + one plain subtitle line + chevron.
 /// 48pt+ tap target, whole row tappable, squarish (no pill).
+/// A Button, not a NavigationLink — the popup has no
+/// NavigationStack; tapping drills into the section inside the
+/// popup (see SettingsView.selectedSection).
 private struct SettingsHubRow: View {
     let page: SettingsSubpage
+    let onSelect: () -> Void
 
     var body: some View {
-        NavigationLink(value: page) {
+        Button(action: onSelect) {
             HStack(spacing: 12) {
                 // Owner, Nov 27, 2026 (item 6b): a small coloured
                 // icon — 15pt semibold in a 24pt frame, the
@@ -284,87 +303,26 @@ private struct SettingsHubRow: View {
     }
 }
 
-/// One Settings subpage: the same header as every other pushed
-/// subpage in the app (Past Weeks, Activity) — a top-left back
-/// chevron + the page title, then the section card(s). Back pops
-/// via the environment dismiss: the stack itself lives in the
-/// shell's settingsCover, so there is no path binding here to pop.
-/// The toast overlay rides along, so a confirmation fired on a
-/// subpage still shows. The header is pinned above the ScrollView
-/// (build 111): scrolled content passes behind its opaque
-/// background, never through the clock, exactly as on the hub.
-private struct SettingsSubpageScaffold<Content: View>: View {
-    let title: String
-    let toast: ToastState
-    /// The walkthrough state (Nov 26, 2026 — the Connections
-    /// steps): the scaffold observes it directly so the
-    /// scroll-to onChange below fires on step change — the
-    /// scaffold holds no @ObservedObject of its own otherwise.
-    /// Every subpage passes `appState.tour`; the scroll-to
-    /// guard only fires for the Settings steps.
-    @ObservedObject var tour: TourState
-    @ViewBuilder let content: Content
-
-    @Environment(\.dismiss) private var dismiss
+/// Appearance (owner, Nov 29, 2026): Light / Dark / System, the
+/// dark theme shipped in build 120. The choice persists
+/// (UserDefaults, via @AppStorage on the shared key) and applies
+/// immediately at the app root. A segmented pill — the same one
+/// as the sign-in mode switch — so the choice is obvious at a
+/// glance.
+private struct AppearanceSettingsSection: View {
+    @AppStorage(AppearanceStore.key) private var appearanceRaw: String = AppAppearance.system.rawValue
 
     var body: some View {
-        // Build 111 (owner, Nov 27, 2026): the back row + title
-        // are PINNED above the ScrollView — same fix as the hub
-        // above. They used to be the ScrollView's first rows, so
-        // the back button scrolled up behind the opaque
-        // TopSafeAreaStrip overlay and could not be seen or
-        // tapped; with the edge swipe also dead on this stack,
-        // the Household & Members page had no way back at all.
-        // The header keeps the exact at-rest spacing (16pt top
-        // pad, 20pt gaps) and its opaque background is what
-        // scrolled content passes behind now, so the strip is
-        // gone. The tour's scroll-to still works: the
-        // ScrollViewReader wraps the ScrollView below.
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    BackButton { dismiss() }
-                    Spacer()
-                }
-                Text(title)
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
-                    .foregroundStyle(DesignTokens.ink)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal)
-            .padding(.top)
-            .padding(.bottom, 20)
-            .background(DesignTokens.background)
-            // Nov 26, 2026 (tour): the ScrollViewReader lets the
-            // tour scroll its current target into view on step
-            // change — the Connections cards can sit below the fold
-            // on a small phone. The sheet-based helper gates on the
-            // step belonging to Settings (the Settings steps have
-            // no tab).
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        content
-                    }
-                    // No top padding: the header's 20pt bottom pad
-                    // is already the gap below the title.
-                    .padding(.horizontal)
-                    .padding(.bottom)
-                }
-                .onChange(of: tour.stepIndex) { _, _ in
-                    scrollTourSheetAnchorIntoViewAfterSettle(proxy, tour: tour, sheet: .settings)
-                }
-            }
+        SettingsCard(title: "Appearance") {
+            SegmentedPill(selection: Binding<AppAppearance>(
+                get: { AppAppearance(rawValue: appearanceRaw) ?? .system },
+                set: { appearanceRaw = $0.rawValue }
+            ), options: AppAppearance.allCases.map { ($0, $0.label) })
+            .accessibilityIdentifier("settings.appearance")
+            Text("System follows your device. Light and Dark override it for STAGE only.")
+                .font(.system(size: 14))
+                .foregroundStyle(DesignTokens.muted)
         }
-        .toastOverlay(toast)
-        .toolbar(.hidden, for: .navigationBar)
-        .enableSwipeBack()
-        // Build 111: explicit swipe-right-to-pop fallback — the
-        // system pop gesture did nothing on this stack despite
-        // `.enableSwipeBack()` above. Fires only when the system
-        // gesture is disabled; never double-pops.
-        .popSwipeBack()
     }
 }
 

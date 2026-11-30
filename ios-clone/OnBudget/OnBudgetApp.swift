@@ -12,6 +12,11 @@ struct OnBudgetApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var appState = AppViewModel()
     @Environment(\.scenePhase) private var scenePhase
+    /// Appearance (owner, Nov 29, 2026): the Settings row stores
+    /// Light / Dark / System here; the root applies it at once.
+    /// The `-uitest-dark-mode` flag keeps precedence (it forces
+    /// Dark Mode for the UI test, independent of the stored value).
+    @AppStorage(AppearanceStore.key) private var appearanceRaw: String = AppAppearance.system.rawValue
 
     init() {
         // Build 65: the `UseFloatingTabBar` = false default is
@@ -46,7 +51,15 @@ struct OnBudgetApp: App {
                 // Home screenshot rendered light. The flag is never
                 // passed in production, so shipped behaviour is
                 // unchanged (nil = follow the system).
-                .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-uitest-dark-mode") ? .dark : nil)
+                // Appearance (owner, Nov 29, 2026): the stored
+                // Light / Dark / System choice from Settings —
+                // System is nil (follow the device). The test flag
+                // above keeps precedence over the stored choice.
+                .preferredColorScheme(
+                    ProcessInfo.processInfo.arguments.contains("-uitest-dark-mode")
+                        ? .dark
+                        : (AppAppearance(rawValue: appearanceRaw) ?? .system).colorScheme
+                )
                 // Widget timelines (owner, Nov 15, 2026 — the XL
                 // widget sat on its placeholder and never loaded):
                 // Home refresh already reloads timelines after a

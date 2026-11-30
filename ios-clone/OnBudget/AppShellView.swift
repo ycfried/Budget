@@ -93,14 +93,15 @@ public struct AppShellView: View {
     /// transactions…" line). Owned here so the toast survives the
     /// pop back to the list.
     @StateObject private var historyToast = ToastState()
-    /// The Settings cover's navigation path (Nov 26, 2026 —
-    /// the tour walks through Settings > Connections): the
-    /// tour drives it to `[.connections]` for the Connect
-    /// steps and back to `[]` (the hub) otherwise — see
-    /// `syncSettingsPathForTour`. Manual Settings use never
+    /// The Settings popup's open section (owner, Nov 29, 2026 —
+    /// the ENTIRE Settings page is a popup, not a full page): nil
+    /// is the hub; a value drills into that section inside the
+    /// popup. The tour drives it to `.connections` for the
+    /// Connect steps and back to nil (the hub) otherwise — see
+    /// `syncSettingsSectionForTour`. Manual Settings use never
     /// touches it (the sync guards on the tour being active),
-    /// and the cover's onDismiss resets it.
-    @State private var settingsPath: [SettingsSubpage] = []
+    /// and the popup's onDismiss resets it.
+    @State private var settingsSection: SettingsSubpage? = nil
 
     /// iPad content width (build 36): the shell's page-select row
     /// reads as part of the centred 900pt column on the regular
@@ -186,24 +187,30 @@ public struct AppShellView: View {
         // the top toast is the one confirmation style, owner
         // Nov 24, 2026.)
         .toastOverlay($appState.toast)
-        .fullScreenCover(isPresented: $appState.showSettings, onDismiss: {
+        // Owner, Nov 29, 2026 — Settings is a POPUP (a fitted
+        // sheet sized to its content), not a full-screen cover:
+        // the full page left the hub card filling only the top
+        // third with empty black space below. The popup's own
+        // SheetHeader supplies the X (hub) / back (section) +
+        // swipe-right; the sheet is fitted, not a detent.
+        .sheet(isPresented: $appState.showSettings, onDismiss: {
             // The tour's manual-dismiss safety net for Settings:
-            // the cover is gone, so the path resets to the hub for
-            // the next manual open. (Nov 27, 2026 — highlight fix,
-            // second attempt: no stored frames to clear any more —
-            // the anchors leave with the cover.)
-            settingsPath = []
+            // the popup is gone, so the section resets to the hub
+            // for the next manual open. (Nov 27, 2026 — highlight
+            // fix, second attempt: no stored frames to clear any
+            // more — the anchors leave with the popup.)
+            settingsSection = nil
         }) {
             settingsCover
         }
-        // The tour's Settings path (Nov 26, 2026 — the Connect
-        // steps live on the Connections subpage, not the hub):
-        // drive the cover to Connections for the settings steps
+        // The tour's Settings section (Nov 26, 2026 — the Connect
+        // steps live on the Connections section, not the hub):
+        // drive the popup to Connections for the settings steps
         // and back to the hub otherwise. Best-effort on the step
         // change too — the tourSheet change is the one that
         // always fires (it is a @Published on AppViewModel).
-        .onChange(of: appState.tourSheet) { _, _ in syncSettingsPathForTour() }
-        .onChange(of: appState.tour.stepIndex) { _, _ in syncSettingsPathForTour() }
+        .onChange(of: appState.tourSheet) { _, _ in syncSettingsSectionForTour() }
+        .onChange(of: appState.tour.stepIndex) { _, _ in syncSettingsSectionForTour() }
         // Root toasts clear on tab change (audit X-P2-13): a toast
         // fired on one tab must not linger over the next screen
         // for the rest of its 4s. The history toast is a separate
@@ -274,11 +281,16 @@ public struct AppShellView: View {
         }
     }
 
-    /// Settings as a full-screen cover (CLONE_SPEC §2.2 — not a
-    /// tab). The tab underneath is left alone so dismissing Settings
-    /// returns to where the user was.
+    /// Settings as a popup (owner, Nov 29, 2026 — CLONE_SPEC
+    /// §2.2, revised: the ENTIRE Settings page is a compact fitted
+    /// sheet, not a tab and not a full page). The tab underneath
+    /// is left alone so dismissing Settings returns to where the
+    /// user was. A plain VStack root (no NavigationStack — a stack
+    /// reports an unbounded ideal height and the fitted sheet
+    /// renders tall and mostly empty, the Nov 14 rule); the popup
+    /// sizes to its content and the drag indicator shows.
     private var settingsCover: some View {
-        NavigationStack(path: $settingsPath) {
+        Group {
             if let context = settingsContext() {
                 SettingsView(
                     context: context,
@@ -286,23 +298,27 @@ public struct AppShellView: View {
                     onBack: {
                         appState.dismissSettings()
                     },
-                    plaidLauncher: PlaidLinkKitLauncher()
+                    plaidLauncher: PlaidLinkKitLauncher(),
+                    selectedSection: $settingsSection
                 )
-                // Build 68 (item 18): the Settings cover is its
-                // own NavigationStack with a hidden bar — the
-                // edge swipe back needs re-enabling inside the
-                // stack (see enableSwipeBack in SharedViews).
-                .enableSwipeBack()
             } else {
                 LoadingView()
             }
         }
+        // Fitted sheet (owner, Nov 29, 2026): sized to the
+        // content — the hub is a short list, so the popup is
+        // compact with no empty space. Same treatment as the
+        // Funds rules / Expenses fitted sheets.
+        .presentationSizing(.fitted)
+        .presentationDragIndicator(.visible)
+        .presentationBackground(DesignTokens.surface)
         // The walkthrough inside Settings (Nov 26, 2026 — the
-        // Connect steps): the cover's own overlay (the shell
-        // overlay sits behind the cover, invisible), gated on
+        // Connect steps): the popup's own overlay (the shell
+        // overlay sits behind the popup, invisible), gated on
         // the current step belonging to Settings. The anchors
-        // live on the Connections subpage, which the tour opens
-        // by driving `settingsPath` (see syncSettingsPathForTour).
+        // live on the Connections section, which the tour opens
+        // by driving `settingsSection` (see
+        // syncSettingsSectionForTour).
         // Nov 27, 2026 (highlight fix, second attempt): the
         // overlay resolves the step's anchor in its own layout
         // pass (see TourAnchorKey) — no stored frames.
@@ -312,18 +328,13 @@ public struct AppShellView: View {
             }
         }
         // Build 64 (C-5): the toast attached INSIDE the Settings
-        // cover's content, so a confirmation fired while Settings
-        // is open renders ABOVE the cover instead of underneath
-        // it (a shell-root overlay cannot show above a cover the
+        // popup's content, so a confirmation fired while Settings
+        // is open renders ABOVE the popup instead of underneath
+        // it (a shell-root overlay cannot show above a sheet the
         // shell presents). Bound to the same `$appState.toast`, so
         // a confirmation shows exactly once — here while Settings
         // is open, at the shell root otherwise.
         .toastOverlay($appState.toast)
-        // Build 70, item 2 (owner, Nov 24, 2026): swipe-right
-        // dismisses the Settings cover, matching the top-left
-        // Back button. (SettingsView has no SheetHeader, so the
-        // gesture does not come from there.)
-        .sheetSwipeBack()
     }
 
     /// The Settings context the shell owns: session + household from
@@ -618,17 +629,17 @@ public struct AppShellView: View {
         transactionsPath.removeLast()
     }
 
-    /// Drive the Settings cover's path for the tour (Nov 26,
+    /// Drive the Settings popup's section for the tour (Nov 26,
     /// 2026): the Connect steps (Bank, Email) live on the
-    /// Connections subpage, not the hub, so the tour opens the
-    /// cover straight onto it and returns to the hub when the
+    /// Connections section, not the hub, so the tour opens the
+    /// popup straight onto it and returns to the hub when the
     /// tour leaves the Settings steps. Tour-only — when the
     /// tour is off, manual navigation is untouched.
-    private func syncSettingsPathForTour() {
+    private func syncSettingsSectionForTour() {
         guard appState.tour.isActive else { return }
-        let target: [SettingsSubpage] = appState.tour.currentStep.sheet == .settings ? [.connections] : []
-        if settingsPath != target {
-            settingsPath = target
+        let target: SettingsSubpage? = appState.tour.currentStep.sheet == .settings ? .connections : nil
+        if settingsSection != target {
+            settingsSection = target
         }
     }
 
