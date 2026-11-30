@@ -667,6 +667,15 @@ public struct TransactionFilters: Equatable {
     public var minCents: Int? = nil
     /// Signed cents; nil = no limit.
     public var maxCents: Int? = nil
+    /// P2P payments only (owner, Nov 29, 2026): when true, the
+    /// list shows only P2P payments — Zelle, PayPal, Venmo,
+    /// Cash App — by payment method, regardless of kind or
+    /// classification. The P2P tag is the payment method, not
+    /// the kind, so a P2P payment keeps its tag when reclassified
+    /// (purchase / income / excluded) and still matches here.
+    /// Combines (AND) with the other filters (status / kind /
+    /// date / card / amount / search).
+    public var p2pOnly: Bool = false
     public var search: String = ""
     public var sort: TransactionSort = .dateDesc
 
@@ -684,6 +693,7 @@ public struct TransactionFilters: Equatable {
         status != .all || kind != nil || month != "all" || card != "all" || weekOnly
             || !fromDate.isEmpty || !toDate.isEmpty
             || minCents != nil || maxCents != nil
+            || p2pOnly
             || !search.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
@@ -721,6 +731,10 @@ public struct TransactionFilters: Equatable {
         }
         if let minCents { chips.append(("min", "Min \(TransactionFormatting.formatCents(minCents))")) }
         if let maxCents { chips.append(("max", "Max \(TransactionFormatting.formatCents(maxCents))")) }
+        // P2P (owner, Nov 29, 2026): one chip for the payment-method
+        // filter — "P2P" covers Zelle, PayPal, Venmo and Cash App
+        // together, so there is one chip, not one per method.
+        if p2pOnly { chips.append(("p2p", "P2P")) }
         if !search.trimmingCharacters(in: .whitespaces).isEmpty {
             chips.append(("search", "“\(search.trimmingCharacters(in: .whitespaces))”"))
         }
@@ -733,6 +747,7 @@ public struct TransactionFilters: Equatable {
         case "kind": kind = nil
         case "month": month = "all"
         case "card": card = "all"
+        case "p2p": p2pOnly = false
         case "week": weekOnly = false
         case "when": setWhenSelection(.allTime)
         case "range": fromDate = ""; toDate = ""
@@ -825,13 +840,31 @@ public struct TransactionFilters: Equatable {
     }
 
     /// Apply all filters to the loaded page (live.js:798-830).
-    /// Excluded rows never appear here — they live only in Trash.
+    /// Excluded rows never appear here — they live only in Trash —
+    /// EXCEPT under the P2P filter (owner, Nov 29, 2026): the P2P
+    /// tag is the payment method, independent of classification,
+    /// so an excluded P2P payment still matches the P2P filter
+    /// and shows. The trash guard below is relaxed for a P2P row
+    /// while `p2pOnly` is on; non-P2P trash is still excluded,
+    /// and when the filter is off the trash guard is unchanged.
     public func apply(to transactions: [Transaction]) -> [Transaction] {
         if amountRangeInvalid { return [] }
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let week = TransactionFormatting.currentWeekBounds()
         let filtered = transactions.filter { tx in
-            guard !tx.isInTrash else { return false }
+            // P2P (owner, Nov 29, 2026): the payment-method tag
+            // (`TransactionIconLookup.isP2P` — the same detection
+            // the icon uses, so the two can never disagree). When
+            // the filter is on, only P2P rows match, and the trash
+            // guard does not apply to them — an excluded P2P
+            // payment still shows. When it is off, the trash guard
+            // is exactly as before.
+            let isP2PRow = TransactionIconLookup.isP2P(merchant: tx.merchant)
+            if p2pOnly {
+                guard isP2PRow else { return false }
+            } else {
+                guard !tx.isInTrash else { return false }
+            }
             switch status {
             case .pending: guard tx.state == .provisional else { return false }
             case .posted: guard tx.state == .verified else { return false }

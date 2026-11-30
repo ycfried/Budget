@@ -72,6 +72,22 @@ public enum TransactionIconLookup {
         // brand colour, so their monograms stay on the neutral
         // tile — same rule as the local merchants below.
         ("paypal", "paypal.com"),
+        // P2P payment methods (owner, Nov 29, 2026): Zelle,
+        // Venmo and Cash App appear in bank descriptions the
+        // same way PayPal does — "ZELLE TO ...", "VENMO",
+        // "CASH APP*..." — so they get their real brand logos
+        // via the same Google favicon mechanism. PayPal (above)
+        // is a P2P method too. The P2P detection
+        // (`p2pMethods` / `isP2P` below) keys off these same
+        // keywords, so the icon and the P2P filter can never
+        // disagree about what counts as P2P — keep the two in
+        // sync. "cashapp" covers descriptions written as one
+        // word ("CASHAPP*..."); "cash app" covers the spaced
+        // form ("CASH APP*...").
+        ("zelle", "zellepay.com"),
+        ("venmo", "venmo.com"),
+        ("cash app", "cash.app"),
+        ("cashapp", "cash.app"),
         ("t-mobile", "t-mobile.com"),
         ("sunoco", "sunoco.com"),
         ("tello", "tello.com"),
@@ -243,6 +259,14 @@ public enum TransactionIconLookup {
         ("spotify", "#1db954"),
         ("apple", "#000000"),
         ("paypal", "#003087"),
+        // P2P payment methods (owner, Nov 29, 2026): the brand
+        // colours for the monogram fallback, used only when the
+        // favicon fails to load — the logo itself is the favicon.
+        // Zelle purple, Venmo blue, Cash App green.
+        ("zelle", "#6d1ed4"),
+        ("venmo", "#008cff"),
+        ("cash app", "#00d632"),
+        ("cashapp", "#00d632"),
         ("t-mobile", "#e20074"),
         ("staples", "#cc0000"),
     ]
@@ -316,6 +340,44 @@ public enum TransactionIconLookup {
     /// uses the soft neutral fallback tile.
     public static func merchantBrandHex(for merchant: String) -> String? {
         MerchantKeywordMatch.bestMatch(in: merchant, from: merchantBrandColors.map { (keyword: $0.keyword, value: $0.hex) })
+    }
+
+    // MARK: - P2P payment methods (owner, Nov 29, 2026)
+
+    /// The P2P payment methods whose names appear in bank
+    /// descriptions the same way ("ZELLE TO ...", "VENMO",
+    /// "CASH APP*...", "PAYPAL ..."), each with the domain whose
+    /// favicon is the brand mark. These keywords are ALSO in
+    /// `merchantDomains` above, so the icon resolves through the
+    /// normal path; this list is the single P2P definition the
+    /// filter and the icon both key off. Keep the two in sync.
+    /// Only methods that really show up in bank descriptions are
+    /// here — no detector is invented for a method that does not
+    /// appear that way.
+    public static let p2pMethods: [(keyword: String, domain: String)] = [
+        ("zelle", "zellepay.com"),
+        ("paypal", "paypal.com"),
+        ("venmo", "venmo.com"),
+        ("cash app", "cash.app"),
+        ("cashapp", "cash.app"),
+    ]
+
+    /// The P2P method for a merchant name ("zelle" / "paypal" /
+    /// "venmo" / "cash app"), or nil when it is not a P2P payment.
+    /// The method keyword at a word boundary in the merchant name
+    /// (MerchantKeywordMatch) — the same match the icon map uses.
+    public static func p2pMethod(for merchant: String) -> String? {
+        MerchantKeywordMatch.bestMatch(in: merchant, from: p2pMethods.map { (keyword: $0.keyword, value: $0.keyword) })
+    }
+
+    /// True when this merchant is a P2P payment (Zelle, PayPal,
+    /// Venmo, Cash App) — the payment-method tag, independent of
+    /// the transaction's kind/classification. A P2P payment keeps
+    /// its tag when reclassified (purchase / income / excluded),
+    /// so the P2P filter and the icon both key off this, never
+    /// off the kind.
+    public static func isP2P(merchant: String) -> Bool {
+        p2pMethod(for: merchant) != nil
     }
 
     /// Google favicon URL for a domain (live.js uses

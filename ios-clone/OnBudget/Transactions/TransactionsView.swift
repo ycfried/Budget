@@ -1151,6 +1151,12 @@ public struct TransactionsFilterSheet: View {
     @State private var draftStatus: TransactionStatusFilter
     @State private var draftWhen: WhenSelection
     @State private var draftCard: String
+    /// P2P payments only (owner, Nov 29, 2026): one toggle for
+    /// the whole P2P category (Zelle, PayPal, Venmo, Cash App
+    /// together) — the payment-method filter, independent of
+    /// kind/classification. Draft-held like the rest; Apply
+    /// commits it, Reset clears it, Cancel restores the snapshot.
+    @State private var draftP2P: Bool
     @State private var draftSort: TransactionSort
     @State private var minText: String = ""
     @State private var maxText: String = ""
@@ -1169,6 +1175,7 @@ public struct TransactionsFilterSheet: View {
         _draftStatus = State(initialValue: viewModel.filters.status)
         _draftWhen = State(initialValue: viewModel.filters.whenSelection)
         _draftCard = State(initialValue: viewModel.filters.card)
+        _draftP2P = State(initialValue: viewModel.filters.p2pOnly)
         _draftSort = State(initialValue: viewModel.filters.sort)
         _minText = State(initialValue: viewModel.filters.minCents.map { String(format: "%.2f", Double($0) / 100.0) } ?? "")
         _maxText = State(initialValue: viewModel.filters.maxCents.map { String(format: "%.2f", Double($0) / 100.0) } ?? "")
@@ -1257,6 +1264,30 @@ public struct TransactionsFilterSheet: View {
                     // opens the menu, not just the label text (see
                     // the Status picker above).
                     .contentShape(Rectangle())
+                    .padding(.horizontal, 14)
+                    .background(DesignTokens.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(DesignTokens.border, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    // P2P payments only (owner, Nov 29, 2026): one
+                    // toggle for the whole P2P category — Zelle,
+                    // PayPal, Venmo and Cash App together, by
+                    // payment method, regardless of kind or
+                    // classification. There is no payment-method
+                    // section yet, so it sits here, after Card
+                    // (the payment-source filter) — the two
+                    // payment filters together. Same full-width
+                    // rounded-row treatment as the pickers above.
+                    Toggle(isOn: $draftP2P) {
+                        Text("P2P payments only")
+                            .font(.system(size: 15))
+                            .foregroundStyle(DesignTokens.ink)
+                    }
+                    .tint(DesignTokens.primary)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                     .padding(.horizontal, 14)
                     .background(DesignTokens.surface)
                     .overlay(
@@ -1459,14 +1490,15 @@ public struct TransactionsFilterSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 
-    /// Apply commits the whole draft (status, when, card, sort,
-    /// amount bounds) and closes. The when choice goes through
+    /// Apply commits the whole draft (status, when, card, P2P,
+    /// sort, amount bounds) and closes. The when choice goes through
     /// `setWhenSelection`, so the applied filter holds exactly one
     /// date choice — never This week ON with dates set.
     private func apply() {
         viewModel.filters.status = draftStatus
         viewModel.filters.setWhenSelection(draftWhen)
         viewModel.filters.card = draftCard
+        viewModel.filters.p2pOnly = draftP2P
         viewModel.filters.sort = draftSort
         viewModel.filters.minCents = TransactionFormatting.parseDollarsStrict(minText)
         viewModel.filters.maxCents = TransactionFormatting.parseDollarsStrict(maxText)
@@ -1482,6 +1514,7 @@ public struct TransactionsFilterSheet: View {
         draftStatus = defaults.status
         draftWhen = defaults.whenSelection
         draftCard = defaults.card
+        draftP2P = defaults.p2pOnly
         draftSort = defaults.sort
         minText = ""
         maxText = ""
