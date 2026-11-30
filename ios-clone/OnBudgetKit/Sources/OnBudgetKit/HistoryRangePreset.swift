@@ -39,7 +39,7 @@ import Foundation
 
 /// How far back a new bank connection pulls history.
 /// Presets only — no date picker (owner, Nov 29, 2026).
-public enum HistoryRangePreset: String, CaseIterable, Identifiable, Equatable {
+public enum HistoryRangePreset: String, CaseIterable, Identifiable, Equatable, Sendable {
     /// Pull back to January 1 of the current year. FIRST and the
     /// default — the year's P2P, Income, Transfer and Charity are
     /// all in STAGE from day one.
@@ -107,6 +107,8 @@ public enum HistoryRangePreset: String, CaseIterable, Identifiable, Equatable {
         // At least 1 (Plaid rejects 0); at most 730 (Plaid's max).
         // A start-of-year pick on January 1 is 0 days — 1 day
         // still pulls today, and the year has only just begun.
-        return min(730, max(1, days + 1))
+        // (Swift.-qualified: the `max` case shadows the global
+        // function inside this enum.)
+        return Swift.min(730, Swift.max(1, days + 1))
     }
 }
