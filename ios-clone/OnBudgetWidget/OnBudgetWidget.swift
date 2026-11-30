@@ -55,6 +55,15 @@
 // the sync intent in place (build 54 — the button sits outside
 // the content's widgetURL, so its tap reaches the intent).
 //
+// Lock screen (owner, Nov 29, 2026 — approved): the same
+// snapshot and data path, no new plumbing — accessoryRectangular
+// (two lines: Spending and Tzedaka), accessoryInline (one line,
+// both amounts), and accessoryCircular (the Spending amount with
+// a spent-fraction ring). The figures are NOT privacySensitive
+// there: the widget exists to show the amounts on the lock
+// screen. Tapping opens Home. The owner adds it himself from
+// the lock screen (long-press → Customize → Add Widgets).
+//
 // Label note (owner, Nov 14, 2026): his screenshot reads "Left left
 // this week", but the label in every version of this file in the
 // repo — including the build-17 original — was exactly "Left this
@@ -366,6 +375,12 @@ struct WidgetView: View {
                 large(snapshot: snapshot, stale: stale, now: entry.date)
             case .systemMedium:
                 medium(snapshot: snapshot, stale: stale, now: entry.date)
+            case .accessoryRectangular:
+                accessoryRectangular(snapshot: snapshot)
+            case .accessoryInline:
+                accessoryInline(snapshot: snapshot)
+            case .accessoryCircular:
+                accessoryCircular(snapshot: snapshot)
             default:
                 small(snapshot: snapshot, stale: stale, now: entry.date)
             }
@@ -1225,7 +1240,185 @@ struct WidgetView: View {
         .containerBackground(background, for: .widget)
     }
 
+    // MARK: - Lock screen (owner, Nov 29, 2026 — approved)
+    //
+    // The same snapshot and data path as the Home widget — no new
+    // plumbing. The lock screen widget shows the two amounts the
+    // owner asked for: the weekly Spending amount and the Tzedaka
+    // amount, whole dollars, readable at a glance. Tapping any of
+    // them opens Home (onbudget://home). The owner adds it himself
+    // from the lock screen (long-press → Customize → Add Widgets);
+    // the app cannot place it there for him.
+    //
+    // Lock screen notes: the system draws accessory widgets on its
+    // own frosted lock-screen background, so these views carry NO
+    // containerBackground and NO custom background colour — only
+    // text and the ring. The figures are NOT privacySensitive here:
+    // the Home widget's figures hide on the lock screen, but this
+    // widget exists precisely to SHOW the amounts there, so hiding
+    // them would leave it blank. The Home widget's figures stay
+    // privacySensitive. The stale footer has no room here — the
+    // numbers are the last-known snapshot, as on the Home widget;
+    // opening the app refreshes them.
+    //
+    // Labels are the funds' names as the app shows them
+    // ("Spending" / "Tzedaka"), honouring a rename when one is
+    // stored in the snapshot.
+
+    private func spendingLabel(for snapshot: WidgetSnapshot) -> String {
+        if let custom = snapshot.fundNames?["spending"]?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            return custom
+        }
+        return "Spending"
+    }
+
+    private func charityLabel(for snapshot: WidgetSnapshot) -> String {
+        if let custom = snapshot.fundNames?["charity"]?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            return custom
+        }
+        return "Tzedaka"
+    }
+
+    /// Rectangular lock screen widget — the main one: two rows,
+    /// label left, amount right, in the lock screen's small
+    /// rectangular slot.
+    private func accessoryRectangular(snapshot: WidgetSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(spendingLabel(for: snapshot))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+                Spacer()
+                if isPlaceholder {
+                    skeletonBar(width: 56, height: 17)
+                } else {
+                    Text(MoneyFormat.wholeDollars(cents: snapshot.availableCents))
+                        .font(.system(size: 17, weight: .bold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(snapshot.availableCents < 0 ? DesignTokens.errorText : DesignTokens.deep)
+                }
+            }
+            HStack {
+                Text(charityLabel(for: snapshot))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+                Spacer()
+                if isPlaceholder {
+                    skeletonBar(width: 56, height: 17)
+                } else {
+                    Text(MoneyFormat.wholeDollars(cents: snapshot.charityRemainingCents))
+                        .font(.system(size: 17, weight: .bold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(DesignTokens.primary)
+                }
+            }
+        }
+        .widgetURL(homeURL)
+    }
+
+    /// Inline lock screen widget — one line with both amounts.
+    /// A single Text, so the system lays it out as one lock-screen
+    /// line; it shrinks rather than truncating.
+    private func accessoryInline(snapshot: WidgetSnapshot) -> some View {
+        Group {
+            if isPlaceholder {
+                Text("Spending — · Tzedaka —")
+            } else {
+                Text("\(spendingLabel(for: snapshot)) \(MoneyFormat.wholeDollars(cents: snapshot.availableCents)) · \(charityLabel(for: snapshot)) \(MoneyFormat.wholeDollars(cents: snapshot.charityRemainingCents))")
+            }
+        }
+        .font(.system(size: 15, weight: .semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .widgetURL(homeURL)
+    }
+
+    /// Circular lock screen widget — the star number at a glance:
+    /// the weekly Spending amount in the middle, with a progress
+    /// ring for the spent fraction of the allowance (the same
+    /// fraction as the Home widget's donut). Over budget the ring
+    /// is full red, like the donut.
+    private func accessoryCircular(snapshot: WidgetSnapshot) -> some View {
+        let fraction = snapshot.spentFraction ?? 0
+        let overBudget = snapshot.availableCents < 0
+        return ZStack {
+            Circle()
+                .stroke(DesignTokens.paleBlue, lineWidth: 4)
+            if !isPlaceholder {
+                Circle()
+                    .trim(from: 0, to: fraction)
+                    .stroke(
+                        overBudget ? DesignTokens.heroOverBudget : DesignTokens.deep,
+                        style: StrokeStyle(lineWidth: 4, lineCap: fraction >= 1 ? .butt : .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+            }
+            if isPlaceholder {
+                skeletonBar(width: 28, height: 13)
+            } else {
+                Text(MoneyFormat.wholeDollars(cents: snapshot.availableCents))
+                    .font(.system(size: 13, weight: .bold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .foregroundStyle(overBudget ? DesignTokens.errorText : DesignTokens.deep)
+            }
+        }
+        .widgetURL(homeURL)
+    }
+
+    /// The empty states for the accessory families (no snapshot
+    /// ever written): compact, matching each family's shape —
+    /// never the Home widget's full empty layout, which would
+    /// overflow the lock-screen slots.
+    private var accessoryEmptyRectangular: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Open the app to refresh")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DesignTokens.ink)
+            Text("Weekly and charity balances will show here.")
+                .font(.system(size: 12))
+                .foregroundStyle(DesignTokens.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .widgetURL(homeURL)
+    }
+
+    private var accessoryEmptyInline: some View {
+        Text("Open the app to refresh")
+            .font(.system(size: 15, weight: .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .widgetURL(homeURL)
+    }
+
+    private var accessoryEmptyCircular: some View {
+        Image("AppLogo")
+            .resizable()
+            .scaledToFit()
+            .frame(width: 28, height: 28)
+            .widgetURL(homeURL)
+    }
+
     private var empty: some View {
+        switch family {
+        case .accessoryRectangular:
+            accessoryEmptyRectangular
+        case .accessoryInline:
+            accessoryEmptyInline
+        case .accessoryCircular:
+            accessoryEmptyCircular
+        default:
+            homeEmpty
+        }
+    }
+
+    private var homeEmpty: some View {
         VStack(alignment: .leading, spacing: 6) {
             // Build 53 (audit WG2): the empty state has a refresh
             // button now — the old text ("Open the app to refresh")
@@ -1276,8 +1469,11 @@ struct OnBudgetWidget: Widget {
         .configurationDisplayName("STAGE")
         .description("Spending, saving, and giving balances for the week.")
         // Extra-large is iPad-only — it never appears on iPhone,
-        // where large stays the biggest.
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+        // where large stays the biggest. Lock screen (owner, Nov
+        // 29, 2026 — approved): rectangular (two lines — Spending
+        // and Tzedaka), inline (one line, both amounts), and
+        // circular (the Spending amount with a spent-fraction ring).
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge, .accessoryRectangular, .accessoryInline, .accessoryCircular])
     }
 }
 
@@ -1330,4 +1526,19 @@ private func previewSnapshot(availableCents: Int, spentCents: Int) -> WidgetSnap
 #Preview("Large — $3,700 left") {
     WidgetView(entry: WidgetEntry(date: Date(), snapshot: previewSnapshot(availableCents: 370000, spentCents: 30000)))
         .previewContext(WidgetPreviewContext(family: .systemLarge))
+}
+
+#Preview("Lock screen rectangular — $370 left") {
+    WidgetView(entry: WidgetEntry(date: Date(), snapshot: previewSnapshot(availableCents: 37000, spentCents: 3000)))
+        .previewContext(WidgetPreviewContext(family: .accessoryRectangular))
+}
+
+#Preview("Lock screen inline — $370 left") {
+    WidgetView(entry: WidgetEntry(date: Date(), snapshot: previewSnapshot(availableCents: 37000, spentCents: 3000)))
+        .previewContext(WidgetPreviewContext(family: .accessoryInline))
+}
+
+#Preview("Lock screen circular — $370 left") {
+    WidgetView(entry: WidgetEntry(date: Date(), snapshot: previewSnapshot(availableCents: 37000, spentCents: 3000)))
+        .previewContext(WidgetPreviewContext(family: .accessoryCircular))
 }
