@@ -40,6 +40,13 @@ public enum PostgrestFilter: Equatable {
     case like(String, String)
     case ilike(String, String)
     case isNull(String, Bool)
+    /// Disjunction: `or=(a,b,...)` — the members are ANDed with
+    /// the rest of the query. Used for the P2P list filter, whose
+    /// server-side form must be a SUPERSET of the client predicate
+    /// (marker set OR name keyword match): the client re-filters
+    /// afterwards, so over-matching is safe and under-matching
+    /// would silently drop rows.
+    case or([PostgrestFilter])
 
     var queryItem: URLQueryItem {
         switch self {
@@ -63,7 +70,18 @@ public enum PostgrestFilter: Equatable {
             return URLQueryItem(name: column, value: "ilike.\(value)")
         case .isNull(let column, let isNull):
             return URLQueryItem(name: column, value: "is.\(isNull ? "null" : "not.null")")
+        case .or(let filters):
+            return URLQueryItem(name: "or", value: "(\(filters.compactMap(\.orOperand).joined(separator: ",")))")
         }
+    }
+
+    /// The `column.op.value` rendering of a leaf filter, for use
+    /// inside an `or=(...)` group. Nested `or` is not supported.
+    var orOperand: String? {
+        if case .or = self { return nil }
+        let item = queryItem
+        guard let value = item.value else { return nil }
+        return "\(item.name).\(value)"
     }
 
     // Convenience constructors for the household-scoped reads.
@@ -575,12 +593,23 @@ public struct PostgrestClient {
     /// failure): many rows share a `date`, so `date desc` alone is
     /// a nondeterministic order and offset pages shift rows between
     /// fetches. The unique tiebreaker makes every page stable.
-    public func transactionsPage(householdId: UUID, pageSize: Int = 100, offset: Int = 0) async throws -> (rows: [Transaction], hasMore: Bool) {
+    ///
+    /// `serverFilters` (speed, Nov 30, 2026): the discrete part of
+    /// the list's filters, pushed to the server so a filtered page
+    /// comes back already full of matching rows — the old
+    /// client-side-only filtering made the auto-fill loop fetch up
+    /// to 9 sequential pages when a filter matched 1–2 rows per
+    /// page. The server filter MUST be a superset of the client
+    /// predicate (the caller re-filters with `filters.apply(to:)`,
+    /// so over-matching is safe and under-matching would silently
+    /// drop rows). Search is never pushed down — its matching
+    /// (merchant/date/amount/digits) has no server equivalent.
+    public func transactionsPage(householdId: UUID, pageSize: Int = 100, offset: Int = 0, serverFilters: [PostgrestFilter] = []) async throws -> (rows: [Transaction], hasMore: Bool) {
         try await fetchPage(
             PostgrestQuery(
                 table: "transactions",
                 columns: "*",
-                filters: [.householdId(householdId), .onOrAfterNov1()],
+                filters: [.householdId(householdId), .onOrAfterNov1()] + serverFilters,
                 // Build 48 (owner, Nov 19, 2026 — newest first):
                 // the tie-break is created_at, not id. `id` is a
                 // random UUID, so same-date rows arrived in random
@@ -606,11 +635,20 @@ public struct PostgrestClient {
     /// client-side afterwards (filtered scope) or not at all
     /// (Export all). A failed page throws — a partial export must
     /// never present itself as the whole history.
-    public func allTransactions(householdId: UUID) async throws -> [Transaction] {
-        try await fetchAllPages(PostgrestQuery(
+    ///
+    /// `kind` (speed, Nov 30, 2026): when set, only that kind is
+    /// fetched — the Tzedaka list needs charity rows only, and
+    /// pulling the whole history for them wastes most of the
+    /// payload. The caller still re-filters client-side, so the
+    /// server filter only ever narrows to a superset of what the
+    /// caller keeps.
+    public func allTransactions(householdId: UUID, kind: TransactionKind? = nil) async throws -> [Transaction] {
+        var filters: [PostgrestFilter] = [.householdId(householdId), .onOrAfterNov1()]
+        if let kind { filters.append(.equal("kind", kind.rawValue)) }
+        return try await fetchAllPages(PostgrestQuery(
             table: "transactions",
             columns: "*",
-            filters: [.householdId(householdId), .onOrAfterNov1()],
+            filters: filters,
             orders: [PostgrestOrder("date", ascending: false), PostgrestOrder("created_at", ascending: false)]
         ))
     }

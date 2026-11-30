@@ -108,6 +108,106 @@ public final class TransactionsViewModel {
     /// True exactly when the probe row came back on the latest fetch
     /// (older rows exist on the server).
     public private(set) var hasMore: Bool = false
+    /// The server filters the currently loaded rows were fetched
+    /// with. A filter change that moves this value must refetch —
+    /// the loaded rows are the OLD filter's subset, so re-filtering
+    /// them client-side would silently drop rows that match the new
+    /// filter but were never fetched. Updated on every successful
+    /// load (all three paths); the week/tzedaka slice in
+    /// `clearSearchAndFilters` resets it to [] (the sliced rows
+    /// stand in for the unfiltered page-1, as today).
+    private var loadedServerFilters: [PostgrestFilter] = []
+    /// A filter-change refetch already queued (coalescing): the
+    /// sheet Reset calls clearSearchAndFilters() then filterChanged()
+    /// in one breath, and both would otherwise queue a load — the
+    /// second load() would just cancel the first.
+    private var serverRefetchTask: Task<Void, Never>?
+
+    /// What an in-flight `loadTask` is loading (speed, Nov 30,
+    /// 2026 — the week-load stall): a reload for the SAME content
+    /// (same mode, same filters) attaches to the running task
+    /// instead of cancelling it. Cancelling restarts the fetch
+    /// from scratch, so a slow fetch plus two restarts — the
+    /// pull-to-refresh and the auto-sync's trailing load, both
+    /// firing while the week load was still out — chained into
+    /// ~20s of skeletons in Abi's Nov 30 video. A load for
+    /// DIFFERENT content still cancels (the old rows are the wrong
+    /// data) — only the identical reload attaches. `loadGeneration`
+    /// lets a finished task clear `loadTask` / `loadTaskKey` only
+    /// when no newer load has taken over since.
+    private struct LoadKey: Equatable {
+        var weekMode: Bool
+        var tzedakaMode: Bool
+        var filters: TransactionFilters
+    }
+    private var loadTaskKey: LoadKey?
+    private var loadGeneration = 0
+
+    /// The server-side form of the list's discrete filters (speed,
+    /// Nov 30, 2026): pushed into `transactionsPage` so a filtered
+    /// page comes back already full of matching rows, instead of
+    /// the auto-fill loop fetching up to 9 unfiltered pages to find
+    /// 50 matches. Only the discrete filters map — search stays
+    /// client-side (its merchant/date/amount/digits matching has no
+    /// server equivalent), and the sort must be date-desc, because
+    /// the page query orders date desc / created_at desc; any other
+    /// sort falls back to unfiltered pages + client-side sort, as
+    /// before. Every mapping below is EXACT except P2P, which is a
+    /// deliberate SUPERSET (marker set OR name-keyword match — the
+    /// caller re-filters with `filters.apply(to:)`, so over-matching
+    /// is safe and under-matching would silently drop rows).
+    private func serverFilters(for f: TransactionFilters) -> [PostgrestFilter] {
+        guard f.sort == .dateDesc else { return [] }
+        var out: [PostgrestFilter] = []
+        switch f.status {
+        case .pending: out.append(.equal("state", TransactionState.provisional.rawValue))
+        case .posted: out.append(.equal("state", TransactionState.verified.rawValue))
+        case .refunds: out.append(.equal("kind", TransactionKind.refund.rawValue))
+        case .charity, .tzedaka: out.append(.equal("kind", TransactionKind.charity.rawValue))
+        case .spending: out.append(.equal("kind", TransactionKind.charge.rawValue))
+        case .extraFund: out.append(.equal("kind", TransactionKind.fundCharge.rawValue))
+        case .all: break
+        }
+        if let kind = f.kind { out.append(.equal("kind", kind.rawValue)) }
+        if f.month != "all" { out.append(.like("date", "\(f.month)*")) }
+        if f.card != "all" { out.append(.equal("card_suffix", f.card)) }
+        if f.weekOnly {
+            let week = TransactionFormatting.currentWeekBounds()
+            out.append(.greaterThanOrEqual("date", week.start))
+            out.append(.lessThanOrEqual("date", week.end))
+        }
+        if !f.fromDate.isEmpty { out.append(.greaterThanOrEqual("date", f.fromDate)) }
+        if !f.toDate.isEmpty { out.append(.lessThanOrEqual("date", f.toDate)) }
+        if let minCents = f.minCents { out.append(.greaterThanOrEqual("amount_cents", String(minCents))) }
+        if let maxCents = f.maxCents { out.append(.lessThanOrEqual("amount_cents", String(maxCents))) }
+        if f.p2pOnly {
+            out.append(.or([
+                .isNull("p2p_method", false),
+                .ilike("merchant", "*zelle*"),
+                .ilike("merchant", "*paypal*"),
+                .ilike("merchant", "*venmo*"),
+                .ilike("merchant", "*cash app*"),
+                .ilike("merchant", "*cashapp*"),
+            ]))
+        }
+        return out
+    }
+
+    /// Refetch page 1 when the server-side part of the filters moved
+    /// since the loaded rows were fetched. The old rows are the WRONG
+    /// data for the new filter, so the list blanks to the skeleton
+    /// first (same rule as applyWeekFilter / applyTzedakaFilter /
+    /// applyTransactionJump). No-op when only the client-side part
+    /// changed (search text, or a sort the server cannot serve).
+    private func refetchIfServerFilterChanged() {
+        guard serverFilters(for: filters) != loadedServerFilters else { return }
+        guard serverRefetchTask == nil else { return }
+        loadState = .loading
+        serverRefetchTask = Task { [weak self] in
+            self?.serverRefetchTask = nil
+            await self?.load()
+        }
+    }
     /// The expense just tagged from the Actions sheet (build 67,
     /// owner Nov 23, 2026): `tagExpense` sets this to the created
     /// expense so the owning view can open the expense editor for
@@ -451,6 +551,19 @@ public final class TransactionsViewModel {
     /// hang; the clone must not copy it). Requests time out at 30s
     /// server-side in the client.
     public func load() async {
+        // Same-content reload (speed, Nov 30, 2026 — the week-load
+        // stall): when the requested list is exactly what is
+        // already loading, wait for that task instead of cancelling
+        // it — a cancel restarts the fetch from scratch, and a slow
+        // fetch plus restarts (pull-to-refresh, the auto-sync's
+        // trailing load) chained into ~20s of skeletons. A load for
+        // different content still cancels below: the old rows are
+        // the wrong data there.
+        let key = LoadKey(weekMode: isWeekMode, tzedakaMode: isTzedakaMode, filters: filters)
+        if let current = loadTask, loadTaskKey == key {
+            await current.value
+            return
+        }
         loadTask?.cancel()
         // Double-load flicker (owner, Nov 26, 2026 — build 100):
         // every reload used to blank the already-loaded list back to
@@ -470,15 +583,34 @@ public final class TransactionsViewModel {
             if case .loaded = self.loadState { return true }
             return false
         }()
+        // The task fetches exactly this key's content: the mode and
+        // filters are captured here, not read live inside the body —
+        // a filter change mid-flight used to make the running task
+        // fetch the NEW filters under the OLD mode (or vice versa),
+        // and an attached reload must get the content it asked for.
+        let taskWeekMode = key.weekMode
+        let taskTzedakaMode = key.tzedakaMode
+        let taskFilters = key.filters
+        loadGeneration += 1
+        let generation = loadGeneration
         let task = Task { [weak self] in
             guard let self else { return }
+            defer {
+                // Clear the in-flight marker only when no newer load
+                // has taken over — a superseded task must not clear
+                // its successor's marker.
+                if self.loadGeneration == generation {
+                    self.loadTask = nil
+                    self.loadTaskKey = nil
+                }
+            }
             if !isRefresh {
                 self.loadState = .loading
             }
             do {
-                if self.isWeekMode {
-                    let fromDate = self.filters.fromDate
-                    let toDate = self.filters.toDate
+                if taskWeekMode {
+                    let fromDate = taskFilters.fromDate
+                    let toDate = taskFilters.toDate
                     let merged: [Transaction]
                     if fromDate.isEmpty || toDate.isEmpty {
                         // Build 64 (F-27): week mode WITHOUT
@@ -494,12 +626,18 @@ public final class TransactionsViewModel {
                         self.loadState = .failed(.unknown("The week's dates are missing, so the week could not be loaded. Pull to refresh and try again."))
                         return
                     } else {
-                        let rows = try await self.client.postgrest.transactionsInDateRange(
+                        // The two week reads are independent — fetch
+                        // them together (speed, Nov 30, 2026): the
+                        // old sequential awaits cost a second round
+                        // trip on every week view.
+                        async let rows = self.client.postgrest.transactionsInDateRange(
                             householdId: self.householdId, fromDate: fromDate, toDate: toDate
                         )
-                        let refunds = try await self.client.postgrest.refundsFromDate(
+                        async let refunds = self.client.postgrest.refundsFromDate(
                             householdId: self.householdId, fromDate: fromDate
                         )
+                        let rows = try await rows
+                        let refunds = try await refunds
                         // A refund dated inside the week is already
                         // in `rows` — only the out-of-week ones are
                         // added. Merged in date-desc order (the same
@@ -515,32 +653,41 @@ public final class TransactionsViewModel {
                     guard !Task.isCancelled else { return }
                     self.loadedPage = merged
                     self.hasMore = false
+                    self.loadedServerFilters = self.serverFilters(for: taskFilters)
                     self.loadState = .loaded(merged)
                     // A Home-row jump may be waiting for these rows
                     // (first jump after launch): expand it now that
                     // the list has landed.
                     self.tryExpandPendingJump()
-                } else if self.isTzedakaMode {
+                } else if taskTzedakaMode {
                     // Build 65: Tzedaka mode loads the FULL history
                     // at once (all time, no Load More) — the
                     // Tzedaka rows span the whole history, and a
                     // first page could miss older income/gifts.
+                    // Speed (Nov 30, 2026): the server filters to
+                    // kind=charity, so the fetch carries gifts only
+                    // instead of the whole history — the caller
+                    // still re-filters client-side, so the set is
+                    // exactly what it was.
                     let all = try await self.client.postgrest.allTransactions(
-                        householdId: self.householdId
+                        householdId: self.householdId, kind: .charity
                     )
                     guard !Task.isCancelled else { return }
                     self.loadedPage = all
                     self.hasMore = false
+                    self.loadedServerFilters = self.serverFilters(for: taskFilters)
                     self.loadState = .loaded(all)
                     // A Home-row jump may be waiting for these rows
                     // (first jump after launch): expand it now that
                     // the list has landed.
                     self.tryExpandPendingJump()
                 } else {
+                    let serverFilters = self.serverFilters(for: taskFilters)
                     let (rows, hasMore) = try await self.client.postgrest.transactionsPage(
                         householdId: self.householdId,
                         pageSize: self.pageSize,
-                        offset: 0
+                        offset: 0,
+                        serverFilters: serverFilters
                     )
                     guard !Task.isCancelled else { return }
                     // Count-line flicker (owner, Nov 26, 2026): the
@@ -560,10 +707,15 @@ public final class TransactionsViewModel {
                     // hold only 1–2 matching rows — fill the
                     // visible list to a full page now, instead of
                     // making the user tap Load More repeatedly.
-                    let (filled, filledHasMore) = await self.filledFilteredPage(rows: rows, hasMore: hasMore)
+                    // With server-side filtering the pages already
+                    // match, so the fill is usually a no-op — it
+                    // stays as the safety net for the search-only
+                    // case, where the server cannot filter.
+                    let (filled, filledHasMore) = await self.filledFilteredPage(rows: rows, hasMore: hasMore, serverFilters: serverFilters)
                     guard !Task.isCancelled else { return }
                     self.loadedPage = filled
                     self.hasMore = filledHasMore
+                    self.loadedServerFilters = serverFilters
                     self.loadState = .loaded(filled)
                     // A Home-row jump may be waiting for these rows
                     // (first jump after launch): expand it now that
@@ -600,6 +752,7 @@ public final class TransactionsViewModel {
             }
         }
         loadTask = task
+        loadTaskKey = key
         await task.value
     }
 
@@ -618,7 +771,8 @@ public final class TransactionsViewModel {
             let (rows, hasMore) = try await client.postgrest.transactionsPage(
                 householdId: householdId,
                 pageSize: pageSize,
-                offset: loadedPage.count
+                offset: loadedPage.count,
+                serverFilters: serverFilters(for: filters)
             )
             loadedPage.append(contentsOf: rows)
             self.hasMore = hasMore
@@ -634,6 +788,40 @@ public final class TransactionsViewModel {
         }
     }
 
+    /// Fetch the next few list pages concurrently (speed, Nov 30,
+    /// 2026): the fill loop used to fetch one page, check the
+    /// visible count, fetch another — up to 8 sequential round
+    /// trips when a search matched 1–2 rows per page. Offsets are
+    /// independent and the order is total (date desc, created_at
+    /// desc), so a batch returns exactly the rows the sequential
+    /// loop would have fetched, in the same order — just in fewer
+    /// round trips. A failed page ends the batch with the pages
+    /// that landed, exactly like the sequential loop's catch (the
+    /// caller keeps the rows fetched so far). Unstructured Tasks,
+    /// like Home's refresh: each fetch suspends on the network, so
+    /// the batch proceeds concurrently.
+    private func fetchPageBatch(startOffset: Int, batchSize: Int, serverFilters: [PostgrestFilter]) async -> [(rows: [Transaction], hasMore: Bool)] {
+        let tasks = (0..<batchSize).map { i in
+            Task {
+                try await self.client.postgrest.transactionsPage(
+                    householdId: self.householdId,
+                    pageSize: self.pageSize,
+                    offset: startOffset + i * self.pageSize,
+                    serverFilters: serverFilters
+                )
+            }
+        }
+        var pages: [(rows: [Transaction], hasMore: Bool)] = []
+        for task in tasks {
+            do {
+                pages.append(try await task.value)
+            } catch {
+                break
+            }
+        }
+        return pages
+    }
+
     /// Build 74 (owner, Nov 25, 2026 — Load More auto-fill): when
     /// a filter is active, one raw page (25 rows of all kinds)
     /// may hold only 1–2 matching rows, so the visible list
@@ -642,36 +830,35 @@ public final class TransactionsViewModel {
     /// (`pageSize`) or there are no more rows. Bounded so a
     /// filter with almost no matches cannot hang the list by
     /// reading the whole history: at most 8 pages per user
-    /// action, and it stops after 2 consecutive pages that add
+    /// action, and it stops after 2 consecutive batches that add
     /// no visible rows. Only in normal paged mode — `hasMore`
     /// is false in week/tzedaka mode, so the loop is a no-op
     /// there. A failed fill keeps the rows already loaded and
     /// the Load More button, so the user can retry. Server-side
-    /// kind/status filtering (the faster fix) is the follow-up:
-    /// it needs the page query to take the filter plus a reload
-    /// trigger when the filter changes.
+    /// filtering (Nov 30, 2026) now makes the pages arrive
+    /// pre-filtered, so this loop is usually a no-op — it stays
+    /// as the safety net for the search-only case, where the
+    /// server cannot filter and a search may still match 1–2
+    /// rows per page.
     private func autoFillFilteredPage() async {
         var pagesFetched = 0
-        var emptyPages = 0
-        while shownTransactions.count < pageSize, hasMore, pagesFetched < 8, emptyPages < 2 {
+        var emptyBatches = 0
+        while shownTransactions.count < pageSize, hasMore, pagesFetched < 8, emptyBatches < 2 {
             guard !Task.isCancelled else { return }
-            pagesFetched += 1
             let before = shownTransactions.count
-            do {
-                let (rows, more) = try await client.postgrest.transactionsPage(
-                    householdId: householdId,
-                    pageSize: pageSize,
-                    offset: loadedPage.count
-                )
-                loadedPage.append(contentsOf: rows)
-                hasMore = more
-            } catch {
-                return
+            let batch = await fetchPageBatch(startOffset: loadedPage.count, batchSize: 4, serverFilters: serverFilters(for: filters))
+            guard !Task.isCancelled else { return }
+            if batch.isEmpty { return }
+            pagesFetched += batch.count
+            for page in batch {
+                loadedPage.append(contentsOf: page.rows)
+                hasMore = page.hasMore
+                if !page.hasMore { break }
             }
             if shownTransactions.count == before {
-                emptyPages += 1
+                emptyBatches += 1
             } else {
-                emptyPages = 0
+                emptyBatches = 0
             }
         }
     }
@@ -685,31 +872,30 @@ public final class TransactionsViewModel {
     /// uses `autoFillFilteredPage`, which appends live (a tap
     /// is meant to grow the list). Returns the filled rows and
     /// whether more remain; a failed fill keeps the rows
-    /// fetched so far, exactly like the live version.
-    private func filledFilteredPage(rows: [Transaction], hasMore: Bool) async -> ([Transaction], Bool) {
+    /// fetched so far, exactly like the live version. Pages
+    /// arrive in batches (see `fetchPageBatch`), for the same
+    /// reason as the live version.
+    private func filledFilteredPage(rows: [Transaction], hasMore: Bool, serverFilters: [PostgrestFilter]) async -> ([Transaction], Bool) {
         var rows = rows
         var hasMore = hasMore
         var pagesFetched = 0
-        var emptyPages = 0
-        while TransactionDedupe.byHash(filters.apply(to: rows)).count < pageSize, hasMore, pagesFetched < 8, emptyPages < 2 {
+        var emptyBatches = 0
+        while TransactionDedupe.byHash(filters.apply(to: rows)).count < pageSize, hasMore, pagesFetched < 8, emptyBatches < 2 {
             guard !Task.isCancelled else { return (rows, hasMore) }
-            pagesFetched += 1
             let before = TransactionDedupe.byHash(filters.apply(to: rows)).count
-            do {
-                let (next, more) = try await client.postgrest.transactionsPage(
-                    householdId: householdId,
-                    pageSize: pageSize,
-                    offset: rows.count
-                )
-                rows.append(contentsOf: next)
-                hasMore = more
-            } catch {
-                return (rows, hasMore)
+            let batch = await fetchPageBatch(startOffset: rows.count, batchSize: 4, serverFilters: serverFilters)
+            guard !Task.isCancelled else { return (rows, hasMore) }
+            if batch.isEmpty { return (rows, hasMore) }
+            pagesFetched += batch.count
+            for page in batch {
+                rows.append(contentsOf: page.rows)
+                hasMore = page.hasMore
+                if !page.hasMore { break }
             }
             if TransactionDedupe.byHash(filters.apply(to: rows)).count == before {
-                emptyPages += 1
+                emptyBatches += 1
             } else {
-                emptyPages = 0
+                emptyBatches = 0
             }
         }
         return (rows, hasMore)
@@ -751,6 +937,19 @@ public final class TransactionsViewModel {
             loadedPage = Array(all.prefix(pageSize))
             hasMore = all.count > pageSize
             loadState = .loaded(loadedPage)
+            // The sliced rows stand in for the unfiltered page-1,
+            // as today — no refetch here. loadedServerFilters
+            // resets to [] (the defaults), so the next discrete
+            // filter change still refetches.
+            loadedServerFilters = []
+        } else {
+            // Normal path: the filters are now the defaults, so a
+            // list that was server-filtered must refetch — the
+            // loaded rows are the old filter's subset, and clearing
+            // client-side would show them as if they were the
+            // whole list (and Load More would append unfiltered
+            // rows at the wrong offset).
+            refetchIfServerFilterChanged()
         }
     }
 
@@ -775,7 +974,7 @@ public final class TransactionsViewModel {
         filters.fromDate = weekStart
         filters.toDate = MoneyFormat.weekEndString(weekStart: weekStart) ?? weekStart
         filters.status = .spending
-        filterChanged()
+        exitWeekOrTzedakaModeIfNeeded()
         isWeekMode = true
         // Content change, not a refresh: the loaded rows are the
         // full list, not this week — blank to the skeleton while
@@ -799,7 +998,7 @@ public final class TransactionsViewModel {
         persistFilters()
         searchResetNonce += 1
         filters.status = .tzedaka
-        filterChanged()
+        exitWeekOrTzedakaModeIfNeeded()
         isTzedakaMode = true
         // Content change, not a refresh: the loaded rows are the
         // full list, not the gifts — blank to the skeleton while
@@ -877,19 +1076,34 @@ public final class TransactionsViewModel {
     }
 
     /// Apply a filter change (status / month / card / week / dates /
-    /// bounds / sort). Client-side only — no refetch; the list
-    /// re-filters from the rows already loaded. Build 53 (audit
-    /// C7): changing a filter LEAVES week mode — isWeekMode was
-    /// sticky (only clearSearchAndFilters cleared it), so a filter
-    /// change inside the week view kept the week list and the week
-    /// total. Leaving week mode restores the normal paged shape
-    /// (first page of the loaded rows), the same as
-    /// clearSearchAndFilters. applyWeekFilter calls this BEFORE
-    /// setting isWeekMode = true, so entering week mode is
-    /// unaffected; the Filters sheet's Cancel does NOT call this
-    /// (it restores the snapshot and persists only), so a Cancel
-    /// leaves the list — including week mode — unchanged.
+    /// bounds / sort). The list re-filters from the rows already
+    /// loaded — and, since the server started filtering (Nov 30,
+    /// 2026), refetches page 1 when the server-side part of the
+    /// filters moved (the loaded rows are the OLD filter's subset).
+    /// Search-only changes never refetch: search stays client-side
+    /// over the loaded rows. Build 53 (audit C7): changing a filter
+    /// LEAVES week mode — isWeekMode was sticky (only
+    /// clearSearchAndFilters cleared it), so a filter change inside
+    /// the week view kept the week list and the week total. Leaving
+    /// week mode restores the normal paged shape (first page of the
+    /// loaded rows), the same as clearSearchAndFilters.
+    /// applyWeekFilter calls this BEFORE setting isWeekMode = true,
+    /// so entering week mode is unaffected; the Filters sheet's
+    /// Cancel does NOT call this (it restores the snapshot and
+    /// persists only), so a Cancel leaves the list — including week
+    /// mode — unchanged.
     public func filterChanged() {
+        exitWeekOrTzedakaModeIfNeeded()
+        persistFilters()
+        refetchIfServerFilterChanged()
+    }
+
+    /// The week/tzedaka exit half of `filterChanged()`, without the
+    /// refetch: applyWeekFilter / applyTzedakaFilter call this
+    /// directly because they load the week's / gift rows themselves
+    /// right after — a refetch here would just be cancelled by
+    /// their load().
+    private func exitWeekOrTzedakaModeIfNeeded() {
         if isWeekMode || isTzedakaMode {
             isWeekMode = false
             isTzedakaMode = false
@@ -898,7 +1112,6 @@ public final class TransactionsViewModel {
             hasMore = all.count > pageSize
             loadState = .loaded(loadedPage)
         }
-        persistFilters()
     }
 
     public func persistFilters() {

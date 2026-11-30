@@ -624,6 +624,10 @@ public struct TransactionExportView: View {
         // export's filters are the list's filters now.
         viewModel.filters = draftFilters
         viewModel.persistFilters()
+        // Speed (Nov 30, 2026): committing the draft is a filter
+        // change — refetch when the server-side part moved, like
+        // the sheet Apply does.
+        viewModel.filterChanged()
         let chips = draftFilters.activeChips(customNames: viewModel.fundNames)
         if chips.isEmpty {
             appState.showToast("List now shows all transactions.", kind: .info)

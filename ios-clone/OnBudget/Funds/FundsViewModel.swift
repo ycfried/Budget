@@ -389,17 +389,19 @@ public final class FundsViewModel: ObservableObject {
     public func refresh() async {
         isLoading = true
         defer { isLoading = false }
-        // The charity summary derives from the transactions, so
-        // that one load goes first — a single call, and everything
-        // else starts together after it.
-        await loadTransactions()
+        // Speed (Nov 30, 2026): the whole-history transactions
+        // load used to go first and everything else waited for it —
+        // but only the charity summary and the refund suggestions
+        // derive from the transactions. Those two start once the
+        // history lands; every other load starts alongside it, so
+        // the history fetch no longer sits on the critical path
+        // before the cards can even start.
+        async let transactionsLoad: Void = loadTransactions()
         // The four card loads + the supporting loads, all at once.
         async let fundLoad: Void = loadFund()
         async let topupsLoad: Void = loadTopups()
-        async let charityLoad: Void = loadCharity()
         async let requestsLoad: Void = loadRequests()
         async let savingsLoad: Void = loadSavings()
-        async let reviewLoad: Void = loadReview()
         async let allowanceLoad: Void = loadAllowance()
         async let weeklyTopupsLoad: Void = loadWeeklyBudgetTopups()
         async let debtLoad: Void = loadDebt()
@@ -411,6 +413,12 @@ public final class FundsViewModel: ObservableObject {
         // too, so it is ready before the Calculator opens (no flash
         // of "Nothing added yet" while it fetches).
         async let calculatorIncomeLoad: Void = loadCalculatorIncome()
+        // The charity summary derives from the transactions, and so
+        // do the refund suggestions inside the review load — those
+        // two start once the history lands.
+        await transactionsLoad
+        async let charityLoad: Void = loadCharity()
+        async let reviewLoad: Void = loadReview()
         // The four cards reveal together once their four loads have
         // resolved (success or failure — a failed card shows its
         // error state, never a lingering skeleton). The top-ups
@@ -448,12 +456,138 @@ public final class FundsViewModel: ObservableObject {
     /// not the fund/charity/debt loads. The review actions keep
     /// calling the full `refresh()` above, which still includes
     /// `loadReview()`, so counts stay fresh after every resolve.
+    ///
+    /// Speed (Nov 30, 2026): the three independent reads run
+    /// together — the old sequence (transactions, then rules, then
+    /// the review core, then suggestions) cost four round trips
+    /// before the Review page could reveal. Only the refund
+    /// suggestions wait for the transactions (they are computed
+    /// from them). And a re-entry within 60s of a good load
+    /// skips the re-fetch entirely: the Review page is a fresh
+    /// page instance on every push, so its `.task` re-ran the
+    /// whole waterfall on every entry and the page flashed
+    /// skeletons for ~2s even when the data was seconds old
+    /// (Abi's Nov 30 video). The resolve actions still call the
+    /// full `refresh()`, never this, so a resolve is never
+    /// hidden by the guard — and a failed transactions load
+    /// never arms it, so a re-entry retries.
     public func refreshReview() async {
         isLoading = true
         defer { isLoading = false }
-        await loadTransactions()
-        await loadMerchantRules()
-        await loadReview()
+        if reviewLoaded, let last = lastReviewRefreshAt, Date().timeIntervalSince(last) < 60 {
+            return
+        }
+        async let transactionsLoad: Void = loadTransactions()
+        async let rulesLoad: Void = loadMerchantRules()
+        async let coreLoad: Void = loadReviewCore()
+        await transactionsLoad
+        await rulesLoad
+        await coreLoad
+        if context.isAdmin {
+            await loadRefundSuggestions()
+        }
+        lastReviewRefreshAt = Date()
+        reviewLoaded = transactionsError == nil
+    }
+
+    /// When the review queues were last fully refreshed, and whether
+    /// that refresh had a good transactions load behind it — the
+    /// re-entry guard in `refreshReview()` above.
+    private var lastReviewRefreshAt: Date?
+    private var reviewLoaded = false
+
+    /// The review queues (build 30): restorations, held refunds,
+    /// duplicates, P2P items — everything except the refund
+    /// suggestions, which need the transactions first and run
+    /// separately. The five reads are independent, so they run
+    /// together; each sets its own list or its own error, never
+    /// throws. For non-admins the queues clear (members never see
+    /// review data) and the suggestions must NOT be recomputed —
+    /// `refreshReview()` / `loadReview()` only run them for admins.
+    private func loadReviewCore() async {
+        guard context.isAdmin else {
+            restorations = []; heldRefunds = []; pendingDuplicates = []
+            duplicateTransactions = [:]; pendingP2PReview = []
+            p2pReviewTransactions = [:]; resolvedDuplicates = []; refundSuggestions = []
+            return
+        }
+        async let restorationsLoad: Void = loadRestorations()
+        async let heldLoad: Void = loadHeldRefunds()
+        async let pendingDuplicatesLoad: Void = loadPendingDuplicates()
+        async let resolvedDuplicatesLoad: Void = loadResolvedDuplicates()
+        async let p2pLoad: Void = loadP2PReview()
+        await restorationsLoad
+        await heldLoad
+        await pendingDuplicatesLoad
+        await resolvedDuplicatesLoad
+        await p2pLoad
+    }
+
+    /// The review queues plus their suggestions, for the full
+    /// `refresh()` (the transactions are already loaded by then,
+    /// so the suggestions can run right after the core).
+    private func loadReview() async {
+        await loadReviewCore()
+        if context.isAdmin {
+            await loadRefundSuggestions()
+        }
+    }
+
+    private func loadRestorations() async {
+        do {
+            restorations = try await context.client.postgrest.restorationEntries(householdId: context.householdId)
+            restorationsError = nil
+        } catch {
+            restorations = []
+            restorationsError = "Could not load restorations. Try again."
+        }
+    }
+
+    private func loadHeldRefunds() async {
+        do {
+            heldRefunds = try await context.client.postgrest.heldRefunds(householdId: context.householdId)
+            heldError = nil
+        } catch {
+            heldRefunds = []
+            heldError = "Could not load held refunds. Try again."
+        }
+    }
+
+    private func loadPendingDuplicates() async {
+        do {
+            let candidates = try await context.client.postgrest.pendingDuplicateCandidates(householdId: context.householdId)
+            pendingDuplicates = candidates
+            duplicatesError = nil
+            let ids = Array(Set(candidates.flatMap { [$0.canonicalTransactionId, $0.duplicateTransactionId] }))
+            if !ids.isEmpty {
+                // `*`: Transaction has non-optional fields a narrow
+                // column list cannot decode (same reason as refundRows).
+                let rows: [Transaction] = try await context.client.postgrest.fetch(
+                    PostgrestQuery(
+                        table: "transactions",
+                        columns: "*",
+                        filters: [.in("id", ids.map { $0.uuidString })]
+                    )
+                )
+                duplicateTransactions = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+            } else {
+                duplicateTransactions = [:]
+            }
+        } catch {
+            pendingDuplicates = []
+            duplicateTransactions = [:]
+            duplicatesError = "Could not load possible duplicates. Try again."
+        }
+    }
+
+    private func loadResolvedDuplicates() async {
+        do {
+            resolvedDuplicates = try await context.client.postgrest.resolvedDuplicateCandidates(householdId: context.householdId)
+            resolvedError = nil
+        } catch {
+            resolvedDuplicates = []
+            resolvedError = "Could not load resolved duplicates. Try again."
+        }
     }
 
     /// Merchant rename rules for the Activity feeds (build 41):
@@ -714,70 +848,6 @@ public final class FundsViewModel: ObservableObject {
         } catch {
             savings = []
             savingsError = "Could not load savings. Try again."
-        }
-    }
-
-    private func loadReview() async {
-        guard context.isAdmin else {
-            restorations = []; heldRefunds = []; pendingDuplicates = []
-            duplicateTransactions = [:]; pendingP2PReview = []
-            p2pReviewTransactions = [:]; resolvedDuplicates = []; refundSuggestions = []
-            return
-        }
-        await loadRestorationsAndHeld()
-        await loadDuplicates()
-        await loadP2PReview()
-        await loadRefundSuggestions()
-    }
-
-    private func loadRestorationsAndHeld() async {
-        do {
-            restorations = try await context.client.postgrest.restorationEntries(householdId: context.householdId)
-            restorationsError = nil
-        } catch {
-            restorations = []
-            restorationsError = "Could not load restorations. Try again."
-        }
-        do {
-            heldRefunds = try await context.client.postgrest.heldRefunds(householdId: context.householdId)
-            heldError = nil
-        } catch {
-            heldRefunds = []
-            heldError = "Could not load held refunds. Try again."
-        }
-    }
-
-    private func loadDuplicates() async {
-        do {
-            let candidates = try await context.client.postgrest.pendingDuplicateCandidates(householdId: context.householdId)
-            pendingDuplicates = candidates
-            duplicatesError = nil
-            let ids = Array(Set(candidates.flatMap { [$0.canonicalTransactionId, $0.duplicateTransactionId] }))
-            if !ids.isEmpty {
-                // `*`: Transaction has non-optional fields a narrow
-                // column list cannot decode (same reason as refundRows).
-                let rows: [Transaction] = try await context.client.postgrest.fetch(
-                    PostgrestQuery(
-                        table: "transactions",
-                        columns: "*",
-                        filters: [.in("id", ids.map { $0.uuidString })]
-                    )
-                )
-                duplicateTransactions = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
-            } else {
-                duplicateTransactions = [:]
-            }
-        } catch {
-            pendingDuplicates = []
-            duplicateTransactions = [:]
-            duplicatesError = "Could not load possible duplicates. Try again."
-        }
-        do {
-            resolvedDuplicates = try await context.client.postgrest.resolvedDuplicateCandidates(householdId: context.householdId)
-            resolvedError = nil
-        } catch {
-            resolvedDuplicates = []
-            resolvedError = "Could not load resolved duplicates. Try again."
         }
     }
 
