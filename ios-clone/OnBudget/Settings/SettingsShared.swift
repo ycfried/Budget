@@ -145,8 +145,12 @@ extension View {
     /// `ToastBanner` (SharedViews) so there is one banner.
     /// Overloads the shared `toastOverlay(Binding<Toast?>)` —
     /// this one takes the shared Settings `ToastState` instead.
-    /// A tap anywhere else dismisses it: the clear background
-    /// below catches the tap.
+    /// A tap anywhere else dismisses it sooner — via the
+    /// simultaneous gesture in `SettingsToastOverlay`, NOT a
+    /// full-screen tap-catcher: the old clear background sat on
+    /// top of everything and swallowed every touch (taps AND
+    /// scrolls) for the toast's whole 4 seconds, so the screen
+    /// froze while a toast was up (owner, Nov 30, 2026).
     ///
     /// Plain `.overlay` on the screen itself — NOT a wrapping
     /// ZStack. A ZStack sizes to its content, and a ScrollView
@@ -156,28 +160,54 @@ extension View {
     /// inside the screen's own bounds, so the popup is always
     /// placed on the screen.
     func toastOverlay(_ toastState: ToastState) -> some View {
-        overlay {
-            if let toast = toastState.current {
-                GeometryReader { proxy in
-                    ZStack(alignment: .top) {
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture { toastState.dismiss() }
-                        // Scale entrance (audit X-P2-9, Nov 12 2026): the
-                        // toast used to fade in too (`.combined(with:
-                        // .opacity)`), the app's only opacity fade. Toasts
-                        // are not expand/collapse cards, so this is a
-                        // consistency change, not a rule-violation fix — the
-                        // 0.2s animation below is unchanged.
-                        ToastBanner(toast: toast) { toastState.dismiss() }
-                            .padding(.top, proxy.safeAreaInsets.top + 8)
-                            .transition(.scale)
+        modifier(SettingsToastOverlay(toastState: toastState))
+    }
+}
+
+/// The Settings toast overlay as a modifier (it needs @State for
+/// the press-time toast id — see the note on `toastIdAtPress`).
+struct SettingsToastOverlay: ViewModifier {
+    @ObservedObject var toastState: ToastState
+    /// The toast showing when the current touch began, if any.
+    /// A tap dismisses only THAT toast: the tap that creates a
+    /// toast (touch down with no toast showing) can never dismiss
+    /// the toast it just created, whatever order the button action
+    /// and the gesture callback run in.
+    @State private var toastIdAtPress: UUID?
+
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if toastIdAtPress == nil { toastIdAtPress = toastState.current?.id }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onEnded { _ in
+                        defer { toastIdAtPress = nil }
+                        if let pressed = toastIdAtPress, toastState.current?.id == pressed {
+                            toastState.dismiss()
+                        }
+                    }
+            )
+            .overlay {
+                if let toast = toastState.current {
+                    GeometryReader { proxy in
+                        ZStack(alignment: .top) {
+                            // Scale entrance (audit X-P2-9, Nov 12 2026): the
+                            // toast used to fade in too (`.combined(with:
+                            // .opacity)`), the app's only opacity fade. Toasts
+                            // are not expand/collapse cards, so this is a
+                            // consistency change, not a rule-violation fix — the
+                            // 0.2s animation below is unchanged.
+                            ToastBanner(toast: toast) { toastState.dismiss() }
+                                .padding(.top, proxy.safeAreaInsets.top + 8)
+                                .transition(.scale)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
-        }
-        .animation(.easeInOut(duration: 0.2), value: toastState.current?.id)
+            .animation(.easeInOut(duration: 0.2), value: toastState.current?.id)
     }
 }
 

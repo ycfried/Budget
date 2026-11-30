@@ -1510,6 +1510,12 @@ public struct FundsExpandableCard<Expanded: View>: View {
 public struct FundsToastOverlay: ViewModifier {
     @Binding public var toast: Toast?
     @State private var dismissTask: Task<Void, Never>?
+    /// The toast showing when the current touch began, if any.
+    /// A tap dismisses only THAT toast: the tap that creates a
+    /// toast (touch down with no toast showing) can never dismiss
+    /// the toast it just created, whatever order the button action
+    /// and the gesture callback run in.
+    @State private var toastIdAtPress: UUID?
 
     public init(toast: Binding<Toast?>) {
         self._toast = toast
@@ -1519,18 +1525,33 @@ public struct FundsToastOverlay: ViewModifier {
         content
             // Top popup toast (owner, Nov 20, 2026 — build 50):
             // the centered popup was "horrendous". The shared
-            // ToastBanner is the ONE banner — a tap anywhere else
-            // dismisses it, via the clear background below.
+            // ToastBanner is the ONE banner. A tap anywhere else
+            // dismisses it sooner — via the simultaneous gesture
+            // below, NOT a full-screen tap-catcher: the old clear
+            // background sat on top of everything and swallowed
+            // every touch (taps AND scrolls) for the toast's whole
+            // 4 seconds, so the screen froze after every resolve
+            // (owner, Nov 30, 2026). The simultaneous gesture
+            // fires alongside the page's own gestures, so buttons
+            // still fire and the page still scrolls underneath
+            // the toast.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if toastIdAtPress == nil { toastIdAtPress = toast?.id }
+                    }
+                    .onEnded { _ in
+                        defer { toastIdAtPress = nil }
+                        if let pressed = toastIdAtPress, toast?.id == pressed {
+                            dismissTask?.cancel()
+                            toast = nil
+                        }
+                    }
+            )
             .overlay {
                 if let toast {
                     GeometryReader { proxy in
                         ZStack(alignment: .top) {
-                            Color.clear
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    dismissTask?.cancel()
-                                    self.toast = nil
-                                }
                             ToastBanner(toast: toast) {
                                 dismissTask?.cancel()
                                 self.toast = nil

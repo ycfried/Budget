@@ -1303,29 +1303,47 @@ public struct ToastBanner: View {
 /// shared value, CLONE_SPEC §2.3). (Owner, Nov 20, 2026 — build 50:
 /// the centered popup was "horrendous"; the toast is a top popup
 /// now, placed where it looks best — never forced to the bottom,
-/// never centered.) A tap anywhere else on the page dismisses it:
-/// the clear background below catches the tap, so the page under
-/// it never receives a stray tap while the toast is up. The toast
-/// itself is a small popup, never a modal — it never blocks the
-/// page, it just sits on top of it for 4 seconds.
+/// never centered.) A tap anywhere else on the page dismisses it
+/// sooner. The toast itself is a small popup, never a modal — it
+/// never blocks the page, it just sits on top of it for 4 seconds.
+/// (Owner, Nov 30, 2026 — the old full-screen clear tap-catcher
+/// DID block the page: it sat on top of everything and swallowed
+/// every touch, taps AND scrolls, for the toast's whole 4 seconds,
+/// so the screen froze after every resolve. The dismiss tap is
+/// now a simultaneous gesture on the content instead — it fires
+/// alongside the page's own gestures, so buttons still fire and
+/// the page still scrolls underneath the toast.)
 public struct ToastOverlayModifier: ViewModifier {
     @Binding public var toast: Toast?
     public var enabled: Bool
+    /// The toast showing when the current touch began, if any.
+    /// A tap dismisses only THAT toast: the tap that creates a
+    /// toast (touch down with no toast showing) can never dismiss
+    /// the toast it just created, whatever order the button action
+    /// and the gesture callback run in.
+    @State private var toastIdAtPress: UUID?
     public init(toast: Binding<Toast?>, enabled: Bool = true) {
         self._toast = toast
         self.enabled = enabled
     }
     public func body(content: Content) -> some View {
-        content.overlay {
+        content
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if toastIdAtPress == nil { toastIdAtPress = toast?.id }
+                    }
+                    .onEnded { _ in
+                        defer { toastIdAtPress = nil }
+                        if let pressed = toastIdAtPress, toast?.id == pressed {
+                            toast = nil
+                        }
+                    }
+            )
+            .overlay {
             if enabled, let toast {
                 GeometryReader { proxy in
                     ZStack(alignment: .top) {
-                        // Tap anywhere else dismisses (owner,
-                        // Nov 20, 2026). Clear, so the page shows
-                        // through — but it still catches the tap.
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture { self.toast = nil }
                         ToastBanner(toast: toast) { self.toast = nil }
                             .padding(.top, proxy.safeAreaInsets.top + 8)
                     }
