@@ -1016,7 +1016,11 @@ async function upsertPlaidTx(
   // tx.name is the raw bank description ("ZELLE TO CHONI MARASOW");
   // merchant_name is already clean ("CHONI MARASOW"). Both are
   // checked so a row whose name kept the marker is caught either way.
-  const p2pMethod = detectP2PMethod(`${String(tx.name ?? '')} ${String(tx.merchant_name ?? '')}`);
+  // The keyword is the first source; a taught merchant rule is the
+  // fallback (owner, Nov 30, 2026): Plaid strips the marker from
+  // some descriptions (Amex checking Zelle arrives as just
+  // "ELLA SELLEI"), so the rule is the only memory for those.
+  const keywordP2P = detectP2PMethod(`${String(tx.name ?? '')} ${String(tx.merchant_name ?? '')}`);
   // Build 30 (merchant rules): the rule's display name is what is
   // stored AND hashed, so the bank row and its email alert (ruled
   // the same way) hash identically. A rule's fixed kind overrides
@@ -1025,6 +1029,7 @@ async function upsertPlaidTx(
   // CHARITY, ...) still match as before.
   const ruled = applyMerchantRuleToMerchant(rules, merchant, signed);
   const displayMerchant = ruled.merchant;
+  const p2pMethod = keywordP2P ?? ruled.p2pMethod;
   const date = String(tx.date ?? '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { result: 'skipped', reason: 'invalid-date' };
   const suffix = maskByAccount.get(tx.account_id) ?? '0000';

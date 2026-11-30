@@ -473,6 +473,11 @@ Deno.serve(async (req) => {
               source,
               state: 'provisional',
               kind,
+              // P2P method (owner, Nov 30, 2026): a taught merchant
+              // rule supplies it when the alert text carries no P2P
+              // word — same fallback as plaid-sync. Null when no
+              // rule teaches one.
+              p2p_method: ruled.p2pMethod,
               external_id: messageId,
               dedupe_hash: dedupeHash,
             }).select('id, created_at').single();
