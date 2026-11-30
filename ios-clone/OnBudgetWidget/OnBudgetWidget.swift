@@ -59,10 +59,14 @@
 // snapshot and data path, no new plumbing — accessoryRectangular
 // (two lines: Spending and Tzedaka), accessoryInline (one line,
 // both amounts), and accessoryCircular (the Spending amount with
-// a spent-fraction ring). The figures are NOT privacySensitive
-// there: the widget exists to show the amounts on the lock
-// screen. Tapping opens Home. The owner adds it himself from
-// the lock screen (long-press → Customize → Add Widgets).
+// a spent-fraction ring). A second widget, OnBudgetTzedakaWidget,
+// offers the Tzedaka circle (the weekly Tzedaka amount with its
+// given-fraction ring) as its own configuration, so the user can
+// add both circles side by side. The figures are NOT
+// privacySensitive there: the widget exists to show the amounts
+// on the lock screen. Tapping opens Home. The owner adds it
+// himself from the lock screen (long-press → Customize → Add
+// Widgets).
 //
 // Label note (owner, Nov 14, 2026): his screenshot reads "Left left
 // this week", but the label in every version of this file in the
@@ -293,6 +297,21 @@ struct WidgetView: View {
     /// `.placeholder` for it, and never for a live timeline entry.
     @Environment(\.redactionReasons) private var redactionReasons
     let entry: WidgetEntry
+    /// True for the Tzedaka circular widget (owner, Nov 29, 2026 —
+    /// the second lock-screen circle): the circular slot shows the
+    /// Tzedaka amount with its given-fraction ring instead of the
+    /// Spending amount. False (the default) is the main widget —
+    /// the Spending circle in the circular slot, Home sizes and
+    /// the rectangular/inline lock-screen widgets otherwise.
+    let tzedakaCircle: Bool
+
+    /// Explicit initializer: the memberwise one is not usable
+    /// here (the @Environment properties keep it from carrying
+    /// the tzedakaCircle flag). The default is the main widget.
+    init(entry: WidgetEntry, tzedakaCircle: Bool = false) {
+        self.entry = entry
+        self.tzedakaCircle = tzedakaCircle
+    }
 
     /// The loading state renders explicit skeleton bars sized to
     /// the loaded content (owner, Nov 15, 2026 — WidgetKit's own
@@ -380,7 +399,11 @@ struct WidgetView: View {
             case .accessoryInline:
                 accessoryInline(snapshot: snapshot)
             case .accessoryCircular:
-                accessoryCircular(snapshot: snapshot)
+                if tzedakaCircle {
+                    accessoryCircularTzedaka(snapshot: snapshot)
+                } else {
+                    accessoryCircular(snapshot: snapshot)
+                }
             default:
                 small(snapshot: snapshot, stale: stale, now: entry.date)
             }
@@ -1371,6 +1394,42 @@ struct WidgetView: View {
         .widgetURL(homeURL)
     }
 
+    /// Circular lock screen widget — Tzedaka (owner, Nov 29, 2026 —
+    /// the second circle, "just a bit closer together"): the weekly
+    /// Tzedaka amount (remaining) in the middle, with a progress
+    /// ring for the given fraction (given / committed — the same
+    /// fraction as the Tzedaka donut). The ring and the figure are
+    /// primary blue, the Tzedaka treatment. No fill is faked: with
+    /// nothing committed yet the fraction is nil and the ring is an
+    /// empty track. Tapping opens the Tzedaka fund.
+    private func accessoryCircularTzedaka(snapshot: WidgetSnapshot) -> some View {
+        let fraction = snapshot.charityGivenFraction ?? 0
+        return ZStack {
+            Circle()
+                .stroke(DesignTokens.paleBlue, lineWidth: 4)
+            if !isPlaceholder {
+                Circle()
+                    .trim(from: 0, to: fraction)
+                    .stroke(
+                        DesignTokens.primary,
+                        style: StrokeStyle(lineWidth: 4, lineCap: fraction >= 1 ? .butt : .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+            }
+            if isPlaceholder {
+                skeletonBar(width: 28, height: 13)
+            } else {
+                Text(MoneyFormat.wholeDollars(cents: snapshot.charityRemainingCents))
+                    .font(.system(size: 13, weight: .bold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .foregroundStyle(DesignTokens.primary)
+            }
+        }
+        .widgetURL(tzedakaURL)
+    }
+
     /// The empty states for the accessory families (no snapshot
     /// ever written): compact, matching each family's shape —
     /// never the Home widget's full empty layout, which would
@@ -1405,6 +1464,16 @@ struct WidgetView: View {
             .widgetURL(homeURL)
     }
 
+    /// The Tzedaka circle's empty state: the same S mark, but
+    /// tapping it opens the Tzedaka fund, like the loaded circle.
+    private var accessoryEmptyCircularTzedaka: some View {
+        Image("AppLogo")
+            .resizable()
+            .scaledToFit()
+            .frame(width: 28, height: 28)
+            .widgetURL(tzedakaURL)
+    }
+
     @ViewBuilder
     private var empty: some View {
         switch family {
@@ -1413,7 +1482,11 @@ struct WidgetView: View {
         case .accessoryInline:
             accessoryEmptyInline
         case .accessoryCircular:
-            accessoryEmptyCircular
+            if tzedakaCircle {
+                accessoryEmptyCircularTzedaka
+            } else {
+                accessoryEmptyCircular
+            }
         default:
             homeEmpty
         }
@@ -1453,6 +1526,13 @@ struct WidgetView: View {
 }
 
 @main
+struct OnBudgetWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        OnBudgetWidget()
+        OnBudgetTzedakaWidget()
+    }
+}
+
 struct OnBudgetWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "OnBudgetWidget", provider: Provider()) { entry in
@@ -1475,6 +1555,27 @@ struct OnBudgetWidget: Widget {
         // and Tzedaka), inline (one line, both amounts), and
         // circular (the Spending amount with a spent-fraction ring).
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge, .accessoryRectangular, .accessoryInline, .accessoryCircular])
+    }
+}
+
+/// Second lock-screen circular widget — Tzedaka (owner, Nov 29,
+/// 2026 — "I like the 2 circles.. just a bit closer together"):
+/// a separate widget configuration the user adds individually
+/// alongside the Spending circle, so the two sit side by side
+/// on the lock screen at iOS's spacing. It reads the same
+/// WidgetSnapshot from the shared App Group — no new data
+/// plumbing — and shows only the circular family. The figures
+/// are NOT privacySensitive here, like the other lock-screen
+/// widgets: the widget exists to show the amount on the lock
+/// screen. Tapping the circle opens the Tzedaka fund.
+struct OnBudgetTzedakaWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "OnBudgetTzedakaWidget", provider: Provider()) { entry in
+            WidgetView(entry: entry, tzedakaCircle: true)
+        }
+        .configurationDisplayName("STAGE Tzedaka")
+        .description("Weekly Tzedaka amount with a progress ring for the lock screen.")
+        .supportedFamilies([.accessoryCircular])
     }
 }
 
@@ -1541,5 +1642,10 @@ private func previewSnapshot(availableCents: Int, spentCents: Int) -> WidgetSnap
 
 #Preview("Lock screen circular — $370 left") {
     WidgetView(entry: WidgetEntry(date: Date(), snapshot: previewSnapshot(availableCents: 37000, spentCents: 3000)))
+        .previewContext(WidgetPreviewContext(family: .accessoryCircular))
+}
+
+#Preview("Lock screen circular Tzedaka — $42 left") {
+    WidgetView(entry: WidgetEntry(date: Date(), snapshot: previewSnapshot(availableCents: 37000, spentCents: 3000)), tzedakaCircle: true)
         .previewContext(WidgetPreviewContext(family: .accessoryCircular))
 }
