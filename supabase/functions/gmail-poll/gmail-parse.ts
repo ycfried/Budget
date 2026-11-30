@@ -54,7 +54,9 @@ export function authResultsPassFor(source: string, authResults: string): boolean
 // scope is never needed.
 // Scope (owner, Nov 26, 2026): BANK ALERT emails only — the
 // allowlisted bank alert senders below — NOT general inbox
-// reading. Two clauses, OR-ed with Gmail's { } grouping:
+// reading. ONE brace group, OR-ing two clauses — Gmail treats two
+// { } groups separated by a space as AND, not OR, so the Nov 26
+// two-group form matched nothing at all (fixed Nov 29, 2026):
 //   * Amex keeps its subject restriction: the bare phrase also
 //     matched Amex STATEMENT emails, which mention Large Purchase
 //     alerts in the body (owner, Nov 2, 2026: the first poll's 2
@@ -74,7 +76,7 @@ export function authResultsPassFor(source: string, authResults: string): boolean
 //     in the query — they stay in the parser allowlist, but listing
 //     them would poll payment-due / fraud mail on every poll.
 export function buildAlertQuery(): string {
-  return '{from:(americanexpress.com) subject:"Large Purchase"} {from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}';
+  return '{(from:(americanexpress.com) subject:"Large Purchase") from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}';
 }
 
 export type GmailHeader = { name: string; value: string };
