@@ -380,6 +380,105 @@ public enum TransactionIconLookup {
         p2pMethod(for: merchant) != nil
     }
 
+    // MARK: - Server-side P2P marker (owner, Nov 29, 2026 — "do it all")
+
+    /// The server-stamped P2P methods (`transactions.p2p_method`,
+    /// PR #111): the exact slugs the server stores at ingestion
+    /// from the raw Plaid description, before the merchant name
+    /// is cleaned. The name-match keywords above spell Cash App
+    /// two ways ("cash app" / "cashapp"); the server stores one
+    /// slug, 'cash_app'.
+    public static let p2pMethodSlugs: [String] = ["zelle", "paypal", "venmo", "cash_app"]
+
+    /// The favicon domain for a server marker slug.
+    public static let p2pMethodDomains: [(method: String, domain: String)] = [
+        ("zelle", "zellepay.com"),
+        ("paypal", "paypal.com"),
+        ("venmo", "venmo.com"),
+        ("cash_app", "cash.app"),
+    ]
+
+    /// The monogram brand colour for a server marker slug (the
+    /// same colours as the name-match map above).
+    public static let p2pMethodBrandColors: [(method: String, hex: String)] = [
+        ("zelle", "#6d1ed4"),
+        ("paypal", "#003087"),
+        ("venmo", "#008cff"),
+        ("cash_app", "#00d632"),
+    ]
+
+    /// Normalize a raw `p2p_method` value to a known slug, or nil
+    /// when it is absent, blank, or not a method the server
+    /// stores. Case-insensitive — the server writes lowercase
+    /// slugs, but a manually set value must not break the lookup.
+    public static func normalizedP2PMethod(_ raw: String?) -> String? {
+        guard let slug = raw?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines),
+              !slug.isEmpty, p2pMethodSlugs.contains(slug) else { return nil }
+        return slug
+    }
+
+    /// The P2P method for a row, canonical slug ('zelle' /
+    /// 'paypal' / 'venmo' / 'cash_app'): the server marker wins
+    /// when present — it was stamped from the raw bank
+    /// description before the name was cleaned, so it catches
+    /// clean-name rows ("CHONI MARASOW") the name match cannot
+    /// see. A missing or unknown marker falls back to the name
+    /// match, whose keyword is normalized to the same slug
+    /// ("cash app" / "cashapp" → 'cash_app'). Nil when neither
+    /// the marker nor the name says P2P.
+    public static func p2pMethod(for merchant: String, marker: String?) -> String? {
+        if let method = normalizedP2PMethod(marker) { return method }
+        guard let keyword = p2pMethod(for: merchant) else { return nil }
+        switch keyword {
+        case "cash app", "cashapp": return "cash_app"
+        default: return keyword
+        }
+    }
+
+    /// True when this row is a P2P payment — the server marker
+    /// first, the merchant-name match as fallback. The marker is
+    /// the payment-method tag, independent of the transaction's
+    /// kind/classification, exactly like the name match before it.
+    public static func isP2P(merchant: String, marker: String?) -> Bool {
+        p2pMethod(for: merchant, marker: marker) != nil
+    }
+
+    /// The icon URL for a row: the server marker's brand favicon
+    /// first (a clean-name Zelle row still wears the Zelle logo),
+    /// otherwise the merchant-name icon as before. An
+    /// owner-removed domain suppresses the marker icon too,
+    /// exactly like a removed curated domain (build 99).
+    public static func iconURL(for merchant: String, marker: String?) -> URL? {
+        if let method = normalizedP2PMethod(marker),
+           let domain = p2pMethodDomains.first(where: { $0.method == method })?.domain {
+            guard !removedIconDomains().contains(domain) else { return nil }
+            return faviconURL(forDomain: domain)
+        }
+        return iconURL(for: merchant)
+    }
+
+    /// The curated domain for a row, marker first: the Storage
+    /// key (`<domain>.png`) the logo layer uses. Mirrors iconURL
+    /// above — a removed domain returns nil here too.
+    public static func resolvedDomain(for merchant: String, marker: String?) -> String? {
+        if let method = normalizedP2PMethod(marker),
+           let domain = p2pMethodDomains.first(where: { $0.method == method })?.domain {
+            return removedIconDomains().contains(domain) ? nil : domain
+        }
+        return resolvedDomain(for: merchant)
+    }
+
+    /// The brand colour for a row, marker first (the monogram
+    /// fallback when the favicon fails): a clean-name Zelle row
+    /// keeps the Zelle purple tile instead of the neutral one.
+    public static func merchantBrandHex(for merchant: String, marker: String?) -> String? {
+        if let method = normalizedP2PMethod(marker),
+           let hex = p2pMethodBrandColors.first(where: { $0.method == method })?.hex {
+            return hex
+        }
+        return merchantBrandHex(for: merchant)
+    }
+
     /// Google favicon URL for a domain (live.js uses
     /// `google.com/s2/favicons?sz=128&domain=…`).
     public static func faviconURL(forDomain domain: String) -> URL? {
@@ -633,6 +732,17 @@ public enum TransactionIconLookup {
         stored.insert(display, at: 0)
         if stored.count > needsIconCap { stored = Array(stored.prefix(needsIconCap)) }
         UserDefaults.standard.set(stored, forKey: needsIconKey)
+    }
+
+    /// Marker-aware catch-up recording: a row whose server
+    /// marker resolves to an icon already HAS one, so it is never
+    /// added to the Merchants Without an Icon list — a clean-name
+    /// Zelle row ("CHONI MARASOW") is not a merchant missing a
+    /// logo. Rows without a resolving marker keep the old
+    /// behaviour exactly.
+    public static func recordNeedsIcon(_ merchant: String, marker: String?) {
+        guard iconURL(for: merchant, marker: marker) == nil else { return }
+        recordNeedsIcon(merchant)
     }
 
     /// Merchants that still have no icon — the catch-up list for

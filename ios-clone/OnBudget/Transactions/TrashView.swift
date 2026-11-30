@@ -107,7 +107,8 @@ public struct TrashView: View {
                                             // bank row (transfer / card payment) keeps
                                             // the bank logo — an unmapped merchant gets
                                             // the monogram, never the bank logo.
-                                            isBankRow: transaction.kind == .transfer || transaction.kind == .payment
+                                            isBankRow: transaction.kind == .transfer || transaction.kind == .payment,
+                                            p2pMethod: transaction.p2pMethod
                                         )
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(TransactionFormatting.displayMerchant(transaction.merchant))

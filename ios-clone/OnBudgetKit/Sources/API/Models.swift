@@ -224,6 +224,18 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
     public let preExclusionState: String?
     public let plaidPendingTransactionId: String?
     public let plaidTransactionId: String?
+    /// The server-side P2P payment method for this row
+    /// (`p2p_method`, PR #111, Nov 29, 2026 — the server stamps
+    /// 'zelle' | 'paypal' | 'venmo' | 'cash_app' at ingestion from
+    /// the raw Plaid description, before the merchant name is
+    /// cleaned). The app prefers this over the merchant-name
+    /// match for the P2P icon and filter: a row whose name came
+    /// in clean ("CHONI MARASOW") still carries its method here.
+    /// Nil when the row was ingested before the marker existed or
+    /// is not a P2P payment — the name match is the fallback then.
+    /// Optional decode so rows fetched before the column existed
+    /// still decode (a missing key decodes as nil).
+    public let p2pMethod: String?
     public let createdAt: String
 
     public var isInTrash: Bool { excluded || state == .excluded }
@@ -248,7 +260,8 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
         externalId: String?, dedupeHash: String,
         originalPurchaseId: UUID?, eventFundId: UUID? = nil,
         preExclusionState: String?, plaidPendingTransactionId: String?,
-        plaidTransactionId: String?, createdAt: String
+        plaidTransactionId: String?, createdAt: String,
+        p2pMethod: String? = nil
     ) {
         self.id = id
         self.householdId = householdId
@@ -271,6 +284,7 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
         self.plaidPendingTransactionId = plaidPendingTransactionId
         self.plaidTransactionId = plaidTransactionId
         self.createdAt = createdAt
+        self.p2pMethod = p2pMethod
     }
 
     /// A copy of this row with a different kind — the optimistic
@@ -289,7 +303,8 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
             originalPurchaseId: originalPurchaseId, eventFundId: eventFundId,
             preExclusionState: preExclusionState,
             plaidPendingTransactionId: plaidPendingTransactionId,
-            plaidTransactionId: plaidTransactionId, createdAt: createdAt)
+            plaidTransactionId: plaidTransactionId, createdAt: createdAt,
+            p2pMethod: p2pMethod)
     }
 
     /// A copy of this row tagged to (or untagged from) an event
@@ -306,7 +321,8 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
             originalPurchaseId: originalPurchaseId, eventFundId: fundId,
             preExclusionState: preExclusionState,
             plaidPendingTransactionId: plaidPendingTransactionId,
-            plaidTransactionId: plaidTransactionId, createdAt: createdAt)
+            plaidTransactionId: plaidTransactionId, createdAt: createdAt,
+            p2pMethod: p2pMethod)
     }
 
     /// Money-in row (owner, Nov 12, 2026): kind income / refund /
@@ -350,6 +366,7 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
         case preExclusionState = "pre_exclusion_state"
         case plaidPendingTransactionId = "plaid_pending_transaction_id"
         case plaidTransactionId = "plaid_transaction_id"
+        case p2pMethod = "p2p_method"
         case createdAt = "created_at"
     }
 }

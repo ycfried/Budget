@@ -352,6 +352,13 @@ public struct TransactionIconView: View {
     /// — an unmapped merchant gets the monogram, never the bank
     /// logo (owner, Nov 21, 2026).
     let isBankRow: Bool
+    /// The server-stamped P2P method for this row
+    /// (`transactions.p2p_method`, PR #111): 'zelle' | 'paypal' |
+    /// 'venmo' | 'cash_app', or nil when the row has none. The
+    /// marker wins over the merchant-name match — a clean-name
+    /// Zelle row ("CHONI MARASOW") still wears the Zelle logo.
+    /// Nil falls back to the name match exactly as before.
+    let p2pMethod: String?
     let size: CGFloat
 
     /// The shared favicon loader (build 34): cached images render
@@ -364,10 +371,11 @@ public struct TransactionIconView: View {
     /// and made a merchant-only call ambiguous — both inits matched
     /// it — so it was removed (CI run 42721951443); the one
     /// institutionName-first call site was reordered instead.
-    public init(merchant: String, institutionName: String? = nil, isBankRow: Bool = false, size: CGFloat = 40) {
+    public init(merchant: String, institutionName: String? = nil, isBankRow: Bool = false, p2pMethod: String? = nil, size: CGFloat = 40) {
         self.institutionName = institutionName
         self.merchant = merchant
         self.isBankRow = isBankRow
+        self.p2pMethod = p2pMethod
         self.size = size
     }
 
@@ -451,7 +459,7 @@ public struct TransactionIconView: View {
         // curated domain. (Build 57 removed the auto-guess: no
         // guessed domain is ever fetched or remembered — an
         // unmapped merchant keeps the monogram.)
-        .task(id: merchant) { TransactionIconLookup.recordNeedsIcon(merchant) }
+        .task(id: merchant) { TransactionIconLookup.recordNeedsIcon(merchant, marker: p2pMethod) }
     }
 
     /// Merchant icon first — a curated higher-resolution
@@ -466,8 +474,14 @@ public struct TransactionIconView: View {
     /// of a guessed logo. The institution name is still passed
     /// in: it is the bank row's logo, and the Settings bank
     /// tiles are untouched.
+    /// Server P2P marker (owner, Nov 29, 2026 — "do it all"):
+    /// the marker wins over the merchant name — a clean-name
+    /// Zelle row ("CHONI MARASOW", marker 'zelle') resolves to
+    /// the Zelle favicon even though no keyword matches its
+    /// name. A nil marker falls back to the name match exactly
+    /// as before.
     private var faviconURL: URL? {
-        if let url = TransactionIconLookup.iconURL(for: merchant) {
+        if let url = TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod) {
             return url
         }
         guard isBankRow,
@@ -485,8 +499,8 @@ public struct TransactionIconView: View {
     /// (it is keyed by the favicon URL), only the Storage layer is
     /// skipped.
     private var logoDomain: String? {
-        if TransactionIconLookup.iconURL(for: merchant) != nil {
-            return TransactionIconLookup.resolvedDomain(for: merchant)
+        if TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod) != nil {
+            return TransactionIconLookup.resolvedDomain(for: merchant, marker: p2pMethod)
         }
         guard isBankRow else { return nil }
         return TransactionIconLookup.bankDomain(for: institutionName)
@@ -557,8 +571,12 @@ public struct TransactionIconView: View {
     /// "A" for "Avraham Friedman"). An unmapped merchant gets the
     /// soft neutral tile; a bank row shows the bank logo, so its
     /// tile colour never renders.
+    /// Server P2P marker (owner, Nov 29, 2026 — "do it all"): the
+    /// marker's brand colour wins — a clean-name Zelle row keeps
+    /// the Zelle purple monogram tile when its favicon fails,
+    /// instead of the neutral tile.
     private var brandHex: String? {
-        TransactionIconLookup.merchantBrandHex(for: merchant)
+        TransactionIconLookup.merchantBrandHex(for: merchant, marker: p2pMethod)
     }
 }
 

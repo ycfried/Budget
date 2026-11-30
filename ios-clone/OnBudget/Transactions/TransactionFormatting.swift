@@ -858,8 +858,12 @@ public struct TransactionFilters: Equatable {
             // the filter is on, only P2P rows match, and the trash
             // guard does not apply to them — an excluded P2P
             // payment still shows. When it is off, the trash guard
-            // is exactly as before.
-            let isP2PRow = TransactionIconLookup.isP2P(merchant: tx.merchant)
+            // is exactly as before. Server marker ("do it all"):
+            // the row's `p2p_method` wins over the merchant name,
+            // so a clean-name Zelle row ("CHONI MARASOW", marker
+            // 'zelle') matches the filter; a nil marker falls
+            // back to the name match exactly as before.
+            let isP2PRow = TransactionIconLookup.isP2P(merchant: tx.merchant, marker: tx.p2pMethod)
             if p2pOnly {
                 guard isP2PRow else { return false }
             } else {

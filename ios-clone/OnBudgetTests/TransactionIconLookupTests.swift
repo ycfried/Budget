@@ -1,5 +1,6 @@
 import XCTest
 @testable import OnBudget
+import OnBudgetKit
 
 /// No guessed merchant icons (owner, Nov 22, 2026 — build 57).
 /// THE Timepiece wore a blurry clock from the auto-guessed
@@ -150,5 +151,97 @@ final class TransactionIconLookupTests: XCTestCase {
         XCTAssertFalse(TransactionIconLookup.recordCustomIconDomain("belluno-cafe", forMerchant: "NORIBAR"))
         // A name of pure punctuation cannot be slugged.
         XCTAssertNil(TransactionIconLookup.iconSlug(for: "!!!"))
+    }
+
+    // MARK: - Server-side P2P marker (owner, Nov 29, 2026 — "do it all")
+
+    func testMarkerResolvesChoniRow() {
+        // The live case: the Choni Marasow $16.08 Zelle (Nov 21,
+        // 2026) carries p2p_method 'zelle' in the database but its
+        // merchant name is clean ("CHONI MARASOW") — no keyword
+        // matches it. The marker alone must resolve the Zelle icon
+        // and the P2P filter.
+        XCTAssertEqual(TransactionIconLookup.p2pMethod(for: "CHONI MARASOW", marker: "zelle"), "zelle")
+        XCTAssertTrue(TransactionIconLookup.isP2P(merchant: "CHONI MARASOW", marker: "zelle"))
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "CHONI MARASOW", marker: "zelle")?.absoluteString,
+            "https://www.google.com/s2/favicons?sz=128&domain=zellepay.com"
+        )
+        XCTAssertEqual(TransactionIconLookup.resolvedDomain(for: "CHONI MARASOW", marker: "zelle"), "zellepay.com")
+        XCTAssertEqual(TransactionIconLookup.merchantBrandHex(for: "CHONI MARASOW", marker: "zelle"), "#6d1ed4")
+    }
+
+    func testNilMarkerFallsBackToNameMatch() {
+        // No marker: the name match is the fallback, exactly as
+        // before — Choni stays a monogram, a "ZELLE TO ..." row
+        // still resolves.
+        XCTAssertNil(TransactionIconLookup.p2pMethod(for: "CHONI MARASOW", marker: nil))
+        XCTAssertFalse(TransactionIconLookup.isP2P(merchant: "CHONI MARASOW", marker: nil))
+        XCTAssertNil(TransactionIconLookup.iconURL(for: "CHONI MARASOW", marker: nil))
+        XCTAssertNil(TransactionIconLookup.merchantBrandHex(for: "CHONI MARASOW", marker: nil))
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "ZELLE TO ALICE", marker: nil)?.absoluteString,
+            "https://www.google.com/s2/favicons?sz=128&domain=zellepay.com"
+        )
+    }
+
+    func testMarkerWinsOverNameMatch() {
+        // The marker is authoritative: a row whose name says Zelle
+        // but whose marker says Venmo wears the Venmo logo.
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "ZELLE TO ALICE", marker: "venmo")?.absoluteString,
+            "https://www.google.com/s2/favicons?sz=128&domain=venmo.com"
+        )
+        XCTAssertEqual(TransactionIconLookup.p2pMethod(for: "ZELLE TO ALICE", marker: "venmo"), "venmo")
+    }
+
+    func testUnknownMarkerFallsBackToNameMatch() {
+        // A marker the server never stores is ignored — the name
+        // match decides, and a clean name stays non-P2P.
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "ZELLE TO ALICE", marker: "bogus")?.absoluteString,
+            "https://www.google.com/s2/favicons?sz=128&domain=zellepay.com"
+        )
+        XCTAssertFalse(TransactionIconLookup.isP2P(merchant: "CHONI MARASOW", marker: "bogus"))
+        XCTAssertNil(TransactionIconLookup.p2pMethod(for: "CHONI MARASOW", marker: "bogus"))
+    }
+
+    func testCashAppMarkerSlug() {
+        // The server stores one slug, 'cash_app'; the name match
+        // spells it two ways. Both resolve to the same favicon,
+        // and the name match normalizes to the slug.
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "CHAI FRIEDMAN", marker: "cash_app")?.absoluteString,
+            "https://www.google.com/s2/favicons?sz=128&domain=cash.app"
+        )
+        XCTAssertEqual(TransactionIconLookup.p2pMethod(for: "CASH APP*CHAI", marker: nil), "cash_app")
+        XCTAssertEqual(TransactionIconLookup.p2pMethod(for: "CASHAPP", marker: nil), "cash_app")
+        XCTAssertEqual(TransactionIconLookup.merchantBrandHex(for: "CHAI FRIEDMAN", marker: "cash_app"), "#00d632")
+    }
+
+    func testRemovedDomainSuppressesMarkerIcon() {
+        // Build 99: removing the Zelle icon suppresses the marker
+        // icon too — the monogram comes back instead.
+        XCTAssertNotNil(TransactionIconLookup.iconURL(for: "CHONI MARASOW", marker: "zelle"))
+        TransactionIconLookup.recordRemovedIconDomain("zellepay.com")
+        XCTAssertNil(TransactionIconLookup.iconURL(for: "CHONI MARASOW", marker: "zelle"))
+        TransactionIconLookup.clearRemovedIconDomain("zellepay.com")
+        XCTAssertNotNil(TransactionIconLookup.iconURL(for: "CHONI MARASOW", marker: "zelle"))
+    }
+
+    func testTransactionDecodesP2PMethod() {
+        // The fetches select `*`, so `p2p_method` arrives with the
+        // row; the model must decode it — and rows fetched before
+        // the column existed (key absent) must still decode as nil.
+        let withMarker = """
+        {"id":"2289a594-22fb-4c34-b550-8aae87ca1a5d","household_id":"647d1f23-606f-43af-92e5-1de2f1f34377","date":"2026-11-21","merchant":"CHONI MARASOW","amount_cents":1608,"card_suffix":"0000","source":"plaid","state":"verified","kind":"charge","fund_allocation_cents":0,"excluded":false,"exclude_reason":"","late":false,"dedupe_hash":"x","created_at":"2026-11-21T00:00:00Z","p2p_method":"zelle"}
+        """.data(using: .utf8)!
+        let decoded = try! JSONDecoder().decode(Transaction.self, from: withMarker)
+        XCTAssertEqual(decoded.p2pMethod, "zelle")
+        let withoutMarker = """
+        {"id":"2289a594-22fb-4c34-b550-8aae87ca1a5d","household_id":"647d1f23-606f-43af-92e5-1de2f1f34377","date":"2026-11-21","merchant":"CHONI MARASOW","amount_cents":1608,"card_suffix":"0000","source":"plaid","state":"verified","kind":"charge","fund_allocation_cents":0,"excluded":false,"exclude_reason":"","late":false,"dedupe_hash":"x","created_at":"2026-11-21T00:00:00Z"}
+        """.data(using: .utf8)!
+        let legacy = try! JSONDecoder().decode(Transaction.self, from: withoutMarker)
+        XCTAssertNil(legacy.p2pMethod)
     }
 }

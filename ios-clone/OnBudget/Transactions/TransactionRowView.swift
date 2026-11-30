@@ -140,6 +140,7 @@ public struct TransactionRowView: View {
                             // the bank logo — an unmapped merchant gets
                             // the monogram, never the bank logo.
                             isBankRow: transaction.kind == .transfer || transaction.kind == .payment,
+                            p2pMethod: transaction.p2pMethod,
                             size: iconSize
                         )
                         // Owner, Nov 26, 2026 (Needs Review): the
