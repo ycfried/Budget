@@ -760,7 +760,32 @@ public struct FundsView: View {
             // still gates the data (a slow funds load shows the
             // skeleton, never a false empty state).
             if !viewModel.eventFundsReady || !viewModel.cardsReady {
-                FundsDetailSkeleton()
+                // Owner, Nov 29, 2026 — the section used to load as
+                // plain grey bars (FundsDetailSkeleton: three rows
+                // + a button block, no card shape at all), while the
+                // four regular fund cards load as proper card
+                // skeletons. Now it loads as the SAME card skeleton
+                // as a regular fund card — a FundsExpandableCard in
+                // its loading state (skeleton icon + title + amount
+                // in the white card with its shadow), one per
+                // last-known active fund, so the page does not shift
+                // when the cards land.
+                VStack(spacing: 16) {
+                    ForEach(0..<viewModel.lastKnownActiveEventFundCount, id: \.self) { _ in
+                        FundsExpandableCard(
+                            title: "Spending Fund",
+                            amountText: "",
+                            isExpanded: false,
+                            isLoading: true,
+                            theme: .spending,
+                            iconName: "tag.fill",
+                            accessibilityLabel: "Loading spending funds",
+                            onToggle: {}
+                        ) {
+                            EmptyView()
+                        }
+                    }
+                }
             } else if let error = viewModel.eventFundsError {
                 // Owner, Nov 29, 2026 — a failed funds load must
                 // never render as the empty "Add New Fund" state:

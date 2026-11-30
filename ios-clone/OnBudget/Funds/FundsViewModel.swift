@@ -476,11 +476,39 @@ public final class FundsViewModel: ObservableObject {
         do {
             eventFunds = try await context.client.postgrest.eventFunds(householdId: context.householdId)
             applyStoredEventFundOrder()
+            // Remember how many active funds there are, so the
+            // section's loading skeleton can show one card skeleton
+            // per fund (owner, Nov 29, 2026 — the loading state
+            // must mirror the loaded state per user).
+            UserDefaults.standard.set(activeEventFunds.count, forKey: activeEventFundCountKey)
             eventFundsError = nil
         } catch {
             eventFunds = []
             eventFundsError = "Could not load spending funds. Try again."
         }
+    }
+
+    /// The last-known active Spending-fund count, per household —
+    /// the Funds section's loading skeleton shows one card skeleton
+    /// per fund, so it mirrors the loaded page. Defaults to 1
+    /// (the common case: one fund) until the first successful load
+    /// records the real count; a user with no funds sees one card
+    /// skeleton once, then the count is 0 and the skeleton is gone.
+    private var activeEventFundCountKey: String {
+        "hb-spending-fund-count-\(context.householdId.uuidString)"
+    }
+
+    public var lastKnownActiveEventFundCount: Int {
+        let stored = UserDefaults.standard.integer(forKey: activeEventFundCountKey)
+        // `integer(forKey:)` returns 0 both when nothing is stored
+        // and when 0 was stored — but a stored 0 means "no funds",
+        // and an unstored key means "never loaded". Tell them apart
+        // by presence: absent → default 1; present → the stored
+        // count (including 0).
+        if UserDefaults.standard.object(forKey: activeEventFundCountKey) == nil {
+            return 1
+        }
+        return stored
     }
 
     /// The user's Spending-fund order, per household (owner, Nov
