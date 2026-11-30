@@ -307,6 +307,28 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
             p2pMethod: p2pMethod)
     }
 
+    /// A copy of this row with a different P2P method — the
+    /// optimistic Mark-as in TransactionsViewModel swaps the loaded
+    /// row's marker at once, so the list re-renders with the new
+    /// brand icon before the server round-trip lands (owner, Nov
+    /// 30, 2026 — P2P review queue, layer 2). Nil clears the
+    /// marker (the 'not_p2p' answer). The memberwise init is
+    /// module-internal, so the app target cannot build the copy
+    /// itself.
+    public func withP2PMethod(_ method: String?) -> Transaction {
+        Transaction(
+            id: id, householdId: householdId, date: date, merchant: merchant,
+            amountCents: amountCents, cardSuffix: cardSuffix, source: source,
+            state: state, kind: kind, fundAllocationCents: fundAllocationCents,
+            excluded: excluded, excludeReason: excludeReason, late: late,
+            externalId: externalId, dedupeHash: dedupeHash,
+            originalPurchaseId: originalPurchaseId, eventFundId: eventFundId,
+            preExclusionState: preExclusionState,
+            plaidPendingTransactionId: plaidPendingTransactionId,
+            plaidTransactionId: plaidTransactionId, createdAt: createdAt,
+            p2pMethod: method)
+    }
+
     /// A copy of this row tagged to (or untagged from) an event
     /// fund — the optimistic tag in TransactionsViewModel swaps the
     /// loaded row's tag at once, so the list re-renders with the
@@ -1562,6 +1584,34 @@ public struct DuplicateCandidate: Equatable, Codable, Identifiable {
         case status
         case resolutionNote = "resolution_note"
         case resolvedBy = "resolved_by"
+        case createdAt = "created_at"
+        case resolvedAt = "resolved_at"
+    }
+}
+
+/// One row of `p2p_review_items` (owner, Nov 30, 2026 — P2P review
+/// queue, layer 2): a payment that looks like a person-to-person
+/// transfer, flagged once for a human tap. The server flags it at
+/// ingest (no P2P word, no rule, Plaid category TRANSFER_OUT, a
+/// person-like name); the tap's answer becomes a merchant rule, so
+/// the merchant is never asked about again. `resolvedMethod` is
+/// one of 'zelle' | 'paypal' | 'venmo' | 'cash_app' | 'not_p2p'
+/// once resolved, nil while pending.
+public struct P2PReviewItem: Equatable, Codable, Identifiable {
+    public let id: UUID
+    public let householdId: UUID
+    public let transactionId: UUID
+    public let status: String
+    public let resolvedMethod: String?
+    public let createdAt: String
+    public let resolvedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case householdId = "household_id"
+        case transactionId = "transaction_id"
+        case status
+        case resolvedMethod = "resolved_method"
         case createdAt = "created_at"
         case resolvedAt = "resolved_at"
     }

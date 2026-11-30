@@ -353,6 +353,20 @@ extension RPCClient {
             "p_fund_id": pFundId?.uuidString ?? NSNull(),
         ])
     }
+
+    /// `set_transaction_p2p_method(p_transaction_id, p_method)`
+    /// (owner, Nov 30, 2026 — P2P review queue, layer 2): stamp
+    /// one row's P2P method — admin-only, one row, one field.
+    /// `pMethod` is a stored slug ('zelle' | 'paypal' | 'venmo' |
+    /// 'cash_app') or nil, which clears the marker. The Actions
+    /// sheet's Mark-as calls this after creating the rule, so the
+    /// tapped row's icon updates at once.
+    public func setTransactionP2PMethod(pTransactionId: UUID, pMethod: String?) async throws {
+        try await callVoid(name: "set_transaction_p2p_method", params: [
+            "p_transaction_id": pTransactionId.uuidString,
+            "p_method": pMethod ?? NSNull(),
+        ])
+    }
 }
 
 // MARK: - Refund linking
@@ -1174,6 +1188,37 @@ extension RPCClient {
             "p_match_type": pMatchType,
             "p_display_name": pDisplayName,
             "p_fixed_kind": pFixedKind ?? NSNull(),
+        ])
+    }
+
+    /// `create_merchant_rule` 6-arg overload (owner, Nov 30, 2026 —
+    /// P2P review queue, layer 2): same as above plus `p_p2p_method`
+    /// — 'zelle' | 'paypal' | 'venmo' | 'cash_app' | 'not_p2p', or
+    /// nil for a method-less rule. The server returns the existing
+    /// rule's id (and updates its method) when the pattern already
+    /// has a rule. The Actions sheet's Mark-as calls this so future
+    /// payments from the merchant stamp automatically.
+    public func createMerchantRule(pHouseholdId: UUID, pPattern: String, pMatchType: String, pDisplayName: String, pFixedKind: String?, pP2PMethod: String?) async throws -> UUID {
+        try await callScalar(name: "create_merchant_rule", params: [
+            "p_household_id": pHouseholdId.uuidString,
+            "p_pattern": pPattern,
+            "p_match_type": pMatchType,
+            "p_display_name": pDisplayName,
+            "p_fixed_kind": pFixedKind ?? NSNull(),
+            "p_p2p_method": pP2PMethod ?? NSNull(),
+        ])
+    }
+
+    /// `resolve_p2p_review_item(p_item_id, p_method)` (owner, Nov
+    /// 30, 2026 — P2P review queue, layer 2): admin-only. The
+    /// answer becomes a merchant rule (so the merchant is never
+    /// asked about again) and stamps the row — except 'not_p2p',
+    /// which teaches "never flag this merchant" and leaves the row
+    /// unstamped. `pMethod` is one of the five values above.
+    public func resolveP2PReviewItem(pItemId: UUID, pMethod: String) async throws {
+        try await callVoid(name: "resolve_p2p_review_item", params: [
+            "p_item_id": pItemId.uuidString,
+            "p_method": pMethod,
         ])
     }
 

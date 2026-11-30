@@ -1243,6 +1243,20 @@ public struct PostgrestClient {
         ))
     }
 
+    /// Pending P2P review items (owner, Nov 30, 2026 — P2P review
+    /// queue, layer 2): payments that look like person-to-person
+    /// transfers, flagged once at ingest for a human tap. Oldest
+    /// first — the queue clears in the order the payments arrived.
+    /// RLS: household members can read their own household's items.
+    public func pendingP2PReviewItems(householdId: UUID) async throws -> [P2PReviewItem] {
+        try await fetch(PostgrestQuery(
+            table: "p2p_review_items",
+            columns: "id,household_id,transaction_id,status,resolved_method,created_at,resolved_at",
+            filters: [.householdId(householdId), .equal("status", "pending")],
+            orders: [PostgrestOrder("created_at", ascending: true)]
+        ))
+    }
+
     /// Merchant aliases (live.js:2068).
     public func merchantAliases(householdId: UUID) async throws -> [MerchantAlias] {
         try await fetch(PostgrestQuery(

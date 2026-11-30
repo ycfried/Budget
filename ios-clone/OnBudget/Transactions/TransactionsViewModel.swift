@@ -1265,6 +1265,66 @@ public final class TransactionsViewModel {
         }
     }
 
+    // MARK: - P2P method (owner, Nov 30, 2026 — P2P review queue, layer 2)
+
+    /// Mark this row's P2P method: teach the merchant rule (so
+    /// future payments from this merchant stamp automatically) and
+    /// stamp this row. Admin only. Optimistic, like
+    /// setTransactionEventFund: the row's marker swaps locally and
+    /// the success toast fires at once, so the caller dismisses
+    /// the Actions sheet at once; the RPCs + reload run in the
+    /// background. On failure the local marker reverts and the
+    /// failure path fires.
+    public func markAsP2PMethod(_ transaction: Transaction, method: P2PMethodChoice) async -> Bool {
+        guard isAdmin else {
+            showAlert(title: "Admin Only", message: "Only the admin can mark payment methods.")
+            return false
+        }
+        let previousMethod = transaction.p2pMethod
+        applyLocalP2PMethod(method.rowValue, to: transaction.id)
+        if method == .notP2P {
+            confirm("Marked as not a P2P payment — \(TransactionFormatting.displayMerchant(transaction.merchant)) won't be flagged again.", kind: .success)
+        } else {
+            confirm("Marked as \(method.label) — future payments from \(TransactionFormatting.displayMerchant(transaction.merchant)) will be tagged automatically.", kind: .success)
+        }
+        Task {
+            do {
+                _ = try await client.rpcs.createMerchantRule(
+                    pHouseholdId: householdId,
+                    pPattern: transaction.merchant,
+                    pMatchType: "exact",
+                    pDisplayName: transaction.merchant,
+                    pFixedKind: nil,
+                    pP2PMethod: method.ruleValue
+                )
+                try await client.rpcs.setTransactionP2PMethod(pTransactionId: transaction.id, pMethod: method.rowValue)
+                await reloadAfterMutation()
+            } catch let error as OnBudgetError {
+                applyLocalP2PMethod(previousMethod, to: transaction.id)
+                fail(title: "Could Not Mark as \(method.label)", message: error.displayMessage)
+                await reloadAfterMutation()
+            } catch {
+                applyLocalP2PMethod(previousMethod, to: transaction.id)
+                fail(title: "Could Not Mark as \(method.label)", message: OnBudgetError.displayMessage(for: error))
+                await reloadAfterMutation()
+            }
+        }
+        return true
+    }
+
+    /// Swap one loaded row's P2P marker in place (optimistic
+    /// Mark-as above): the list re-renders with the new brand icon
+    /// at once, and the background reload replaces it with the
+    /// server row. No-op when the row is not in the loaded page —
+    /// the reload still lands the server state.
+    private func applyLocalP2PMethod(_ method: String?, to id: UUID) {
+        guard loadedPage.contains(where: { $0.id == id }) else { return }
+        loadedPage = loadedPage.map { $0.id == id ? $0.withP2PMethod(method) : $0 }
+        if case .loaded = loadState {
+            loadState = .loaded(loadedPage)
+        }
+    }
+
     // MARK: - Recurring expenses (build 67, owner Nov 23, 2026)
 
     /// Tag a money-out transaction as a recurring Expense (the

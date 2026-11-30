@@ -697,6 +697,107 @@ public struct TransactionActionsSheet: View {
         }
     }
 
+    /// Payment Method (owner, Nov 30, 2026 — P2P review queue,
+    /// layer 2): Mark-as — the row's method, taught as a merchant
+    /// rule so future payments from this merchant stamp
+    /// automatically. Admin only, live rows only (not reversed /
+    /// trashed), any kind. Its own small muted header, like the
+    /// event-fund section — it reads as its own group instead of
+    /// a continuation of the counting rows.
+    private var showPaymentMethodSection: Bool {
+        guard isAdmin, transaction.state != .reversed, !transaction.isInTrash else { return false }
+        return true
+    }
+
+    @ViewBuilder
+    private var paymentMethodSection: some View {
+        if showPaymentMethodSection {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Payment Method")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+                VStack(spacing: 0) {
+                    let choices = P2PMethodChoice.allCases
+                    ForEach(choices) { choice in
+                        paymentMethodRow(choice: choice, isCurrent: P2PMethodChoice.current(for: transaction) == choice)
+                        if choice != choices.last {
+                            Divider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// One Payment Method row: the method's brand icon (the marker
+    /// alone resolves it) or a neutral chip for Not P2P, the label,
+    /// and what tapping it does. The current method is a non-Button
+    /// checkmark row, like the current event fund — a tap on it
+    /// would re-apply the same value, and the standing rule is no
+    /// greyed-out buttons, only buttons that work.
+    @ViewBuilder
+    private func paymentMethodRow(choice: P2PMethodChoice, isCurrent: Bool) -> some View {
+        let chip = Group {
+            if choice == .notP2P {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(DesignTokens.ink.opacity(0.12))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: "nosign")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                }
+            } else {
+                TransactionIconView(merchant: "", p2pMethod: choice.ruleValue, size: 30)
+            }
+        }
+        if isCurrent {
+            HStack(spacing: 12) {
+                chip
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(choice.label)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Text(choice.subline)
+                        .font(.system(size: 14))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                Spacer()
+                Image(systemName: "checkmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
+            }
+            .padding(.vertical, 12)
+        } else {
+            Button {
+                Task {
+                    let ok = await viewModel.markAsP2PMethod(transaction, method: choice)
+                    if ok { onDismiss() }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    chip
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(choice.label)
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(DesignTokens.ink)
+                        Text(choice.subline)
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Mark as \(choice.label)")
+        }
+    }
+
     // MARK: - Body
 
     /// Build 75 (owner, Nov 25, 2026 — Actions sheet header):
@@ -1025,6 +1126,10 @@ public struct TransactionActionsSheet: View {
             // section — tagging a purchase is a counting choice,
             // and it sits next to the other math-driving actions.
             eventFundSection
+            // Payment Method (owner, Nov 30, 2026 — P2P review
+            // queue, layer 2): the Mark-as rows live below the
+            // fund picker, in their own section.
+            paymentMethodSection
         }
     }
 

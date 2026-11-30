@@ -4,10 +4,11 @@ import OnBudgetKit
 // MARK: - Review area (admin only — spec §9.4)
 //
 // Sub-sections in order:
-// 1. Refund Restorations & Held Refunds
-// 2. Possible Duplicates (first 20 + Show More, +20 per tap)
+// 1. Possible Duplicates (first 20 + Show More, +20 per tap)
+// 2. Payments to People
 // 3. Resolved Duplicates (first 20 + Show More, +20 per tap)
 // 4. Refund Links (first 20 + Show More, +20 per tap)
+// 5. Refund Restorations & Held Refunds
 //
 // Every link / merge / release is an admin tap; nothing here links
 // anything by itself. Server refusals surface verbatim.
@@ -36,14 +37,15 @@ public struct ReviewView: View {
     }
 
     /// Nothing to review at all — no restorations, no held refunds,
-    /// no possible duplicates, no unlinked refunds — and no load
-    /// error hiding one of them. (Resolved duplicates are already
-    /// dealt with, so they don't count.)
+    /// no possible duplicates, no payments to people waiting, no
+    /// unlinked refunds — and no load error hiding one of them.
+    /// (Resolved duplicates are already dealt with, so they don't
+    /// count.)
     private var allClear: Bool {
         viewModel.restorations.isEmpty && viewModel.heldRefunds.isEmpty
-            && viewModel.pendingDuplicates.isEmpty && !viewModel.hasUnlinkedRefunds
+            && viewModel.pendingDuplicates.isEmpty && viewModel.pendingP2PReview.isEmpty && !viewModel.hasUnlinkedRefunds
             && viewModel.restorationsError == nil && viewModel.heldError == nil
-            && viewModel.duplicatesError == nil && viewModel.refundLinksError == nil
+            && viewModel.duplicatesError == nil && viewModel.p2pReviewError == nil && viewModel.refundLinksError == nil
     }
 
     public var body: some View {
@@ -57,8 +59,10 @@ public struct ReviewView: View {
                 allClearCard
             } else {
                 // Owner, Nov 25, 2026: Possible Duplicates first,
-                // then Resolved, Refund Links, Restorations last.
+                // then Payments to People, Resolved, Refund Links,
+                // Restorations last.
                 duplicatesSection
+                p2pReviewSection
                 resolvedSection
                 refundLinksSection
                 restorationsSection
@@ -145,7 +149,7 @@ public struct ReviewView: View {
         }
     }
 
-    // MARK: 4 — Restorations & Held Refunds
+    // MARK: 5 — Restorations & Held Refunds
 
     /// A written-off held refund is not "Resolved": it was closed
     /// with no money moved and no release (F-P2-7).
@@ -243,6 +247,43 @@ public struct ReviewView: View {
         }
     }
 
+    // MARK: 2 — Payments to People
+
+    /// Payments that look like person-to-person transfers, flagged
+    /// once at ingest (owner, Nov 30, 2026 — P2P review queue,
+    /// layer 2): one tap answers how it was paid, and the answer
+    /// becomes a merchant rule, so the merchant is never asked
+    /// about again. Sits right after Possible Duplicates — it is
+    /// the same kind of one-tap review. No Show More: the queue
+    /// is flagged once per payment, so it stays short.
+    private var p2pReviewSection: some View {
+        ReviewSectionCard(
+            icon: "person.2",
+            title: "Payments to People",
+            count: viewModel.pendingP2PReview.count
+        ) {
+            if let error = viewModel.p2pReviewError {
+                FundsErrorBox(error)
+            } else if viewModel.pendingP2PReview.isEmpty {
+                FundsMuted("No payments to people waiting.")
+            } else {
+                FundsMuted("Tap how each payment was made — the answer is remembered for future payments from the same person.")
+                ForEach(viewModel.pendingP2PReview) { item in
+                    P2PReviewCard(
+                        item: item,
+                        transaction: viewModel.p2pReviewTransactions[item.transactionId],
+                        onResolve: { method in
+                            Task { await viewModel.resolveP2PReview(item, method: method) }
+                        }
+                    )
+                    if item.id != viewModel.pendingP2PReview.last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+    }
+
     /// Resolved row, second line (build 30 redesign — shorter,
     /// clearer): merchant names Title Cased above, then one short
     /// line — status + date. Build 52 drops the "— Restore from
@@ -257,7 +298,7 @@ public struct ReviewView: View {
         return "Kept separate\(datePart)."
     }
 
-    // MARK: 2 — Resolved Duplicates
+    // MARK: 3 — Resolved Duplicates
 
     private var resolvedSection: some View {
         // Collapsed behind its count by default (build 52): the
@@ -340,7 +381,7 @@ public struct ReviewView: View {
         )
     }
 
-    // MARK: 3 — Refund Links
+    // MARK: 4 — Refund Links
 
     private var refundLinksSection: some View {
         ReviewSectionCard(
@@ -669,6 +710,64 @@ public struct DuplicatePairCard: View {
             Toggle(isOn: $rememberAlias) {
                 Text("Remember as same merchant")
                     .font(.system(size: 14))
+            }
+        }
+        .padding(12)
+        .background(DesignTokens.inset)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// One flagged payment (owner, Nov 30, 2026 — P2P review queue,
+/// layer 2): the transaction (reusing DuplicateSide with the
+/// "Payment" label) plus the five one-tap method rows. One tap —
+/// no confirm dialog: the answer is a small teaching choice, and
+/// the optimistic remove + toast confirm it at once (the same
+/// instant-answer pattern as the duplicate resolve). The rows are
+/// list rows with distinct brand icons, not a button group, so the
+/// three-button colour rule is not triggered.
+private struct P2PReviewCard: View {
+    let item: P2PReviewItem
+    let transaction: Transaction?
+    let onResolve: (P2PMethodChoice) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DuplicateSide(label: "Payment", transaction: transaction, fallback: "Payment: transaction not found")
+            if transaction != nil {
+                VStack(spacing: 0) {
+                    let choices = P2PMethodChoice.allCases
+                    ForEach(choices) { choice in
+                        Button {
+                            onResolve(choice)
+                        } label: {
+                            HStack(spacing: 10) {
+                                if choice == .notP2P {
+                                    Image(systemName: "nosign")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.muted)
+                                        .frame(width: 30, height: 30)
+                                } else {
+                                    TransactionIconView(merchant: "", p2pMethod: choice.ruleValue, size: 30)
+                                }
+                                Text(choice.label)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.ink)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.muted)
+                            }
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Mark as \(choice.label)")
+                        if choice != choices.last {
+                            Divider()
+                        }
+                    }
+                }
             }
         }
         .padding(12)

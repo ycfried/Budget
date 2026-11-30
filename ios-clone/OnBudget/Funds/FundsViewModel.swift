@@ -156,6 +156,9 @@ public final class FundsViewModel: ObservableObject {
     @Published public var pendingDuplicates: [DuplicateCandidate] = []
     @Published public var duplicateTransactions: [UUID: Transaction] = [:]
     @Published public var duplicatesError: String?
+    @Published public var pendingP2PReview: [P2PReviewItem] = []
+    @Published public var p2pReviewTransactions: [UUID: Transaction] = [:]
+    @Published public var p2pReviewError: String?
     @Published public var resolvedDuplicates: [DuplicateCandidate] = []
     @Published public var resolvedError: String?
     @Published public var refundSuggestions: [RefundSuggestion] = []
@@ -322,9 +325,10 @@ public final class FundsViewModel: ObservableObject {
     // MARK: - Derived
 
     /// Review badge count: pending held refunds + pending duplicate
-    /// pairs + refund-link suggestions (spec §9.2).
+    /// pairs + pending P2P review items + refund-link suggestions
+    /// (spec §9.2).
     public var reviewCount: Int {
-        pendingHeldRefunds.count + pendingDuplicates.count + refundSuggestions.count
+        pendingHeldRefunds.count + pendingDuplicates.count + pendingP2PReview.count + refundSuggestions.count
     }
 
     /// Held rows still awaiting a decision. The live CHECK stores
@@ -716,11 +720,13 @@ public final class FundsViewModel: ObservableObject {
     private func loadReview() async {
         guard context.isAdmin else {
             restorations = []; heldRefunds = []; pendingDuplicates = []
-            duplicateTransactions = [:]; resolvedDuplicates = []; refundSuggestions = []
+            duplicateTransactions = [:]; pendingP2PReview = []
+            p2pReviewTransactions = [:]; resolvedDuplicates = []; refundSuggestions = []
             return
         }
         await loadRestorationsAndHeld()
         await loadDuplicates()
+        await loadP2PReview()
         await loadRefundSuggestions()
     }
 
@@ -772,6 +778,37 @@ public final class FundsViewModel: ObservableObject {
         } catch {
             resolvedDuplicates = []
             resolvedError = "Could not load resolved duplicates. Try again."
+        }
+    }
+
+    /// Pending P2P review items (owner, Nov 30, 2026 — P2P review
+    /// queue, layer 2): payments that look like person-to-person
+    /// transfers, flagged once at ingest for a human tap. The
+    /// items carry only the transaction id — the rows are fetched
+    /// by id with `*`, the same way loadDuplicates fetches its
+    /// sides. Silent when empty: an empty queue is not an error.
+    private func loadP2PReview() async {
+        do {
+            let items = try await context.client.postgrest.pendingP2PReviewItems(householdId: context.householdId)
+            pendingP2PReview = items
+            p2pReviewError = nil
+            let ids = items.map { $0.transactionId }
+            if !ids.isEmpty {
+                let rows: [Transaction] = try await context.client.postgrest.fetch(
+                    PostgrestQuery(
+                        table: "transactions",
+                        columns: "*",
+                        filters: [.in("id", ids.map { $0.uuidString })]
+                    )
+                )
+                p2pReviewTransactions = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+            } else {
+                p2pReviewTransactions = [:]
+            }
+        } catch {
+            pendingP2PReview = []
+            p2pReviewTransactions = [:]
+            p2pReviewError = "Could not load payments to people. Try again."
         }
     }
 
@@ -2351,6 +2388,41 @@ public final class FundsViewModel: ObservableObject {
         await guarded("reopen-\(candidate.id.uuidString)", title: "Could Not Reopen") {
             try await context.client.rpcs.reopenDuplicateCandidate(pCandidateId: candidate.id)
             await refresh()
+        }
+    }
+
+    // MARK: - Review: P2P review queue (owner, Nov 30, 2026 — layer 2)
+
+    /// Answer one flagged payment via `resolve_p2p_review_item`:
+    /// the answer becomes a merchant rule (so the merchant is
+    /// never asked about again) and stamps the row — except
+    /// 'not_p2p', which teaches "never flag this merchant" and
+    /// leaves the row unstamped. Optimistic, like resolveDuplicate:
+    /// the card leaves the pending list and the success toast
+    /// shows AT ONCE, the RPC runs in the background, and the
+    /// refresh follows it; only a failure brings the card back (at
+    /// its old spot) with the error. The synchronous removal is
+    /// the double-tap guard — a second tap finds the item already
+    /// gone.
+    public func resolveP2PReview(_ item: P2PReviewItem, method: P2PMethodChoice) async {
+        guard let index = pendingP2PReview.firstIndex(where: { $0.id == item.id }) else { return }
+        pendingP2PReview.remove(at: index)
+        if method == .notP2P {
+            succeed("Marked as not a P2P payment — it won't be flagged again.")
+        } else {
+            succeed("Marked as \(method.label) — future payments will be tagged automatically.")
+        }
+        Task {
+            do {
+                try await context.client.rpcs.resolveP2PReviewItem(
+                    pItemId: item.id,
+                    pMethod: method.ruleValue
+                )
+                await refresh()
+            } catch {
+                pendingP2PReview.insert(item, at: min(index, pendingP2PReview.count))
+                fail(title: "Could Not Resolve", error: error)
+            }
         }
     }
 
