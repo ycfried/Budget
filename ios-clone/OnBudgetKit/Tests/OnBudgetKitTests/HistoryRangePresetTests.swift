@@ -74,10 +74,12 @@ final class HistoryRangePresetTests: XCTestCase {
     }
 
     func testDaysNeverExceedPlaidMaximumOrDropBelowOne() {
-        // A far-future date still clamps start-of-year to 730.
+        // A start-of-year pick on Dec 31 is the whole year: Jan 1 →
+        // Dec 31, 2030 is 364 days, + 1 = 365 — a within-year pick
+        // can never reach the 730 cap; only `.max` returns 730.
         XCTAssertEqual(
             HistoryRangePreset.startOfYear.daysRequested(on: date(2030, 12, 31), calendar: calendar),
-            730
+            365
         )
         for preset in HistoryRangePreset.allCases {
             let days = preset.daysRequested(on: date(2026, 11, 29), calendar: calendar)
