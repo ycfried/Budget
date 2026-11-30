@@ -1615,6 +1615,23 @@ public struct P2PReviewItem: Equatable, Codable, Identifiable {
         case createdAt = "created_at"
         case resolvedAt = "resolved_at"
     }
+
+    /// A copy of this item as resolved with the given method (the
+    /// Decided Payments optimistic update, owner Nov 30, 2026):
+    /// same ids, status 'resolved', the new method, and the resolve
+    /// time. The memberwise init is module-internal, so the app
+    /// target builds resolved copies through this.
+    public func resolved(with method: String, at date: Date = Date()) -> P2PReviewItem {
+        P2PReviewItem(
+            id: id,
+            householdId: householdId,
+            transactionId: transactionId,
+            status: "resolved",
+            resolvedMethod: method,
+            createdAt: createdAt,
+            resolvedAt: ISO8601DateFormatter().string(from: date)
+        )
+    }
 }
 
 /// One row of `merchant_aliases` — admin-confirmed evidence that two

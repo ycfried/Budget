@@ -159,6 +159,14 @@ public final class FundsViewModel: ObservableObject {
     @Published public var pendingP2PReview: [P2PReviewItem] = []
     @Published public var p2pReviewTransactions: [UUID: Transaction] = [:]
     @Published public var p2pReviewError: String?
+    /// Decided P2P payments (owner, Nov 30, 2026 — Decided
+    /// Payments): the answers already given, newest first, each
+    /// changeable from the Review page. These do NOT count toward
+    /// the Review badge or the all-clear — they are already dealt
+    /// with, like Resolved Duplicates.
+    @Published public var resolvedP2PReview: [P2PReviewItem] = []
+    @Published public var resolvedP2PReviewTransactions: [UUID: Transaction] = [:]
+    @Published public var resolvedP2PReviewError: String?
     @Published public var resolvedDuplicates: [DuplicateCandidate] = []
     @Published public var resolvedError: String?
     @Published public var refundSuggestions: [RefundSuggestion] = []
@@ -499,7 +507,7 @@ public final class FundsViewModel: ObservableObject {
     /// The review queues (build 30): restorations, held refunds,
     /// duplicates, P2P items — everything except the refund
     /// suggestions, which need the transactions first and run
-    /// separately. The five reads are independent, so they run
+    /// separately. The six reads are independent, so they run
     /// together; each sets its own list or its own error, never
     /// throws. For non-admins the queues clear (members never see
     /// review data) and the suggestions must NOT be recomputed —
@@ -508,7 +516,8 @@ public final class FundsViewModel: ObservableObject {
         guard context.isAdmin else {
             restorations = []; heldRefunds = []; pendingDuplicates = []
             duplicateTransactions = [:]; pendingP2PReview = []
-            p2pReviewTransactions = [:]; resolvedDuplicates = []; refundSuggestions = []
+            p2pReviewTransactions = [:]; resolvedP2PReview = []
+            resolvedP2PReviewTransactions = [:]; resolvedDuplicates = []; refundSuggestions = []
             return
         }
         async let restorationsLoad: Void = loadRestorations()
@@ -516,11 +525,13 @@ public final class FundsViewModel: ObservableObject {
         async let pendingDuplicatesLoad: Void = loadPendingDuplicates()
         async let resolvedDuplicatesLoad: Void = loadResolvedDuplicates()
         async let p2pLoad: Void = loadP2PReview()
+        async let resolvedP2PLoad: Void = loadResolvedP2PReview()
         await restorationsLoad
         await heldLoad
         await pendingDuplicatesLoad
         await resolvedDuplicatesLoad
         await p2pLoad
+        await resolvedP2PLoad
     }
 
     /// The review queues plus their suggestions, for the full
@@ -879,6 +890,36 @@ public final class FundsViewModel: ObservableObject {
             pendingP2PReview = []
             p2pReviewTransactions = [:]
             p2pReviewError = "Could not load payments to people. Try again."
+        }
+    }
+
+    /// Decided P2P payments (owner, Nov 30, 2026 — Decided
+    /// Payments): the answers already given, newest first, with
+    /// their rows — the same shape as loadP2PReview above, so the
+    /// Review page can list them and offer Change on each. Silent
+    /// when empty: no decisions yet is not an error.
+    private func loadResolvedP2PReview() async {
+        do {
+            let items = try await context.client.postgrest.resolvedP2PReviewItems(householdId: context.householdId)
+            resolvedP2PReview = items
+            resolvedP2PReviewError = nil
+            let ids = items.map { $0.transactionId }
+            if !ids.isEmpty {
+                let rows: [Transaction] = try await context.client.postgrest.fetch(
+                    PostgrestQuery(
+                        table: "transactions",
+                        columns: "*",
+                        filters: [.in("id", ids.map { $0.uuidString })]
+                    )
+                )
+                resolvedP2PReviewTransactions = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+            } else {
+                resolvedP2PReviewTransactions = [:]
+            }
+        } catch {
+            resolvedP2PReview = []
+            resolvedP2PReviewTransactions = [:]
+            resolvedP2PReviewError = "Could not load decided payments. Try again."
         }
     }
 
@@ -2430,10 +2471,18 @@ public final class FundsViewModel: ObservableObject {
     /// synchronous removal is the double-tap guard — a second tap
     /// finds the candidate already gone. Same path for Same
     /// Purchase (merge) and Separate.
+    /// Owner, Nov 30, 2026: the "Remember as same merchant"
+    /// toggle is gone from the duplicate cards — it was confusing
+    /// and did nothing anyone could see — so no alias is ever
+    /// taught from Review now: `p_remember_alias` is always
+    /// false here. (What it did: on a Same Purchase tap with the
+    /// toggle on, the server inserted a row into
+    /// `merchant_aliases` pairing the two merchant spellings.
+    /// Aliases confirmed in the past stay in the table as evidence
+    /// for the refund-link suggestions; nothing deletes them.)
     public func resolveDuplicate(
         _ candidate: DuplicateCandidate,
-        action: DuplicateResolutionAction,
-        rememberAlias: Bool
+        action: DuplicateResolutionAction
     ) async {
         guard let index = pendingDuplicates.firstIndex(where: { $0.id == candidate.id }) else { return }
         pendingDuplicates.remove(at: index)
@@ -2444,7 +2493,7 @@ public final class FundsViewModel: ObservableObject {
                     pCandidateId: candidate.id,
                     pAction: action,
                     pNote: "",
-                    pRememberAlias: rememberAlias
+                    pRememberAlias: false
                 )
                 await refresh()
             } catch {
@@ -2477,6 +2526,14 @@ public final class FundsViewModel: ObservableObject {
     public func resolveP2PReview(_ item: P2PReviewItem, method: P2PMethodChoice) async {
         guard let index = pendingP2PReview.firstIndex(where: { $0.id == item.id }) else { return }
         pendingP2PReview.remove(at: index)
+        // The answer shows in Decided Payments at once (top of the
+        // list), and the refresh that follows replaces it with the
+        // server row.
+        let decided = item.resolved(with: method.ruleValue)
+        resolvedP2PReview.insert(decided, at: 0)
+        if let transaction = p2pReviewTransactions[item.transactionId] {
+            resolvedP2PReviewTransactions[item.transactionId] = transaction
+        }
         if method == .notP2P {
             succeed("Marked as not a P2P payment — it won't be flagged again.")
         } else {
@@ -2490,8 +2547,77 @@ public final class FundsViewModel: ObservableObject {
                 )
                 await refresh()
             } catch {
+                // Owner, Nov 30, 2026: a failed action answers with
+                // a RED toast, never a green success toast and never
+                // silence. The card comes back at its old spot, and
+                // the optimistic Decided row is withdrawn.
+                resolvedP2PReview.removeAll(where: { $0.id == item.id })
+                resolvedP2PReviewTransactions.removeValue(forKey: item.transactionId)
                 pendingP2PReview.insert(item, at: min(index, pendingP2PReview.count))
-                fail(title: "Could Not Resolve", error: error)
+                toast = Toast(message: userMessage(for: error), kind: .error)
+            }
+        }
+    }
+
+    /// Change an already-decided payment's method (owner, Nov 30,
+    /// 2026 — Decided Payments, Change). Optimistic, like the
+    /// resolve above: the row wears the new answer at once, the
+    /// rule + the row stamp follow in the background, and the
+    /// refresh replaces it with the server row. A failure puts the
+    /// old answer back and answers with a RED toast (owner rule:
+    /// a failed action never shows a green toast, never silence).
+    /// The rule is found first (the resolve taught a rule whose
+    /// pattern is the merchant as stored) and edited in place, so
+    /// a change never spawns a second rule for the same merchant;
+    /// when no rule is found — e.g. it was deleted — the 6-arg
+    /// create upserts one, the same as Mark-as. The 6-arg update
+    /// clears p_p2p_method when passed null, so the new method is
+    /// always passed, never null.
+    public func changeP2PDecision(_ item: P2PReviewItem, method: P2PMethodChoice) async {
+        guard let index = resolvedP2PReview.firstIndex(where: { $0.id == item.id }) else { return }
+        guard let transaction = resolvedP2PReviewTransactions[item.transactionId] else { return }
+        let merchantName = TransactionFormatting.displayMerchant(transaction.merchant)
+        let updated = item.resolved(with: method.ruleValue)
+        resolvedP2PReview[index] = updated
+        if method == .notP2P {
+            succeed("\(merchantName) won't be flagged again.")
+        } else {
+            succeed("Future payments from \(merchantName) will be tagged \(method.label).")
+        }
+        Task {
+            do {
+                if let rule = merchantRules.first(where: {
+                    $0.patternText.lowercased() == transaction.merchant.lowercased()
+                        || $0.displayName.lowercased() == transaction.merchant.lowercased()
+                }) {
+                    try await context.client.rpcs.updateMerchantRule(
+                        pRuleId: rule.id,
+                        pDisplayName: rule.displayName,
+                        pFixedKind: rule.fixedKind,
+                        pMatchType: rule.matchType,
+                        pPattern: rule.patternText,
+                        pP2PMethod: method.ruleValue
+                    )
+                } else {
+                    _ = try await context.client.rpcs.createMerchantRule(
+                        pHouseholdId: context.householdId,
+                        pPattern: transaction.merchant,
+                        pMatchType: "exact",
+                        pDisplayName: transaction.merchant,
+                        pFixedKind: nil,
+                        pP2PMethod: method.ruleValue
+                    )
+                }
+                try await context.client.rpcs.setTransactionP2PMethod(
+                    pTransactionId: transaction.id,
+                    pMethod: method.rowValue
+                )
+                await refresh()
+            } catch {
+                if let current = resolvedP2PReview.firstIndex(where: { $0.id == item.id }) {
+                    resolvedP2PReview[current] = item
+                }
+                toast = Toast(message: userMessage(for: error), kind: .error)
             }
         }
     }

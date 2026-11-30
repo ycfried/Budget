@@ -1295,6 +1295,19 @@ public struct PostgrestClient {
         ))
     }
 
+    /// Resolved P2P review items (owner, Nov 30, 2026 — Decided
+    /// Payments): the answers already given, newest first, so the
+    /// Review page can list them and let the admin change one.
+    /// RLS: same members-read policy as the pending fetch.
+    public func resolvedP2PReviewItems(householdId: UUID) async throws -> [P2PReviewItem] {
+        try await fetch(PostgrestQuery(
+            table: "p2p_review_items",
+            columns: "id,household_id,transaction_id,status,resolved_method,created_at,resolved_at",
+            filters: [.householdId(householdId), .equal("status", "resolved")],
+            orders: [PostgrestOrder("resolved_at", ascending: false), PostgrestOrder("created_at", ascending: false)]
+        ))
+    }
+
     /// Merchant aliases (live.js:2068).
     public func merchantAliases(householdId: UUID) async throws -> [MerchantAlias] {
         try await fetch(PostgrestQuery(

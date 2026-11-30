@@ -6,9 +6,10 @@ import OnBudgetKit
 // Sub-sections in order:
 // 1. Possible Duplicates (first 20 + Show More, +20 per tap)
 // 2. Payments to People
-// 3. Resolved Duplicates (first 20 + Show More, +20 per tap)
-// 4. Refund Links (first 20 + Show More, +20 per tap)
-// 5. Refund Restorations & Held Refunds
+// 3. Decided Payments (first 20 + Show More, +20 per tap)
+// 4. Resolved Duplicates (first 20 + Show More, +20 per tap)
+// 5. Refund Links (first 20 + Show More, +20 per tap)
+// 6. Refund Restorations & Held Refunds
 //
 // Every link / merge / release is an admin tap; nothing here links
 // anything by itself. Server refusals surface verbatim.
@@ -28,6 +29,11 @@ public struct ReviewView: View {
     @State private var dedupeShownCount = 20
     @State private var resolvedShownCount = 20
     @State private var refundLinkShownCount = 20
+    @State private var decidedP2PShownCount = 20
+    /// Decided Payments starts COLLAPSED (owner, Nov 30, 2026):
+    /// same pattern as Resolved Duplicates — the decided list
+    /// must not dominate the page.
+    @State private var decidedP2PExpanded = false
     /// Resolved Duplicates starts COLLAPSED (build 52): the list
     /// dominated the page and every row repeated the same line.
     @State private var resolvedExpanded = false
@@ -63,6 +69,7 @@ public struct ReviewView: View {
                 // Restorations last.
                 duplicatesSection
                 p2pReviewSection
+                decidedP2PSection
                 resolvedSection
                 refundLinksSection
                 restorationsSection
@@ -230,11 +237,11 @@ public struct ReviewView: View {
                         keep: viewModel.duplicateTransactions[candidate.canonicalTransactionId],
                         duplicate: viewModel.duplicateTransactions[candidate.duplicateTransactionId],
                         isBusy: viewModel.busyAction == "dedupe-\(candidate.id.uuidString)",
-                        onSamePurchase: { rememberAlias in
-                            Task { await viewModel.resolveDuplicate(candidate, action: .merge, rememberAlias: rememberAlias) }
+                        onSamePurchase: {
+                            Task { await viewModel.resolveDuplicate(candidate, action: .merge) }
                         },
                         onSeparate: {
-                            Task { await viewModel.resolveDuplicate(candidate, action: .separate, rememberAlias: false) }
+                            Task { await viewModel.resolveDuplicate(candidate, action: .separate) }
                         }
                     )
                 }
@@ -282,6 +289,100 @@ public struct ReviewView: View {
                 }
             }
         }
+    }
+
+    // MARK: 3 — Decided Payments
+
+    /// What a decided payment was answered with, one short line —
+    /// the method's brand label + the decide date, mirroring the
+    /// Resolved Duplicates status line ("Merged · Nov 20, 2026").
+    private func decidedP2PStatusLine(for item: P2PReviewItem) -> String {
+        let method = P2PMethodChoice(rawValue: item.resolvedMethod ?? "")?.label ?? "Decided"
+        let when = item.resolvedAt.map { MoneyFormat.displayDay($0) } ?? ""
+        let datePart = when.isEmpty ? "" : " · Decided \(when)"
+        return "\(method)\(datePart)"
+    }
+
+    /// Payments already answered (owner, Nov 30, 2026 — Decided
+    /// Payments): collapsed behind its count by default, same
+    /// pattern as Resolved Duplicates — tap the header to expand,
+    /// INSTANT, no animation. Each row wears the brand icon of
+    /// the answer, and Change opens the same chips inline so the
+    /// decision can be fixed without leaving Review. Decided items
+    /// never count toward the Review badge or the all-clear.
+    private var decidedP2PSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                decidedP2PExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                    Text("Decided Payments")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Spacer()
+                    Text("\(viewModel.resolvedP2PReview.count) decided")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                        .rotationEffect(.degrees(decidedP2PExpanded ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // Same as Resolved Duplicates: the subtitle is visible
+            // while collapsed (the default), so the section says
+            // what is behind it without opening it.
+            if !decidedP2PExpanded {
+                FundsMuted(viewModel.resolvedP2PReview.isEmpty
+                    ? "No payments decided yet."
+                    : "Tap to see the ones you've already decided.")
+            }
+            if decidedP2PExpanded {
+                if let error = viewModel.resolvedP2PReviewError {
+                    FundsErrorBox(error)
+                } else if viewModel.resolvedP2PReview.isEmpty {
+                    FundsMuted("No decided payments.")
+                } else {
+                    // Newest first (the fetch orders by resolved_at
+                    // desc); first 20 + Show More, same pattern as
+                    // Possible Duplicates (F-P2-6).
+                    let shown = Array(viewModel.resolvedP2PReview.prefix(decidedP2PShownCount))
+                    if viewModel.resolvedP2PReview.count > shown.count {
+                        FundsMuted("Showing the first \(shown.count) of \(viewModel.resolvedP2PReview.count) decided payments.")
+                    }
+                    ForEach(shown) { item in
+                        DecidedP2PRow(
+                            item: item,
+                            transaction: viewModel.resolvedP2PReviewTransactions[item.transactionId],
+                            statusLine: decidedP2PStatusLine(for: item),
+                            onChange: { method in
+                                Task { await viewModel.changeP2PDecision(item, method: method) }
+                            }
+                        )
+                        if item.id != shown.last?.id {
+                            Divider()
+                        }
+                    }
+                    if viewModel.resolvedP2PReview.count > shown.count {
+                        FundsSmallTertiaryButton("Show More") {
+                            decidedP2PShownCount += 20
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(DesignTokens.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
     }
 
     /// Resolved row, second line (build 30 redesign — shorter,
@@ -592,19 +693,21 @@ private struct RefundLinkCard: View {
 //
 // Vertical comparison card: match line, flag-reason line, two sides
 // (Keep / Possible duplicate) with labelled Amount / Date / Card /
-// Source / Counts rows, buttons BELOW the comparison, and the
-// remember-alias checkbox below the buttons. Each card owns its own
-// checkbox state. Merge keeps the canonical row and excludes the
-// duplicate — it NEVER deletes a row.
+// Source / Counts rows, and the two decision buttons BELOW the
+// comparison — a proper two-button row, equal width and same
+// height, both unmistakably buttons (owner, Nov 30, 2026). Merge
+// keeps the canonical row and excludes the duplicate — it NEVER
+// deletes a row. (The "Remember as same merchant" toggle that used
+// to sit below the buttons is gone, owner Nov 30, 2026 — it was
+// confusing and did nothing anyone could see.)
 
 public struct DuplicatePairCard: View {
     public let candidate: DuplicateCandidate
     public let keep: Transaction?
     public let duplicate: Transaction?
     public let isBusy: Bool
-    public let onSamePurchase: (Bool) -> Void
+    public let onSamePurchase: () -> Void
     public let onSeparate: () -> Void
-    @State private var rememberAlias = false
     @State private var showSamePurchaseConfirm = false
     @State private var showSeparateConfirm = false
 
@@ -613,7 +716,7 @@ public struct DuplicatePairCard: View {
         keep: Transaction?,
         duplicate: Transaction?,
         isBusy: Bool,
-        onSamePurchase: @escaping (Bool) -> Void,
+        onSamePurchase: @escaping () -> Void,
         onSeparate: @escaping () -> Void
     ) {
         self.candidate = candidate
@@ -669,6 +772,16 @@ public struct DuplicatePairCard: View {
                 DuplicateSide(label: "Keep", transaction: keep, fallback: "Keep: transaction not found")
                 DuplicateSide(label: "Possible Duplicate", transaction: duplicate, fallback: "Possible duplicate: transaction not found")
             }
+            // Owner, Nov 30, 2026: with the toggle gone, the two
+            // buttons are the whole action — a proper two-button
+            // row, equal width and same height, both unmistakably
+            // buttons. "Same Purchase" is solid blue; "Separate"
+            // is the distinct outline (brand-blue border + text on
+            // the card surface). The old grey tertiary fill was
+            // invisible in dark mode — the exact same #2c2c2e as
+            // the card behind it, which is why "Separate" did not
+            // look tappable. No two adjacent buttons share a colour
+            // or treatment (standing rule).
             HStack(spacing: 12) {
                 // Build 30: the two confirms are CENTRED dialogs,
                 // not popovers — the owner (Nov 15, 2026) wants the
@@ -679,9 +792,20 @@ public struct DuplicatePairCard: View {
                 // blue, and a confirmationDialog on iPad is a
                 // popover, which is how the old root-anchored
                 // dialogs ended up floating at the top of the page.)
-                FundsSmallPrimaryButton("Same Purchase", isBusy: isBusy) {
+                Button {
                     showSamePurchaseConfirm = true
+                } label: {
+                    Text("Same Purchase")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(DesignTokens.primaryFill)
+                        .foregroundStyle(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+                .opacity(isBusy ? 0.6 : 1.0)
                 .appConfirmDialog(
                     isPresented: $showSamePurchaseConfirm,
                     title: "Same Purchase",
@@ -694,11 +818,26 @@ public struct DuplicatePairCard: View {
                         ? "One gift stays counted, the other is excluded. Nothing is deleted."
                         : "One stays counted, the other is excluded. Nothing is deleted.",
                     primaryTitle: "Same Purchase",
-                    onPrimary: { onSamePurchase(rememberAlias) }
+                    onPrimary: { onSamePurchase() }
                 )
-                FundsSmallTertiaryButton("Separate", isBusy: isBusy) {
+                Button {
                     showSeparateConfirm = true
+                } label: {
+                    Text("Separate")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(DesignTokens.surface)
+                        .foregroundStyle(DesignTokens.primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(DesignTokens.primary, lineWidth: 1.5)
+                        )
                 }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+                .opacity(isBusy ? 0.6 : 1.0)
                 .appConfirmDialog(
                     isPresented: $showSeparateConfirm,
                     title: "Separate Purchases",
@@ -706,10 +845,6 @@ public struct DuplicatePairCard: View {
                     primaryTitle: "Separate",
                     onPrimary: { onSeparate() }
                 )
-            }
-            Toggle(isOn: $rememberAlias) {
-                Text("Remember as same merchant")
-                    .font(.system(size: 14))
             }
         }
         .padding(12)
@@ -719,60 +854,212 @@ public struct DuplicatePairCard: View {
 }
 
 /// One flagged payment (owner, Nov 30, 2026 — P2P review queue,
-/// layer 2): the transaction (reusing DuplicateSide with the
-/// "Payment" label) plus the five one-tap method rows. One tap —
+/// layer 2, redesigned the same day): one compact line — monogram
+/// tile, merchant name, amount, date — plus one row of four brand
+/// chips and a quiet "Not a P2P payment" link. One tap answers —
 /// no confirm dialog: the answer is a small teaching choice, and
 /// the optimistic remove + toast confirm it at once (the same
-/// instant-answer pattern as the duplicate resolve). The rows are
-/// list rows with distinct brand icons, not a button group, so the
-/// three-button colour rule is not triggered.
+/// instant-answer pattern as the duplicate resolve). The chips
+/// share one neutral outline treatment, distinguished by their
+/// brand icons; "Not a P2P payment" is the "none of these"
+/// answer, not a peer of the brands, so it is a quiet link, not a
+/// fifth chip. The DuplicateSide metadata dump (Amount / Date /
+/// Card / Source / Counts) is gone — only the name, the amount,
+/// and the date matter to the decision.
 private struct P2PReviewCard: View {
     let item: P2PReviewItem
     let transaction: Transaction?
     let onResolve: (P2PMethodChoice) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DuplicateSide(label: "Payment", transaction: transaction, fallback: "Payment: transaction not found")
-            if transaction != nil {
-                VStack(spacing: 0) {
-                    let choices = P2PMethodChoice.allCases
-                    ForEach(choices) { choice in
-                        Button {
-                            onResolve(choice)
-                        } label: {
-                            HStack(spacing: 10) {
-                                if choice == .notP2P {
-                                    Image(systemName: "nosign")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(DesignTokens.muted)
-                                        .frame(width: 30, height: 30)
-                                } else {
-                                    TransactionIconView(merchant: "", p2pMethod: choice.ruleValue, size: 30)
-                                }
-                                Text(choice.label)
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(DesignTokens.ink)
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(DesignTokens.muted)
-                            }
-                            .padding(.vertical, 5)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Mark as \(choice.label)")
-                        if choice != choices.last {
-                            Divider()
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            if let transaction {
+                P2PReviewHeader(transaction: transaction)
+                P2PMethodChips(current: nil) { choice in
+                    onResolve(choice)
                 }
+            } else {
+                FundsMuted("Payment: transaction not found")
             }
         }
         .padding(12)
         .background(DesignTokens.inset)
         .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// The one compact header line for a P2P payment: monogram tile,
+/// merchant name (ALL CAPS, semibold) with the date muted
+/// underneath, amount right-aligned under the one shared kind
+/// rule (Income deep blue with "+", Spending ink).
+private struct P2PReviewHeader: View {
+    let transaction: Transaction
+
+    var body: some View {
+        let display = TransactionFormatting.amountDisplay(for: transaction)
+        HStack(alignment: .top, spacing: 10) {
+            Text(String(TransactionFormatting.displayMerchant(transaction.merchant).prefix(1)))
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(DesignTokens.ink)
+                .frame(width: 40, height: 40)
+                .background(DesignTokens.chip)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(TransactionFormatting.displayMerchant(transaction.merchant))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                Text(MoneyFormat.fmtLong(transaction.date))
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+            Spacer()
+            Text(display.text)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(display.color)
+        }
+    }
+}
+
+/// The four brand chips plus the quiet "Not a P2P payment" link
+/// (owner, Nov 30, 2026 — P2P redesign): the same chips answer a
+/// pending payment and change a decided one. `current` is the
+/// answer already given, if any — it wears a blue border and a
+/// checkmark, like the Actions sheet's Mark-as. One tap resolves
+/// (pending) or applies the change (decided); tapping the current
+/// chip is a no-op for the caller — the row just collapses.
+private struct P2PMethodChips: View {
+    let current: P2PMethodChoice?
+    let onChoose: (P2PMethodChoice) -> Void
+
+    private static let brands: [P2PMethodChoice] = [.zelle, .paypal, .venmo, .cashApp]
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                ForEach(Self.brands) { choice in
+                    Button {
+                        onChoose(choice)
+                    } label: {
+                        HStack(spacing: 6) {
+                            TransactionIconView(merchant: "", p2pMethod: choice.ruleValue, size: 26)
+                            Text(choice.label)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(DesignTokens.ink)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(DesignTokens.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(current == choice ? DesignTokens.primary : DesignTokens.border, lineWidth: current == choice ? 1.5 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .overlay(alignment: .topTrailing) {
+                        if current == choice {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(DesignTokens.primary)
+                                .background(Circle().fill(DesignTokens.surface))
+                                .offset(x: 6, y: -6)
+                        }
+                    }
+                    .accessibilityLabel(current == choice ? "\(choice.label) (current)" : "Mark as \(choice.label)")
+                }
+            }
+            Button {
+                onChoose(.notP2P)
+            } label: {
+                HStack(spacing: 4) {
+                    if current == .notP2P {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                    Text("Not a P2P payment")
+                        .font(.system(size: 14))
+                }
+                .foregroundStyle(current == .notP2P ? DesignTokens.primary : DesignTokens.muted)
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .accessibilityLabel(current == .notP2P ? "Not a P2P payment (current)" : "Mark as not a P2P payment")
+        }
+    }
+}
+
+/// One decided payment (owner, Nov 30, 2026 — Decided Payments):
+/// the row wears the brand icon of the answer (a nosign tile for
+/// "Not P2P"), with the merchant, the amount, and the "Zelle ·
+/// Decided Nov 30, 2026" status line. The blue Change link on the
+/// status line expands the row inline to the same chips; tapping
+/// a different chip applies it at once (optimistic + toast) and
+/// the row collapses back. Tapping the chip that is already the
+/// answer just collapses the row — no RPC, no toast. No confirm
+/// dialog, no navigation.
+private struct DecidedP2PRow: View {
+    let item: P2PReviewItem
+    let transaction: Transaction?
+    let statusLine: String
+    let onChange: (P2PMethodChoice) -> Void
+    @State private var editing = false
+
+    private var currentChoice: P2PMethodChoice? {
+        P2PMethodChoice(rawValue: item.resolvedMethod ?? "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                if let choice = currentChoice, choice != .notP2P {
+                    TransactionIconView(merchant: "", p2pMethod: choice.ruleValue, size: 40)
+                } else {
+                    Image(systemName: "nosign")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                        .frame(width: 40, height: 40)
+                        .background(DesignTokens.chip)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    if let transaction {
+                        Text(TransactionFormatting.displayMerchant(transaction.merchant))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
+                    } else {
+                        Text("Payment Not Found")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
+                    }
+                    Text(statusLine)
+                        .font(.system(size: 14))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    if let transaction {
+                        let display = TransactionFormatting.amountDisplay(for: transaction)
+                        Text(display.text)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(display.color)
+                    }
+                    Button("Change") {
+                        editing.toggle()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
+                }
+            }
+            if editing {
+                P2PMethodChips(current: currentChoice) { choice in
+                    editing = false
+                    if choice != currentChoice {
+                        onChange(choice)
+                    }
+                }
+            }
+        }
     }
 }
 

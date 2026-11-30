@@ -1239,6 +1239,23 @@ extension RPCClient {
         ])
     }
 
+    /// `update_merchant_rule` 6-arg overload (owner, Nov 30, 2026 —
+    /// P2P review queue, layer 2): same as above plus
+    /// `p_p2p_method`. Verified live via pg_proc. Passing null
+    /// for p_p2p_method CLEARS the method on update (it only
+    /// leaves it untouched on create), so callers must always
+    /// pass the new method — never null.
+    public func updateMerchantRule(pRuleId: UUID, pDisplayName: String, pFixedKind: String?, pMatchType: String, pPattern: String?, pP2PMethod: String) async throws {
+        try await callVoid(name: "update_merchant_rule", params: [
+            "p_rule_id": pRuleId.uuidString,
+            "p_display_name": pDisplayName,
+            "p_fixed_kind": pFixedKind ?? NSNull(),
+            "p_match_type": pMatchType,
+            "p_pattern": pPattern ?? NSNull(),
+            "p_p2p_method": pP2PMethod,
+        ])
+    }
+
     /// `delete_merchant_rule(p_rule_id)`.
     public func deleteMerchantRule(pRuleId: UUID) async throws {
         try await callVoid(name: "delete_merchant_rule", params: [
