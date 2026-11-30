@@ -163,12 +163,23 @@ def main():
 
     # Entitlements: exactly the two approved App Groups files (build
     # 17 widget). Nothing else may carry an entitlements file, and
-    # each approved file may contain ONLY the application-groups key
-    # with exactly the one group — a stray key (e.g. associated
-    # domains, push) would silently change what the app can do.
+    # each approved file may contain ONLY its approved keys — a stray
+    # key (e.g. push) would silently change what the app can do.
+    # The app (OnBudget) also carries Associated Domains (owner, Nov
+    # 29, 2026 — build 122, Universal Links for the password reset);
+    # the widget carries App Groups only — it needs no applinks.
     approved_entitlements = {
         "OnBudget": "OnBudget/OnBudget.entitlements",
         "OnBudgetWidget": "OnBudgetWidget/OnBudgetWidget.entitlements",
+    }
+    expected_entitlements = {
+        "OnBudget": {
+            "com.apple.security.application-groups": ["group.com.onbudget.ios"],
+            "com.apple.developer.associated-domains": ["applinks:getstag.us"],
+        },
+        "OnBudgetWidget": {
+            "com.apple.security.application-groups": ["group.com.onbudget.ios"],
+        },
     }
     for name, target in targets.items():
         for config in objects[target["buildConfigurationList"]][
@@ -190,14 +201,9 @@ def main():
         assert ent_path.is_file(), f"{name}: entitlements file missing: {rel}"
         with open(ent_path, "rb") as f:
             ent = plistlib.load(f)
-        assert ent == {
-            "com.apple.security.application-groups": ["group.com.onbudget.ios"],
-            # Owner, Nov 29, 2026 (build 122): Universal Links for
-            # the password reset — applinks:getstag.us, so a reset
-            # link opens the app instead of the site. The website
-            # reset keeps working as the fallback.
-            "com.apple.developer.associated-domains": ["applinks:getstag.us"],
-        }, f"{name}: entitlements must contain only the App Groups + Associated Domains keys: {ent!r}"
+        assert ent == expected_entitlements[name], (
+            f"{name}: entitlements must be {expected_entitlements[name]!r}, got {ent!r}"
+        )
 
     for name, target in targets.items():
         if name == "OnBudget":
