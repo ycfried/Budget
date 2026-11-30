@@ -198,6 +198,85 @@ export function detectP2PMethod(rawText: string | null | undefined): P2PMethod |
   return best ? best.method : null;
 }
 
+// --- P2P review queue (owner, Nov 30, 2026 — layer 2) ---
+// A payment gets flagged for a human tap only when the bank's raw
+// name carries no P2P word AND no rule teaches one. Two signals,
+// both required:
+//   * Plaid's personal_finance_category says TRANSFER_OUT — a
+//     transfer, not a purchase. This is the primary gate: "ROYAL
+//     FARMS" is two words and a business, but its category is a
+//     purchase, so it is never flagged. (Plaid's taxonomy puts
+//     person-to-person payments under TRANSFER_OUT; the category is
+//     read at ingest, where the full Plaid record is in hand.)
+//   * The merchant name is person-like (isPersonLikeMerchant).
+// Either signal alone is not enough, and the flag NEVER auto-tags:
+// a business named like a person ("HAZELLE BAKERY") is answered
+// "Not P2P" once and never asked again. The human's tap is the
+// truth; the queue only narrows what the human has to look at.
+export function plaidCategoryIndicatesTransfer(tx: Record<string, unknown>): boolean {
+  const pfc = tx.personal_finance_category as
+    | { primary?: unknown; detailed?: unknown }
+    | undefined;
+  const primary = String(pfc?.primary ?? '').toUpperCase();
+  const detailed = String(pfc?.detailed ?? '').toUpperCase();
+  if (primary === 'TRANSFER_OUT' || detailed.includes('TRANSFER_OUT')) return true;
+  const legacy = tx.category;
+  if (Array.isArray(legacy)) {
+    for (const c of legacy) {
+      const s = String(c).toUpperCase();
+      if (s === 'TRANSFER' || s.includes('PERSON TO PERSON')) return true;
+    }
+  }
+  return false;
+}
+
+// Words that mark a name as a business, not a person. Deliberately
+// a modest list — the transfer category above is the real filter;
+// this only keeps obvious businesses out of the queue's wording.
+const PERSON_BUSINESS_WORDS = new Set([
+  'THE', 'A', 'AN', 'LLC', 'INC', 'CORP', 'CO', 'LTD', 'COMPANY',
+  'MARKET', 'STORE', 'SHOP', 'CAFE', 'BAKERY', 'RESTAURANT', 'PIZZA',
+  'FOODS', 'FOOD', 'PHARMACY', 'BANK', 'PLUMBING', 'ELECTRIC',
+  'FARMS', 'RACK', 'KIDSWEAR', 'TIMEPIECE', 'JEWELERS', 'SALON',
+  'BARBER', 'CLEANERS', 'MOTORS', 'AUTO', 'REALTY', 'DENTAL',
+  'MEDICAL', 'GROUP', 'HOLDINGS', 'SERVICES', 'SUPPLY', 'OUTLET',
+  'MALL', 'HOTEL', 'MOTEL', 'INN', 'STUDIO', 'FITNESS', 'GYM',
+  'SCHOOL', 'CHURCH', 'SYNAGOGUE', 'CENTER', 'CENTRE', 'CLUB',
+]);
+
+export function isPersonLikeMerchant(name: string): boolean {
+  const key = merchantRuleKey(name);
+  if (!key) return false;
+  if (CHARITY_PATTERN.test(key) || isToiremorgMerchant(name)) return false;
+  const words = key.split(' ');
+  if (words.length < 2 || words.length > 3) return false;
+  for (const w of words) {
+    if (w.length < 2) return false;
+    if (!/^[A-Z][A-Z'’\-]*$/.test(w)) return false;
+    if (PERSON_BUSINESS_WORDS.has(w)) return false;
+  }
+  return true;
+}
+
+// Insert one open P2P review item (best-effort; never throws). The
+// partial unique index keeps one open item per transaction, so
+// re-deliveries are no-ops, and a missing table (SQL not yet
+// applied) fails silently instead of failing the sync.
+export async function flagP2PReviewItem(
+  supabaseAdmin: SupaAdmin,
+  householdId: string,
+  transactionId: string,
+): Promise<void> {
+  try {
+    await supabaseAdmin.from('p2p_review_items').insert({
+      household_id: householdId,
+      transaction_id: transactionId,
+    });
+  } catch {
+    // Best-effort: never fails the sync.
+  }
+}
+
 // Constant-time byte comparison: no early exit, no .every() shortcut.
 // Returns false on length mismatch after still scanning the longer input
 // length worth of work is NOT possible without both buffers, so length
@@ -325,20 +404,31 @@ export function matchMerchantRule(
 // Apply the best matching rule to a merchant name. Returns the
 // display merchant (normalized UPPER), a kind override (null
 // when the rule has no fixed kind or the sign guard blocks it),
-// and a P2P method override (null when the rule teaches none —
+// a P2P method override (null when the rule teaches none —
 // the method has no sign guard: a Zelle payment can be a charge
-// or income, and the tag is a payment-method field, not a kind).
+// or income, and the tag is a payment-method field, not a kind),
+// and p2pTaught (true when the rule teaches ANY P2P answer,
+// including 'not_p2p'). 'not_p2p' is a taught answer, not a
+// method: it means "never a P2P payment — stop flagging". It is
+// never stored on a transaction (their CHECK allows only the 4
+// slugs), so it maps to null here while p2pTaught stays true.
 export function applyMerchantRuleToMerchant(
   rules: MerchantRule[],
   merchant: string,
   amountCents: number,
-): { merchant: string; kindOverride: string | null; p2pMethod: string | null } {
+): { merchant: string; kindOverride: string | null; p2pMethod: string | null; p2pTaught: boolean } {
   const rule = matchMerchantRule(rules, merchant);
-  if (!rule) return { merchant: normalizeMerchant(merchant), kindOverride: null, p2pMethod: null };
+  if (!rule) return { merchant: normalizeMerchant(merchant), kindOverride: null, p2pMethod: null, p2pTaught: false };
   const kindOverride = fixedKindApplies(rule.fixed_kind ?? null, amountCents)
     ? String(rule.fixed_kind)
     : null;
-  return { merchant: normalizeMerchant(rule.display_name), kindOverride, p2pMethod: rule.p2p_method ?? null };
+  const taughtMethod = rule.p2p_method ?? null;
+  return {
+    merchant: normalizeMerchant(rule.display_name),
+    kindOverride,
+    p2pMethod: taughtMethod === 'not_p2p' ? null : taughtMethod,
+    p2pTaught: taughtMethod !== null,
+  };
 }
 
 // Best-effort rule load for one household (ingestion path). Never
