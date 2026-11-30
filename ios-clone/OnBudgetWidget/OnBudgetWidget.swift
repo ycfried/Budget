@@ -1405,6 +1405,7 @@ struct WidgetView: View {
             .widgetURL(homeURL)
     }
 
+    @ViewBuilder
     private var empty: some View {
         switch family {
         case .accessoryRectangular:
