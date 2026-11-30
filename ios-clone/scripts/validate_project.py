@@ -191,8 +191,13 @@ def main():
         with open(ent_path, "rb") as f:
             ent = plistlib.load(f)
         assert ent == {
-            "com.apple.security.application-groups": ["group.com.onbudget.ios"]
-        }, f"{name}: entitlements must contain only the App Groups key: {ent!r}"
+            "com.apple.security.application-groups": ["group.com.onbudget.ios"],
+            # Owner, Nov 29, 2026 (build 122): Universal Links for
+            # the password reset — applinks:getstag.us, so a reset
+            # link opens the app instead of the site. The website
+            # reset keeps working as the fallback.
+            "com.apple.developer.associated-domains": ["applinks:getstag.us"],
+        }, f"{name}: entitlements must contain only the App Groups + Associated Domains keys: {ent!r}"
 
     for name, target in targets.items():
         if name == "OnBudget":
