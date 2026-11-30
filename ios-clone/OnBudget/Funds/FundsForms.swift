@@ -513,7 +513,10 @@ public struct DebtManagementSheet: View {
             confirmTitle,
             isPresented: $showConfirm
         ) {
-            Button(TitleCase.apply(to: confirmLabel)) {
+            // Owner, Nov 29, 2026: clearing is destructive, so its
+            // confirm inside this sheet is the red destructive
+            // button; Adjust's confirm stays the default blue.
+            Button(TitleCase.apply(to: confirmLabel), role: pending?.mode == .clear ? .destructive : nil) {
                 guard let pending else { return }
                 self.pending = nil
                 Task {

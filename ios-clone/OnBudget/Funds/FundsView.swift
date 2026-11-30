@@ -1522,16 +1522,22 @@ public struct FundsView: View {
                     // Three actions cannot sit side by side on an
                     // iPhone — their labels wrap (owner button
                     // audit, build 33). A vertical stack, full
-                    // width — build 64 (C-3 B3): one solid-blue
-                    // primary first, then two OUTLINES in different
-                    // colours (ink, then darker grey), so no group
-                    // of three shares a colour. The pale middle
-                    // tier is retired for three-button groups.
+                    // width. Owner, Nov 29, 2026: the hierarchy is
+                    // Apply (the MAIN button, solid primary blue —
+                    // it lives in the rule section above, below the
+                    // amount field) → Pay from Savings (SECONDARY)
+                    // → ONE button for Adjust / Clear Debt. Three
+                    // buttons, three different treatments (standing
+                    // button rule, build 64 C-3 B3): solid blue,
+                    // then two OUTLINES in different colours (ink,
+                    // then darker grey), so no group of three shares
+                    // a colour. The pale middle tier is retired for
+                    // three-button groups.
                     // Build 70 (owner, Nov 24, 2026): ONE Debt
-                    // sheet — "Adjust Debt" and "Clear Debt" both
-                    // open it, pre-set to that mode. The old "Edit
-                    // Overspent (Past)" button is gone; the plain
-                    // word is "Debt".
+                    // sheet — it carries a Clear / Adjust picker
+                    // inside, so one card button opens it. The old
+                    // separate "Adjust Debt" and "Clear Debt"
+                    // buttons are gone; the plain word is "Debt".
                     if isAdmin {
                         VStack(alignment: .leading, spacing: 12) {
                             // "Pay from <Fund>" — the full "Pay
@@ -1549,27 +1555,35 @@ public struct FundsView: View {
                             // so a failed rule read must not block
                             // paying. It hides only when there is
                             // no debt: no button that cannot work
-                            // (owner, Nov 13, 2026).
+                            // (owner, Nov 13, 2026). Owner, Nov 29,
+                            // 2026: it is the SECONDARY button now
+                            // (Apply is the solid blue primary), so
+                            // it is the ink outline, not solid blue.
                             if week.carriedDebtCents > 0 {
-                                FundsPrimaryButton("Pay from \(FundSectionID.fund.displayName(customNames: appState.fundNames))") { openForm = .payDebt }
+                                FundsInkOutlineButton("Pay from \(FundSectionID.fund.displayName(customNames: appState.fundNames))") { openForm = .payDebt }
                             }
-                            FundsInkOutlineButton("Adjust Debt") { openForm = .manageDebt(.adjust) }
-                            // No button that cannot work (owner, Nov 13):
-                            // with no debt left there is nothing to clear.
-                            if week.carriedDebtCents > 0 {
-                                FundsSlateOutlineButton("Clear Debt") { openForm = .manageDebt(.clear) }
-                            }
+                            // ONE button for Adjust / Clear Debt
+                            // (owner, Nov 29, 2026): the slate
+                            // outline — the third distinct
+                            // treatment. It opens the Debt sheet
+                            // (default Adjust); the sheet's picker
+                            // switches to Clear, and clearing
+                            // confirms inside the sheet. It shows
+                            // even at $0 debt — Adjust can set a
+                            // new total from $0 — so it is never a
+                            // button that cannot work.
+                            FundsSlateOutlineButton("Adjust or Clear Debt") { openForm = .manageDebt(.adjust) }
                             // Build 37 (owner, Nov 16, 2026): the
                             // grey "Close" button is gone — the card
                             // collapses by tapping its header/chevron.
                         }
                         // Walkthrough anchor (Nov 26, 2026): the
                         // Debt actions — Pay from [Fund] + Adjust
-                        // / Clear Debt. Admin-only, so the step is
+                        // or Clear Debt. Admin-only, so the step is
                         // skipped for members (see isSkippable).
-                        // The Pay and Clear buttons hide at $0 debt
-                        // (no button that cannot work), so with no
-                        // debt only Adjust Debt remains — and the
+                        // The Pay button hides at $0 debt (no button
+                        // that cannot work), so with no debt only
+                        // Adjust or Clear Debt remains — and the
                         // anchor still points at it.
                         .tourAnchor(.debtActions, tour: appState.tour)
                         .id(TourAnchor.debtActions)

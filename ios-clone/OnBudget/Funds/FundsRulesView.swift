@@ -477,36 +477,20 @@ public struct DebtRuleSection: View {
             Text("\(debtName) Repayment Rule")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(DesignTokens.ink)
-            // Build 57 (owner, Nov 22, 2026): the picker bar is
-            // shorter now — Apply sits on the SAME row as the
-            // control, to its right — so the row reads
-            // [picker][Apply] instead of the picker full-width
-            // with Apply alone underneath (Off mode). The control
-            // is flexible, so it takes whatever width is left
-            // after Apply — on an iPhone (390pt) the three short
-            // cells still get ~80pt each, no clipping. The
-            // field (in %/$ mode) sits below this row, full
-            // width; in Off mode there is no field. Build 64
+            // Owner, Nov 29, 2026: the small Apply at the end of the
+            // picker row is GONE — it was not clear what it applied
+            // to. The picker is full width now; Apply is the MAIN
+            // button, full-width solid primary blue, BELOW the
+            // amount field (added at the bottom of this editor), so
+            // it is clear it applies the repayment rule. Build 64
             // (C-6): the segmented picker is gone — a squarish
             // control (8pt radius, ink text, pale-blue selected
             // cell), no pill track.
-            HStack(spacing: 8) {
-                SquarishPicker(
-                    [(DebtRule.Mode.percent, "%"), (DebtRule.Mode.fixed, "$"), (DebtRule.Mode.off, "Off")],
-                    selection: $selectedMode,
-                    minHeight: 52
-                )
-                // Build 68 (item 25a): Apply is the SAME HEIGHT
-                // as the slider (52pt) — the small Apply was
-                // shorter than the control beside it.
-                FundsEditorPrimaryButton("Apply", isBusy: viewModel.busyAction == "debt-rule") {
-                    saveRule()
-                }
-                .frame(minHeight: 52)
-            }
-            // Identifier for a UI test to find the picker+Apply row
-            // and prove both sit on the same line at iPhone width.
-            .accessibilityIdentifier("debt-rule-picker-apply-row")
+            SquarishPicker(
+                [(DebtRule.Mode.percent, "%"), (DebtRule.Mode.fixed, "$"), (DebtRule.Mode.off, "Off")],
+                selection: $selectedMode,
+                minHeight: 52
+            )
             // The field row (build 56, owner Nov 22, 2026): the %
             // or $ editor, full width below the picker+Apply row
             // — Save + Reset are gone (Reset removed entirely).
@@ -537,6 +521,14 @@ public struct DebtRuleSection: View {
             }
             if let ruleError {
                 FundsErrorBox(ruleError)
+            }
+            // Apply — the MAIN button (owner, Nov 29, 2026):
+            // full-width solid primary blue, below the amount
+            // field, so it is clear it applies the repayment rule.
+            // Always tappable (no greyed-out buttons) — an invalid
+            // or unchanged rule reports in the error box above.
+            FundsPrimaryButton("Apply", isBusy: viewModel.busyAction == "debt-rule") {
+                saveRule()
             }
         }
     }
