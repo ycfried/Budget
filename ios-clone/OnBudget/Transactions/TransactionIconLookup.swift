@@ -262,7 +262,10 @@ public enum TransactionIconLookup {
         // P2P payment methods (owner, Nov 29, 2026): the brand
         // colours for the monogram fallback, used only when the
         // favicon fails to load — the logo itself is the favicon.
-        // Zelle purple, Venmo blue, Cash App green.
+        // Zelle purple, Venmo blue, Cash App green. (Zelle's
+        // logo is the bundled real mark since Nov 30, 2026 — the
+        // purple here is its tile colour, and the monogram colour
+        // when the owner removed the icon.)
         ("zelle", "#6d1ed4"),
         ("venmo", "#008cff"),
         ("cash app", "#00d632"),
@@ -444,9 +447,10 @@ public enum TransactionIconLookup {
     }
 
     /// The icon URL for a row: the server marker's brand favicon
-    /// first (a clean-name Zelle row still wears the Zelle logo),
-    /// otherwise the merchant-name icon as before. An
-    /// owner-removed domain suppresses the marker icon too,
+    /// first (a clean-name Zelle row still resolves here — the view
+    /// renders the bundled real Zelle mark instead of fetching it,
+    /// Nov 30, 2026), otherwise the merchant-name icon as before.
+    /// An owner-removed domain suppresses the marker icon too,
     /// exactly like a removed curated domain (build 99).
     public static func iconURL(for merchant: String, marker: String?) -> URL? {
         if let method = normalizedP2PMethod(marker),

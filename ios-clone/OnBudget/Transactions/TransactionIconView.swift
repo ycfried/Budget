@@ -324,7 +324,9 @@ final class FaviconImageLoader: ObservableObject {
 /// sources are upscaled with high interpolation, and sz=128 is
 /// already the max. (HomeGoods' own favicon is only 48×48, so
 /// its icon comes from a curated higher-resolution override —
-/// see TransactionIconLookup.merchantIconOverrides, build 60.)
+/// see TransactionIconLookup.merchantIconOverrides, build 60.
+/// Zelle's favicon is also only 48×48 — its logo is the bundled
+/// real mark instead, see `zelleTile` below, Nov 30, 2026.)
 /// Build 94 (owner, Nov 25, 2026): a fetched logo is no longer
 /// memory-only — it persists in TWO layers (on-device disk cache
 /// + Supabase Storage bucket `merchant-logos`, keyed by the curated
@@ -381,7 +383,17 @@ public struct TransactionIconView: View {
 
     public var body: some View {
         ZStack {
-            if let url = faviconURL {
+            if isBundledZelle {
+                // Real Zelle logo (owner, Nov 30, 2026 — "the real
+                // logo, just clear and optimized"): the bundled
+                // white Z from Zelle's own logo on the brand-purple
+                // tile. Google's zellepay.com favicon is only 48px,
+                // so it rendered blurry and the thin Z read like a
+                // lightning bolt. This is the real mark, not a
+                // redraw. PayPal / Venmo / Cash App stay on their
+                // favicons (128px, crisp).
+                zelleTile
+            } else if let url = faviconURL {
                 if let uiImage = faviconLoader.image(for: url) {
                     // Aspect fit (owner, Nov 22, 2026 — reverses
                     // the Nov 12 fill rule): the FULL logo is
@@ -506,6 +518,37 @@ public struct TransactionIconView: View {
         return TransactionIconLookup.bankDomain(for: institutionName)
     }
 
+    /// True when this row is a Zelle payment AND the owner has not
+    /// removed the Zelle icon (Merchant Rules → Remove Icon): the
+    /// marker path (clean-name rows like "CHONI MARASOW") and the
+    /// name path ("ZELLE TO ...") both count — `p2pMethod(for:marker:)`
+    /// is the single definition, so the bundled mark and the P2P
+    /// filter can never disagree. When false the row falls through
+    /// to the favicon / monogram path exactly as before.
+    private var isBundledZelle: Bool {
+        TransactionIconLookup.p2pMethod(for: merchant, marker: p2pMethod) == "zelle"
+            && !TransactionIconLookup.removedIconDomains().contains("zellepay.com")
+    }
+
+    /// The real Zelle mark on the brand-purple tile: the bundled
+    /// white Z (Zelle's own logo, `ZelleZ` imageset) centred on
+    /// the same tile the monogram fallback uses — same size, same
+    /// 10pt corner radius (the outer clip), same 1pt border. The
+    /// Z is drawn at 62% of the tile height; the asset carries
+    /// ~10px of transparent padding, so the visible glyph lands
+    /// at ~60% with ~20% margins top and bottom — the approved
+    /// preview (~/workspace/zelle-tile.png).
+    private var zelleTile: some View {
+        ZStack {
+            Color(hex: brandHex ?? "#6d1ed4")
+            Image("ZelleZ")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size * 0.62 * (421.0 / 698.0), height: size * 0.62, alignment: .center)
+        }
+    }
+
     /// The aspect-fit size of the loaded logo inside this tile —
     /// the full logo is visible, never cropped (owner, Nov 22,
     /// 2026). Falls back to the whole tile when no image is
@@ -572,9 +615,10 @@ public struct TransactionIconView: View {
     /// soft neutral tile; a bank row shows the bank logo, so its
     /// tile colour never renders.
     /// Server P2P marker (owner, Nov 29, 2026 — "do it all"): the
-    /// marker's brand colour wins — a clean-name Zelle row keeps
-    /// the Zelle purple monogram tile when its favicon fails,
-    /// instead of the neutral tile.
+    /// marker's brand colour wins — a clean-name Zelle row wears
+    /// the bundled Z on the Zelle purple tile (Nov 30, 2026), and
+    /// falls back to the purple monogram only when the owner
+    /// removed the Zelle icon, instead of the neutral tile.
     private var brandHex: String? {
         TransactionIconLookup.merchantBrandHex(for: merchant, marker: p2pMethod)
     }
