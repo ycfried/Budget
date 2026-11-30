@@ -453,8 +453,17 @@ public struct EdgeFunctionsClient {
 
     /// `plaid-link` — create a Plaid Link token (`plaid-link/index.ts`).
     /// Admin only ("bank linking is admin-only", 403 otherwise).
-    public func plaidLink(householdId: UUID) async throws -> PlaidLinkToken {
-        try await invoke(name: "plaid-link", body: ["household_id": householdId.uuidString])
+    /// `daysRequested` is the Plaid historical backfill (owner,
+    /// Nov 29, 2026): the preset the user picked at connect
+    /// (`HistoryRangePreset.daysRequested`, 1–730). When nil the
+    /// server uses Plaid's 90-day default — the old behaviour.
+    /// The window is set at first connection and cannot be
+    /// expanded later for an already-connected account without
+    /// reconnecting.
+    public func plaidLink(householdId: UUID, daysRequested: Int? = nil) async throws -> PlaidLinkToken {
+        var body: [String: Any] = ["household_id": householdId.uuidString]
+        if let daysRequested { body["days_requested"] = daysRequested }
+        return try await invoke(name: "plaid-link", body: body)
     }
 
     /// `plaid-exchange` — finish a Link flow

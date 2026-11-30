@@ -91,14 +91,25 @@ declare
   v_committed bigint;
   v_id uuid;
   v_existing jsonb;
+  v_household_start date;
 begin
   if auth.role() <> 'service_role' then raise exception 'service role only'; end if;
   select * into v_tx from public.transactions where id = p_transaction_id;
   if not found then raise exception 'transaction not found'; end if;
+  -- Plaid historical backfill (owner, Nov 29, 2026): the
+  -- household's start is the day it was created (the user started
+  -- using STAGE). The floor never goes earlier than 2026-11-01
+  -- (the app's start) and falls back to it when the household row
+  -- is missing. For the live household (created 2026-11-01) this
+  -- is identical to the old Nov-2026 floor.
+  select greatest(date '2026-11-01', coalesce(created_at::date, date '2026-11-01'))
+    into v_household_start
+    from public.households where id = v_tx.household_id;
+  v_household_start := coalesce(v_household_start, date '2026-11-01');
   -- Guards: only a VERIFIED, non-excluded income row dated on/after
-  -- 2026-11-01 accrues. Anything else returns accrued:false with a
-  -- reason — the edge-function caller is best-effort and must never
-  -- fail the sync on this.
+  -- the household's start accrues. Anything else returns
+  -- accrued:false with a reason — the edge-function caller is
+  -- best-effort and must never fail the sync on this.
   if v_tx.kind <> 'income' then
     return jsonb_build_object('accrued', false, 'reason', 'not_income');
   end if;
@@ -108,7 +119,13 @@ begin
   if coalesce(v_tx.excluded, false) then
     return jsonb_build_object('accrued', false, 'reason', 'excluded');
   end if;
-  if v_tx.date < date '2026-11-01' then
+  -- Pre-start income never accrues charity owed — there was no
+  -- budget then. (The reason string stays 'before_nov_2026':
+  -- test/charity-auto-accrue.test.mjs pins it, and the caller
+  -- only logs it.) A pre-start DONATION still counts toward the
+  -- year's charity total — that is a transaction, not an accrual,
+  -- and this guard only governs accruals.
+  if v_tx.date < v_household_start then
     return jsonb_build_object('accrued', false, 'reason', 'before_nov_2026');
   end if;
   -- Idempotency: an active accrual already linked to this row wins.

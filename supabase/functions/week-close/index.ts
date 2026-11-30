@@ -157,10 +157,17 @@ Deno.serve(async (req) => {
 
     const { data: household, error: hhErr } = await supabase
       .from('households')
-      .select('base_allowance_cents, fund_shortfall_cents')
+      .select('base_allowance_cents, fund_shortfall_cents, created_at')
       .eq('id', householdId)
       .single();
     if (hhErr || !household) return json({ error: 'household not found' }, 404);
+    // Plaid historical backfill (owner, Nov 29, 2026): the
+    // week-math floor is the HOUSEHOLD's start, not the global
+    // Nov 1, 2026 — same rule as compute-week (see there). A
+    // backfilled row from before the household started can never
+    // stamp an old week or chain debt into the first week.
+    const householdStartDate = String(household.created_at ?? '').slice(0, 10) || '2026-11-01';
+    const weekMathFloor = householdStartDate >= '2026-11-01' ? householdStartDate : '2026-11-01';
     // Coordinator integration: membership/admin already verified above via the
     // caller JWT. All DB access below uses the service-role key (server-side
     // only, never in the browser) because member JWTs lost direct table/RPC
@@ -182,11 +189,13 @@ Deno.serve(async (req) => {
     } else {
       txns = txRes.rows;
     }
-    // Merged-audit B6 floor: a slipped pre-November row can never
-    // stamp an old week or chain debt into November. The app starts
-    // November 2026; rows before 2026-11-01 are dropped from this
-    // run's walk (plaid-sync drops them at pull time too).
-    txns = txns.filter((t: any) => (t.date ?? '') >= '2026-11-01');
+    // Merged-audit B6 floor: a slipped pre-start row can never
+    // stamp an old week or chain debt into the first week. The
+    // floor is the household's start date (see above), not the
+    // global Nov 1, 2026; rows before it are dropped from this
+    // run's walk (plaid-sync drops pre-Nov-2026 rows at pull time
+    // too, and the DB CHECK never stores one).
+    txns = txns.filter((t: any) => (t.date ?? '') >= weekMathFloor);
     const { data: temps, error: tempErr } = await supabase
       .from('temp_increases')
       .select('week_start, amount_cents')

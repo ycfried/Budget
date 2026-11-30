@@ -214,10 +214,24 @@ Deno.serve(async (req) => {
 
     const { data: household, error: hhErr } = await supabase
       .from('households')
-      .select('base_allowance_cents')
+      .select('base_allowance_cents, created_at')
       .eq('id', householdId)
       .single();
     if (hhErr || !household) return json({ error: 'household not found' }, 404);
+
+    // Plaid historical backfill (owner, Nov 29, 2026): the
+    // week-math floor is the HOUSEHOLD's start, not the global
+    // Nov 1, 2026. A household created Dec 1, 2027 that backfills
+    // Jan–Nov 2027 must not have those rows in any week's math
+    // (there was no budget then). The floor never goes earlier
+    // than 2026-11-01 (the app's start) and falls back to it when
+    // created_at is missing. For the live household (created
+    // 2026-11-01) this is identical to the old hardcoded floor.
+    // The date is the UTC date of creation; a row dated on the
+    // creation day itself is still in the math (the user started
+    // that day).
+    const householdStartDate = String(household.created_at ?? '').slice(0, 10) || '2026-11-01';
+    const weekMathFloor = householdStartDate >= '2026-11-01' ? householdStartDate : '2026-11-01';
 
     // Debt repayment rule (Carried Debt fund, build 29): one row per
     // household in debt_settings. A missing table (the SQL not
@@ -341,9 +355,12 @@ Deno.serve(async (req) => {
     } else {
       txns = txRes.rows;
     }
-    // Merged-audit B6 floor (same rule as week-close): pre-November
+    // Merged-audit B6 floor (same rule as week-close): pre-start
     // rows never enter this week's math, even after a cursor reset.
-    txns = txns.filter((t: any) => (t.date ?? '') >= '2026-11-01');
+    // The floor is the household's start date (see above), not the
+    // global Nov 1, 2026 — a backfilled row from before the
+    // household started is history, not this week's spending.
+    txns = txns.filter((t: any) => (t.date ?? '') >= weekMathFloor);
 
     const weekEnd = addDays(weekStart, 7);
     const inWindow = (t: any) => t.date >= weekStart && t.date < weekEnd;

@@ -178,6 +178,13 @@ final class ConnectedAccountsViewModel: ObservableObject {
         }
     }
     @Published var isConnecting = false
+    /// Plaid historical backfill (owner, Nov 29, 2026): the
+    /// preset choice shown before a new bank connection starts.
+    /// "Since the Start of This Year" is first and the default.
+    /// Tapping a preset starts Link with that preset's days —
+    /// one tap, no date to pick.
+    @Published var showingHistoryChoice = false
+    @Published var historyPreset: HistoryRangePreset = .default
 
     private let context: SettingsContext
     private let toast: ToastState
@@ -291,22 +298,37 @@ final class ConnectedAccountsViewModel: ObservableObject {
         } catch {
             // Fail open: proceed to Link.
         }
-        await startLink()
+        // Plaid historical backfill (owner, Nov 29, 2026): ask how
+        // far back to pull BEFORE Link starts — the history window
+        // is set at first connection, so the choice has to come
+        // first. One tap on a preset starts the connection.
+        showingHistoryChoice = true
     }
 
     func connectAnywayConfirmed() async {
         alert = nil
-        await startLink()
+        showingHistoryChoice = true
     }
 
-    private func startLink() async {
+    /// A history preset was tapped: close the choice sheet and
+    /// start Link with that preset's days.
+    func chooseHistoryPreset(_ preset: HistoryRangePreset) async {
+        historyPreset = preset
+        showingHistoryChoice = false
+        await startLink(preset: preset)
+    }
+
+    private func startLink(preset: HistoryRangePreset) async {
         guard !isConnecting else { return }
         isConnecting = true
         defer { isConnecting = false }
         toast.show("Getting a secure bank connection…")
         let linkToken: PlaidLinkToken
         do {
-            linkToken = try await context.client.functions.plaidLink(householdId: context.householdId)
+            linkToken = try await context.client.functions.plaidLink(
+                householdId: context.householdId,
+                daysRequested: preset.daysRequested()
+            )
         } catch {
             toast.showError("Could not start the bank connection: \(settingsErrorMessage(error)).")
             return
@@ -673,6 +695,15 @@ struct ConnectedAccountsView: View {
         }
         // Build 43 (owner, Nov 17, 2026 — item 17): full-screen
         // cover, not a detent sheet — popups are always full size.
+        // Plaid historical backfill (owner, Nov 29, 2026): a
+        // fitted sheet, not a full-screen cover — four one-tap
+        // presets and nothing else. Tapping a preset starts the
+        // bank connection with that preset's history. The X closes
+        // without connecting.
+        .sheet(isPresented: $viewModel.showingHistoryChoice) {
+            historyChoiceSheet
+                .presentationDetents([.medium])
+        }
         .fullScreenCover(item: $viewModel.nicknameTarget) { row in
             nicknameSheet(for: row)
                 // iPad width (owner, Nov 12, 2026): same treatment
@@ -768,6 +799,56 @@ struct ConnectedAccountsView: View {
                 .accessibilityLabel("Disconnect \(row.displayName)")
             }
         }
+    }
+
+    /// Plaid historical backfill (owner, Nov 29, 2026): four
+    /// one-tap presets, "Since the Start of This Year" first and
+    /// the default (marked Recommended). Tapping a row starts the
+    /// bank connection with that preset's history — there is no
+    /// separate confirm step. New transactions keep coming in
+    /// after this; the choice only sets how much history comes in
+    /// now. The window is set at first connection, and the bank
+    /// itself caps it — asking for more just returns what the
+    /// bank gives.
+    private var historyChoiceSheet: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(title: "How Far Back?", onClose: { viewModel.showingHistoryChoice = false })
+            Text("Pull in past transactions from this bank, so the whole year is in one place. New transactions keep coming in after this.")
+                .font(.subheadline)
+                .foregroundStyle(DesignTokens.muted)
+            ForEach(HistoryRangePreset.allCases) { preset in
+                Button {
+                    Task { await viewModel.chooseHistoryPreset(preset) }
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(preset.title)
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(DesignTokens.ink)
+                            Text(preset.subtitle)
+                                .font(.subheadline)
+                                .foregroundStyle(DesignTokens.muted)
+                        }
+                        Spacer()
+                        if preset == .default {
+                            Text("Recommended")
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(DesignTokens.primary)
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("bank.history.\(preset.rawValue)")
+            }
+            Spacer()
+        }
+        .padding()
     }
 
     private func nicknameSheet(for row: ConnectedAccountRow) -> some View {
