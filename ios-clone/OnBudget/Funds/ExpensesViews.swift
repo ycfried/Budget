@@ -628,7 +628,10 @@ public struct ExpenseEditorSheet: View {
                         if !isNew {
                             Button("Remove Expense") { showRemoveConfirm = true }
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Color(hex: DesignTokens.errorTextHex))
+                                // Adaptive error red: #dc2626 in Light
+                                // Mode, lighter #f87171 in Dark Mode
+                                // (the fixed hex read dark-on-dark).
+                                .foregroundStyle(DesignTokens.errorText)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .padding(.top, 4)
                         }

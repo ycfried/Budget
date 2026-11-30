@@ -598,11 +598,11 @@ public struct TransactionActionsSheet: View {
             : "Counts against the fund, not weekly spending"
         let chip = ZStack {
             RoundedRectangle(cornerRadius: 7)
-                .fill(Color(hex: DesignTokens.inkHex).opacity(0.12))
+                .fill(DesignTokens.ink.opacity(0.12))
                 .frame(width: 30, height: 30)
             Image(systemName: fund == nil ? "bag" : "calendar")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(hex: DesignTokens.inkHex))
+                .foregroundStyle(DesignTokens.ink)
         }
         if isCurrent {
             HStack(spacing: 12) {
@@ -610,7 +610,7 @@ public struct TransactionActionsSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label)
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(Color(hex: DesignTokens.inkHex))
+                        .foregroundStyle(DesignTokens.ink)
                     Text(subline)
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
@@ -633,7 +633,7 @@ public struct TransactionActionsSheet: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(label)
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(Color(hex: DesignTokens.inkHex))
+                            .foregroundStyle(DesignTokens.ink)
                         Text(subline)
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
@@ -647,6 +647,25 @@ public struct TransactionActionsSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    /// Resolves an action's `colorHex` to the adaptive Color it
+    /// renders as. The hex strings stay the unit-testable mapping
+    /// (build 62), but `Color(hex:)` is a FIXED colour — in Dark
+    /// Mode the ink hex (#0f172a) on the dark sheet surface is
+    /// unreadable (owner, Nov 29, 2026 — the Actions labels and
+    /// icons could not be read). The adaptive tokens resolve to
+    /// the light hex in Light Mode and the dark hex in Dark Mode,
+    /// so Light Mode is unchanged and Dark Mode reads. Delete
+    /// stays red — the adaptive error text is #dc2626 in Light
+    /// Mode and a lighter #f87171 in Dark Mode.
+    private static func actionColor(_ hex: String) -> Color {
+        switch hex {
+        case DesignTokens.inkHex: return DesignTokens.ink
+        case DesignTokens.errorTextHex: return DesignTokens.errorText
+        case DesignTokens.actionSlateHex: return DesignTokens.actionSlate
+        default: return Color(hex: hex)
         }
     }
 
@@ -1024,11 +1043,11 @@ public struct TransactionActionsSheet: View {
         /// colour.
         let chip = ZStack {
             RoundedRectangle(cornerRadius: 7)
-                .fill(Color(hex: action.colorHex).opacity(0.12))
+                .fill(Self.actionColor(action.colorHex).opacity(0.12))
                 .frame(width: 30, height: 30)
             Image(systemName: action.icon)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(hex: action.colorHex))
+                .foregroundStyle(Self.actionColor(action.colorHex))
         }
         if action.isCurrent {
             HStack(spacing: 12) {
@@ -1036,7 +1055,7 @@ public struct TransactionActionsSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(action.label)
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(Color(hex: action.colorHex))
+                        .foregroundStyle(Self.actionColor(action.colorHex))
                     Text(action.subline)
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
@@ -1061,7 +1080,7 @@ public struct TransactionActionsSheet: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(action.label)
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(Color(hex: action.colorHex))
+                            .foregroundStyle(Self.actionColor(action.colorHex))
                         Text(action.subline)
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)

@@ -351,6 +351,20 @@ public enum TransactionFormatting {
         TransactionTitles.otherAccountLast4(for: transaction)
     }
 
+    /// Search-match highlight background. Light Mode keeps the
+    /// soft yellow #fef08a (dark ink / deep-blue amount text reads
+    /// on it). In Dark Mode the same pale yellow is unreadable —
+    /// the row text there is white ink and lightened blue
+    /// (#7aa5ff primary / #60a5fa deep), both ~1.5:1 on yellow —
+    /// so the highlight resolves to a dark amber (amber-950
+    /// #451a03) instead: white reads ~15:1 on it and the
+    /// lightened blues ~6:1, and it still shows as a warm patch
+    /// against the dark card. One shared value so the two match
+    /// paths below can never drift apart.
+    private static var searchHighlightBackground: Color {
+        Color(lightHex: "#fef08a", darkHex: "#451a03")
+    }
+
     /// Search-match highlight (build 41, owner Nov 17, 2026): the
     /// matched part of a row's text gets a soft yellow background
     /// so the user can see WHY the row matched. Two ways to match,
@@ -374,7 +388,7 @@ public enum TransactionFormatting {
         if let range = text.range(of: trimmed, options: .caseInsensitive),
            let lower = AttributedString.Index(range.lowerBound, within: attributed),
            let upper = AttributedString.Index(range.upperBound, within: attributed) {
-            attributed[lower..<upper].backgroundColor = Color(hex: "#fef08a")
+            attributed[lower..<upper].backgroundColor = searchHighlightBackground
             return Text(attributed)
         }
         let queryDigits = trimmed.filter { $0.isNumber }
@@ -391,7 +405,7 @@ public enum TransactionFormatting {
                 if run.filter({ $0.isNumber }).contains(queryDigits),
                    let lower = AttributedString.Index(index, within: attributed),
                    let upper = AttributedString.Index(end, within: attributed) {
-                    attributed[lower..<upper].backgroundColor = Color(hex: "#fef08a")
+                    attributed[lower..<upper].backgroundColor = searchHighlightBackground
                     return Text(attributed)
                 }
                 index = end
