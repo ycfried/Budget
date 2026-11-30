@@ -154,7 +154,7 @@
 // file; no new auth flow is invented.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { accrueCharityForIncomeTx, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, EMAIL_SOURCES, flagLookalikes, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
+import { accrueCharityForIncomeTx, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, detectP2PMethod, EMAIL_SOURCES, flagLookalikes, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -1011,6 +1011,12 @@ async function upsertPlaidTx(
   if (!Number.isFinite(signed)) return { result: 'skipped', reason: 'invalid-amount' };
   const merchantRaw = String(tx.merchant_name ?? tx.name ?? 'UNKNOWN');
   const merchant = normalizeMerchant(merchantRaw).slice(0, 80);
+  // P2P marker (owner, Nov 29, 2026): detect from the RAW Plaid
+  // description (tx.name) and merchant name BEFORE rules clean it.
+  // tx.name is the raw bank description ("ZELLE TO CHONI MARASOW");
+  // merchant_name is already clean ("CHONI MARASOW"). Both are
+  // checked so a row whose name kept the marker is caught either way.
+  const p2pMethod = detectP2PMethod(`${String(tx.name ?? '')} ${String(tx.merchant_name ?? '')}`);
   // Build 30 (merchant rules): the rule's display name is what is
   // stored AND hashed, so the bank row and its email alert (ruled
   // the same way) hash identically. A rule's fixed kind overrides
@@ -1037,6 +1043,7 @@ async function upsertPlaidTx(
     external_id: txId, dedupe_hash: hash,
     plaid_transaction_id: txId,
     plaid_pending_transaction_id: pendingTxId,
+    p2p_method: p2pMethod,
     // original_purchase_id starts null; the link is made just after
     // insert by auto_link_refund / link_refunds_to_purchase (P0-1).
     original_purchase_id: null,
@@ -1142,7 +1149,7 @@ async function upsertPlaidTx(
     const trashed = existing.excluded === true || existing.state === 'excluded';
     const update = await buildBankClaimUpdate(existing, {
       merchant: displayMerchant, amountCents: signed, cardSuffix: suffix,
-      txId, pendingTxId, date, state, hash,
+      txId, pendingTxId, date, state, hash, p2pMethod,
     });
     const { error } = await supabaseAdmin.from('transactions').update(update)
       .eq('id', existing.id).eq('household_id', householdId);
@@ -1191,7 +1198,7 @@ async function upsertPlaidTx(
         // applies here too.
         const retryUpdate = await buildBankClaimUpdate(raced, {
           merchant: displayMerchant, amountCents: signed, cardSuffix: suffix,
-          txId, pendingTxId, date, state, hash,
+          txId, pendingTxId, date, state, hash, p2pMethod,
         });
         const { error: retryErr } = await supabaseAdmin.from('transactions').update(retryUpdate)
           .eq('id', raced.id).eq('household_id', householdId);

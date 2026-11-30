@@ -137,6 +137,67 @@ export function classifyMerchantOnly(merchantName: string, signedAmountCents: nu
   return classifyKind({}, merchantName, signedAmountCents, accountType);
 }
 
+// --- P2P payment-method detection (owner, Nov 29, 2026) ---
+// A P2P payment is tagged by its payment METHOD (Zelle / PayPal /
+// Venmo / Cash App), detected from the RAW bank description at
+// ingestion — Plaid's tx.name (the raw description) and
+// tx.merchant_name — BEFORE the merchant name is cleaned by rules.
+// The raw description is the only place the method survives:
+// Plaid's merchant_name is already clean ("CHONI MARASOW" carries
+// no Zelle marker) and the raw description is not stored anywhere
+// else, so a name-only match (what the app does, commit 58ae360)
+// misses clean-name P2P rows. The detected slug is stored in
+// transactions.p2p_method (supabase/add-p2p-method-column.sql).
+// The tag is independent of kind: a P2P payment keeps its method
+// when reclassified (charge / income / excluded), so the icon and
+// the P2P filter key off the method, never off the kind.
+// Matching mirrors the app-side MerchantKeywordMatch (Swift):
+// word-boundary, case-insensitive, longest keyword wins. A keyword
+// matches only when the character before it (if any) and after it
+// (if any) is not a letter or digit — so "zelle" does NOT match
+// "HAZELLE BAKERY". 'cash app' and 'cashapp' both map to the
+// 'cash_app' slug (spaced and one-word spellings in bank
+// descriptions). Only methods that really show up in bank
+// descriptions are here — no detector is invented for a method
+// that does not appear that way.
+export type P2PMethod = 'zelle' | 'paypal' | 'venmo' | 'cash_app';
+
+const P2P_KEYWORDS: Array<{ keyword: string; method: P2PMethod }> = [
+  { keyword: 'zelle', method: 'zelle' },
+  { keyword: 'paypal', method: 'paypal' },
+  { keyword: 'venmo', method: 'venmo' },
+  { keyword: 'cash app', method: 'cash_app' },
+  { keyword: 'cashapp', method: 'cash_app' },
+];
+
+function p2pKeywordMatches(keyword: string, lowerText: string): boolean {
+  const key = keyword.toLowerCase();
+  if (!key) return false;
+  const isWordChar = (ch: string): boolean =>
+    (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+  let from = 0;
+  while (true) {
+    const idx = lowerText.indexOf(key, from);
+    if (idx < 0) return false;
+    const before = idx === 0 ? '' : lowerText[idx - 1];
+    const afterIdx = idx + key.length;
+    const after = afterIdx >= lowerText.length ? '' : lowerText[afterIdx];
+    if ((!before || !isWordChar(before)) && (!after || !isWordChar(after))) return true;
+    from = idx + 1;
+  }
+}
+
+export function detectP2PMethod(rawText: string | null | undefined): P2PMethod | null {
+  const text = String(rawText ?? '').toLowerCase();
+  if (!text) return null;
+  let best: { keyword: string; method: P2PMethod } | null = null;
+  for (const entry of P2P_KEYWORDS) {
+    if (!p2pKeywordMatches(entry.keyword, text)) continue;
+    if (!best || entry.keyword.length > best.keyword.length) best = entry;
+  }
+  return best ? best.method : null;
+}
+
 // Constant-time byte comparison: no early exit, no .every() shortcut.
 // Returns false on length mismatch after still scanning the longer input
 // length worth of work is NOT possible without both buffers, so length
@@ -685,6 +746,11 @@ export type BankClaimIncoming = {
   date: string;
   state: string;
   hash: string;
+  // P2P method slug from detectP2PMethod (null = no method
+  // derived). Set on the claimed row only when non-null, so a
+  // manually set marker is never blanked by a re-delivery whose
+  // raw name carries no P2P signal.
+  p2pMethod?: string | null;
 };
 
 export async function buildBankClaimUpdate(
@@ -714,6 +780,13 @@ export async function buildBankClaimUpdate(
   if (isEmailRow) update.source = 'plaid';
   if (!keepDate) update.date = incoming.date;
   if (!trashed) update.state = incoming.state;
+  // P2P marker (owner, Nov 29, 2026): a re-delivery refreshes the
+  // marker from the bank's raw name, exactly like merchant/amount.
+  // Only when a method is derived — a null derivation leaves the
+  // stored value alone, so a manually set marker (e.g. a clean-name
+  // Zelle row corrected by hand) is never blanked by a re-delivery
+  // whose raw name carries no P2P signal.
+  if (incoming.p2pMethod) update.p2p_method = incoming.p2pMethod;
   return update;
 }
 
