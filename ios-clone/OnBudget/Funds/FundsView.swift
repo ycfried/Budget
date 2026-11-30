@@ -195,6 +195,15 @@ public enum FundSectionID: String, CaseIterable, Identifiable {
             default: theme.iconName
         ) { UIImage(systemName: $0) != nil }
     }
+
+    /// Whether the card shows its DEFAULT glyph — no valid custom
+    /// icon stored. The Spending card wears the STAGE S mark
+    /// (owner, Nov 29, 2026 — the AppLogo asset, as-is) exactly
+    /// when this is true; a stored custom icon wins and keeps its
+    /// glyph.
+    public func usesDefaultIcon(customIcons: [String: String]) -> Bool {
+        resolvedIconName(customIcons: customIcons) == theme.iconName
+    }
 }
 
 public struct FundsView: View {
@@ -945,6 +954,10 @@ public struct FundsView: View {
             isLoading: !viewModel.cardsReady,
             theme: .spending,
             iconName: FundSectionID.spending.resolvedIconName(customIcons: appState.fundIcons),
+            // Owner, Nov 29, 2026: the Spending card wears the
+            // STAGE S mark (the AppLogo asset, as-is) — unless a
+            // custom icon was picked for it, which keeps its glyph.
+            iconImage: FundSectionID.spending.usesDefaultIcon(customIcons: appState.fundIcons) ? Image("AppLogo") : nil,
             isReorderMode: isRearranging,
             accessibilityLabel: spendingAccessibilityLabel,
             onToggle: { toggleCard(.spending) },

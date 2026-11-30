@@ -132,6 +132,11 @@ public final class HomeViewModel: ObservableObject {
     /// (EventFund.spentCents) — the same figures as the Funds card.
     @Published public var activeEventFunds: [EventFund] = []
     @Published public var eventFundSpentCents: [UUID: Int] = [:]
+    /// True once the active-funds fetch has settled (success or
+    /// failure) — the loading skeleton gives way to the real cards
+    /// (or to nothing) only then, so a fund never pops in after
+    /// the rest of the page has loaded.
+    @Published public var eventFundsLoaded = false
 
     /// The in-flight refresh, if any — so a second caller (Home
     /// appearing while the boot preload is still running) awaits
@@ -150,6 +155,23 @@ public final class HomeViewModel: ObservableObject {
         self.client = client
         self.appState = appState
         self.householdId = householdId
+    }
+
+    /// The last-known active Spending-fund count, per household —
+    /// the Home loading skeleton shows one card skeleton per fund,
+    /// so it mirrors the loaded page. Defaults to 1 (the common
+    /// case: one fund) until the first successful load records the
+    /// real count; a user with no funds sees one card skeleton
+    /// once, then the count is 0 and the skeleton is gone.
+    private var activeEventFundCountKey: String {
+        "hb-home-spending-fund-count-\(householdId.uuidString)"
+    }
+
+    public var lastKnownActiveEventFundCount: Int {
+        if UserDefaults.standard.object(forKey: activeEventFundCountKey) == nil {
+            return 1
+        }
+        return UserDefaults.standard.integer(forKey: activeEventFundCountKey)
     }
 
     public var isAdmin: Bool { appState.isAdmin }
@@ -546,7 +568,18 @@ public final class HomeViewModel: ObservableObject {
         if let pairs = try? await eventFundsTask.value {
             activeEventFunds = pairs.map(\.fund)
             eventFundSpentCents = Dictionary(uniqueKeysWithValues: pairs.map { ($0.fund.id, $0.spentCents) })
+            // Remember how many active funds there are, so the
+            // Home loading skeleton can show one card skeleton per
+            // fund (owner, Nov 29, 2026 — the skeleton must mirror
+            // the loaded page per user).
+            UserDefaults.standard.set(activeEventFunds.count, forKey: activeEventFundCountKey)
         }
+        // The funds fetch has settled (success or failure) — the
+        // skeleton gives way to the real cards (or to nothing, when
+        // there is no fund). Set on every refresh, not only the
+        // first, so a later refresh never re-shows the skeleton
+        // while the previous cards are still on screen.
+        eventFundsLoaded = true
 
         // Widget snapshot (build 17): the two numbers the Home-screen
         // widget shows — the same figures as the hero and Charity
@@ -1780,10 +1813,22 @@ private struct HomeCardSkeletonBody: View {
             // The icon + name are LOCAL — they render in every
             // state (loading, loaded, failed), never as skeletons.
             // Only the number in the body below waits on the data.
-            Image(systemName: FundSectionID.spending.resolvedIconName(customIcons: appState.fundIcons))
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(StatCardTheme.spending.number)
-                .frame(width: 22, height: 22)
+            // Owner, Nov 29, 2026: the Spending card wears the
+            // STAGE S mark (the AppLogo asset, as-is — the
+            // transparent logo.png) at card-icon size, not the
+            // dollarsign glyph, which read as ugly and immature.
+            // A stored custom icon wins and keeps its glyph.
+            if FundSectionID.spending.usesDefaultIcon(customIcons: appState.fundIcons) {
+                Image("AppLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 22, height: 22)
+            } else {
+                Image(systemName: FundSectionID.spending.resolvedIconName(customIcons: appState.fundIcons))
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(StatCardTheme.spending.number)
+                    .frame(width: 22, height: 22)
+            }
             Text(FundSectionID.spending.displayName(customNames: appState.fundNames))
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(StatCardTheme.spending.number)
@@ -2493,69 +2538,127 @@ private struct HomeCardSkeletonBody: View {
     /// tab, where the fund's full card lives. Nothing renders
     /// when there is no active fund.
     @ViewBuilder
+    /// Active Spending funds on Home (owner, Nov 29, 2026): each
+    /// fund is its own compact CARD now, not a thin single-line
+    /// row — the thin row was bare minimal and hid the fund's
+    /// info. The card shows what the Funds page card shows, in
+    /// Home-appropriate compact form: name, what is left of the
+    /// cap, what is spent, the duration/dates, and a progress bar
+    /// for the spent fraction. Tapping it opens Funds. It lives
+    /// inside `aboveContent` so its height is measured and the
+    /// fitted Recent count shrinks to make room — Home stays
+    /// non-scrollable. While loading, one skeleton card per
+    /// last-known active fund (same shape, same height) so
+    /// nothing pops in or shifts when the cards land.
     private var eventFundRows: some View {
         if !viewModel.activeEventFunds.isEmpty {
-            VStack(spacing: 0) {
-                ForEach(Array(viewModel.activeEventFunds.enumerated()), id: \.element.id) { index, fund in
-                    eventFundRow(fund)
-                    if index < viewModel.activeEventFunds.count - 1 {
-                        Rectangle()
-                            .fill(DesignTokens.track)
-                            .frame(height: 0.5)
-                            .padding(.horizontal, 16)
-                    }
+            VStack(spacing: 16) {
+                ForEach(viewModel.activeEventFunds) { fund in
+                    eventFundCard(fund)
                 }
             }
-            .background(DesignTokens.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .fundCardShadow()
+            .accessibilityIdentifier("home.eventFunds")
+        } else if !viewModel.eventFundsLoaded {
+            VStack(spacing: 16) {
+                ForEach(0..<viewModel.lastKnownActiveEventFundCount, id: \.self) { _ in
+                    eventFundCardSkeleton()
+                }
+            }
             .accessibilityIdentifier("home.eventFunds")
         }
     }
 
-    private func eventFundRow(_ fund: EventFund) -> some View {
+    /// One Spending fund card on Home: the fund's name, what is
+    /// left of the cap, what is spent, the duration/dates, and a
+    /// progress bar for the spent fraction — the same information
+    /// as the Funds page card (Allowance / Spent / Left /
+    /// Duration), in compact form. The tag icon is the fund's
+    /// identity (owner, Nov 29, 2026 — NOT a calendar, which is
+    /// Past Weeks' icon, and NOT the Spending card's S mark).
+    private func eventFundCard(_ fund: EventFund) -> some View {
         let spent = viewModel.eventFundSpentCents[fund.id] ?? 0
         let left = fund.leftCents(spent: spent)
+        let fraction = fund.amountCents > 0
+            ? min(1, max(0, Double(spent) / Double(fund.amountCents)))
+            : 0
         return Button { appState.selectedTab = .funds } label: {
-            HStack(spacing: 12) {
-                // The calendar glyph in the Spending theme colour
-                // (deep blue) — the same icon + theme as the
-                // fund's card on the Funds page.
-                Image(systemName: "calendar")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(StatCardTheme.spending.number)
-                    .frame(width: 22, height: 22)
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "tag.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(StatCardTheme.spending.number)
+                        .frame(width: 22, height: 22)
                     Text(fund.name)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(DesignTokens.slate)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(StatCardTheme.spending.number)
                         .lineLimit(1)
-                    Text("Spent \(MoneyFormat.formatCents(spent)) of \(MoneyFormat.formatCents(fund.amountCents))")
-                        .font(.system(size: 13))
-                        .foregroundStyle(DesignTokens.muted)
-                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#c3cad2"))
                 }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(MoneyFormat.formatCents(left))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(DesignTokens.muted)
-                    Text("left")
-                        .font(.system(size: 13))
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(StatCardTheme.spending.number)
+                    Text("left of \(MoneyFormat.formatCents(fund.amountCents))")
+                        .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
                 }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color(hex: "#c3cad2"))
+                Text("Spent \(MoneyFormat.formatCents(spent)) · \(fund.durationLabel)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
+                // Progress: the spent fraction of the cap, a thin
+                // bar in the Spending deep blue on the light track
+                // (both adapt to Dark Mode).
+                GeometryReader { geo in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(DesignTokens.track)
+                        .overlay(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(StatCardTheme.spending.number)
+                                .frame(width: geo.size.width * fraction)
+                        }
+                }
+                .frame(height: 6)
+                .accessibilityHidden(true)
             }
-            .frame(minHeight: 48)
-            .padding(.vertical, 12)
-            .padding(.horizontal, 16)
+            .padding(16)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .background(DesignTokens.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .fundCardShadow()
         .accessibilityIdentifier("home.event-fund-\(fund.id.uuidString)")
-        .accessibilityLabel("\(fund.name), \(MoneyFormat.formatCents(left)) left of \(MoneyFormat.formatCents(fund.amountCents)), show fund")
+        .accessibilityLabel("\(fund.name), \(MoneyFormat.formatCents(left)) left of \(MoneyFormat.formatCents(fund.amountCents)), spent \(MoneyFormat.formatCents(spent)), \(fund.durationLabel), show fund")
+    }
+
+    /// The loading skeleton for one Home Spending fund card —
+    /// the same shape and height as `eventFundCard` above (icon +
+    /// name + amount + spent/duration line + progress bar), so
+    /// the loaded card replaces it with no shift.
+    private func eventFundCardSkeleton() -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                SkeletonBlock(width: 22, height: 22, cornerRadius: 6)
+                SkeletonBlock(width: 120, height: 20, cornerRadius: 6)
+                Spacer()
+                SkeletonBlock(width: 12, height: 12, cornerRadius: 3)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                SkeletonBlock(width: 110, height: 28, cornerRadius: 6)
+                SkeletonBlock(width: 90, height: 16, cornerRadius: 6)
+            }
+            SkeletonBlock(width: 190, height: 16, cornerRadius: 6)
+            SkeletonBlock(width: nil, height: 6, cornerRadius: 3)
+        }
+        .padding(16)
+        .background(DesignTokens.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .fundCardShadow()
+        .accessibilityLabel("Loading spending fund")
     }
 
     /// One quiet row (build 46 — the mockup): build 64 (P-6) — a

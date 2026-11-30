@@ -1068,6 +1068,12 @@ public struct FundsExpandableCard<Expanded: View>: View {
     /// icons): the fund's resolved icon. Nil keeps the theme's
     /// default icon.
     public let iconName: String?
+    /// A brand image to show in place of the SF Symbol icon
+    /// (owner, Nov 29, 2026 — the Spending card wears the STAGE S
+    /// mark, the AppLogo asset, not a glyph). Nil keeps the
+    /// `iconName`/theme icon. When set, the image renders at the
+    /// same 24pt header size, as-is (never redrawn or recoloured).
+    public let iconImage: Image?
     /// Reorder mode (build 41 — owner, Nov 16, 2026): when true
     /// the card shows the header strip + the amount, and a
     /// three-line drag grip sits centred on the card's trailing
@@ -1111,6 +1117,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
         isLoading: Bool = false,
         theme: StatCardTheme? = nil,
         iconName: String? = nil,
+        iconImage: Image? = nil,
         isReorderMode: Bool = false,
         accessibilityLabel: String,
         onToggle: @escaping () -> Void,
@@ -1129,6 +1136,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
         self.isLoading = isLoading
         self.theme = theme
         self.iconName = iconName
+        self.iconImage = iconImage
         self.isReorderMode = isReorderMode
         self.accessibilityLabel = accessibilityLabel
         self.onToggle = onToggle
@@ -1346,6 +1354,15 @@ public struct FundsExpandableCard<Expanded: View>: View {
                     // boxes were too small — the icon skeleton
                     // matches the real 24pt icon now.
                     SkeletonBlock(width: 28, height: 28, cornerRadius: 6, animated: true)
+                } else if let iconImage {
+                    // Owner, Nov 29, 2026: the Spending card wears
+                    // the STAGE S mark (the AppLogo asset, as-is)
+                    // in place of a glyph, at the same 24pt header
+                    // size — the brand mark, not a cartoonish icon.
+                    iconImage
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 24, height: 24)
                 } else {
                     // Small glyph directly on white (build 64,
                     // P-6): no white circle disc. The glyph takes
