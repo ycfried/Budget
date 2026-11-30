@@ -634,8 +634,9 @@ struct MembersSettingsView: View {
                 // above): row skeletons, not the branded loader —
                 // the loader is not shaped like the rows and the
                 // Delete section below would jump when they land.
-                // Enough rows to fill the visible page (owner,
-                // Nov 26, 2026), not just the two-row household.
+                // Two representative rows, mirroring the loaded
+                // page (owner, Nov 30, 2026 — item 3), not a
+                // page-filling list.
                 ForEach(0..<skeletonMemberRowCount, id: \.self) { _ in
                     memberRowSkeleton
                 }
@@ -743,16 +744,15 @@ struct MembersSettingsView: View {
     /// household line, Members heading, member rows, Delete
     /// Account heading + button — so the card holds its shape
     /// until the first load resolves and nothing below a row moves
-    /// when the rows land. The member rows fill the visible page
-    /// (owner, Nov 26, 2026 — skeletons must fill the whole
-    /// visible page, not just the two-row representative
-    /// household); the card still settles shorter once the real
-    /// (smaller) list lands — that one-time swap is accepted.
-    /// A member row is 32pt tall in a 12pt-spaced stack (44pt
-    /// pitch); the rows start ~250pt down the page (page title +
-    /// invite + chip + household line + heading).
+    /// when the rows land. Owner, Nov 30, 2026 (item 3): the
+    /// member rows mirror the loaded page — TWO representative
+    /// rows (owner + one member), not a page-filling list. The
+    /// old count filled the visible page (~15 rows) while the
+    /// loaded page has 2 members, so the skeleton read as a long
+    /// generic list. A household with more members grows the card
+    /// once the real list lands — that one-time swap is accepted.
     private var skeletonMemberRowCount: Int {
-        SkeletonFill.rows(rowHeight: 44, above: 250)
+        2
     }
 
     private var membersLoadingSkeleton: some View {
@@ -823,10 +823,16 @@ struct MembersSettingsView: View {
     }
 
     private func memberRow(_ member: MemberListRow) -> some View {
+        // Owner, Nov 30, 2026 (item 2): name, role and "(you)"
+        // all on ONE row, no wrapping — the role sits on the
+        // same row as the name, and "(you)" comes AFTER the role
+        // ("Chaya S. Admin (you)"), not between the name and the
+        // role.
         HStack(spacing: 8) {
-            Text(viewModel.displayName(for: member) + (viewModel.isOwnRow(member) ? " (you)" : ""))
+            Text(viewModel.displayName(for: member))
                 .font(.subheadline)
                 .fontWeight(.semibold)
+                .lineLimit(1)
             // Build 43 (owner, Nov 17, 2026 — item 12): the role
             // shows as plain muted-grey text, no pill — the pills
             // made the rows look unequal. Plain grey #6b7280, no
@@ -835,6 +841,14 @@ struct MembersSettingsView: View {
                 .font(.caption)
                 .fontWeight(.semibold)
                 .foregroundStyle(DesignTokens.muted)
+                .lineLimit(1)
+            if viewModel.isOwnRow(member) {
+                Text("(you)")
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
+            }
             Spacer()
             if let action = viewModel.roleAction(for: member) {
                 Button(action.label) {

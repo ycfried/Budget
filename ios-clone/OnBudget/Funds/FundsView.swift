@@ -224,6 +224,10 @@ public struct FundsView: View {
     /// household, saved on every change.
     @State private var fundOrder: [FundSectionID] = FundSectionID.defaultOrder
     @State private var isRearranging = false
+    /// The Spending Funds explainer (owner, Nov 30, 2026 —
+    /// item 7): the paragraph left the page and now lives behind
+    /// the ⓘ icon by the top-right + button (see rearrangeRow).
+    @State private var showingEventFundsInfo = false
     /// The fund currently being dragged in reorder mode (build 41).
     /// Build 44 (owner, Nov 18, 2026): the jiggle wobble is removed
     /// — no jiggle phase state any more.
@@ -594,6 +598,27 @@ public struct FundsView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Reorder Funds")
                     .accessibilityIdentifier("funds.reorder")
+                    // Owner, Nov 30, 2026 (item 7): the Spending
+                    // Funds explainer paragraph left the page — it
+                    // now lives behind this ⓘ by the top-right +
+                    // button (standing rule: explanations hide
+                    // behind an info icon). Shown for everyone,
+                    // not admin-gated: members see the funds too.
+                    Button { showingEventFundsInfo = true } label: {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(DesignTokens.primary)
+                            .padding(6)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("About Spending Funds")
+                    .accessibilityIdentifier("funds.spendingFundsInfo")
+                    .alert("Spending Funds", isPresented: $showingEventFundsInfo) {
+                        Button("OK", role: .cancel) {}
+                    } message: {
+                        Text("Set aside a spending allowance for one occasion — an anniversary, a holiday, a vacation — so its purchases don't eat your weekly spending.")
+                    }
                     if isAdmin {
                         Button { eventFundForm = .create } label: {
                             Image(systemName: "plus")
@@ -609,7 +634,10 @@ public struct FundsView: View {
                     }
                 }
             } else {
-                SkeletonBlock(width: isAdmin ? 84 : 36, height: 36, cornerRadius: 8)
+                // Reorder 36 + gap 12 + info ~29 + gap 12 + add 36
+                // (admin) — the skeleton matches the loaded row so
+                // nothing jumps when the cards land.
+                SkeletonBlock(width: isAdmin ? 125 : 77, height: 36, cornerRadius: 8)
             }
         }
     }
@@ -750,10 +778,12 @@ public struct FundsView: View {
     /// The spending-funds block below the four built-in fund
     /// cards: one small card per active fund (own allowance,
     /// spent, left — exactly like the Spending card). No active
-    /// funds yet: the section reads as one short explainer line,
-    /// never an empty card. Adding a fund lives in the top-right
-    /// "+" beside Reorder (owner, Nov 29, 2026) — the old
-    /// full-width "Add New Fund" button below the cards is gone.
+    /// funds yet: just the "Spending Funds" heading, no paragraph
+    /// (owner, Nov 30, 2026 — item 7: the explainer paragraph is
+    /// gone from the page; it lives behind the ⓘ by the top-right
+    /// + button). Adding a fund lives in the top-right "+"
+    /// beside Reorder (owner, Nov 29, 2026) — the old full-width
+    /// "Add New Fund" button below the cards is gone.
     /// While the funds are still loading, skeletons shaped like
     /// the cards (no "Loading…" text).
     private var eventFundsSection: some View {
@@ -805,9 +835,11 @@ public struct FundsView: View {
                     Task { await viewModel.refreshEventFunds() }
                 }
             } else if viewModel.activeEventFunds.isEmpty {
-                Text("Set aside a spending allowance for one occasion — an anniversary, a holiday, a vacation — so its purchases don't eat your weekly spending.")
-                    .font(.system(size: 14))
-                    .foregroundStyle(DesignTokens.muted)
+                // Owner, Nov 30, 2026 (item 7): no paragraph here
+                // any more — the explainer lives behind the ⓘ by
+                // the top-right + button (see rearrangeRow). Just
+                // the heading stands.
+                EmptyView()
             } else {
                 VStack(spacing: 16) {
                     ForEach(viewModel.activeEventFunds) { fund in
@@ -4293,7 +4325,7 @@ struct EventFundFormSheet: View {
             ("days", "Days"),
             ("week", "Week"),
             ("month", "Month"),
-            ("dates", "Exact Dates"),
+            ("dates", "Dates"),
         ]
     }
 
@@ -4333,7 +4365,12 @@ struct EventFundFormSheet: View {
                     if let fieldError {
                         FundsErrorBox(fieldError)
                     }
-                    FundsPrimaryButton(isEdit ? "Save Changes" : "Create Spending Fund") {
+                    // Owner, Nov 30, 2026 (item 8b): just "Create"
+                    // — the title already says "New Spending Fund",
+                    // so the button must not repeat it (standing
+                    // rule: never repeat a word the heading already
+                    // says). "Save Changes" on edit is unchanged.
+                    FundsPrimaryButton(isEdit ? "Save Changes" : "Create") {
                         save()
                     }
                     FundsTertiaryButton("Cancel") { onClose() }

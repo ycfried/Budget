@@ -14,10 +14,14 @@
 //   debt-carry chain, computed over the FULL chain before filtering,
 //   so it stays true); a first week has no carry-in on record.
 //   Missing figures read "N/A", never $0.
-// - Release label/value: no release row -> "Release" / "N/A";
-//   released -> "Released" / `released_cents ??
-//   surplus_cents`; pending -> "Pending release" / `surplus_cents`;
-//   held -> "Held" / `surplus_cents`.
+// - Release label/value (owner, Nov 30, 2026 — item 9a): ONE
+//   label, "Released", for every week — the same row read
+//   "Pending release" on the newest week and "Released" on older
+//   ones. The value still follows the status: no release row ->
+//   "N/A"; released -> `released_cents ?? surplus_cents`;
+//   pending/held -> `surplus_cents`. Whether the row reads as
+//   money actually moved is carried by `releaseIsReleased`,
+//   not by the label.
 // - Tap: `context.onShowWeekTransactions(weekStart)` (the
 //   Transactions agent opens Transactions filtered to that Sun–Sat
 //   week and refreshes) + toast "Showing transactions for the week
@@ -76,6 +80,11 @@ struct PastWeekRow: Identifiable {
     let surplusCents: Int?
     let outgoingDebtCents: Int?
     let releaseLabel: String
+    /// True only once the release has actually moved (status
+    /// "released") — the label no longer carries this (owner,
+    /// Nov 30, 2026 — item 9a: one "Released" label for all
+    /// weeks), so the inflow styling reads this instead.
+    let releaseIsReleased: Bool
     let releaseCents: Int?
 
     var id: String { weekStart }
@@ -141,28 +150,35 @@ final class PastWeeksViewModel: ObservableObject {
             filter.weekTotal = closes.count
             weeks = shown.map { close in
                 let release = releaseByWeek[close.weekStart]
-                let label: String
+                // Owner, Nov 30, 2026 (item 9a): ONE label for all
+                // weeks — "Released". The value still follows the
+                // status (see the header comment); whether the
+                // release has actually moved money is carried by
+                // `releaseIsReleased`, not by the label, so a
+                // pending/held release never reads as moved.
                 let cents: Int?
+                let isReleased: Bool
                 switch release?.status {
                 case nil:
-                    label = "Release"
                     cents = nil
+                    isReleased = false
                 case "released":
-                    label = "Released"
                     cents = release?.releasedCents ?? release?.surplusCents
+                    isReleased = true
                 case "pending":
-                    label = "Pending release"
                     cents = release?.surplusCents
+                    isReleased = false
                 default:
-                    label = "Held"
                     cents = release?.surplusCents
+                    isReleased = false
                 }
                 return PastWeekRow(
                     weekStart: close.weekStart,
                     carryInCents: carryInByWeek[close.weekStart] ?? nil,
                     surplusCents: close.surplusCents,
                     outgoingDebtCents: close.outgoingDebtCents,
-                    releaseLabel: label,
+                    releaseLabel: "Released",
+                    releaseIsReleased: isReleased,
                     releaseCents: cents
                 )
             }
@@ -273,6 +289,14 @@ struct PastWeeksView: View {
                                 .background(DesignTokens.surface)
                                 .cornerRadius(12)
                                 .fundCardShadow()
+                                // Owner, Nov 30, 2026 (item 9b): the
+                                // same 1pt border as the loaded week
+                                // block, so the skeleton reads as
+                                // separate cards too.
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .stroke(DesignTokens.border, lineWidth: 1)
+                                )
                             }
                         }
                     } else if let error = viewModel.loadError {
@@ -340,11 +364,14 @@ struct PastWeeksView: View {
                 // rule (build 64, F-20 — the old success green is
                 // retired), but only once actually released. A held
                 // or pending release has not moved yet, so it stays
-                // plain ink; "N/A" stays plain too.
+                // plain ink; "N/A" stays plain too. (Owner, Nov 30,
+                // 2026 — item 9a: the label is "Released" for every
+                // week now, so the moved-or-not read comes from
+                // `releaseIsReleased`, not from the label.)
                 metricRow(
                     label: week.releaseLabel,
                     value: week.releaseCents.map { TransactionFormatting.inflowDisplay(cents: $0).text } ?? "N/A",
-                    isInflow: week.releaseLabel == "Released" && (week.releaseCents ?? 0) > 0
+                    isInflow: week.releaseIsReleased && (week.releaseCents ?? 0) > 0
                 )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -355,6 +382,15 @@ struct PastWeeksView: View {
             .background(DesignTokens.surface)
             .cornerRadius(12)
             .fundCardShadow()
+            // Owner, Nov 30, 2026 (item 9b): each week is its own
+            // separate card — the 1pt border (the same stroke
+            // SettingsCard carries) keeps the white card distinct
+            // from the white container in dark mode, where the
+            // two surfaces otherwise blend into one big block.
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(DesignTokens.border, lineWidth: 1)
+            )
             // Whole-area tap target (owner, Nov 15, 2026 app-wide
             // pass): the block responds across its full frame.
             .contentShape(Rectangle())

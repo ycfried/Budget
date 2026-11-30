@@ -60,6 +60,34 @@
 import SwiftUI
 import OnBudgetKit
 
+/// The Settings hub's measured content height, carried by a
+/// preference from the sheet content (owner, Nov 30, 2026 —
+/// item 1: the iPhone Settings popup opened tall with dead
+/// space). Only the hub's height is ever stored (see
+/// settingsCover) — a section's ScrollView fills the sheet,
+/// so its height is the sheet's, not the content's.
+private struct SettingsSheetHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// Fitted sheet sizing with an iPhone hub pin (owner, Nov 30,
+/// 2026 — item 1). A measured height pins the sheet to the
+/// hub's content on iPhone; nil keeps `.presentationSizing
+/// (.fitted)` (iPad, and every section — sections scroll
+/// inside the popup, so fitted is their sizing).
+private extension View {
+    @ViewBuilder func settingsSheetSizing(pinnedHeight: CGFloat?) -> some View {
+        if let height = pinnedHeight {
+            self.presentationDetents([.height(height)])
+        } else {
+            self.presentationSizing(.fitted)
+        }
+    }
+}
+
 /// A Transactions-tab subpage (CLONE_SPEC §7 page links). Pushed
 /// onto the Transactions NavigationStack — the native equivalent of
 /// the web's full Past Weeks / Activity pages.
@@ -102,6 +130,16 @@ public struct AppShellView: View {
     /// touches it (the sync guards on the tour being active),
     /// and the popup's onDismiss resets it.
     @State private var settingsSection: SettingsSubpage? = nil
+    /// The Settings hub's measured content height (owner, Nov 30,
+    /// 2026 — item 1): on iPhone the fitted sheet rendered tall
+    /// with the hub content centred in dead space, while iPad
+    /// looked right. The hub content is a fixed short list, so
+    /// its height is measured once laid out and the sheet is
+    /// pinned to it on the compact size class (see
+    /// settingsCover). Sections keep fitted sizing — they scroll
+    /// inside the popup, so their height is the sheet's, not the
+    /// content's, and the pin only ever applies on the hub.
+    @State private var settingsHubHeight: CGFloat = 0
 
     /// iPad content width (build 36): the shell's page-select row
     /// reads as part of the centred 900pt column on the regular
@@ -289,6 +327,19 @@ public struct AppShellView: View {
     /// reports an unbounded ideal height and the fitted sheet
     /// renders tall and mostly empty, the Nov 14 rule); the popup
     /// sizes to its content and the drag indicator shows.
+    ///
+    /// Owner, Nov 30, 2026 (item 1): on iPhone the fitted sheet
+    /// still opened tall with the hub content centred in dead
+    /// space (iPad looked right). The hub's height is measured
+    /// once laid out (SettingsSheetHeightKey, hub only — a
+    /// section's ScrollView fills the sheet, so its height is
+    /// the sheet's, not the content's) and, on the compact size
+    /// class, the sheet is pinned to that measured height with a
+    /// `.height` detent. iPad (regular) keeps `.presentationSizing
+    /// (.fitted)` exactly as before. Drilling into a section
+    /// drops the pin and goes back to fitted (sections scroll);
+    /// coming back to the hub re-applies the cached height at
+    /// once, so there is no re-settle.
     private var settingsCover: some View {
         Group {
             if let context = settingsContext() {
@@ -305,11 +356,30 @@ public struct AppShellView: View {
                 LoadingView()
             }
         }
+        // The hub's measured content height (see the
+        // settingsHubHeight state above). The background
+        // GeometryReader measures the content, not the sheet —
+        // the Group sizes to its content — so the hub reports
+        // its short intrinsic height even while the sheet is
+        // still tall; sections report the sheet height and are
+        // ignored here (the gate below).
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: SettingsSheetHeightKey.self, value: proxy.size.height)
+            }
+        )
+        .onPreferenceChange(SettingsSheetHeightKey.self) { height in
+            if settingsSection == nil, height > 0 {
+                settingsHubHeight = height
+            }
+        }
         // Fitted sheet (owner, Nov 29, 2026): sized to the
         // content — the hub is a short list, so the popup is
         // compact with no empty space. Same treatment as the
-        // Funds rules / Expenses fitted sheets.
-        .presentationSizing(.fitted)
+        // Funds rules / Expenses fitted sheets. On the compact
+        // size class the hub instead pins to its measured height
+        // (see above); sections and iPad keep fitted.
+        .settingsSheetSizing(pinnedHeight: settingsHubPinnedHeight)
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)
         // The walkthrough inside Settings (Nov 26, 2026 — the
@@ -335,6 +405,21 @@ public struct AppShellView: View {
         // a confirmation shows exactly once — here while Settings
         // is open, at the shell root otherwise.
         .toastOverlay($appState.toast)
+    }
+
+    /// The hub's pinned sheet height, if any (owner, Nov 30,
+    /// 2026 — item 1). Only on the compact size class (iPhone),
+    /// only on the hub, and only once a height has been measured
+    /// — otherwise nil, which keeps `.presentationSizing(.fitted)`
+    /// (iPad, and every section). A stale measurement is never
+    /// reused for a section: the pin drops the moment a section
+    /// opens, and the cached hub height re-applies on the way
+    /// back, so the sheet shrinks to the hub at once.
+    private var settingsHubPinnedHeight: CGFloat? {
+        guard horizontalSizeClass == .compact,
+              settingsSection == nil,
+              settingsHubHeight > 0 else { return nil }
+        return settingsHubHeight
     }
 
     /// The Settings context the shell owns: session + household from

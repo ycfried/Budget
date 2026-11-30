@@ -227,7 +227,7 @@ final class EmailAlertsViewModel: ObservableObject {
             || lower.contains("expired") || lower.contains("revoked") {
             return "Email access expired — reconnect this email."
         }
-        return "The last email check ran into a problem — try Check Email Now."
+        return "The last email check ran into a problem — try Check Now."
     }
 
     /// Warning lines for one connection (filterState.mjs
@@ -480,8 +480,9 @@ struct EmailAlertsView: View {
                 // Reload with an empty list (first load is gated
                 // above): connection-row skeletons, not the branded
                 // loader — the loader is not shaped like the rows.
-                // Enough rows to fill the visible page (owner,
-                // Nov 26, 2026), not just the two-row list.
+                // One representative row, mirroring the loaded
+                // page (owner, Nov 30, 2026 — item 4), not a
+                // page-filling list.
                 ForEach(0..<connectionSkeletonRowCount, id: \.self) { _ in
                     connectionRowSkeleton
                 }
@@ -497,16 +498,24 @@ struct EmailAlertsView: View {
             }
 
             if viewModel.isAdmin {
+                // Owner, Nov 30, 2026 (item 6): same as the Bank
+                // Connection pair (item 5) — both buttons fit on
+                // ONE row on iPhone, single-line, with short
+                // labels ("Connect" / "Check Now") that are clear
+                // inside the labelled "Email Alerts" section.
+                // Colours unchanged.
                 HStack(spacing: 12) {
-                    Button(viewModel.isConnecting ? "Connecting…" : "Connect Email") {
+                    Button(viewModel.isConnecting ? "Connecting…" : "Connect") {
                         Task { await viewModel.connectTapped() }
                     }
                     .buttonStyle(PrimaryButtonStyle())
+                    .lineLimit(1)
                     .disabled(viewModel.isConnecting)
-                    Button(viewModel.isChecking ? "Checking…" : "Check Email Now") {
+                    Button(viewModel.isChecking ? "Checking…" : "Check Now") {
                         Task { await viewModel.checkNow() }
                     }
                     .buttonStyle(TertiaryButtonStyle())
+                    .lineLimit(1)
                     .disabled(viewModel.isChecking)
                 }
             }
@@ -574,15 +583,14 @@ struct EmailAlertsView: View {
     /// 2026): "Connected Email" heading, connection rows,
     /// Connect / Check buttons (admin only — `isAdmin` comes from
     /// the sync context, so the shape is known before the load).
-    /// The rows fill the visible page (owner, Nov 26, 2026 —
-    /// skeletons must fill the whole visible page, not just the
-    /// two-row representative list); the card still settles
-    /// shorter once the real (smaller) list lands — that
-    /// one-time swap is accepted. A connection row is ~50pt tall
-    /// in a 12pt-spaced stack (62pt pitch); the rows start
-    /// ~160pt down the page (page title + card top + heading).
+    /// Owner, Nov 30, 2026 (item 4): the connection rows mirror
+    /// the loaded page — ONE representative row, not a
+    /// page-filling list. The old count filled the visible page
+    /// (~8 rows) while the loaded page has 1 connection. A
+    /// household with more connections grows the card once the
+    /// real list lands — that one-time swap is accepted.
     private var connectionSkeletonRowCount: Int {
-        SkeletonFill.rows(rowHeight: 62, above: 160)
+        1
     }
 
     private var emailLoadingSkeleton: some View {
