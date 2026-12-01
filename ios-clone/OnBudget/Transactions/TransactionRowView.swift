@@ -349,6 +349,7 @@ public struct TransactionDetailView: View {
     /// row, so tapping in shows the split. Nil / empty renders
     /// nothing.
     let splitParts: [SplitAllocation]?
+    let onActions: () -> Void
 
     public init(transaction: Transaction, hasActions: Bool, isRefunded: Bool = false, splitParts: [SplitAllocation]? = nil, onActions: @escaping () -> Void) {
         self.transaction = transaction
