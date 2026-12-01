@@ -17,8 +17,12 @@
 //   2. Read merchant_domain_lookups for the key; a row whose expires_at
 //      is null or in the future is returned with cached:true.
 //   3. Else search the internet for the merchant's official website:
-//      DuckDuckGo HTML (keyless, no API key anywhere) and parse the top
-//      result domains.
+//      DuckDuckGo HTML first (keyless, no API key anywhere), falling
+//      back to Bing HTML when DuckDuckGo yields nothing — DuckDuckGo
+//      answers datacenter egress (including the Supabase edge runtime)
+//      with a 202 challenge page that carries no results, so a single
+//      source would poison the cache with false not_founds. Parse the
+//      top result domains from whichever source answered.
 //   4. CONFIDENCE GATE — a wrong logo is worse than a letter tile:
 //      strip common bank-name prefixes/noise from the merchant name
 //      first (SQ *, TST*, AMZN MKTP, PYMT, "THE ", store numbers like
@@ -132,9 +136,60 @@ function corresponds(merchantCore: string, domain: string): boolean {
   return true;
 }
 
-// Pull candidate hostnames out of a DuckDuckGo HTML results page, in
-// result order. Result links are //duckduckgo.com/l/?uddg=<urlencoded
-// target> (or, occasionally, the target itself).
+// Pull candidate hostnames out of a Bing HTML results page, in result
+// order. Each organic result carries a <cite> with its display URL
+// (e.g. <cite>https://www.mackenzie-childs.com), which is the
+// result's real host — unlike the <a> hrefs, which route through
+// Bing's /ck/a redirector.
+function parseBingResults(html: string): string[] {
+  const hosts: string[] = [];
+  const seen = new Set<string>();
+  const citeRe = /<cite>(https?:\/\/[^<\s]+)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = citeRe.exec(html)) !== null) {
+    let host = '';
+    try {
+      host = new URL(m[1]).hostname;
+    } catch {
+      continue;
+    }
+    host = host.toLowerCase().replace(/^www\./, '');
+    if (!host || seen.has(host)) continue;
+    seen.add(host);
+    hosts.push(host);
+  }
+  return hosts;
+}
+
+// Search both keyless sources, in order. Returns the first source's
+// candidates when it yields any, else the second's. Throws only when
+// a fetch itself fails; an HTTP non-200 or an empty result page just
+// yields no candidates for that source.
+async function searchCandidates(cleaned: string): Promise<string[]> {
+  const query = encodeURIComponent(`${cleaned} official website`);
+  const sources: Array<{ url: string; parse: (html: string) => string[] }> = [
+    { url: `https://html.duckduckgo.com/html/?q=${query}`, parse: parseDuckDuckGoResults },
+    { url: `https://www.bing.com/search?q=${query}`, parse: parseBingResults },
+  ];
+  for (const source of sources) {
+    try {
+      const res = await fetch(source.url, {
+        headers: {
+          'User-Agent': BROWSER_UA,
+          Accept: 'text/html,application/xhtml+xml',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) continue;
+      const candidates = source.parse(await res.text());
+      if (candidates.length > 0) return candidates;
+    } catch (e) {
+      console.error('resolve-merchant-domain search source failed:', source.url, (e as Error)?.message ?? e);
+    }
+  }
+  return [];
+}
 function parseDuckDuckGoResults(html: string): string[] {
   const hosts: string[] = [];
   const seen = new Set<string>();
@@ -254,30 +309,18 @@ Deno.serve(async (req) => {
     let domain: string | null = null;
     let searchFailed = false;
 
-    // 2. Internet search (keyless DuckDuckGo HTML) + confidence gate
-    //    + favicon liveness, first passing candidate wins.
+    // 2. Internet search (keyless, two sources) + confidence gate
+    //    + favicon liveness, first passing candidate wins. No
+    //    candidate from either source = the search failed (transient),
+    //    not a confident not_found.
     try {
-      const query = encodeURIComponent(`${cleaned} official website`);
-      const res = await fetch(`https://html.duckduckgo.com/html/?q=${query}`, {
-        headers: {
-          'User-Agent': BROWSER_UA,
-          Accept: 'text/html,application/xhtml+xml',
-        },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!res.ok) {
-        searchFailed = true;
-      } else {
-        const html = await res.text();
-        const candidates = parseDuckDuckGoResults(html);
-        if (candidates.length === 0) searchFailed = true;
-        for (const candidate of candidates) {
-          if (!corresponds(merchantCore, candidate)) continue;
-          if (await faviconResolves(candidate)) {
-            domain = candidate;
-            break;
-          }
+      const candidates = await searchCandidates(cleaned);
+      if (candidates.length === 0) searchFailed = true;
+      for (const candidate of candidates) {
+        if (!corresponds(merchantCore, candidate)) continue;
+        if (await faviconResolves(candidate)) {
+          domain = candidate;
+          break;
         }
       }
     } catch (e) {
