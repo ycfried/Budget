@@ -261,13 +261,45 @@ export function isPostedRefund(t) {
 // the fund, not the week. The tag is a plain column
 // (transactions.event_fund_id), so rows fetched before the column
 // existed simply have it undefined and count as before.
+// Split transactions (owner, Dec 1, 2026): a purchase split between
+// Spending and Tzedaka carries its parts as `split_parts` (an array
+// of { destination, amount_cents }, attached by the caller from
+// split_allocations). When parts exist, the row's own single type is
+// IGNORED: only the Spending parts count against the weekly
+// allowance — the Tzedaka parts count as gifts, never as spending.
+// A split purchase never also carries a fund allocation or an
+// event-fund tag (set_transaction_split refuses those), so the
+// split branch below never meets fund_allocation_cents.
 export function chargeContribution(t) {
   if (isExcludedFromMath(t)) return 0;
   if (t.event_fund_id != null) return 0;
   if (t.kind === 'charge' || t.kind === 'fund_charge') {
+    if (hasSplit(t)) return splitSpendingCents(t);
     return (t.amount_cents ?? 0) - (t.fund_allocation_cents ?? 0);
   }
   return 0;
+}
+
+// Split-transaction helpers (owner, Dec 1, 2026 — see
+// chargeContribution above). Parts are attached by the caller;
+// a row without split_parts is unsplit and behaves exactly as
+// before. Amounts are floored at 0 per part (defensive: the RPC
+// guarantees positive parts that sum to the row's amount).
+export function splitParts(t) {
+  return Array.isArray(t?.split_parts) ? t.split_parts : [];
+}
+export function hasSplit(t) {
+  return splitParts(t).length > 0;
+}
+export function splitSpendingCents(t) {
+  return splitParts(t)
+    .filter((p) => p && p.destination === 'spending')
+    .reduce((s, p) => s + Math.max(0, Math.floor(p.amount_cents ?? 0)), 0);
+}
+export function splitTzedakaCents(t) {
+  return splitParts(t)
+    .filter((p) => p && p.destination === 'tzedaka')
+    .reduce((s, p) => s + Math.max(0, Math.floor(p.amount_cents ?? 0)), 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -294,6 +326,12 @@ export function chargeContribution(t) {
 // second" split to compute. The spending portion of a purchase is
 // therefore simply amount − fund_allocation for a charge, and 0
 // for a fund_charge (whose whole amount was fund-covered).
+// Spending/Tzedaka splits (owner, Dec 1, 2026) are a different
+// axis and never reach this helper: a split purchase's refunds are
+// held for review (split_refund_review_items) and, once decided,
+// net like unlinked refunds in the refund's dated week — the
+// compute-week / week-close walks skip split purchases here, and
+// chargeContribution reads their Spending parts instead.
 //   $100 spending purchase, $50 refund -> 50.
 //   $100 fund purchase, $50 refund -> 0.
 //   $100 spending purchase, $120 refund -> 100 (capped at the

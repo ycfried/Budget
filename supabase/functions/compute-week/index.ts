@@ -48,6 +48,17 @@
 //   linkedRefundSpendingPortionCents. The Swift list side must
 //   compute the same total; the shared fixture is
 //   supabase/tests/f1-owner-refund-rule.test.mjs.
+// - Split transactions (owner, Dec 1, 2026): a purchase split between
+//   Spending and Tzedaka contributes only its Spending parts to C
+//   (engine chargeContribution reads split_parts); the Tzedaka parts
+//   count as gifts, never as spending. A refund linked to a split
+//   purchase never auto-nets in the linked walk — it is held for
+//   review (split_refund_review_items); once decided to 'spending'
+//   it nets like an unlinked refund in the refund's dated week
+//   (up to the week's charges, excess held), and once decided to
+//   'tzedaka' it reduces the gift total app-side. The fund-split
+//   rule above is unchanged: Cover with Savings is still always the
+//   WHOLE charge.
 // - C is floored at 0 (FINAL A2). A negative net in an open week (a
 //   refund larger than the week's charges) floors here; any amount
 //   beyond the original purchase is captured by week-close's held
@@ -91,7 +102,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import {
   computeWeek, weekStartOf, nyTodayString, addDays, isWeekLocked,
-  chargeContribution,
+  chargeContribution, hasSplit,
   linkedRefundSpendingPortionCents, restorationDebtCutsAfterClose,
   debtRulePayment, debtPaymentsAfterClose,
 } from './engine.mjs';
@@ -362,6 +373,47 @@ Deno.serve(async (req) => {
     // household started is history, not this week's spending.
     txns = txns.filter((t: any) => (t.date ?? '') >= weekMathFloor);
 
+    // Split transactions (owner, Dec 1, 2026): allocations and
+    // split-refund review decisions. Best-effort like the other
+    // optional reads — a missing table means no splits, old
+    // behaviour. When allocations exist for a transaction, its own
+    // single type is IGNORED for math (engine chargeContribution
+    // reads the Spending parts); a decided split-refund with
+    // destination 'spending' nets like an unlinked refund in the
+    // refund's dated week (see the unlinked walk below), while a
+    // pending one nets nothing yet (held).
+    const partsByTx = new Map<string, { destination: string; amount_cents: number; sort_order: number }[]>();
+    const decidedSplitRefund = new Map<string, string>(); // refund tx id -> 'spending'
+    const splitRes = await supabase
+      .from('split_allocations')
+      .select('transaction_id, destination, amount_cents, sort_order')
+      .eq('household_id', householdId);
+    if (!splitRes.error) {
+      for (const p of (splitRes.data ?? [])) {
+        const arr = partsByTx.get(p.transaction_id) ?? [];
+        arr.push({ destination: p.destination, amount_cents: p.amount_cents, sort_order: p.sort_order ?? 0 });
+        partsByTx.set(p.transaction_id, arr);
+      }
+      for (const arr of partsByTx.values()) arr.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+    }
+    const splitRevRes = await supabase
+      .from('split_refund_review_items')
+      .select('refund_transaction_id, decided_destination, status')
+      .eq('household_id', householdId);
+    if (!splitRevRes.error) {
+      for (const r of (splitRevRes.data ?? [])) {
+        if (r.status === 'decided' && r.decided_destination === 'spending') {
+          decidedSplitRefund.set(r.refund_transaction_id, r.decided_destination);
+        }
+      }
+    }
+    for (const t of txns) {
+      const parts = partsByTx.get(t.id);
+      if (parts && parts.length > 0) {
+        t.split_parts = parts.map(({ destination, amount_cents }) => ({ destination, amount_cents }));
+      }
+    }
+
     const weekEnd = addDays(weekStart, 7);
     const inWindow = (t: any) => t.date >= weekStart && t.date < weekEnd;
     const windowRows = txns.filter(inWindow);
@@ -405,6 +457,12 @@ Deno.serve(async (req) => {
       const refundTotalByPurchase = new Map<string, number>();
       for (const t of txns) {
         if (countableRefund(t) && t.original_purchase_id && purchaseIdsInWindow.has(t.original_purchase_id)) {
+          // Split purchase (Dec 1, 2026): its refunds are
+          // review-governed, never auto-netted — a pending review
+          // item nets nothing (held), a decided one nets via the
+          // unlinked-style walk below, never here.
+          const linkedPurchase: any = purchaseById.get(t.original_purchase_id);
+          if (linkedPurchase && hasSplit(linkedPurchase)) continue;
           refundTotalByPurchase.set(
             t.original_purchase_id,
             (refundTotalByPurchase.get(t.original_purchase_id) ?? 0) + Math.abs(t.amount_cents ?? 0),
@@ -433,8 +491,17 @@ Deno.serve(async (req) => {
     // handles locked-week refunds instead). The excess stays exposed
     // in both cases, so a late locked-week refund is visible, not lost.
     // F-1: unlinked PROVISIONAL refunds count here too (same rule).
+    // Split refunds (Dec 1, 2026): a DECIDED split-refund with
+    // destination 'spending' joins this walk — it nets in the
+    // refund's dated week, up to the week's charges, excess held,
+    // exactly like an unlinked refund. A PENDING one is linked, so
+    // it is excluded here and nets nothing yet (held). A decided
+    // 'tzedaka' refund never enters this walk: it reduces the gift
+    // total, which the app computes (the server computes no charity
+    // Given). In a locked week the cap below nets 0, same as every
+    // other unlinked refund — locked history never changes.
     const unlinkedRefundAbs = windowRows
-      .filter((t: any) => countableRefund(t) && (!hasLinkage || !t.original_purchase_id))
+      .filter((t: any) => countableRefund(t) && ((!hasLinkage || !t.original_purchase_id) || decidedSplitRefund.has(t.id)))
       .reduce((s: number, t: any) => s + Math.abs(t.amount_cents ?? 0), 0);
     const unlinkedNetted = weekLocked ? 0 : Math.min(unlinkedRefundAbs, Math.max(0, chargesNet));
     chargesNet -= unlinkedNetted;
@@ -454,7 +521,9 @@ Deno.serve(async (req) => {
             && (t.kind === 'charge' || t.kind === 'fund_charge')
             && t.excluded !== true && t.state !== 'reversed' && !t.event_fund_id;
         })
-        .reduce((s: number, t: any) => s + (t.amount_cents ?? 0) - (t.fund_allocation_cents ?? 0), 0);
+        // Split-aware (Dec 1, 2026): chargeContribution counts only
+        // the Spending parts of a split purchase.
+        .reduce((s: number, t: any) => s + chargeContribution(t), 0);
       const alreadyPosted = closes.reduce((s: number, c: any) => s + (c.late_adjustment_cents ?? 0), 0);
       latePart = Math.max(0, lockedTotal - alreadyPosted);
       chargesNet += latePart;

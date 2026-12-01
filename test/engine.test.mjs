@@ -268,7 +268,15 @@ test('week boundaries: Saturday belongs to the closing week, Sunday starts a new
 
 // --- Transaction counting rules (P0-12, A7) -------------------------------
 
-test('counting rules: provisional refunds excluded, provisional charges count, payment/cashback/reversed/excluded never count', () => {
+// F-1 (owner rule, Nov 23, 2026 — supersedes the old P0-12 rule this
+// test used to pin): a PENDING/provisional refund counts RIGHT AWAY,
+// exactly like a pending charge. The deployed engine has carried
+// this rule since Nov 23; the root copy was stale (pre-F-1) until
+// the Dec 1, 2026 split work re-synced it, which is what flipped
+// this test. pendingRefundExcludedCents keeps its arithmetic — the
+// name is legacy; the sum is the pending-refund cents that ARE
+// counted, reported for display.
+test('counting rules: provisional refunds count right away (F-1), provisional charges count, payment/cashback/reversed/excluded never count', () => {
   const charge = { amount_cents: 4000, kind: 'charge', state: 'verified', excluded: false, fund_allocation_cents: 0 };
   const provCharge = { ...charge, state: 'provisional' };
   const provRefund = { amount_cents: -15000, kind: 'refund', state: 'provisional', excluded: false };
@@ -277,7 +285,7 @@ test('counting rules: provisional refunds excluded, provisional charges count, p
   const cashback = { amount_cents: -2500, kind: 'cashback', state: 'verified', excluded: false };
   const reversed = { ...charge, state: 'reversed' };
   const excluded = { ...charge, excluded: true };
-  assert.equal(isExcludedFromMath(provRefund), true);
+  assert.equal(isExcludedFromMath(provRefund), false);
   assert.equal(isExcludedFromMath(provCharge), false);
   assert.equal(isExcludedFromMath(postedRefund), false);
   assert.equal(isExcludedFromMath(payment), true);
