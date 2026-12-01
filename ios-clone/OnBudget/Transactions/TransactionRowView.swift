@@ -64,6 +64,13 @@ public struct TransactionRowView: View {
     /// nothing. The name comes from the owning view (the view
     /// model resolves it from the loaded funds).
     let eventFundName: String?
+    /// Split purchase (owner, Dec 1, 2026): the row's parts, when
+    /// it is split between Spending and Tzedaka. Nil / empty
+    /// renders nothing. The row still shows its TOTAL in Spending
+    /// ink with a small "Split" label (the task's row rule — a
+    /// split row is never wholly Tzedaka, since both parts are
+    /// > 0); the expanded detail lists the parts.
+    let splitParts: [SplitAllocation]?
     let onToggle: () -> Void
     let onActions: () -> Void
 
@@ -76,6 +83,7 @@ public struct TransactionRowView: View {
         isRefunded: Bool = false,
         isPendingDuplicate: Bool = false,
         eventFundName: String? = nil,
+        splitParts: [SplitAllocation]? = nil,
         onToggle: @escaping () -> Void,
         onActions: @escaping () -> Void
     ) {
@@ -87,6 +95,7 @@ public struct TransactionRowView: View {
         self.isRefunded = isRefunded
         self.isPendingDuplicate = isPendingDuplicate
         self.eventFundName = eventFundName
+        self.splitParts = splitParts
         self.onToggle = onToggle
         self.onActions = onActions
     }
@@ -255,6 +264,16 @@ public struct TransactionRowView: View {
                                     .foregroundStyle(DesignTokens.muted)
                                     .lineLimit(1)
                             }
+                            // Split purchase (owner, Dec 1, 2026):
+                            // the small "Split" label next to the
+                            // state — the row keeps its total in
+                            // Spending ink, and the detail lists
+                            // the parts. Plain grey text, no pill.
+                            if let splitParts, !splitParts.isEmpty {
+                                Text("· Split")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.muted)
+                            }
                             Spacer()
                             // Date + card sit at the row's trailing edge —
                             // a fixed column that never moves with the
@@ -297,6 +316,7 @@ public struct TransactionRowView: View {
                     transaction: transaction,
                     hasActions: hasActions,
                     isRefunded: isRefunded,
+                    splitParts: splitParts,
                     onActions: onActions
                 )
                 .padding(.top, 2)
@@ -324,12 +344,17 @@ public struct TransactionDetailView: View {
     /// original amount, since the collapsed amount is struck
     /// through.
     let isRefunded: Bool
-    let onActions: () -> Void
+    /// Split purchase (owner, Dec 1, 2026): the row's parts, in
+    /// sort order — the detail lists each part under the Type
+    /// row, so tapping in shows the split. Nil / empty renders
+    /// nothing.
+    let splitParts: [SplitAllocation]?
 
-    public init(transaction: Transaction, hasActions: Bool, isRefunded: Bool = false, onActions: @escaping () -> Void) {
+    public init(transaction: Transaction, hasActions: Bool, isRefunded: Bool = false, splitParts: [SplitAllocation]? = nil, onActions: @escaping () -> Void) {
         self.transaction = transaction
         self.hasActions = hasActions
         self.isRefunded = isRefunded
+        self.splitParts = splitParts
         self.onActions = onActions
     }
 
@@ -394,6 +419,18 @@ public struct TransactionDetailView: View {
                     ? TransactionFormatting.transferDetailText(for: transaction)
                     : TransactionFormatting.typeLabel(for: transaction)
             )
+            // Split purchase (owner, Dec 1, 2026): the parts,
+            // in sort order — the Tzedaka part counts as a gift,
+            // the Spending part against the allowance. The row
+            // header keeps the total; the parts add up to it.
+            if let splitParts, !splitParts.isEmpty {
+                ForEach(splitParts.sorted { $0.sortOrder < $1.sortOrder }) { part in
+                    detailRow(
+                        label: part.destination.label,
+                        value: MoneyFormat.formatCents(part.amountCents)
+                    )
+                }
+            }
             // Build 70 (owner, Nov 24, 2026): the floating
             // "Actions" button is GONE — it looked lost and
             // out of place in the panel, and the full-width

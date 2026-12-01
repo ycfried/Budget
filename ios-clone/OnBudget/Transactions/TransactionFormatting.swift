@@ -1005,14 +1005,19 @@ public struct TransactionFilters: Equatable {
     /// of the charge it links to (fund charge → fund, spending
     /// charge → reduces spending); a pending refund counts right
     /// away; a fund charge counts 0 toward spending (the whole
-    /// charge is fund-covered — a split cannot happen); each
-    /// charge's netting is capped at that charge and the total is
-    /// floored at 0. See WeekTransactionsNetting.spendingTotal,
-    /// which defines the rule once.
+    /// charge is fund-covered); each charge's netting is capped at
+    /// that charge and the total is floored at 0. Split purchases
+    /// (owner, Dec 1, 2026): a split charge counts only its
+    /// Spending part, and a split-refund still pending review (or
+    /// decided Tzedaka) nets nothing — see
+    /// WeekTransactionsNetting.spendingTotal, which defines the
+    /// rule once.
     public static func shownTotal(
         for shown: [Transaction],
         status: TransactionStatusFilter,
-        linkedRefundAmounts: [UUID: Int] = [:]
+        linkedRefundAmounts: [UUID: Int] = [:],
+        splitParts: [UUID: [SplitAllocation]] = [:],
+        nonSpendingRefundIds: Set<UUID> = []
     ) -> Int {
         if status == .charity {
             return shown.filter { !$0.isInTrash && $0.kind == .charity }
@@ -1033,7 +1038,9 @@ public struct TransactionFilters: Equatable {
         // OnBudgetKit (WeekTransactionsNetting.spendingTotal) so
         // the week's total has unit tests — this stays the one
         // call site, so the rule is defined once.
-        return WeekTransactionsNetting.spendingTotal(shown: shown, linkedRefundAmounts: linkedRefundAmounts)
+        return WeekTransactionsNetting.spendingTotal(
+            shown: shown, linkedRefundAmounts: linkedRefundAmounts,
+            splitParts: splitParts, nonSpendingRefundIds: nonSpendingRefundIds)
     }
 
     /// Months present in the loaded page, newest first.

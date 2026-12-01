@@ -159,6 +159,28 @@ public final class FundsViewModel: ObservableObject {
     @Published public var pendingP2PReview: [P2PReviewItem] = []
     @Published public var p2pReviewTransactions: [UUID: Transaction] = [:]
     @Published public var p2pReviewError: String?
+    /// Split parts by transaction id (owner, Dec 1, 2026 —
+    /// Purchases & Tzedaka only): the household's whole split
+    /// list, loaded best-effort before the charity summary is
+    /// computed (a failed read leaves the map empty — the Tzedaka
+    /// parts then read as $0 until the server half lands, never
+    /// a failed card).
+    @Published public var splitParts: [UUID: [SplitAllocation]] = [:]
+    /// Split refunds awaiting a decision (owner, Dec 1, 2026):
+    /// a refund on a split charge — the user decides which part
+    /// it comes off. Pending items affect NO totals yet.
+    @Published public var pendingSplitRefundReview: [SplitRefundReviewItem] = []
+    /// Both sides of each split-refund item, by transaction id:
+    /// the refund row and the split purchase it came from.
+    @Published public var splitRefundReviewTransactions: [UUID: Transaction] = [:]
+    @Published public var splitRefundReviewError: String?
+    /// Decided split refunds (owner, Dec 1, 2026): the answers
+    /// already given, newest first, listed read-only — they do
+    /// NOT count toward the Review badge or the all-clear (they
+    /// are already dealt with, like Resolved Duplicates).
+    @Published public var decidedSplitRefundReview: [SplitRefundReviewItem] = []
+    @Published public var decidedSplitRefundReviewTransactions: [UUID: Transaction] = [:]
+    @Published public var decidedSplitRefundReviewError: String?
     /// Decided P2P payments (owner, Nov 30, 2026 — Decided
     /// Payments): the answers already given, newest first, each
     /// changeable from the Review page. These do NOT count toward
@@ -343,9 +365,10 @@ public final class FundsViewModel: ObservableObject {
 
     /// Review badge count: pending held refunds + pending duplicate
     /// pairs + pending P2P review items + possible-same-merchant
-    /// pairs + refund-link suggestions (spec §9.2).
+    /// pairs + refund-link suggestions + pending split-refund
+    /// reviews (spec §9.2).
     public var reviewCount: Int {
-        pendingHeldRefunds.count + pendingDuplicates.count + pendingP2PReview.count + merchantPairCandidates.count + refundSuggestions.count
+        pendingHeldRefunds.count + pendingDuplicates.count + pendingP2PReview.count + merchantPairCandidates.count + refundSuggestions.count + pendingSplitRefundReview.count
     }
 
     /// Held rows still awaiting a decision. The live CHECK stores
@@ -528,6 +551,8 @@ public final class FundsViewModel: ObservableObject {
             p2pReviewTransactions = [:]; resolvedP2PReview = []
             resolvedP2PReviewTransactions = [:]; resolvedDuplicates = []; refundSuggestions = []
             merchantPairCandidates = []; merchantPairsError = nil
+            pendingSplitRefundReview = []; splitRefundReviewTransactions = [:]
+            decidedSplitRefundReview = []; decidedSplitRefundReviewTransactions = [:]
             return
         }
         async let restorationsLoad: Void = loadRestorations()
@@ -537,6 +562,8 @@ public final class FundsViewModel: ObservableObject {
         async let p2pLoad: Void = loadP2PReview()
         async let resolvedP2PLoad: Void = loadResolvedP2PReview()
         async let pairsLoad: Void = loadMerchantPairs()
+        async let splitRefundLoad: Void = loadSplitRefundReview()
+        async let decidedSplitRefundLoad: Void = loadDecidedSplitRefundReview()
         await restorationsLoad
         await heldLoad
         await pendingDuplicatesLoad
@@ -544,6 +571,8 @@ public final class FundsViewModel: ObservableObject {
         await p2pLoad
         await resolvedP2PLoad
         await pairsLoad
+        await splitRefundLoad
+        await decidedSplitRefundLoad
     }
 
     /// The review queues plus their suggestions, for the full
@@ -793,6 +822,11 @@ public final class FundsViewModel: ObservableObject {
     }
 
     private func loadCharity() async {
+        // The split parts first: the summary below folds the
+        // Tzedaka parts of split purchases into Given / Pending
+        // (owner, Dec 1, 2026). Best-effort — a failed read
+        // leaves the map empty and the parts read as $0.
+        await loadSplits()
         do {
             // The four reads are independent — fetch them together
             // (owner, Nov 16, 2026 — build 38). The summary derives
@@ -819,6 +853,17 @@ public final class FundsViewModel: ObservableObject {
             }
             let defaultRate = settingsValue?.defaultRateBp ?? 1000
             let charityRows = allTransactions.filter { $0.kind == .charity && !$0.excluded && $0.date >= MoneyFormat.dataFloor }
+            // Split Tzedaka parts (owner, Dec 1, 2026): the
+            // whole-history server queries above only see
+            // kind='charity' rows, so the parts on split purchases
+            // are added here — verified parts to Given,
+            // provisional parts to Pending. Only charge rows are
+            // read here, so a kind='charity' row can never be
+            // counted twice (once by the server query, once by
+            // its parts).
+            let splitTotals = SplitMath.charityTotals(
+                transactions: allTransactions.filter { $0.kind == .charge },
+                splits: splitParts)
             // Given counts only verified gifts; pending gifts count once
             // they post (live.js:3814-3820) — but they come off
             // Available immediately (owner, Nov 22, 2026 — build 60):
@@ -828,8 +873,8 @@ public final class FundsViewModel: ObservableObject {
             // here.
             charitySummary = CharitySummary(
                 committedCents: incomeRows.filter { $0.status == "active" }.reduce(0) { $0 + $1.committedCents },
-                givenCents: givenAmounts.reduce(0, +) + cashGiftRows.reduce(0) { $0 + $1.amountCents },
-                pendingGiftCents: charityRows.filter { $0.state == .provisional }.reduce(0) { $0 + $1.amountCents },
+                givenCents: givenAmounts.reduce(0, +) + cashGiftRows.reduce(0) { $0 + $1.amountCents } + splitTotals.givenCents,
+                pendingGiftCents: charityRows.filter { $0.state == .provisional }.reduce(0) { $0 + $1.amountCents } + splitTotals.pendingCents,
                 defaultRateBp: defaultRate,
                 cashGiftCents: cashGiftRows.reduce(0) { $0 + $1.amountCents }
             )
@@ -932,6 +977,129 @@ public final class FundsViewModel: ObservableObject {
             resolvedP2PReview = []
             resolvedP2PReviewTransactions = [:]
             resolvedP2PReviewError = "Could not load decided payments. Try again."
+        }
+    }
+
+    /// Load the household's split parts into `splitParts` (owner,
+    /// Dec 1, 2026). Best-effort, like the other supporting loads:
+    /// a failed read leaves the map empty — the Tzedaka parts
+    /// then read as $0 until the server half lands, never a
+    /// failed card.
+    private func loadSplits() async {
+        do {
+            let rows = try await context.client.postgrest.splitAllocations(householdId: context.householdId)
+            var map: [UUID: [SplitAllocation]] = [:]
+            for row in rows {
+                map[row.transactionId, default: []].append(row)
+            }
+            for key in map.keys {
+                map[key] = map[key]?.sorted { $0.sortOrder < $1.sortOrder }
+            }
+            splitParts = map
+        } catch {
+            splitParts = [:]
+        }
+    }
+
+    /// Pending split-refund reviews (owner, Dec 1, 2026): refunds
+    /// on split charges awaiting a human tap — which part the
+    /// refund comes off. Same shape as loadP2PReview above, but
+    /// both sides are fetched: the refund row and the split
+    /// purchase it came from, so the card can show the parts.
+    private func loadSplitRefundReview() async {
+        do {
+            let items = try await context.client.postgrest.pendingSplitRefundReviewItems(householdId: context.householdId)
+            pendingSplitRefundReview = items
+            splitRefundReviewError = nil
+            let ids = Array(Set(items.flatMap { [$0.refundTransactionId, $0.splitTransactionId] }))
+            if !ids.isEmpty {
+                let rows: [Transaction] = try await context.client.postgrest.fetch(
+                    PostgrestQuery(
+                        table: "transactions",
+                        columns: "*",
+                        filters: [.in("id", ids.map { $0.uuidString })]
+                    )
+                )
+                splitRefundReviewTransactions = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+            } else {
+                splitRefundReviewTransactions = [:]
+            }
+        } catch {
+            pendingSplitRefundReview = []
+            splitRefundReviewTransactions = [:]
+            splitRefundReviewError = "Could not load split refunds to review. Try again."
+        }
+    }
+
+    /// Decided split refunds (owner, Dec 1, 2026): the answers
+    /// already given, newest first, listed read-only — same shape
+    /// as the pending load above.
+    private func loadDecidedSplitRefundReview() async {
+        do {
+            let items = try await context.client.postgrest.decidedSplitRefundReviewItems(householdId: context.householdId)
+            decidedSplitRefundReview = items
+            decidedSplitRefundReviewError = nil
+            let ids = Array(Set(items.flatMap { [$0.refundTransactionId, $0.splitTransactionId] }))
+            if !ids.isEmpty {
+                let rows: [Transaction] = try await context.client.postgrest.fetch(
+                    PostgrestQuery(
+                        table: "transactions",
+                        columns: "*",
+                        filters: [.in("id", ids.map { $0.uuidString })]
+                    )
+                )
+                decidedSplitRefundReviewTransactions = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+            } else {
+                decidedSplitRefundReviewTransactions = [:]
+            }
+        } catch {
+            decidedSplitRefundReview = []
+            decidedSplitRefundReviewTransactions = [:]
+            decidedSplitRefundReviewError = "Could not load decided split refunds. Try again."
+        }
+    }
+
+    /// Answer one split refund via `decide_split_refund_review`:
+    /// which part the refund comes off — Spending or Tzedaka.
+    /// Optimistic, like resolveP2PReview: the card leaves the
+    /// pending list and the success toast shows AT ONCE, the RPC
+    /// runs in the background, and the refresh follows it; only
+    /// a failure brings the card back (at its old spot) with the
+    /// error. The synchronous removal is the double-tap guard —
+    /// a second tap finds the item already gone.
+    public func resolveSplitRefundReview(_ item: SplitRefundReviewItem, destination: SplitDestination) async {
+        guard let index = pendingSplitRefundReview.firstIndex(where: { $0.id == item.id }) else { return }
+        pendingSplitRefundReview.remove(at: index)
+        // The answer shows in Decided Refunds at once (top of the
+        // list), and the refresh that follows replaces it with the
+        // server row.
+        let decided = item.decided(with: destination)
+        decidedSplitRefundReview.insert(decided, at: 0)
+        if let refund = splitRefundReviewTransactions[item.refundTransactionId] {
+            decidedSplitRefundReviewTransactions[item.refundTransactionId] = refund
+        }
+        if let purchase = splitRefundReviewTransactions[item.splitTransactionId] {
+            decidedSplitRefundReviewTransactions[item.splitTransactionId] = purchase
+        }
+        succeed("Refund counts against \(destination.label).")
+        Task {
+            do {
+                try await context.client.rpcs.decideSplitRefundReview(
+                    pReviewItemId: item.id,
+                    pDestination: destination
+                )
+                await refresh()
+            } catch {
+                // Owner, Nov 30, 2026: a failed action answers with
+                // a RED toast, never a green success toast and never
+                // silence. The card comes back at its old spot, and
+                // the optimistic Decided row is withdrawn.
+                decidedSplitRefundReview.removeAll(where: { $0.id == item.id })
+                decidedSplitRefundReviewTransactions.removeValue(forKey: item.refundTransactionId)
+                decidedSplitRefundReviewTransactions.removeValue(forKey: item.splitTransactionId)
+                pendingSplitRefundReview.insert(item, at: min(index, pendingSplitRefundReview.count))
+                toast = Toast(message: userMessage(for: error), kind: .error)
+            }
         }
     }
 

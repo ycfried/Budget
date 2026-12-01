@@ -981,6 +981,10 @@ public struct TransactionsView: View {
                             // the row is on, resolved from the
                             // loaded funds (nil when untagged).
                             eventFundName: viewModel.eventFundName(for: transaction),
+                            // Split purchase (owner, Dec 1, 2026):
+                            // the "Split" label + the parts in the
+                            // detail, from the loaded splits.
+                            splitParts: viewModel.splitParts(for: transaction),
                             onToggle: {
                                 if viewModel.expandedTransactionId == transaction.id {
                                     viewModel.expandedTransactionId = nil

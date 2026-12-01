@@ -85,6 +85,32 @@ public final class TransactionsViewModel {
         return eventFunds.first(where: { $0.id == id })?.name
     }
 
+    /// Split parts by transaction id (owner, Dec 1, 2026 —
+    /// Purchases & Tzedaka only): the household's whole split
+    /// list, loaded best-effort with the other extras in
+    /// load(). A failed read leaves the map empty (the table
+    /// does not exist until the server half lands) — rows then
+    /// simply show unsplit, never an error.
+    public var splitParts: [UUID: [SplitAllocation]] = [:]
+
+    /// Refund ids that net NOTHING against spending (owner, Dec
+    /// 1, 2026): a refund on a split charge whose review is
+    /// still pending, or decided to come off Tzedaka. A decided-
+    /// 'spending' refund is NOT here — it nets normally, capped
+    /// at the Spending part. Loaded with the splits above.
+    public var nonSpendingRefundIds: Set<UUID> = []
+
+    /// The split parts for one row, in sort order — empty when
+    /// the row is not split.
+    public func splitParts(for transaction: Transaction) -> [SplitAllocation] {
+        SplitMath.parts(for: transaction.id, in: splitParts)
+    }
+
+    /// True when the row is split between Spending and Tzedaka.
+    public func isSplit(_ transaction: Transaction) -> Bool {
+        SplitMath.isSplit(transaction.id, in: splitParts)
+    }
+
     /// The funds' CURRENT display names (build 43, item 16).
     public var fundName: String { FundSectionID.fund.displayName(customNames: fundNames) }
     public var charityName: String { FundSectionID.charity.displayName(customNames: fundNames) }
@@ -484,7 +510,9 @@ public final class TransactionsViewModel {
         let total = TransactionFilters.shownTotal(
             for: shown,
             status: filters.status,
-            linkedRefundAmounts: isWeekMode ? hiddenLinkedRefundAmounts : [:]
+            linkedRefundAmounts: isWeekMode ? hiddenLinkedRefundAmounts : [:],
+            splitParts: splitParts,
+            nonSpendingRefundIds: nonSpendingRefundIds
         )
         // A negative net total is money in overall, so it reads
         // "+$X" (MoneyFormat.netTotalText); the line stays muted —
@@ -523,8 +551,12 @@ public final class TransactionsViewModel {
         guard isWeekMode else { return [:] }
         // Build 53 (audit C6): the netting lives in OnBudgetKit
         // (WeekTransactionsNetting) so the week's total has unit
-        // tests.
-        return WeekTransactionsNetting.hiddenLinkedRefundAmounts(loaded: loadedPage, shown: shownTransactions)
+        // tests. Split refunds that net nothing against spending
+        // (pending review, or decided Tzedaka) are left out here
+        // too — the shown-refund arm skips the same ids.
+        return WeekTransactionsNetting.hiddenLinkedRefundAmounts(
+            loaded: loadedPage, shown: shownTransactions,
+            excludingRefundIds: nonSpendingRefundIds)
     }
 
     /// Whether the viewer has any action on a row (live.js:982):
@@ -735,6 +767,7 @@ public final class TransactionsViewModel {
                     await self.loadAllowanceState()
                     await self.loadInstitutionMap()
                     await self.loadEventFunds()
+                    await self.loadSplits()
                 }
             } catch let error as OnBudgetError {
                 guard !Task.isCancelled else { return }
@@ -1427,6 +1460,101 @@ public final class TransactionsViewModel {
         } catch {
             eventFunds = []
         }
+    }
+
+    /// Load the household's split parts + the split-refund
+    /// decisions that keep a refund out of spending (owner, Dec 1,
+    /// 2026). Best-effort, like loadEventFunds above: a failed
+    /// read leaves the map empty — rows show unsplit and the
+    /// week total nets refunds as before. Runs detached in
+    /// load(), so a slow read never holds the list.
+    private func loadSplits() async {
+        do {
+            let rows = try await client.postgrest.splitAllocations(householdId: householdId)
+            var map: [UUID: [SplitAllocation]] = [:]
+            for row in rows {
+                map[row.transactionId, default: []].append(row)
+            }
+            for key in map.keys {
+                map[key] = map[key]?.sorted { $0.sortOrder < $1.sortOrder }
+            }
+            splitParts = map
+        } catch {
+            splitParts = [:]
+        }
+        do {
+            async let pending = client.postgrest.pendingSplitRefundReviewItems(householdId: householdId)
+            async let decided = client.postgrest.decidedSplitRefundReviewItems(householdId: householdId)
+            let pendingItems = try await pending
+            let decidedItems = try await decided
+            var ids = Set(pendingItems.map(\.refundTransactionId))
+            ids.formUnion(decidedItems.filter { $0.decidedDestination == .tzedaka }.map(\.refundTransactionId))
+            nonSpendingRefundIds = ids
+        } catch {
+            nonSpendingRefundIds = []
+        }
+    }
+
+    /// Split a purchase between Spending and Tzedaka (owner, Dec
+    /// 1, 2026 — Purchases & Tzedaka only): admin only, charge
+    /// rows only, live rows only. `parts` must sum exactly to the
+    /// transaction total — the editor guarantees that by
+    /// construction (one part entered, the other the remainder);
+    /// an empty array clears the split. Optimistic, like
+    /// setTransactionEventFund: the parts swap locally and the
+    /// success toast fires at once, so the caller dismisses the
+    /// Actions sheet at once; the RPC + reload run in the
+    /// background. On failure the local parts revert and the
+    /// failure path fires a red toast.
+    public func setTransactionSplit(_ transaction: Transaction, parts: [(destination: SplitDestination, amountCents: Int)]) async -> Bool {
+        guard isAdmin else {
+            showAlert(title: "Admin Only", message: "Only the admin can split purchases.")
+            return false
+        }
+        guard transaction.kind == .charge, transaction.amountCents > 1,
+              transaction.state != .reversed, !transaction.isInTrash else {
+            showAlert(title: "Can't Split This Row", message: "Only a purchase of more than 1¢ can be split.")
+            return false
+        }
+        let previousParts = splitParts[transaction.id]
+        if parts.isEmpty {
+            splitParts.removeValue(forKey: transaction.id)
+        } else {
+            // Local rows for the optimistic render: the server
+            // assigns the real ids on save; the reload replaces
+            // these placeholders with them.
+            splitParts[transaction.id] = parts.enumerated().map { index, part in
+                SplitAllocation(
+                    id: UUID(), transactionId: transaction.id, householdId: householdId,
+                    destination: part.destination, amountCents: part.amountCents,
+                    sortOrder: index, createdAt: ""
+                )
+            }
+        }
+        confirm(parts.isEmpty ? "Split removed — it counts as a purchase again." : "Split saved.", kind: .success)
+        Task {
+            do {
+                try await client.rpcs.setTransactionSplit(pTransactionId: transaction.id, pParts: parts)
+                await reloadAfterMutation()
+            } catch let error as OnBudgetError {
+                if let previousParts {
+                    splitParts[transaction.id] = previousParts
+                } else {
+                    splitParts.removeValue(forKey: transaction.id)
+                }
+                fail(title: "Could Not Save Split", message: error.displayMessage)
+                await reloadAfterMutation()
+            } catch {
+                if let previousParts {
+                    splitParts[transaction.id] = previousParts
+                } else {
+                    splitParts.removeValue(forKey: transaction.id)
+                }
+                fail(title: "Could Not Save Split", message: OnBudgetError.displayMessage(for: error))
+                await reloadAfterMutation()
+            }
+        }
+        return true
     }
 
     /// Move a purchase onto an event fund, back to regular

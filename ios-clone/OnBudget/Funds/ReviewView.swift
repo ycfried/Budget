@@ -34,6 +34,10 @@ public struct ReviewView: View {
     /// same pattern as Resolved Duplicates — the decided list
     /// must not dominate the page.
     @State private var decidedP2PExpanded = false
+    /// Decided Split Refunds starts COLLAPSED (owner, Dec 1,
+    /// 2026): same pattern as Decided Payments.
+    @State private var decidedSplitRefundExpanded = false
+    @State private var decidedSplitRefundShownCount = 20
     /// Resolved Duplicates starts COLLAPSED (build 52): the list
     /// dominated the page and every row repeated the same line.
     @State private var resolvedExpanded = false
@@ -49,9 +53,9 @@ public struct ReviewView: View {
     /// count.)
     private var allClear: Bool {
         viewModel.restorations.isEmpty && viewModel.heldRefunds.isEmpty
-            && viewModel.pendingDuplicates.isEmpty && viewModel.pendingP2PReview.isEmpty && viewModel.merchantPairCandidates.isEmpty && !viewModel.hasUnlinkedRefunds
+            && viewModel.pendingDuplicates.isEmpty && viewModel.pendingP2PReview.isEmpty && viewModel.pendingSplitRefundReview.isEmpty && viewModel.merchantPairCandidates.isEmpty && !viewModel.hasUnlinkedRefunds
             && viewModel.restorationsError == nil && viewModel.heldError == nil
-            && viewModel.duplicatesError == nil && viewModel.p2pReviewError == nil && viewModel.merchantPairsError == nil && viewModel.refundLinksError == nil
+            && viewModel.duplicatesError == nil && viewModel.p2pReviewError == nil && viewModel.splitRefundReviewError == nil && viewModel.merchantPairsError == nil && viewModel.refundLinksError == nil
     }
 
     public var body: some View {
@@ -71,6 +75,8 @@ public struct ReviewView: View {
                 merchantPairsSection
                 p2pReviewSection
                 decidedP2PSection
+                splitRefundReviewSection
+                decidedSplitRefundSection
                 resolvedSection
                 refundLinksSection
                 restorationsSection
@@ -411,6 +417,125 @@ public struct ReviewView: View {
                     if viewModel.resolvedP2PReview.count > shown.count {
                         FundsSmallTertiaryButton("Show More") {
                             decidedP2PShownCount += 20
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(DesignTokens.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
+    }
+
+    // MARK: - Split Refunds
+
+    /// Refunds on split purchases (owner, Dec 1, 2026): a refund
+    /// on a split charge is NOT proportional and NOT automatic —
+    /// one tap decides which part it comes off. Until it is
+    /// decided the refund affects no totals. Same one-tap shape
+    /// as Payments to People: the card shows the refund, the
+    /// split purchase and its parts, and two destination chips.
+    private var splitRefundReviewSection: some View {
+        ReviewSectionCard(
+            icon: "arrow.uturn.left",
+            title: "Split Refunds",
+            count: viewModel.pendingSplitRefundReview.count
+        ) {
+            if let error = viewModel.splitRefundReviewError {
+                FundsErrorBox(error)
+            } else if viewModel.pendingSplitRefundReview.isEmpty {
+                FundsMuted("No split refunds waiting.")
+            } else {
+                FundsMuted("Tap which part each refund comes off — until you decide, it counts against neither.")
+                ForEach(viewModel.pendingSplitRefundReview) { item in
+                    SplitRefundReviewCard(
+                        item: item,
+                        refund: viewModel.splitRefundReviewTransactions[item.refundTransactionId],
+                        purchase: viewModel.splitRefundReviewTransactions[item.splitTransactionId],
+                        parts: viewModel.splitParts[item.splitTransactionId] ?? [],
+                        onResolve: { destination in
+                            Task { await viewModel.resolveSplitRefundReview(item, destination: destination) }
+                        }
+                    )
+                    if item.id != viewModel.pendingSplitRefundReview.last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+    }
+
+    /// What a decided split refund was answered with, one short
+    /// line — the destination + the decide date, mirroring the
+    /// Decided Payments status line.
+    private func decidedSplitRefundStatusLine(for item: SplitRefundReviewItem) -> String {
+        let destination = item.decidedDestination?.label ?? "Decided"
+        let when = item.decidedAt.map { MoneyFormat.displayDay($0) } ?? ""
+        let datePart = when.isEmpty ? "" : " · Decided \(when)"
+        return "\(destination)\(datePart)"
+    }
+
+    /// Split refunds already answered (owner, Dec 1, 2026):
+    /// collapsed behind its count by default, same pattern as
+    /// Decided Payments — read-only (re-deciding is not in the
+    /// server contract). Decided items never count toward the
+    /// Review badge or the all-clear.
+    private var decidedSplitRefundSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                decidedSplitRefundExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                    Text("Decided Split Refunds")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Spacer()
+                    Text("\(viewModel.decidedSplitRefundReview.count) decided")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                        .rotationEffect(.degrees(decidedSplitRefundExpanded ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if !decidedSplitRefundExpanded {
+                FundsMuted(viewModel.decidedSplitRefundReview.isEmpty
+                    ? "No split refunds decided yet."
+                    : "Tap to see the ones you've already decided.")
+            }
+            if decidedSplitRefundExpanded {
+                if let error = viewModel.decidedSplitRefundReviewError {
+                    FundsErrorBox(error)
+                } else if viewModel.decidedSplitRefundReview.isEmpty {
+                    FundsMuted("No decided split refunds.")
+                } else {
+                    let shown = Array(viewModel.decidedSplitRefundReview.prefix(decidedSplitRefundShownCount))
+                    if viewModel.decidedSplitRefundReview.count > shown.count {
+                        FundsMuted("Showing the first \(shown.count) of \(viewModel.decidedSplitRefundReview.count) decided split refunds.")
+                    }
+                    ForEach(shown) { item in
+                        DecidedSplitRefundRow(
+                            item: item,
+                            refund: viewModel.decidedSplitRefundReviewTransactions[item.refundTransactionId],
+                            statusLine: decidedSplitRefundStatusLine(for: item)
+                        )
+                        if item.id != shown.last?.id {
+                            Divider()
+                        }
+                    }
+                    if viewModel.decidedSplitRefundReview.count > shown.count {
+                        FundsSmallTertiaryButton("Show More") {
+                            decidedSplitRefundShownCount += 20
                         }
                     }
                 }
@@ -989,6 +1114,92 @@ private struct P2PReviewCard: View {
         .padding(12)
         .background(DesignTokens.inset)
         .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// One flagged split refund (owner, Dec 1, 2026): the refund
+/// line, the split purchase it came from with its parts, and two
+/// destination chips — Spending or Tzedaka. One tap answers —
+/// no confirm dialog: the answer is a small teaching choice, and
+/// the optimistic remove + toast confirm it at once (the same
+/// instant-answer pattern as the P2P review card). The two chips
+/// share one neutral outline treatment, distinguished by their
+/// icons, like the P2P brand chips.
+private struct SplitRefundReviewCard: View {
+    let item: SplitRefundReviewItem
+    let refund: Transaction?
+    let purchase: Transaction?
+    let parts: [SplitAllocation]
+    let onResolve: (SplitDestination) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let refund {
+                P2PReviewHeader(transaction: refund)
+                if let purchase {
+                    let tzedaka = parts.filter { $0.destination == .tzedaka }.reduce(0) { $0 + $1.amountCents }
+                    let spending = parts.filter { $0.destination == .spending }.reduce(0) { $0 + $1.amountCents }
+                    Text("Refund on \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.fmtLong(purchase.date)) — split \(MoneyFormat.formatCents(tzedaka)) Tzedaka · \(MoneyFormat.formatCents(spending)) Spending")
+                        .font(.system(size: 14))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                Text("Which part does this refund come off?")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                HStack(spacing: 8) {
+                    ForEach([SplitDestination.spending, SplitDestination.tzedaka], id: \.self) { destination in
+                        Button {
+                            onResolve(destination)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: destination == .tzedaka ? "heart" : "bag")
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text(destination.label)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.ink)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(DesignTokens.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(DesignTokens.border, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Refund counts against \(destination.label)")
+                    }
+                }
+            } else {
+                FundsMuted("Refund: transaction not found")
+            }
+        }
+        .padding(12)
+        .background(DesignTokens.inset)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// One decided split refund (owner, Dec 1, 2026): the refund
+/// line with the "Spending · Decided Dec 1, 2026" status line.
+/// Read-only — re-deciding is not in the server contract.
+private struct DecidedSplitRefundRow: View {
+    let item: SplitRefundReviewItem
+    let refund: Transaction?
+    let statusLine: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let refund {
+                P2PReviewHeader(transaction: refund)
+            } else {
+                FundsMuted("Refund: transaction not found")
+            }
+            Text(statusLine)
+                .font(.system(size: 13))
+                .foregroundStyle(DesignTokens.muted)
+        }
     }
 }
 

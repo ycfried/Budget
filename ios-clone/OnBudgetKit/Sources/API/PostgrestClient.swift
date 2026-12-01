@@ -1308,6 +1308,49 @@ public struct PostgrestClient {
         ))
     }
 
+    // MARK: Split transactions (owner, Dec 1, 2026)
+
+    /// Every split part in the household (owner, Dec 1, 2026 —
+    /// Purchases & Tzedaka only). Whole-household, oldest first —
+    /// the parts are few (one split is two rows), so the full
+    /// list is the lookup every screen shares. Best-effort in
+    /// the caller: the table does not exist until the server
+    /// half lands, so a failed read means no splits, never a
+    /// failed page. Grouped by transaction id by the caller.
+    public func splitAllocations(householdId: UUID) async throws -> [SplitAllocation] {
+        try await fetchAllPages(PostgrestQuery(
+            table: "split_allocations",
+            columns: "id,transaction_id,household_id,destination,amount_cents,sort_order,created_at",
+            filters: [.householdId(householdId)],
+            orders: [PostgrestOrder("created_at", ascending: true), PostgrestOrder("sort_order", ascending: true)]
+        ))
+    }
+
+    /// Pending split-refund review items (owner, Dec 1, 2026):
+    /// refunds on split charges awaiting a human tap — which part
+    /// the refund comes off. Oldest first, same as the P2P queue.
+    public func pendingSplitRefundReviewItems(householdId: UUID) async throws -> [SplitRefundReviewItem] {
+        try await fetch(PostgrestQuery(
+            table: "split_refund_review_items",
+            columns: "id,household_id,refund_transaction_id,split_transaction_id,amount_cents,status,decided_destination,decided_at,created_at",
+            filters: [.householdId(householdId), .equal("status", "pending")],
+            orders: [PostgrestOrder("created_at", ascending: true)]
+        ))
+    }
+
+    /// Decided split-refund review items (owner, Dec 1, 2026):
+    /// the answers already given, newest first — the Review page
+    /// lists them read-only (re-deciding is not in the server
+    /// contract). Same members-read policy as the pending fetch.
+    public func decidedSplitRefundReviewItems(householdId: UUID) async throws -> [SplitRefundReviewItem] {
+        try await fetch(PostgrestQuery(
+            table: "split_refund_review_items",
+            columns: "id,household_id,refund_transaction_id,split_transaction_id,amount_cents,status,decided_destination,decided_at,created_at",
+            filters: [.householdId(householdId), .equal("status", "decided")],
+            orders: [PostgrestOrder("decided_at", ascending: false), PostgrestOrder("created_at", ascending: false)]
+        ))
+    }
+
     /// Merchant aliases (live.js:2068).
     public func merchantAliases(householdId: UUID) async throws -> [MerchantAlias] {
         try await fetch(PostgrestQuery(
