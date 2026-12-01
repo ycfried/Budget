@@ -154,7 +154,7 @@
 // file; no new auth flow is invented.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { accrueCharityForIncomeTx, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, EMAIL_SOURCES, flagLookalikes, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
+import { accrueCharityForIncomeTx, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, detectP2PMethod, EMAIL_SOURCES, flagLookalikes, flagP2PReviewItem, isPersonLikeMerchant, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, plaidCategoryIndicatesTransfer, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -997,6 +997,16 @@ Deno.serve(async (req) => {
 // Upsert order: external_id -> pending_transaction_id -> canonical-hash
 // match (email rows) -> suffix-0000 email fallback -> Plaid hash
 // fallback (earliest provisional Plaid row, posted tx only) -> insert.
+// Plaid's logo_url, validated: a non-empty https URL, capped at 512
+// chars. Anything else (missing, non-https, absurdly long) is
+// treated as no logo — never fails the sync.
+function validPlaidLogoUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const url = value.trim();
+  if (!url.startsWith('https://') || url.length > 512) return null;
+  return url;
+}
+
 // Returns the upserted row id so the caller can record arrivals.
 async function upsertPlaidTx(
   // deno-lint-ignore no-explicit-any
@@ -1011,6 +1021,16 @@ async function upsertPlaidTx(
   if (!Number.isFinite(signed)) return { result: 'skipped', reason: 'invalid-amount' };
   const merchantRaw = String(tx.merchant_name ?? tx.name ?? 'UNKNOWN');
   const merchant = normalizeMerchant(merchantRaw).slice(0, 80);
+  // P2P marker (owner, Nov 29, 2026): detect from the RAW Plaid
+  // description (tx.name) and merchant name BEFORE rules clean it.
+  // tx.name is the raw bank description ("ZELLE TO CHONI MARASOW");
+  // merchant_name is already clean ("CHONI MARASOW"). Both are
+  // checked so a row whose name kept the marker is caught either way.
+  // The keyword is the first source; a taught merchant rule is the
+  // fallback (owner, Nov 30, 2026): Plaid strips the marker from
+  // some descriptions (Amex checking Zelle arrives as just
+  // "ELLA SELLEI"), so the rule is the only memory for those.
+  const keywordP2P = detectP2PMethod(`${String(tx.name ?? '')} ${String(tx.merchant_name ?? '')}`);
   // Build 30 (merchant rules): the rule's display name is what is
   // stored AND hashed, so the bank row and its email alert (ruled
   // the same way) hash identically. A rule's fixed kind overrides
@@ -1022,6 +1042,25 @@ async function upsertPlaidTx(
   const suffix = maskByAccount.get(tx.account_id) ?? '0000';
   const ruled = applyMerchantRuleToMerchant(rules, merchant, signed, suffix);
   const displayMerchant = ruled.merchant;
+  const p2pMethod = keywordP2P ?? ruled.p2pMethod;
+  // Plaid merchant logo (owner, Dec 1, 2026): Plaid sends a
+  // logo_url with many transactions — the app shows it instead
+  // of the monogram for merchants with no curated domain. Stored
+  // verbatim (never downloaded); only an https URL of sane
+  // length counts, anything else is no logo. Plaid also sends a
+  // `website`, which is NOT stored: no use for it in this build,
+  // and deriving a favicon domain from it would reintroduce the
+  // domain guessing the owner banned (build 57).
+  const logoUrl = validPlaidLogoUrl(tx.logo_url);
+  // P2P review queue (owner, Nov 30, 2026): when the bank's raw
+  // name carries no P2P word and no rule teaches one, a payment
+  // that looks like a person-to-person transfer is flagged ONCE
+  // for a human tap — never auto-tagged. Both signals are required:
+  // Plaid's transfer category AND a person-like name. The flag is
+  // best-effort and fires at the success returns below.
+  const needsP2PReview = !p2pMethod && !ruled.p2pTaught
+    && isPersonLikeMerchant(displayMerchant)
+    && plaidCategoryIndicatesTransfer(tx);
   const date = String(tx.date ?? '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { result: 'skipped', reason: 'invalid-date' };
   const hash = await canonicalHash(displayMerchant, date, signed, suffix);
@@ -1039,6 +1078,8 @@ async function upsertPlaidTx(
     external_id: txId, dedupe_hash: hash,
     plaid_transaction_id: txId,
     plaid_pending_transaction_id: pendingTxId,
+    p2p_method: p2pMethod,
+    logo_url: logoUrl,
     // original_purchase_id starts null; the link is made just after
     // insert by auto_link_refund / link_refunds_to_purchase (P0-1).
     original_purchase_id: null,
@@ -1144,7 +1185,7 @@ async function upsertPlaidTx(
     const trashed = existing.excluded === true || existing.state === 'excluded';
     const update = await buildBankClaimUpdate(existing, {
       merchant: displayMerchant, amountCents: signed, cardSuffix: suffix,
-      txId, pendingTxId, date, state, hash,
+      txId, pendingTxId, date, state, hash, p2pMethod, logoUrl,
     });
     const { error } = await supabaseAdmin.from('transactions').update(update)
       .eq('id', existing.id).eq('household_id', householdId);
@@ -1172,6 +1213,13 @@ async function upsertPlaidTx(
     if (!trashed && state === 'verified' && existing.state !== 'verified') {
       await accrueCharityForIncomeTx(supabaseAdmin, householdId, existing.id, existing.kind ?? kind, state);
     }
+    // P2P review queue (owner, Nov 30, 2026): flag a re-delivered
+    // row that was first seen before the queue existed. Never flags
+    // a trashed row. Best-effort; the unique index makes a repeat
+    // a no-op.
+    if (needsP2PReview && !trashed) {
+      await flagP2PReviewItem(supabaseAdmin, householdId, existing.id);
+    }
     return { result: 'updated', id: existing.id };
   }
   const { data: inserted, error } = await supabaseAdmin.from('transactions').insert(row).select('id, created_at').single();
@@ -1193,7 +1241,7 @@ async function upsertPlaidTx(
         // applies here too.
         const retryUpdate = await buildBankClaimUpdate(raced, {
           merchant: displayMerchant, amountCents: signed, cardSuffix: suffix,
-          txId, pendingTxId, date, state, hash,
+          txId, pendingTxId, date, state, hash, p2pMethod, logoUrl,
         });
         const { error: retryErr } = await supabaseAdmin.from('transactions').update(retryUpdate)
           .eq('id', raced.id).eq('household_id', householdId);
@@ -1208,6 +1256,12 @@ async function upsertPlaidTx(
           }
           if (!racedTrashed && state === 'verified' && raced.state !== 'verified') {
             await accrueCharityForIncomeTx(supabaseAdmin, householdId, raced.id, raced.kind ?? kind, state);
+          }
+          // P2P review queue (owner, Nov 30, 2026): same flag as the
+          // main update path above (a row that only ever arrives via
+          // the race path still gets flagged once).
+          if (needsP2PReview && !racedTrashed) {
+            await flagP2PReviewItem(supabaseAdmin, householdId, raced.id);
           }
           return { result: 'updated', id: raced.id };
         }
@@ -1256,6 +1310,12 @@ async function upsertPlaidTx(
     id: inserted.id, merchant: displayMerchant, date, amount_cents: signed,
     card_suffix: suffix, source: 'plaid', created_at: inserted.created_at,
   });
+  // P2P review queue (owner, Nov 30, 2026): a new row that looks
+  // like a person-to-person transfer is flagged once for a human
+  // tap. Best-effort: never fails the sync.
+  if (needsP2PReview) {
+    await flagP2PReviewItem(supabaseAdmin, householdId, inserted.id);
+  }
   // Build 44 (item 5): a newly inserted VERIFIED income row accrues
   // charity now; a provisional one accrues on its pending→posted
   // transition above. Best-effort, never fails the sync.

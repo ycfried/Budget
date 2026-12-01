@@ -39,6 +39,21 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const householdId = String(body.household_id ?? '');
     if (!householdId) return json({ error: 'household_id required' }, 400);
+    // Plaid historical backfill (owner, Nov 29, 2026): the app
+    // sends the preset the user picked at connect
+    // (`HistoryRangePreset.daysRequested`, 1–730). `days_requested`
+    // controls how many days of history Plaid requests from the
+    // institution in the initial pull (Plaid docs: default 90,
+    // maximum 730 / ~24 months). The window is set at first
+    // connection and cannot be expanded later for an
+    // already-connected account without reconnecting — so this
+    // only affects NEW bank connections. Clamped server-side:
+    // a bad value never reaches Plaid. Omitted (old app) means
+    // Plaid's 90-day default — the old behaviour.
+    const rawDays = Number(body.days_requested);
+    const daysRequested = Number.isFinite(rawDays)
+      ? Math.min(730, Math.max(1, Math.floor(rawDays)))
+      : 90;
     const { data: membership } = await supabase
       .from('household_members')
       .select('role')
@@ -68,6 +83,7 @@ Deno.serve(async (req) => {
         // offer them; existing items use plaid-webhook-register).
         webhook: 'https://tnkhvdkmwmwiogiienee.supabase.co/functions/v1/plaid-webhook',
         products: ['transactions'],
+        transactions: { days_requested: daysRequested },
         country_codes: ['US'],
         language: 'en',
       }),
