@@ -1,0 +1,40 @@
+-- Add logo_url to transactions (owner, Dec 1, 2026 — Plaid logo).
+--
+-- Most transactions show the letter-tile monogram because the app
+-- only knows icons for big brands on a hardcoded list. Plaid sends
+-- a logo_url with many transactions and the sync used to throw it
+-- away — it is now stored verbatim at ingestion by plaid-sync
+-- (upsertPlaidTx) so the app can show the merchant's real logo
+-- instead of the monogram. The URL is stored, never downloaded or
+-- re-hosted by the server; the app fetches it through its existing
+-- favicon cache layers. Only an https URL of sane length is stored
+-- (validated in code); anything else is stored as NULL.
+--
+-- NULL means "Plaid sent no logo for this merchant" — or "ingested
+-- before this column existed". A later Plaid re-delivery fills the
+-- logo in (the update path only sets it when Plaid sent one, so a
+-- re-delivery that carries no logo never blanks a stored one).
+-- Old rows are NOT backfilled — a backfill would need a cursor
+-- reset / re-pull, which is a separate decision. New transactions
+-- get logos from the next sync.
+--
+-- No weekly math reads this column — it is a display tag only,
+-- independent of kind (charge/income/excluded). The app reads it
+-- through the existing `select *` fetches; rows fetched before the
+-- column existed decode as nil (optional decode).
+--
+-- Idempotent: safe to re-run. Apply via the supabase_sql helper or
+-- the dashboard SQL editor, BEFORE deploying the plaid-sync code
+-- that writes the column.
+--
+-- Verification (after applying):
+--   select column_name, data_type, is_nullable
+--     from information_schema.columns
+--     where table_schema = 'public' and table_name = 'transactions'
+--       and column_name = 'logo_url';
+-- Expect one row: logo_url, text, YES.
+--   select count(*) from transactions where logo_url is not null;
+-- Expect 0 until a transaction with a Plaid logo is (re-)ingested.
+
+alter table public.transactions
+  add column if not exists logo_url text;

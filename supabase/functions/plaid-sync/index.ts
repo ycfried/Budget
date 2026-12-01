@@ -997,6 +997,16 @@ Deno.serve(async (req) => {
 // Upsert order: external_id -> pending_transaction_id -> canonical-hash
 // match (email rows) -> suffix-0000 email fallback -> Plaid hash
 // fallback (earliest provisional Plaid row, posted tx only) -> insert.
+// Plaid's logo_url, validated: a non-empty https URL, capped at 512
+// chars. Anything else (missing, non-https, absurdly long) is
+// treated as no logo — never fails the sync.
+function validPlaidLogoUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const url = value.trim();
+  if (!url.startsWith('https://') || url.length > 512) return null;
+  return url;
+}
+
 // Returns the upserted row id so the caller can record arrivals.
 async function upsertPlaidTx(
   // deno-lint-ignore no-explicit-any
@@ -1030,6 +1040,15 @@ async function upsertPlaidTx(
   const ruled = applyMerchantRuleToMerchant(rules, merchant, signed);
   const displayMerchant = ruled.merchant;
   const p2pMethod = keywordP2P ?? ruled.p2pMethod;
+  // Plaid merchant logo (owner, Dec 1, 2026): Plaid sends a
+  // logo_url with many transactions — the app shows it instead
+  // of the monogram for merchants with no curated domain. Stored
+  // verbatim (never downloaded); only an https URL of sane
+  // length counts, anything else is no logo. Plaid also sends a
+  // `website`, which is NOT stored: no use for it in this build,
+  // and deriving a favicon domain from it would reintroduce the
+  // domain guessing the owner banned (build 57).
+  const logoUrl = validPlaidLogoUrl(tx.logo_url);
   // P2P review queue (owner, Nov 30, 2026): when the bank's raw
   // name carries no P2P word and no rule teaches one, a payment
   // that looks like a person-to-person transfer is flagged ONCE
@@ -1058,6 +1077,7 @@ async function upsertPlaidTx(
     plaid_transaction_id: txId,
     plaid_pending_transaction_id: pendingTxId,
     p2p_method: p2pMethod,
+    logo_url: logoUrl,
     // original_purchase_id starts null; the link is made just after
     // insert by auto_link_refund / link_refunds_to_purchase (P0-1).
     original_purchase_id: null,
@@ -1163,7 +1183,7 @@ async function upsertPlaidTx(
     const trashed = existing.excluded === true || existing.state === 'excluded';
     const update = await buildBankClaimUpdate(existing, {
       merchant: displayMerchant, amountCents: signed, cardSuffix: suffix,
-      txId, pendingTxId, date, state, hash, p2pMethod,
+      txId, pendingTxId, date, state, hash, p2pMethod, logoUrl,
     });
     const { error } = await supabaseAdmin.from('transactions').update(update)
       .eq('id', existing.id).eq('household_id', householdId);
@@ -1219,7 +1239,7 @@ async function upsertPlaidTx(
         // applies here too.
         const retryUpdate = await buildBankClaimUpdate(raced, {
           merchant: displayMerchant, amountCents: signed, cardSuffix: suffix,
-          txId, pendingTxId, date, state, hash, p2pMethod,
+          txId, pendingTxId, date, state, hash, p2pMethod, logoUrl,
         });
         const { error: retryErr } = await supabaseAdmin.from('transactions').update(retryUpdate)
           .eq('id', raced.id).eq('household_id', householdId);
