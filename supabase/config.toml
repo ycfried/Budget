@@ -79,3 +79,6 @@ verify_jwt = true
 
 [functions.check-email-exists]
 verify_jwt = false
+
+[functions.resolve-merchant-domain]
+verify_jwt = true
