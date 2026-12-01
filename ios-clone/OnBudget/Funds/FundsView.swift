@@ -649,12 +649,28 @@ public struct FundsView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Reorder Funds")
                     .accessibilityIdentifier("funds.reorder")
+                    if isAdmin {
+                        Button { eventFundForm = .create } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(DesignTokens.ink)
+                                .frame(width: 36, height: 36)
+                                .background(DesignTokens.tertiary)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Add New Fund")
+                        .accessibilityIdentifier("funds.addNewFund")
+                    }
                     // Owner, Nov 30, 2026 (item 7): the Spending
                     // Funds explainer paragraph left the page — it
-                    // now lives behind this ⓘ by the top-right +
-                    // button (standing rule: explanations hide
-                    // behind an info icon). Shown for everyone,
-                    // not admin-gated: members see the funds too.
+                    // now lives behind this ⓘ (standing rule:
+                    // explanations hide behind an info icon).
+                    // Shown for everyone, not admin-gated: members
+                    // see the funds too. Owner, Dec 1, 2026: the
+                    // ⓘ sits at the END of the row, after the +
+                    // button — the two action buttons sit together
+                    // and the info no longer splits them.
                     Button { showingEventFundsInfo = true } label: {
                         Image(systemName: "info.circle")
                             .font(.system(size: 17, weight: .semibold))
@@ -669,22 +685,9 @@ public struct FundsView: View {
                     } message: {
                         Text("Set aside a spending allowance for one occasion — an anniversary, a holiday, a vacation — so its purchases don't eat your weekly spending.")
                     }
-                    if isAdmin {
-                        Button { eventFundForm = .create } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(DesignTokens.ink)
-                                .frame(width: 36, height: 36)
-                                .background(DesignTokens.tertiary)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Add New Fund")
-                        .accessibilityIdentifier("funds.addNewFund")
-                    }
                 }
             } else {
-                // Reorder 36 + gap 12 + info ~29 + gap 12 + add 36
+                // Reorder 36 + gap 12 + add 36 + gap 12 + info ~29
                 // (admin) — the skeleton matches the loaded row so
                 // nothing jumps when the cards land.
                 SkeletonBlock(width: isAdmin ? 125 : 77, height: 36, cornerRadius: 8)
