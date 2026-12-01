@@ -1516,19 +1516,33 @@ public struct HomeView: View {
 /// Build 71 (owner, Nov 24, 2026 — the two Home cards must look
 /// the SAME): the ONE shared loaded body for the Spending hero and
 /// the Tzedaka card — label above the amount, amount + donut row,
-/// subline, then the chevron row at the bottom-right. Both cards
-/// render this one view, so their elements sit at the same
-/// positions by construction and cannot drift apart again. The
-/// amount size and the donut size are the SAME for both cards (the
-/// hero's sizes) — the different sizes were part of why the
-/// sublines landed on different baselines. The fund's own colour
-/// and amount weight stay (deep blue + bold for Spending, primary
-/// blue + semibold for Tzedaka), so the cards keep their identity;
-/// only the layout is shared. `extra` is the Spending hero's
-/// debt-math / allowance lines, slotted between the subline and
-/// the chevron so the chevron stays the last row; Tzedaka passes
+/// a fixed TWO-line bottom block, then the Spending-only extra
+/// states below the chevron. Both cards render this one view, so
+/// their elements sit at the same positions by construction and
+/// cannot drift apart again. The amount size and the donut size
+/// are the SAME for both cards (the hero's sizes) — the different
+/// sizes were part of why the sublines landed on different
+/// baselines. The fund's own colour and amount weight stay (deep
+/// blue + bold for Spending, primary blue + semibold for
+/// Tzedaka), so the cards keep their identity; only the layout
+/// is shared.
+///
+/// Dec 1, 2026 (owner: the two cards looked different — Spending
+/// had two bottom lines, Tzedaka one, so the chevron sat at a
+/// different height on each): the bottom block is a fixed-height
+/// TWO-line slot, identical on both cards — line 1 gold ("$X
+/// spent so far" / "$X given so far"), line 2 muted grey (the
+/// debt-math line / "Set aside for you — 10% of income"). Both
+/// lines ALWAYS render — an absent second line (no debt payment
+/// this week) is a blank line, never a missing row — so the slot
+/// is exactly two lines tall on both cards. The chevron sits at
+/// the block's right, vertically centred on the slot, so it is
+/// in the same exact place on both cards regardless of content.
+/// `extra` is the Spending hero's non-math states (allowance
+/// error, Set Your Weekly Allowance, empty-week hint), slotted
+/// BELOW the chevron so they can never move it; Tzedaka passes
 /// an empty view.
-private struct HomeCardLoadedBody<Donut: View, Subline: View, Extra: View>: View {
+private struct HomeCardLoadedBody<Donut: View, BottomLine1: View, BottomLine2: View, Extra: View>: View {
     let label: String
     let amountText: String
     let amountColor: Color
@@ -1537,7 +1551,8 @@ private struct HomeCardLoadedBody<Donut: View, Subline: View, Extra: View>: View
     let amountAccessibilityIdentifier: String
     let amountAccessibilityLabel: String
     let donut: Donut
-    let subline: Subline
+    let bottomLine1: BottomLine1
+    let bottomLine2: BottomLine2
     let extra: Extra
 
     init(
@@ -1549,7 +1564,8 @@ private struct HomeCardLoadedBody<Donut: View, Subline: View, Extra: View>: View
         amountAccessibilityIdentifier: String,
         amountAccessibilityLabel: String,
         @ViewBuilder donut: () -> Donut,
-        @ViewBuilder subline: () -> Subline,
+        @ViewBuilder bottomLine1: () -> BottomLine1,
+        @ViewBuilder bottomLine2: () -> BottomLine2,
         @ViewBuilder extra: () -> Extra
     ) {
         self.label = label
@@ -1560,7 +1576,8 @@ private struct HomeCardLoadedBody<Donut: View, Subline: View, Extra: View>: View
         self.amountAccessibilityIdentifier = amountAccessibilityIdentifier
         self.amountAccessibilityLabel = amountAccessibilityLabel
         self.donut = donut()
-        self.subline = subline()
+        self.bottomLine1 = bottomLine1()
+        self.bottomLine2 = bottomLine2()
         self.extra = extra()
     }
 
@@ -1580,24 +1597,31 @@ private struct HomeCardLoadedBody<Donut: View, Subline: View, Extra: View>: View
                 Spacer()
                 donut
             }
-            subline
-            extra
-            HStack {
+            // The bottom block: fixed two-line slot + chevron,
+            // vertically centred on the slot — the same exact
+            // position on both cards, whatever the lines say.
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    bottomLine1
+                    bottomLine2
+                }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color(hex: "#9aa3af"))
             }
+            extra
         }
     }
 }
 
 /// Build 71: the ONE shared loading skeleton for the Spending hero
 /// and the Tzedaka card — built from the same structure as
-/// `HomeCardLoadedBody` (label block, amount + donut row, subline
-/// bar, chevron row), so the two skeletons look identical and each
-/// one mirrors its loaded card. Both cards pass the same sizes, so
-/// the skeletons cannot drift apart either.
+/// `HomeCardLoadedBody` (label block, amount + donut row, the
+/// fixed two-line bottom block with the chevron at its right,
+/// vertically centred), so the two skeletons look identical and
+/// each one mirrors its loaded card. Both cards pass the same
+/// sizes, so the skeletons cannot drift apart either.
 private struct HomeCardSkeletonBody: View {
     let amountSkeletonWidth: CGFloat
     let amountSkeletonHeight: CGFloat
@@ -1611,8 +1635,11 @@ private struct HomeCardSkeletonBody: View {
                 Spacer()
                 SkeletonBlock(width: donutSize, height: donutSize, cornerRadius: donutSize / 2)
             }
-            SkeletonBlock(width: 180, height: 14, cornerRadius: 6)
-            HStack {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    SkeletonBlock(width: 180, height: 14, cornerRadius: 6)
+                    SkeletonBlock(width: 200, height: 14, cornerRadius: 6)
+                }
                 Spacer()
                 SkeletonBlock(width: 13, height: 13, cornerRadius: 3)
             }
@@ -1864,15 +1891,18 @@ private struct HomeCardSkeletonBody: View {
     /// the card entirely, and the Weekly Allowance + Purchases
     /// stats moved into the Weekly sheet (owner, Nov 14, 2026).
     @ViewBuilder
-    private func heroLoadedContent(_ result: WeekResult) -> some View {
+    private func heroLoadedContent(_ result: WeekResult, includeDebtMath: Bool = true) -> some View {
         // Carried Debt fund (build 29): the week explains itself —
         // "Base $400.00 − Debt $100.00 = $300.00" — so the user
         // always sees WHY the week starts where it does (closes the
         // R6 P1-1 Home-side gap: Home used to show $0 with no
         // reason). Nil on the old server or when nothing was paid
         // this week, so the line appears exactly when it changes
-        // the number.
-        if let mathLine = result.debtMathLine(baseAllowanceCents: viewModel.allowanceCents) {
+        // the number. Dec 1, 2026: the simple hero renders this
+        // line as the bottom block's line 2 instead (same string,
+        // same logic), so it passes includeDebtMath: false — the
+        // retired classic hero keeps it inline here.
+        if includeDebtMath, let mathLine = result.debtMathLine(baseAllowanceCents: viewModel.allowanceCents) {
             Text(mathLine)
                 .font(.system(size: 14))
                 .foregroundStyle(DesignTokens.muted)
@@ -1963,7 +1993,7 @@ private struct HomeCardSkeletonBody: View {
             // the Tzedaka card renders — so the two cards'
             // elements sit at the same positions. The "Available"
             // label (build 70) stays above the amount, mirroring
-            // the Tzedaka card's "Ready to give". On iPhone the
+            // the Tzedaka card's label. On iPhone the
             // label + amount must not crowd or wrap — the label is
             // short and the amount already scales
             // (minimumScaleFactor 0.5).
@@ -1984,31 +2014,55 @@ private struct HomeCardSkeletonBody: View {
                 donut: {
                     spendingDonut(fraction: fraction, overBudget: overBudget, size: heroDonutSize, showUsedLabel: true)
                 },
-                subline: {
-                    // The simpler Home (build 46 — the mockup): the
-                    // spent line reads "$236.42 spent so far" — the
-                    // spent figure in bold ink, "spent so far"
-                    // muted — and NO "· 59% used", because the ring
-                    // beside the amount already shows the
-                    // percentage. While no allowance is set the line
-                    // reads "Not set".
+                bottomLine1: {
+                    // Dec 1, 2026: line 1 of the fixed two-line
+                    // bottom block, in gold — the spent figure in
+                    // semibold gold, "spent so far" in regular
+                    // gold. While no allowance is set the line
+                    // reads "Not set" (muted, as before) — a
+                    // genuinely unset value, never a bare dash
+                    // (owner loading/empty language, Nov 12, 2026).
                     if viewModel.allowanceSet != false {
                         HStack(spacing: 0) {
                             Text(MoneyFormat.string(cents: result.chargesCents))
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(DesignTokens.ink)
+                                .foregroundStyle(DesignTokens.fundDeep)
                             Text(" spent so far")
                                 .font(.system(size: 14))
-                                .foregroundStyle(DesignTokens.muted)
+                                .foregroundStyle(DesignTokens.fundDeep)
                         }
+                        .lineLimit(1)
                     } else {
                         Text("Not set")
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
                     }
                 },
+                bottomLine2: {
+                    // Line 2 of the bottom block, muted grey: the
+                    // debt-math line ("Base $400.00 − Debt $50.00
+                    // = $350.00") — the same string and logic as
+                    // heroLoadedContent, including the no-debt
+                    // case. No payment this week means no math to
+                    // explain, so the line is blank — the slot
+                    // stays two lines tall either way.
+                    if let mathLine = result.debtMathLine(baseAllowanceCents: viewModel.allowanceCents) {
+                        Text(mathLine)
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                            .lineLimit(1)
+                    } else {
+                        Text(" ")
+                            .font(.system(size: 14))
+                    }
+                },
                 extra: {
-                    heroLoadedContent(result)
+                    // The debt math already rides in the bottom
+                    // block above, so it is excluded here — the
+                    // remaining states (allowance error, Set Your
+                    // Weekly Allowance, empty-week hint) render
+                    // below the chevron and never move it.
+                    heroLoadedContent(result, includeDebtMath: false)
                 }
             )
         } else {
@@ -2125,7 +2179,10 @@ private struct HomeCardSkeletonBody: View {
     /// below it (nil when the fund has no sub-line). Nil while the
     /// fund's numbers are still loading (the caller shows
     /// skeletons); a failed load is `simpleCardFailed`, not nil.
-    private func simpleCardData(for section: FundSectionID) -> (label: String, amountText: String, subText: String?)? {
+    /// `givenCents` is the Tzedaka given-to-date figure (cumulative
+    /// since Nov 1, 2026, from the charity summary) — the Home
+    /// card's line 1 ("$X given so far"); nil for every other fund.
+    private func simpleCardData(for section: FundSectionID) -> (label: String, amountText: String, subText: String?, givenCents: Int?)? {
         switch section {
         case .spending:
             guard case .loaded(let result) = viewModel.week else { return nil }
@@ -2137,15 +2194,22 @@ private struct HomeCardSkeletonBody: View {
                 // same word the Savings card already uses.
                 label: "Available",
                 amountText: MoneyFormat.amountText(cents: result.availableCents, isMoneyIn: false),
-                subText: "\(MoneyFormat.string(cents: result.chargesCents)) spent · \(usedPercentText(result: result, capacity: capacity))"
+                subText: "\(MoneyFormat.string(cents: result.chargesCents)) spent · \(usedPercentText(result: result, capacity: capacity))",
+                givenCents: nil
             )
         case .charity:
             guard case .loaded(let summary) = viewModel.charity else { return nil }
             let rate = summary.defaultRateBp / 100
             return (
-                label: "Ready to give",
+                // Dec 1, 2026 (owner: the two Home cards must
+                // share one layout): the label is "Available",
+                // like the Spending card's — "Ready to give" is
+                // gone, so the label line sits in the same place
+                // on both cards.
+                label: "Available",
                 amountText: MoneyFormat.signedString(cents: summary.remainingCents),
-                subText: rate > 0 ? "Set aside for you — \(rate)% of income" : "Set aside for you"
+                subText: rate > 0 ? "Set aside for you — \(rate)% of income" : "Set aside for you",
+                givenCents: summary.givenCents
             )
         case .fund:
             guard case .loaded(let summary) = viewModel.fund else { return nil }
@@ -2153,14 +2217,16 @@ private struct HomeCardSkeletonBody: View {
             return (
                 label: "Available",
                 amountText: MoneyFormat.signedString(cents: summary.availableCents),
-                subText: pending > 0 ? "\(MoneyFormat.string(cents: pending)) pending" : nil
+                subText: pending > 0 ? "\(MoneyFormat.string(cents: pending)) pending" : nil,
+                givenCents: nil
             )
         case .debt:
             guard case .loaded(let result) = viewModel.week else { return nil }
             return (
                 label: "Still Owed",
                 amountText: MoneyFormat.signedString(cents: result.carriedDebtCents),
-                subText: nil
+                subText: nil,
+                givenCents: nil
             )
         }
     }
@@ -2272,7 +2338,14 @@ private struct HomeCardSkeletonBody: View {
                         // the amount + the Given ring side by side,
                         // like the Spending hero's amount + ring.
                         // The big number stays the Available
-                        // ("left to give").
+                        // ("left to give"). Dec 1, 2026: the bottom
+                        // block is the same fixed two-line slot as
+                        // Spending's — line 1 gold ("$X given so
+                        // far", from the charity summary's
+                        // givenCents, never hardcoded), line 2
+                        // muted ("Set aside for you — 10% of
+                        // income") — with the chevron centred on
+                        // the slot, in the same place as Spending's.
                         HomeCardLoadedBody(
                             label: data.label,
                             amountText: data.amountText,
@@ -2284,11 +2357,39 @@ private struct HomeCardSkeletonBody: View {
                             donut: {
                                 charityDonut(fraction: charityGivenFraction(), size: heroDonutSize)
                             },
-                            subline: {
+                            bottomLine1: {
+                                if let givenCents = data.givenCents {
+                                    HStack(spacing: 0) {
+                                        Text(MoneyFormat.string(cents: givenCents))
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(DesignTokens.fundDeep)
+                                        Text(" given so far")
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(DesignTokens.fundDeep)
+                                    }
+                                    .lineLimit(1)
+                                } else {
+                                    // Never expected (the charity
+                                    // data always carries
+                                    // givenCents) — a blank line, so
+                                    // the slot stays two lines tall.
+                                    Text(" ")
+                                        .font(.system(size: 14))
+                                }
+                            },
+                            bottomLine2: {
                                 if let subText = data.subText {
                                     Text(subText)
                                         .font(.system(size: 14))
                                         .foregroundStyle(DesignTokens.muted)
+                                        .lineLimit(1)
+                                } else {
+                                    // Never expected (the charity
+                                    // data always carries a sub-line)
+                                    // — a blank line, so the slot
+                                    // stays two lines tall.
+                                    Text(" ")
+                                        .font(.system(size: 14))
                                 }
                             },
                             extra: {
@@ -2478,7 +2579,7 @@ private struct HomeCardSkeletonBody: View {
 
     /// The amount for a quiet row: the fund's headline figure
     /// (Savings = Available, Overspent = the carried debt, Tzedaka
-    /// = Ready to give, Spending = Left to spend). Nil while its
+    /// = Available, Spending = Available). Nil while its
     /// source is still loading (the caller shows a skeleton row).
     private func quietAmountText(for section: FundSectionID) -> String? {
         switch section {
