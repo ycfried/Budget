@@ -938,45 +938,48 @@ public struct CharityIncomeHistory: View {
                 }
             }
         } detail: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("On \(MoneyFormat.fmtLong(row.incomeDate)) at \(MoneyFormat.formatRateBp(row.rateBp))% → commits \(MoneyFormat.formatCents(row.committedCents)).")
-                if !row.note.isEmpty {
-                    Text(row.note)
+            // Dec 1, 2026 (owner — the Correct button rendered as
+            // a huge empty dark card): the detail used to return
+            // TWO top-level views (text VStack + bare Button), so
+            // the button was a TupleView child under
+            // FundsActivityRow's .frame(maxWidth: .infinity) and
+            // stretched to the full panel width — and its tertiary
+            // fill (#2c2c2e in Dark Mode) is pixel-identical to the
+            // panel's inset fill, so no edge read as a button at
+            // all: one big empty dark slab with a floating word.
+            // Now one explicit VStack (like the cash-gift row
+            // below), the shared small tertiary button — the same
+            // size as Delete in this feed — pinned to its content
+            // by a trailing Spacer, with a hairline border so its
+            // edge reads against the panel in both modes. The
+            // Correct flow itself is untouched: it still sets
+            // correcting + opens the income form.
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("On \(MoneyFormat.fmtLong(row.incomeDate)) at \(MoneyFormat.formatRateBp(row.rateBp))% → commits \(MoneyFormat.formatCents(row.committedCents)).")
+                    if !row.note.isEmpty {
+                        Text(row.note)
+                    }
+                    if row.status == "reversed" {
+                        Text("Reversed — replaced by a correction.")
+                    }
                 }
-                if row.status == "reversed" {
-                    Text("Reversed — replaced by a correction.")
+                .font(.system(size: 14))
+                .foregroundStyle(DesignTokens.muted)
+                if row.status == "active" {
+                    HStack(spacing: 0) {
+                        FundsSmallTertiaryButton("Correct") {
+                            correcting = row
+                            openIncomeForm = true
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(DesignTokens.border, lineWidth: 1)
+                        )
+                        .accessibilityIdentifier("charity.correctIncomeButton")
+                        Spacer()
+                    }
                 }
-            }
-            .font(.system(size: 14))
-            .foregroundStyle(DesignTokens.muted)
-            if row.status == "active" {
-                // Build 48 (owner, Nov 19, 2026 — the Correct
-                // button is "tiny pill-shaped"): a proper-size
-                // button, not the small in-row style — 15pt
-                // semibold, 12pt vertical / 16pt horizontal
-                // padding, squarish rounded edges (cornerRadius 10,
-                // the no-pills rule). Same grey tertiary fill as
-                // the small style, so it introduces no new colour;
-                // it is simply big enough to read and tap as a
-                // button. This is the app's only Correct button
-                // (charity income correction); the other small
-                // in-row buttons (Delete, Show More, …) keep the
-                // small style.
-                Button {
-                    correcting = row
-                    openIncomeForm = true
-                } label: {
-                    Text("Correct")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(DesignTokens.ink)
-                        .padding(.vertical, 12)
-                        .padding(.horizontal, 16)
-                        .background(DesignTokens.tertiary)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 8)
-                .accessibilityIdentifier("charity.correctIncomeButton")
             }
         }
     }
