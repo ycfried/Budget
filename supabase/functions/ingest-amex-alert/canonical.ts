@@ -850,6 +850,12 @@ export type BankClaimIncoming = {
   // manually set marker is never blanked by a re-delivery whose
   // raw name carries no P2P signal.
   p2pMethod?: string | null;
+  // Plaid merchant logo URL (owner, Dec 1, 2026): the raw logo_url
+  // Plaid sends with the transaction, stored verbatim — never
+  // downloaded or re-hosted. Set on the claimed row only when
+  // present, so a re-delivery that carries no logo never blanks a
+  // stored one.
+  logoUrl?: string | null;
 };
 
 export async function buildBankClaimUpdate(
@@ -886,6 +892,12 @@ export async function buildBankClaimUpdate(
   // Zelle row corrected by hand) is never blanked by a re-delivery
   // whose raw name carries no P2P signal.
   if (incoming.p2pMethod) update.p2p_method = incoming.p2pMethod;
+  // Plaid logo (owner, Dec 1, 2026): a re-delivery refreshes the
+  // logo from the transaction, exactly like merchant/amount. Only
+  // when Plaid sent one — a null logo leaves the stored value
+  // alone, so a logo is never blanked by a re-delivery that
+  // carries none.
+  if (incoming.logoUrl) update.logo_url = incoming.logoUrl;
   return update;
 }
 
