@@ -166,24 +166,29 @@ public struct AuthView: View {
     }
 
     public var body: some View {
-        // Vertical balance (owner, Nov 11, 2026): the page was
-        // bunched at the top with a big empty area below. The content
-        // takes at least the full screen height and the spacers share
-        // the leftover space, so a short screen centers the content;
-        // a tall screen still scrolls normally.
+        // Vertical layout (owner, Dec 1, 2026 — the old centred
+        // layout floated the content mid-screen with a big empty
+        // area above the logo and another below Privacy · Terms):
+        // the logo sits near the top with modest padding, the form
+        // right under it, and the tagline + Privacy · Terms pinned
+        // at the bottom — ONE spacer between the form and the
+        // footer takes all the leftover space, never two spacers
+        // splitting it top and bottom. The content takes at least
+        // the full screen height, so a short screen still centres
+        // nothing and a tall screen still scrolls normally.
         GeometryReader { geometry in
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Spacer(minLength: 0)
                     AuthBrandHeader()
+                        .padding(.top, 8)
                     if showNameStep {
                         nameStep
                     } else {
                         signInPanel
                     }
+                    Spacer(minLength: 24)
                     AuthFooter()
                         .padding(.top, 8)
-                    Spacer(minLength: 0)
                 }
                 .padding(20)
                 // Pinned back button (owner, Nov 30, 2026 — Abi
