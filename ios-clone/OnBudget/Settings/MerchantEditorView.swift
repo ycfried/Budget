@@ -628,9 +628,20 @@ struct MerchantEditorView: View {
                 Text(TransactionFormatting.displayMerchant(viewModel.displayName.isEmpty ? viewModel.bankName : viewModel.displayName))
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
-                Text("From the bank: \(TransactionFormatting.displayMerchant(viewModel.fromBankLine))")
-                    .font(.system(size: 14))
-                    .foregroundStyle(DesignTokens.muted)
+                    .textSelection(.enabled)
+                // The bank name alone is selectable (owner, Dec 1,
+                // 2026): long-press to copy it, then paste it into
+                // "Show as" or "Words to match". The label stays
+                // plain text so a copy holds only the name.
+                HStack(spacing: 0) {
+                    Text("From the bank: ")
+                        .font(.system(size: 14))
+                        .foregroundStyle(DesignTokens.muted)
+                    Text(TransactionFormatting.displayMerchant(viewModel.fromBankLine))
+                        .font(.system(size: 14))
+                        .foregroundStyle(DesignTokens.muted)
+                        .textSelection(.enabled)
+                }
             }
         }
     }
