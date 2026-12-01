@@ -399,9 +399,19 @@ public struct TransactionIconView: View {
                 // tile. Google's zellepay.com favicon is only 48px,
                 // so it rendered blurry and the thin Z read like a
                 // lightning bolt. This is the real mark, not a
-                // redraw. PayPal / Venmo / Cash App stay on their
-                // favicons (128px, crisp).
+                // redraw. PayPal / Venmo stay on their favicons
+                // (128px, crisp); Cash App has its own bundled
+                // tile below (owner, Dec 1, 2026).
                 zelleTile
+            } else if isBundledCashApp {
+                // Real Cash App mark (owner, Dec 1, 2026): the
+                // bundled white $ from Cash App's own logo on the
+                // flat brand-green tile (#00d632 — the live
+                // favicon itself is a #00c244 → #00d64b gradient,
+                // so flat #00d632 is the judgment call). Same
+                // treatment as the Zelle tile above: the real mark,
+                // not a redraw.
+                cashAppTile
             } else if let url = faviconURL {
                 if let uiImage = faviconLoader.image(for: url) {
                     // Aspect fit (owner, Nov 22, 2026 — reverses
@@ -572,6 +582,35 @@ public struct TransactionIconView: View {
                 .interpolation(.high)
                 .scaledToFit()
                 .frame(width: size * 0.62 * (421.0 / 698.0), height: size * 0.62, alignment: .center)
+        }
+    }
+
+    /// True when this row is a Cash App payment AND the owner has
+    /// not removed the Cash App icon: the marker path (a clean-name
+    /// row with marker 'cash_app') and the name path ("CASH APP*...")
+    /// both count — `p2pMethod(for:marker:)` is the single
+    /// definition, so the bundled mark and the P2P filter can never
+    /// disagree. When false the row falls through to the favicon /
+    /// monogram path exactly as before. Mirrors `isBundledZelle`
+    /// (owner, Dec 1, 2026).
+    private var isBundledCashApp: Bool {
+        TransactionIconLookup.p2pMethod(for: merchant, marker: p2pMethod) == "cash_app"
+            && !TransactionIconLookup.removedIconDomains().contains("cash.app")
+    }
+
+    /// The real Cash App mark on the flat brand-green tile: the
+    /// bundled white $ (Cash App's own logo, `CashApp` imageset)
+    /// centred on the same tile the monogram fallback uses. The
+    /// asset is 497×698, so the frame keeps its aspect at 62% of
+    /// the tile height, exactly like the Zelle tile above.
+    private var cashAppTile: some View {
+        ZStack {
+            Color(hex: brandHex ?? "#00d632")
+            Image("CashApp")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size * 0.62 * (497.0 / 698.0), height: size * 0.62, alignment: .center)
         }
     }
 

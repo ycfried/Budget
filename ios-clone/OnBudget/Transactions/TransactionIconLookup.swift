@@ -326,11 +326,17 @@ public enum TransactionIconLookup {
     }
 
     /// The map lookup without the removed-icon exclusion — the
-    /// curated keyword map first, then a custom icon key recorded
+    /// owner's PICKED icon first (see `pickedIconDomain`: a pick
+    /// wins over the curated map, otherwise choosing could never
+    /// change a merchant that already has a curated icon), then
+    /// the curated keyword map, then a custom icon key recorded
     /// by an Upload. `merchantDomain` above is the public entry
     /// point; `iconURL` uses this one so a removed domain can
     /// suppress even a curated override (HomeGoods).
     private static func rawMerchantDomain(for merchant: String) -> String? {
+        if let picked = pickedIconDomain(for: merchant) {
+            return picked
+        }
         if let domain = MerchantKeywordMatch.bestMatch(in: merchant, from: merchantDomains.map { (keyword: $0.keyword, value: $0.domain) }) {
             return domain
         }
@@ -482,9 +488,10 @@ public enum TransactionIconLookup {
     ///   5. the curated domain favicon (or higher-resolution
     ///      override), then the monogram fallback when nothing
     ///      resolves.
-    /// The bundled Zelle mark is NOT decided here — the view
-    /// checks `isBundledZelle` before this, so a Zelle row never
-    /// reaches the Plaid logo even when Plaid also sent one.
+    /// The bundled Zelle / Cash App marks are NOT decided here —
+    /// the view checks `isBundledZelle` / `isBundledCashApp`
+    /// before this, so a Zelle or Cash App row never reaches the
+    /// Plaid logo even when Plaid also sent one.
     public static func iconURL(for merchant: String, marker: String?, logoURL: URL?) -> URL? {
         if let method = normalizedP2PMethod(marker),
            let domain = p2pMethodDomains.first(where: { $0.method == method })?.domain {
@@ -609,6 +616,57 @@ public enum TransactionIconLookup {
     public static func clearStaleGuessedIconData() {
         UserDefaults.standard.removeObject(forKey: "hb-merchant-guessed-domains")
         UserDefaults.standard.removeObject(forKey: "hb-merchant-rejected-guesses")
+    }
+
+    /// Merchant → icon-domain map the owner PICKED from the known
+    /// icons (owner, Dec 1, 2026 — merchant-editor rethink): the
+    /// editor's Choose lets a merchant wear any built-in brand or
+    /// bank icon. The value is a real domain ("amazon.com"), and
+    /// domains are shared freely between merchants — unlike the
+    /// upload slugs in `customIconDomains`, which must stay unique
+    /// as Storage keys. A pick wins over the curated map (see
+    /// `rawMerchantDomain`); choosing also clears any earlier
+    /// removal of that domain, so a re-picked icon always shows.
+    private static let pickedIconDomainsKey = "hb-merchant-picked-icon-domains"
+
+    public static func pickedIconDomains() -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: pickedIconDomainsKey) as? [String: String] ?? [:]
+    }
+
+    public static func pickedIconDomain(for merchant: String) -> String? {
+        pickedIconDomains()[customIconKey(for: merchant)]
+    }
+
+    public static func recordPickedIconDomain(_ domain: String, forMerchant merchant: String) {
+        var stored = pickedIconDomains()
+        stored[customIconKey(for: merchant)] = domain.lowercased()
+        UserDefaults.standard.set(stored, forKey: pickedIconDomainsKey)
+        clearRemovedIconDomain(domain)
+    }
+
+    public static func clearPickedIconDomain(forMerchant merchant: String) {
+        var stored = pickedIconDomains()
+        stored.removeValue(forKey: customIconKey(for: merchant))
+        UserDefaults.standard.set(stored, forKey: pickedIconDomainsKey)
+    }
+
+    /// Every icon the app already knows, for the editor's Choose
+    /// picker (owner, Dec 1, 2026): the built-in merchant brands
+    /// plus the banks — the keyword the row wears and the domain
+    /// its favicon comes from. Deduped by domain, so one row per
+    /// icon, not per keyword ("cash app" / "cashapp" share one).
+    public static var knownIcons: [(keyword: String, domain: String, isBank: Bool)] {
+        var seen = Set<String>()
+        var out: [(keyword: String, domain: String, isBank: Bool)] = []
+        for entry in merchantDomains {
+            guard seen.insert(entry.domain).inserted else { continue }
+            out.append((keyword: entry.keyword, domain: entry.domain, isBank: false))
+        }
+        for entry in bankDomains {
+            guard seen.insert(entry.domain).inserted else { continue }
+            out.append((keyword: entry.keyword, domain: entry.domain, isBank: true))
+        }
+        return out
     }
 
     // MARK: - Owner-managed icon state (build 99, Merchant Rules)
