@@ -23,7 +23,9 @@
 		D101D101D101D101D101D101 /* SettingsShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = C101C101C101C101C101C101 /* SettingsShared.swift */; };
 		D102D102D102D102D102D102 /* ProfileSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C102C102C102C102C102C102 /* ProfileSettingsView.swift */; };
 		D103D103D103D103D103D103 /* MembersSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C103C103C103C103C103C103 /* MembersSettingsView.swift */; };
-		D106D106D106D106D106D106 /* MerchantNamesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C106C106C106C106C106C106 /* MerchantNamesSettingsView.swift */; };
+		D113D113D113D113D113D113 /* MerchantEntries.swift in Sources */ = {isa = PBXBuildFile; fileRef = C111C111C111C111C111C111 /* MerchantEntries.swift */; };
+		D114D114D114D114D114D114 /* MerchantListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C112C112C112C112C112C112 /* MerchantListView.swift */; };
+		D115D115D115D115D115D115 /* MerchantEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C113C113C113C113C113C113 /* MerchantEditorView.swift */; };
 		D104D104D104D104D104D104 /* ConnectedAccountsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C104C104C104C104C104C104 /* ConnectedAccountsView.swift */; };
 		D105D105D105D105D105D105 /* EmailAlertsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C105C105C105C105C105C105 /* EmailAlertsView.swift */; };
 		D107D107D107D107D107D107 /* PastWeeksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C107C107C107C107C107C107 /* PastWeeksView.swift */; };
@@ -141,7 +143,9 @@
 		C101C101C101C101C101C101 /* SettingsShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsShared.swift; sourceTree = "<group>"; };
 		C102C102C102C102C102C102 /* ProfileSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileSettingsView.swift; sourceTree = "<group>"; };
 		C103C103C103C103C103C103 /* MembersSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MembersSettingsView.swift; sourceTree = "<group>"; };
-		C106C106C106C106C106C106 /* MerchantNamesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MerchantNamesSettingsView.swift; sourceTree = "<group>"; };
+		C111C111C111C111C111C111 /* MerchantEntries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MerchantEntries.swift; sourceTree = "<group>"; };
+		C112C112C112C112C112C112 /* MerchantListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MerchantListView.swift; sourceTree = "<group>"; };
+		C113C113C113C113C113C113 /* MerchantEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MerchantEditorView.swift; sourceTree = "<group>"; };
 		C104C104C104C104C104C104 /* ConnectedAccountsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectedAccountsView.swift; sourceTree = "<group>"; };
 		C105C105C105C105C105C105 /* EmailAlertsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmailAlertsView.swift; sourceTree = "<group>"; };
 		C107C107C107C107C107C107 /* PastWeeksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PastWeeksView.swift; sourceTree = "<group>"; };
@@ -331,7 +335,9 @@
 				C101C101C101C101C101C101 /* SettingsShared.swift */,
 				C102C102C102C102C102C102 /* ProfileSettingsView.swift */,
 				C103C103C103C103C103C103 /* MembersSettingsView.swift */,
-				C106C106C106C106C106C106 /* MerchantNamesSettingsView.swift */,
+				C111C111C111C111C111C111 /* MerchantEntries.swift */,
+				C112C112C112C112C112C112 /* MerchantListView.swift */,
+				C113C113C113C113C113C113 /* MerchantEditorView.swift */,
 				C104C104C104C104C104C104 /* ConnectedAccountsView.swift */,
 				C105C105C105C105C105C105 /* EmailAlertsView.swift */,
 				C107C107C107C107C107C107 /* PastWeeksView.swift */,
@@ -593,7 +599,9 @@
 				D101D101D101D101D101D101 /* SettingsShared.swift in Sources */,
 				D102D102D102D102D102D102 /* ProfileSettingsView.swift in Sources */,
 				D103D103D103D103D103D103 /* MembersSettingsView.swift in Sources */,
-				D106D106D106D106D106D106 /* MerchantNamesSettingsView.swift in Sources */,
+				D113D113D113D113D113D113 /* MerchantEntries.swift in Sources */,
+				D114D114D114D114D114D114 /* MerchantListView.swift in Sources */,
+				D115D115D115D115D115D115 /* MerchantEditorView.swift in Sources */,
 				D104D104D104D104D104D104 /* ConnectedAccountsView.swift in Sources */,
 				D105D105D105D105D105D105 /* EmailAlertsView.swift in Sources */,
 				D107D107D107D107D107D107 /* PastWeeksView.swift in Sources */,
