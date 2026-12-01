@@ -36,6 +36,11 @@ struct OnBudgetApp: App {
         // that remembered THE Timepiece's clock cannot resurface
         // it. Idempotent — safe on every launch.
         TransactionIconLookup.clearStaleGuessedIconData()
+        // Owner, Dec 1, 2026 (merchant icons): warm the
+        // server-curated + lookup icon lists from the on-device
+        // cache, so the resolver has them before the first
+        // network fetch of the session completes.
+        TransactionIconLookup.warmServerIconLists()
     }
 
     var body: some Scene {

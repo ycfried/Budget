@@ -94,6 +94,14 @@ struct MerchantEntry: Identifiable {
     /// means all accounts (today's behaviour).
     var scopeSuffixes: [String]? { backingRule?.scopeSuffixes }
 
+    /// The icon domain saved on the entry's rule, if any (owner,
+    /// Dec 1, 2026 — merchant icons): the icon is part of the
+    /// rule — it applies to the rows the rule covers, inside its
+    /// scope, and it survives a rename (the old per-device pick,
+    /// keyed by the bank name, stopped matching once the row
+    /// wore the new display name).
+    var iconDomain: String? { backingRule?.iconDomain }
+
     /// The list row's account tag for a scoped entry ("··1005",
     /// "··1005, ··1636") — nil when the rule applies to all
     /// accounts, so unscoped rows read exactly as before.

@@ -369,24 +369,38 @@ public struct TransactionIconView: View {
     /// marker:logoURL:)`): a user-set custom icon and a removed
     /// icon both still win over it.
     let plaidLogoURL: URL?
+    /// The row's card suffix (`transactions.card_suffix`), when
+    /// known. A scoped rule's icon applies only to rows on a
+    /// picked account (owner, Dec 1, 2026 — merchant icons), so
+    /// the resolver needs the suffix to match the rule's scope.
+    /// Nil matches all-accounts rules only.
+    let cardSuffix: String?
     let size: CGFloat
 
     /// The shared favicon loader (build 34): cached images render
-    /// instantly, and a failed load retries instead of leaving the
-    /// monogram forever (see FaviconImageLoader above).
+    /// instantly, and a failed load retries instead of leaving
+    /// the monogram forever (see FaviconImageLoader above).
     @ObservedObject private var faviconLoader = FaviconImageLoader.shared
+
+    /// The shared icon-refresh bump (owner, Dec 1, 2026 —
+    /// merchant icons): when a server lookup resolves an icon
+    /// for a merchant that had none, this view re-renders with
+    /// it — the row shows the monogram until the lookup lands,
+    /// never a delay.
+    @ObservedObject private var iconRefresh = TransactionIconLookup.iconRefresh
 
     /// Single initializer (merchant-first, the spelling every call
     /// site uses). A second institutionName-first init existed here
     /// and made a merchant-only call ambiguous — both inits matched
     /// it — so it was removed (CI run 42721951443); the one
     /// institutionName-first call site was reordered instead.
-    public init(merchant: String, institutionName: String? = nil, isBankRow: Bool = false, p2pMethod: String? = nil, plaidLogoURL: URL? = nil, size: CGFloat = 40) {
+    public init(merchant: String, institutionName: String? = nil, isBankRow: Bool = false, p2pMethod: String? = nil, plaidLogoURL: URL? = nil, cardSuffix: String? = nil, size: CGFloat = 40) {
         self.institutionName = institutionName
         self.merchant = merchant
         self.isBankRow = isBankRow
         self.p2pMethod = p2pMethod
         self.plaidLogoURL = plaidLogoURL
+        self.cardSuffix = cardSuffix
         self.size = size
     }
 
@@ -490,7 +504,7 @@ public struct TransactionIconView: View {
         // curated domain. (Build 57 removed the auto-guess: no
         // guessed domain is ever fetched or remembered — an
         // unmapped merchant keeps the monogram.)
-        .task(id: merchant) { TransactionIconLookup.recordNeedsIcon(merchant, marker: p2pMethod, logoURL: plaidLogoURL) }
+        .task(id: merchant) { TransactionIconLookup.recordNeedsIcon(merchant, marker: p2pMethod, logoURL: plaidLogoURL, cardSuffix: cardSuffix) }
     }
 
     /// Merchant icon first — a curated higher-resolution
@@ -518,7 +532,7 @@ public struct TransactionIconView: View {
     /// icon and a removed icon both still win over it (see
     /// `TransactionIconLookup.iconURL(for:marker:logoURL:)`).
     private var faviconURL: URL? {
-        if let url = TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod, logoURL: plaidLogoURL) {
+        if let url = TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod, logoURL: plaidLogoURL, cardSuffix: cardSuffix) {
             return url
         }
         guard isBankRow,
@@ -547,8 +561,8 @@ public struct TransactionIconView: View {
     /// seeded copy — the same brand's logo, and the Plaid logo
     /// only ever changes what an UNMAPPED merchant shows.
     private var logoDomain: String? {
-        if TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod, logoURL: plaidLogoURL) != nil {
-            return TransactionIconLookup.resolvedDomain(for: merchant, marker: p2pMethod)
+        if TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod, logoURL: plaidLogoURL, cardSuffix: cardSuffix) != nil {
+            return TransactionIconLookup.resolvedDomain(for: merchant, marker: p2pMethod, cardSuffix: cardSuffix)
         }
         guard isBankRow else { return nil }
         return TransactionIconLookup.bankDomain(for: institutionName)

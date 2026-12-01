@@ -648,6 +648,11 @@ public final class FundsViewModel: ObservableObject {
     private func loadMerchantRules() async {
         do {
             merchantRules = try await context.client.postgrest.merchantRules(householdId: context.householdId)
+            // The icon resolver reads the rules synchronously
+            // (the rule's icon survives a rename — owner, Dec 1,
+            // 2026, merchant icons), so hand them over as soon
+            // as they land.
+            TransactionIconLookup.setRuleIconRules(merchantRules)
         } catch {
             merchantRules = []
         }
@@ -2839,6 +2844,11 @@ public final class FundsViewModel: ObservableObject {
             let aliases = try await aliasesLoad
             let separations = try await separationsLoad
             let merchants = try await merchantsLoad
+            // The icon resolver reads the rules synchronously
+            // (the rule's icon survives a rename — owner, Dec 1,
+            // 2026, merchant icons), so hand them over as soon
+            // as they land.
+            TransactionIconLookup.setRuleIconRules(rules)
             let entries = MerchantEntries.build(merchants: merchants, rules: rules, aliases: aliases)
             merchantPairEntries = entries
             merchantPairCandidates = MerchantEntries.candidates(entries: entries, aliases: aliases, separations: separations)
