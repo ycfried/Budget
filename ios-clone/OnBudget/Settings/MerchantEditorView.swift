@@ -770,6 +770,14 @@ struct MerchantEditorView: View {
             }
         }
         .background(DesignTokens.background)
+        // iPad width (owner, Dec 1, 2026 — "Way too thin for an
+        // iPad?"): the fitted sheet sized to the content's
+        // narrow ideal width, a skinny centred column with
+        // "From the bank:" wrapping awkwardly. 560pt in the
+        // regular size class, full-width on iPhone — the same
+        // treatment as the Actions sheet (600pt) and the Weekly
+        // Budget sheet. The fitted height is unchanged.
+        .frame(width: horizontalSizeClass == .regular ? 560 : nil)
         .editorSheetSizing(sheetHeight: sheetHeight, horizontalSizeClass: horizontalSizeClass)
         .onPreferenceChange(EditorContentHeightKey.self) { contentHeight = $0 }
         .onPreferenceChange(EditorHeaderHeightKey.self) { headerHeight = $0 }
