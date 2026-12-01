@@ -219,7 +219,12 @@ public enum DesignTokens {
     public static let toastSuccessTextDarkHex = "#4ade80"
     public static let toastInfoBackgroundDarkHex = "#16233d"
     public static let toastInfoTextDarkHex = "#7db3ff"
-    public static let skeletonDarkHex = "#2c2c2e"
+    // The dark skeleton was #2c2c2e — on a pure-black sheet
+    // background it read as blank (owner, Dec 1, 2026 — the
+    // merchant editor opened "blank" in dark mode while
+    // loading). #3a3a3c is still a neutral skeleton grey, but
+    // unmistakably visible on black.
+    public static let skeletonDarkHex = "#3a3a3c"
     public static let softFillDarkHex = "#1c2b4d"
     public static let softBorderDarkHex = "#2c3d5c"
     public static let trackDarkHex = "#3a3a3c"
