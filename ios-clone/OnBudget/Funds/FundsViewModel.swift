@@ -1748,15 +1748,28 @@ public final class FundsViewModel: ObservableObject {
     // MARK: - Recurring expenses (build 67, owner Nov 23, 2026)
 
     /// Save the expense editor's changes (name / amount /
-    /// frequency) for one expense. Edits the expense row only —
-    /// the linked transaction's own amount is never touched.
+    /// frequency) for one expense. Owner, Dec 1, 2026 — the
+    /// editor's Name IS the merchant's name: saving renames the
+    /// merchant (display name, everywhere — the bank name never
+    /// changes) and the expense takes that name. The display name
+    /// is stored UPPER, like every merchant name. The linked
+    /// transaction's own amount is never touched. An expense with
+    /// no linked transaction (created from scratch) has no
+    /// merchant to rename — its name is just the expense's own.
     /// Refreshes, so the list, the Weekly sheet row and the
     /// Calculator all read the new figures at once.
     public func updateExpense(_ expense: RecurringExpense, name: String, amountCents: Int, frequency: ExpenseFrequency) async -> Bool {
         var succeeded = false
         await guarded("update-expense", title: "Could Not Save Expense") {
+            let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            if let transactionId = expense.transactionId {
+                let bankName = allTransactions.first(where: { $0.id == transactionId })?.merchant
+                try await MerchantRename.applyMerchantDisplayName(
+                    client: context.client, householdId: context.householdId, bankName: bankName,
+                    transactionId: transactionId, displayName: displayName)
+            }
             try await context.client.rpcs.updateRecurringExpense(
-                pExpenseId: expense.id, pName: name, pAmountCents: amountCents, pFrequency: frequency)
+                pExpenseId: expense.id, pName: displayName, pAmountCents: amountCents, pFrequency: frequency)
             succeed("Expense saved.")
             succeeded = true
             await refresh()

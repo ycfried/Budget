@@ -421,7 +421,15 @@ public struct TransactionActionsSheet: View {
             case .charity:
                 return SheetAction(id: .charity, label: charityName, subline: "Current category", colorHex: style.colorHex, icon: style.icon, isCurrent: true)
             default:
-                return SheetAction(id: .reclassifyTo(transaction.kind), label: Self.kindLabel(transaction.kind, charityName: charityName), subline: "Current category", colorHex: style.colorHex, icon: style.icon, isCurrent: true)
+                // Owner, Dec 1, 2026 — the checked Expense row is
+                // tappable and opens the expense editor, so its
+                // subline says what tapping does instead of just
+                // marking it current. Every other kind stays a
+                // plain "Current category" indicator.
+                let subline = transaction.kind == .expense
+                    ? "Tap to edit name, amount, and how often"
+                    : "Current category"
+                return SheetAction(id: .reclassifyTo(transaction.kind), label: Self.kindLabel(transaction.kind, charityName: charityName), subline: subline, colorHex: style.colorHex, icon: style.icon, isCurrent: true)
             }
         }
 
@@ -886,11 +894,12 @@ public struct TransactionActionsSheet: View {
         case .extraFund: return "Cover with \(extraFundName)"
         case .linkCandidates: return "Link Refund to Purchase"
         case .unlinkConfirm: return "Unlink Refund"
-        case .reclassifyReason(let kind):
-            // Build 67: tagging as an Expense is a reclassify
-            // with a different outcome (and its own editor after),
-            // so its title says so.
-            return kind == .expense ? "Tag as Expense" : "Reclassify Transaction"
+        case .reclassifyReason:
+            // Owner, Dec 1, 2026 — the expense path no longer
+            // comes here (the Expense row tags and opens the
+            // editor straight away), so there is no "Tag as
+            // Expense" title any more.
+            return "Reclassify Transaction"
         case .excludeConfirm: return "Exclude Transaction"
         // Build 64 (F-29): was "Designate as …" — the old name;
         // the action is "Add to …", so the confirm title matches it.
@@ -1019,23 +1028,43 @@ public struct TransactionActionsSheet: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Self.actionColor(action.colorHex))
         }
-        if action.isCurrent {
-            HStack(spacing: 12) {
-                chip
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(action.label)
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(Self.actionColor(action.colorHex))
-                    Text(action.subline)
-                        .font(.system(size: 14))
-                        .foregroundStyle(DesignTokens.muted)
-                }
-                Spacer()
-                Image(systemName: "checkmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DesignTokens.primary)
+        // The current-category row content is shared: the checked
+        // Expense row renders the same current look (checkmark, no
+        // chevron) but wrapped in a Button — see below.
+        let currentRow = HStack(spacing: 12) {
+            chip
+            VStack(alignment: .leading, spacing: 2) {
+                Text(action.label)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(Self.actionColor(action.colorHex))
+                Text(action.subline)
+                    .font(.system(size: 14))
+                    .foregroundStyle(DesignTokens.muted)
             }
-            .padding(.vertical, 12)
+            Spacer()
+            Image(systemName: "checkmark")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DesignTokens.primary)
+        }
+        if action.isCurrent {
+            // Owner, Dec 1, 2026 — the Expense row IS the editor:
+            // the checked Expense row is tappable and opens the
+            // expense editor. Every other current category stays
+            // a non-Button indicator, not a tappable action and
+            // never a greyed-out button (build 54).
+            if action.id == .reclassifyTo(.expense) {
+                Button {
+                    select(action.id)
+                } label: {
+                    currentRow
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                currentRow
+                    .padding(.vertical, 12)
+            }
         } else {
             // Whole-row tap target (owner, Nov 15, 2026
             // app-wide pass): `.contentShape(Rectangle())`
@@ -1089,6 +1118,33 @@ public struct TransactionActionsSheet: View {
             // charity path honest if one is ever constructed.
             if kind == .charity {
                 flow = .charityConfirm
+            } else if kind == .expense {
+                // Owner, Dec 1, 2026 — the Expense row IS the
+                // editor: tapping it tags the transaction (no
+                // reason screen — the reason only ever fed the
+                // audit log) and opens the full expense editor
+                // straight away; tapping it again when it is
+                // already the current category opens the same
+                // editor for the existing expense. No new row on
+                // the Actions page. The tag waits in
+                // `pendingTaggedExpense` and the editor opens
+                // once this sheet has dismissed, same as the old
+                // reason-screen flow did.
+                guard !isWorking else { return }
+                if transaction.kind == .expense {
+                    Task { await openExistingExpenseEditor() }
+                } else {
+                    isWorking = true
+                    Task {
+                        if let expense = await viewModel.tagExpense(transaction, reason: "") {
+                            isWorking = false
+                            viewModel.pendingTaggedExpense = expense
+                            onDismiss()
+                        } else {
+                            isWorking = false
+                        }
+                    }
+                }
             } else {
                 flow = .reclassifyReason(kind)
             }
@@ -1132,6 +1188,29 @@ public struct TransactionActionsSheet: View {
             showMerchantEditor = true
         case .delete:
             flow = .deleteConfirm
+        }
+    }
+
+    /// Open the expense editor for the transaction's EXISTING
+    /// expense (owner, Dec 1, 2026 — tapping the checked Expense
+    /// row). Loads the household's expenses and picks the one
+    /// linked to this transaction, then opens it through the same
+    /// `pendingTaggedExpense` presentation the tag flow uses, so
+    /// the editor opens once this sheet has dismissed. A missing
+    /// expense (or a failed load) is a red toast, never silence.
+    private func openExistingExpenseEditor() async {
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let expenses = try await viewModel.client.postgrest.recurringExpenses(householdId: viewModel.householdId)
+            if let expense = expenses.first(where: { $0.transactionId == transaction.id }) {
+                viewModel.pendingTaggedExpense = expense
+                onDismiss()
+            } else {
+                viewModel.showConfirmation("Couldn't find that expense. Try again.", kind: .error)
+            }
+        } catch {
+            viewModel.showConfirmation(OnBudgetError.displayMessage(for: error), kind: .error)
         }
     }
 
@@ -1548,9 +1627,7 @@ public struct TransactionActionsSheet: View {
     private func reclassifyReasonContent(kind: TransactionKind) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             summaryHeader
-            Text(kind == .expense
-                 ? "Give a reason for tagging this transaction as a recurring expense. It stops counting toward weekly spending, and appears in Recurring Expenses."
-                 : "Give a reason for reclassifying this transaction.")
+            Text("Give a reason for reclassifying this transaction.")
                 .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.ink)
             VStack(alignment: .leading, spacing: 6) {
@@ -1575,7 +1652,11 @@ public struct TransactionActionsSheet: View {
             // Build 70, item 5 (owner, Nov 24, 2026): the Cancel
             // button is gone — the header back chevron + swipe-
             // right return to the list, so Cancel duplicated them.
-            Button(kind == .expense ? "Tag as Expense" : "Continue") {
+            // Owner, Dec 1, 2026 — the Reason screen is gone from
+            // the expense path (the Expense row tags and opens the
+            // editor straight away); only the other kinds come
+            // here, and the reason still feeds their audit log.
+            Button("Continue") {
                 Task {
                     let reason = reclassifyReason.trimmingCharacters(in: .whitespaces)
                     guard !reason.isEmpty else {
@@ -1583,27 +1664,9 @@ public struct TransactionActionsSheet: View {
                         return
                     }
                     isWorking = true
-                    if kind == .expense {
-                        // Build 67: tagging is NOT the plain
-                        // reclassify RPC — it also creates the
-                        // expense row. On success the Actions
-                        // sheet closes and the expense editor
-                        // opens from the sheet's onDismiss (see
-                        // pendingTaggedExpense) — the 400ms sleep
-                        // is gone (owner, Nov 25, 2026 — same fix
-                        // as build 78 item 9).
-                        if let expense = await viewModel.tagExpense(transaction, reason: reason) {
-                            isWorking = false
-                            viewModel.pendingTaggedExpense = expense
-                            onDismiss()
-                        } else {
-                            isWorking = false
-                        }
-                    } else {
-                        let ok = await viewModel.reclassify(transaction, to: kind, reason: reason)
-                        isWorking = false
-                        if ok { onDismiss() }
-                    }
+                    let ok = await viewModel.reclassify(transaction, to: kind, reason: reason)
+                    isWorking = false
+                    if ok { onDismiss() }
                 }
             }
             .buttonStyle(PrimaryButtonStyle())

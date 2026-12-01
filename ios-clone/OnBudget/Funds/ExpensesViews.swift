@@ -523,9 +523,20 @@ public struct ExpenseEditorSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Name")
+                        // Owner, Dec 1, 2026 — the Name IS the
+                        // merchant's name: saving renames the
+                        // merchant (display name, everywhere) and
+                        // the expense takes that name. A from-scratch
+                        // expense has no merchant, so its name is
+                        // just the expense's own.
+                        Text(expense.transactionId != nil ? "Merchant Name" : "Name")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)
+                        if expense.transactionId != nil {
+                            Text("Shown for this merchant everywhere.")
+                                .font(.system(size: 13))
+                                .foregroundStyle(DesignTokens.muted)
+                        }
                         FundsTextField("Name", text: $name)
                     }
                     VStack(alignment: .leading, spacing: 6) {
