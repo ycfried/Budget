@@ -17,7 +17,11 @@
 --   (b) SQL merge (try_auto_merge_bank_email -> merge_bank_email_pair):
 --       a NEW bank row is inserted and the email row is excluded. THIS file
 --       fixes (b): merge_bank_email_pair now calls carry_merge_state before
---       excluding the email row. The manual Review merge
+--       excluding the email row, and gains the Build 68 refund-link guard
+--       the manual path already had (the unconditional repoint aborted
+--       the whole auto-merge for every non-charge pair — income, charity,
+--       refund — because repoint_refund_links raises when its target is
+--       not a live purchase). The manual Review merge
 --       (resolve_duplicate_candidate 'merge') folds the same way, so it
 --       calls the same helper.
 --
@@ -204,7 +208,9 @@ grant execute on function public.carry_merge_state(uuid, uuid) to service_role;
 
 -- 2. merge_bank_email_pair — REPLACEMENT, based on the LIVE definition
 -- (which already had the Nov 20 repoint_refund_links call the repo file
--- lacked) + the carry call. Everything else is unchanged from live.
+-- lacked) + the carry call + the Build 68 refund-link guard (the
+-- unconditional repoint aborted the merge for non-charge pairs).
+-- Everything else is unchanged from live.
 create or replace function public.merge_bank_email_pair(
   p_bank_id uuid, p_email_id uuid, p_reason text)
 returns uuid
@@ -251,7 +257,22 @@ begin
   -- when the refund arrived. Excluding it without moving the link
   -- strands the refund on an excluded purchase, where it restores
   -- nothing. Move live linked refunds to the kept bank row.
-  perform public.repoint_refund_links(p_email_id, p_bank_id);
+  -- Build 68 guard (Nov 23, 2026 — Toiremorg charity case), mirrored
+  -- from resolve_duplicate_candidate: repoint_refund_links RAISES
+  -- when the target is not a live purchase, which aborted the whole
+  -- auto-merge for every non-charge pair (income, charity, refund…).
+  -- Only re-point when the bank row is a LIVE PURCHASE; otherwise
+  -- unlink the email row's refunds so they can re-link or fall to
+  -- the unlinked fallback, and let the merge proceed.
+  if exists (select 1 from public.transactions
+              where id = p_bank_id
+                and kind in ('charge', 'fund_charge')
+                and excluded is not true
+                and state not in ('excluded', 'reversed')) then
+    perform public.repoint_refund_links(p_email_id, p_bank_id);
+  else
+    perform public.repoint_refund_links(p_email_id, null);
+  end if;
   insert into public.duplicate_candidates
     (household_id, canonical_transaction_id, duplicate_transaction_id, reason,
      merchant_a, merchant_b, status, resolution_note, resolved_at)
