@@ -1259,11 +1259,19 @@ struct P2PMethodChips: View {
                     Button {
                         onChoose(choice)
                     } label: {
-                        HStack(spacing: 6) {
+                        // Owner, Dec 1, 2026 (one-line rule): the
+                        // icon sits ABOVE the label, not beside
+                        // it — side by side, "Cash App" + its
+                        // icon needed ~94pt in an ~83pt chip on
+                        // iPhone and wrapped to two lines. Stacked,
+                        // the label gets the whole chip width and
+                        // stays on one line.
+                        VStack(spacing: 4) {
                             TransactionIconView(merchant: "", p2pMethod: choice.ruleValue, size: 26)
                             Text(choice.label)
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(DesignTokens.ink)
+                                .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
@@ -1297,6 +1305,7 @@ struct P2PMethodChips: View {
                     }
                     Text("Not a P2P payment")
                         .font(.system(size: 14))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(current == .notP2P ? DesignTokens.primary : DesignTokens.muted)
             }

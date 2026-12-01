@@ -748,6 +748,7 @@ struct MerchantEditorView: View {
                             .foregroundStyle(DesignTokens.muted)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
+                            .lineLimit(1)
                     }
                     .padding()
                     .background(
@@ -862,9 +863,14 @@ struct MerchantEditorView: View {
     // MARK: - Sections
 
     /// Big icon + name + "From the bank: …" (naming rule point
-    /// 3: the bank name never disappears).
+    /// 3: the bank name never disappears). Owner, Dec 1, 2026
+    /// (one-line rule): the label sits on its OWN line and the
+    /// bank name on its OWN full-width line below it — never the
+    /// label floating mid-way against a wrapped value, and the
+    /// name never wraps (ellipsis only if extremely long). The
+    /// display name is one line too.
     private var headerSection: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             TransactionIconView(
                 merchant: viewModel.bankName,
                 p2pMethod: viewModel.entry?.p2pMethod,
@@ -876,19 +882,20 @@ struct MerchantEditorView: View {
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
                     .textSelection(.enabled)
+                    .lineLimit(1)
                 // The bank name alone is selectable (owner, Dec 1,
                 // 2026): long-press to copy it, then paste it into
                 // "Show as" or "Words to match". The label stays
                 // plain text so a copy holds only the name.
-                HStack(spacing: 0) {
-                    Text("From the bank: ")
-                        .font(.system(size: 14))
-                        .foregroundStyle(DesignTokens.muted)
-                    Text(TransactionFormatting.displayMerchant(viewModel.fromBankLine))
-                        .font(.system(size: 14))
-                        .foregroundStyle(DesignTokens.muted)
-                        .textSelection(.enabled)
-                }
+                Text("From the bank:")
+                    .font(.system(size: 14))
+                    .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
+                Text(TransactionFormatting.displayMerchant(viewModel.fromBankLine))
+                    .font(.system(size: 14))
+                    .foregroundStyle(DesignTokens.muted)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
             }
         }
     }
@@ -916,8 +923,8 @@ struct MerchantEditorView: View {
             if viewModel.showNamingRule {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("One rule for this bank name — never two.")
-                    Text("The name you type shows on every old row and every new one.")
-                    Text("Renaming never changes what it counts as, the payment method, or the icon.")
+                    Text("The name shows on every old and new row.")
+                    Text("Renaming never changes the kind, method, or icon.")
                 }
                 .font(.system(size: 14))
                 .foregroundStyle(DesignTokens.muted)
@@ -954,7 +961,7 @@ struct MerchantEditorView: View {
                     .padding(.leading, 42)
                 matchRadioRow(
                     isSelected: viewModel.matchType == "includes",
-                    title: "Any name containing these words",
+                    title: "Any name with these words",
                     example: "Also matches \(TransactionFormatting.displayMerchant(viewModel.exactDoesNotMatch))."
                 ) {
                     viewModel.matchType = "includes"
@@ -1003,6 +1010,7 @@ struct MerchantEditorView: View {
                                 Text("All accounts")
                                     .font(.system(size: 15))
                                     .foregroundStyle(DesignTokens.ink)
+                                    .lineLimit(1)
                             }
                         }
                         .buttonStyle(.plain)
@@ -1018,13 +1026,15 @@ struct MerchantEditorView: View {
                                     Text("··\(suffix)")
                                         .font(.system(size: 15))
                                         .foregroundStyle(DesignTokens.ink)
+                                        .lineLimit(1)
                                 }
                             }
                             .buttonStyle(.plain)
                         }
-                        Text("Only payments from the accounts you pick follow these settings.")
+                        Text("Only picked accounts follow these settings.")
                             .font(.system(size: 13))
                             .foregroundStyle(DesignTokens.muted)
+                            .lineLimit(1)
                     }
                     .padding(12)
                     .background(DesignTokens.surface)
@@ -1040,7 +1050,10 @@ struct MerchantEditorView: View {
 
     /// One match option as a whole-row button: the selected row
     /// wears a filled radio; the unselected one an empty radio.
-    /// Tapping anywhere on the row selects it.
+    /// Tapping anywhere on the row selects it. Owner, Dec 1,
+    /// 2026 (one-line rule): the title and the example each stay
+    /// on one line — never wrap, never clip (ellipsis only if
+    /// the bank name in the example is extremely long).
     private func matchRadioRow(
         isSelected: Bool,
         title: String,
@@ -1056,9 +1069,11 @@ struct MerchantEditorView: View {
                     Text(title)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
+                        .lineLimit(1)
                     Text(example)
                         .font(.system(size: 13))
                         .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                 }
                 Spacer()
             }
@@ -1106,9 +1121,10 @@ struct MerchantEditorView: View {
                     Text(viewModel.iconLabel)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
-                    Text(viewModel.hasIcon ? "Change or remove the icon for this merchant." : "Add an icon for this merchant.")
+                    Text(viewModel.hasIcon ? "Change or remove this merchant's icon." : "Add an icon for this merchant.")
                         .font(.system(size: 13))
                         .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                 }
                 Spacer()
                 if viewModel.isUploadingIcon {
@@ -1134,6 +1150,14 @@ struct MerchantEditorView: View {
                     .disabled(viewModel.isUploadingIcon)
                 }
             }
+            // Owner, Dec 1, 2026 — the icon IS part of the scoped
+            // rule: it applies only to the rows inside the picked
+            // scope, so the editor says so plainly instead of
+            // leaving the user guessing.
+            Text("Follows the Applies to accounts below.")
+                .font(.system(size: 13))
+                .foregroundStyle(DesignTokens.muted)
+                .lineLimit(1)
         }
     }
 
@@ -1154,14 +1178,17 @@ struct MerchantEditorView: View {
                         Text(method.label)
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)
+                            .lineLimit(1)
                     } else if viewModel.selectedMethod == .notP2P {
                         Text("Not a P2P payment")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)
+                            .lineLimit(1)
                     } else {
                         Text("This is a payment to a person")
                             .font(.system(size: 15))
                             .foregroundStyle(DesignTokens.ink)
+                            .lineLimit(1)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -1200,15 +1227,17 @@ struct MerchantEditorView: View {
             if let spellings = viewModel.entry?.includedSpellings, !spellings.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionLabel("Included spellings")
-                    Text("These spellings all follow this merchant's settings.")
+                    Text("These spellings all follow this merchant.")
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                     VStack(spacing: 0) {
                         ForEach(spellings, id: \.id) { spelling in
                             HStack {
                                 Text(TransactionFormatting.displayMerchant(spelling.text))
                                     .font(.system(size: 15))
                                     .foregroundStyle(DesignTokens.ink)
+                                    .lineLimit(1)
                                 Spacer()
                                 Button {
                                     Task { await viewModel.removeSpelling(spelling) }
@@ -1254,11 +1283,14 @@ struct MerchantEditorView: View {
     /// estimates of the loaded rows, not device measurements.
     private var editorSkeleton: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Header: 64 icon + name + bank line.
+            // Header: 64 icon + name + "From the bank:" label +
+            // bank name (three lines, mirroring the loaded
+            // header — owner, Dec 1, 2026, one-line rule).
             HStack(spacing: 12) {
                 SkeletonBlock(width: 64, height: 64, cornerRadius: 12)
                 VStack(alignment: .leading, spacing: 8) {
                     SkeletonBlock(width: 170, height: 20)
+                    SkeletonBlock(width: 90, height: 14)
                     SkeletonBlock(width: 210, height: 14)
                 }
             }
