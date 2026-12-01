@@ -618,7 +618,11 @@ struct EmailAlertsView: View {
                 SkeletonBlock(width: 160, height: 12)
             }
             Spacer()
-            SkeletonBlock(width: 92, height: 32, cornerRadius: 10)
+            // Owner, Dec 1, 2026: the one-line Disconnect is
+            // ~100pt wide ("Disconnect", subheadline semibold +
+            // 12pt padding each side) — the old 92pt block was
+            // narrower than the real button.
+            SkeletonBlock(width: 100, height: 32, cornerRadius: 10)
         }
     }
 
@@ -650,13 +654,21 @@ struct EmailAlertsView: View {
     private func connectionRow(_ connection: EmailConnectionPublic) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
+                // Owner, Dec 1, 2026: every line one line, never
+                // wrapped — the address, "Last checked …" and the
+                // status lines all wrapped on iPhone. The address
+                // truncates in the middle so the domain stays
+                // visible; the rest truncate at the end.
                 Text(connection.emailAddress)
                     .font(.subheadline)
                     .fontWeight(.bold)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 if connection.status == "error" {
                     Text("Needs reconnect — access was revoked or expired.")
                         .font(.subheadline)
                         .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                 } else {
                     // A healthy row shows the bare word "Connected"
                     // (audit S-P2-4; standing rule: email status is
@@ -664,21 +676,25 @@ struct EmailAlertsView: View {
                     Text("Connected")
                         .font(.subheadline)
                         .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                 }
                 ForEach(viewModel.warningLines(for: connection), id: \.self) { line in
                     Text(line)
                         .font(.subheadline)
                         .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                 }
                 if let lastPollAt = connection.lastPollAt {
                     Text("Last checked \(OnBudgetKit.MoneyFormat.fmtDateTime(lastPollAt))")
                         .font(.subheadline)
                         .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                 }
                 if let lastError = connection.lastError {
                     Text(EmailAlertsViewModel.plainLastError(lastError))
                         .font(.subheadline)
                         .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                 }
             }
             Spacer()
@@ -687,6 +703,12 @@ struct EmailAlertsView: View {
                     viewModel.confirmDisconnect(connection)
                 }
                 .buttonStyle(SmallDangerButtonStyle())
+                // Same one-line treatment as the bank rows
+                // (ConnectedAccountsView): lineLimit(1) stops the
+                // wrap, fixedSize keeps the button at its content
+                // width so the squeeze lands on the text column.
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .accessibilityLabel("Disconnect \(connection.emailAddress)")
             }
         }
