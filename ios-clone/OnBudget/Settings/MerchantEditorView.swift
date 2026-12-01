@@ -1095,13 +1095,19 @@ struct MerchantEditorView: View {
             .buttonStyle(PrimaryButtonStyle())
             .disabled(viewModel.isSaving)
             if viewModel.entryHasRule {
-                Button("Remove Rule") {
+                // Owner, Dec 1, 2026 — bare red text did not look
+                // tappable. Remove Rule gets the same proper
+                // destructive button treatment as Remove Icon
+                // (soft-red bg, standard destructive red text),
+                // full-width like Save above it but a clearly
+                // different treatment — never a solid red button.
+                Button {
                     viewModel.showRemoveConfirm = true
+                } label: {
+                    Text("Remove Rule")
+                        .frame(maxWidth: .infinity)
                 }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(DesignTokens.errorText)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .buttonStyle(.plain)
+                .buttonStyle(DangerButtonStyle())
             }
         }
         .padding(.horizontal)
