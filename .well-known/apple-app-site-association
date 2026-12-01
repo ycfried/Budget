@@ -2,10 +2,10 @@
   "applinks": {
     "details": [
       {
-        "appIDs": ["H38376B6RX.com.onbudget.ios"],
-        "components": {
-          "/reset.html": {}
-        }
+        "appIDs": [
+          "H38376B6RX.com.onbudget.ios"
+        ],
+        "components": {}
       }
     ]
   }
