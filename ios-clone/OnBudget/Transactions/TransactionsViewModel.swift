@@ -1518,16 +1518,29 @@ public final class TransactionsViewModel {
     }
 
     /// Save the expense editor's changes (name / amount /
-    /// frequency) for one expense. Edits the expense row only —
-    /// the linked transaction's own amount is never touched.
+    /// frequency) for one expense. Owner, Dec 1, 2026 — the
+    /// editor's Name IS the merchant's name: saving renames the
+    /// merchant (display name, everywhere — the bank name never
+    /// changes) and the expense takes that name. The display name
+    /// is stored UPPER, like every merchant name. The linked
+    /// transaction's own amount is never touched. An expense with
+    /// no linked transaction (created from scratch) has no
+    /// merchant to rename — its name is just the expense's own.
     public func updateExpense(_ expense: RecurringExpense, name: String, amountCents: Int, frequency: ExpenseFrequency) async -> Bool {
         guard isAdmin else {
             showAlert(title: "Admin Only", message: "Only the admin can edit expenses.")
             return false
         }
+        let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         do {
+            if let transactionId = expense.transactionId {
+                let bankName = loadedPage.first(where: { $0.id == transactionId })?.merchant
+                try await MerchantRename.applyMerchantDisplayName(
+                    client: client, householdId: householdId, bankName: bankName,
+                    transactionId: transactionId, displayName: displayName)
+            }
             try await client.rpcs.updateRecurringExpense(
-                pExpenseId: expense.id, pName: name, pAmountCents: amountCents, pFrequency: frequency)
+                pExpenseId: expense.id, pName: displayName, pAmountCents: amountCents, pFrequency: frequency)
             confirm("Expense saved.", kind: .success)
             await reloadAfterMutation()
             return true
