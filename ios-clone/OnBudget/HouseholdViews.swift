@@ -494,7 +494,7 @@ public struct HouseholdNamePanel: View {
             busy = false
             // Success message (live.js:2622-2720); the app moves
             // straight to the app + refresh.
-            appState.showToast("Household created. Share the invite code from Settings so the second account can join as member.", kind: .success)
+            appState.showToast("Household created — share the invite code.", kind: .success)
             onCreated(id)
         } catch {
             localError = "Could not create household. Try again."

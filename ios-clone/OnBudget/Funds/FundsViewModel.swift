@@ -1786,7 +1786,7 @@ public final class FundsViewModel: ObservableObject {
         var succeeded = false
         await guarded("remove-expense", title: "Could Not Remove Expense") {
             try await context.client.rpcs.removeRecurringExpense(pExpenseId: expense.id, pReason: "")
-            succeed("Expense removed — the transaction counts as a purchase again.")
+            succeed("Expense removed.")
             succeeded = true
             await refresh()
         }

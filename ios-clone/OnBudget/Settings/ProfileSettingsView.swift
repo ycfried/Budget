@@ -111,7 +111,7 @@ final class ProfileSettingsViewModel: ObservableObject {
         if enabled {
             do {
                 try await biometricUnlock.enable(client: context.client)
-                toast.show("\(faceIDBiometryName) unlock is on. You can unlock with \(faceIDBiometryName) instead of typing your password.", kind: .success)
+                toast.show("\(faceIDBiometryName) unlock is on.", kind: .success)
             } catch let error as BiometricUnlockError {
                 if error == .cancelled {
                     // Silent: the user backed out of the prompt.
@@ -218,7 +218,7 @@ final class ProfileSettingsViewModel: ObservableObject {
             _ = try await context.client.updateEmail(trimmed)
             emailConfirm = nil
             pendingEmailConfirmation = trimmed
-            toast.show("Confirmation sent to \(trimmed) — your sign-in email stays as it is until you confirm it.", kind: .success)
+            toast.show("Confirmation sent to \(trimmed).", kind: .success)
         } catch {
             saveError = "Could not change your email. Try again."
             toast.showError("Could not change your email. Try again.")

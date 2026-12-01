@@ -369,13 +369,13 @@ final class ConnectedAccountsViewModel: ObservableObject {
                         autoSyncEnabled = false
                     }
                     if autoSyncEnabled {
-                        toast.show("Connected. Automatic sync is on — new transactions will be pulled in on your next refresh.", kind: .success)
+                        toast.show("Connected. Automatic sync is on.", kind: .success)
                     } else {
                         toast.show("Connected. Tap \"Sync\" to pull transactions.", kind: .success)
                     }
                     await load()
                 } else if exchanged.duplicate {
-                    toast.show("This bank is already connected — the duplicate connection was removed. Past transactions stay.")
+                    toast.show("This bank is already connected.")
                 } else {
                     toast.showError("Connection could not be finished: unknown error")
                 }

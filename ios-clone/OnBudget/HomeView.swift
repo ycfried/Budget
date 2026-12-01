@@ -726,9 +726,9 @@ public final class HomeViewModel: ObservableObject {
             outcome = try await client.functions.plaidSyncAllowingPartialFailure(householdId: householdId)
         } catch let error as OnBudgetError {
             if case .adminOnly = error {
-                appState.showToast("Sync isn't available for members yet — the server update is still on its way. Try again later.", kind: .error)
+                appState.showToast("Sync isn't available for members yet.", kind: .error)
             } else if case .forbidden = error {
-                appState.showToast("Sync isn't available for members yet — the server update is still on its way. Try again later.", kind: .error)
+                appState.showToast("Sync isn't available for members yet.", kind: .error)
             } else if error == .sessionExpired {
                 appState.showSessionExpired()
             } else {

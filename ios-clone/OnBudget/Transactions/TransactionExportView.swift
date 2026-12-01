@@ -616,7 +616,7 @@ public struct TransactionExportView: View {
             return
         }
         guard !rowsForScope.isEmpty else {
-            appState.showToast("Nothing matches those filters — change the filters or clear them.", kind: .info)
+            appState.showToast("Nothing matches those filters.", kind: .info)
             return
         }
         // Build 68 (item 21): always commit the draft — the

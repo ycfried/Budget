@@ -1373,8 +1373,12 @@ public struct SheetSwipeBackEnabler: UIViewControllerRepresentable {
 /// dark green #166534), errors are soft red, info is brand blue.
 /// Auto-dismiss 4s (ToastStyle.autoDismissSeconds); tap dismisses
 /// sooner — the overlay's tap-anywhere background also dismisses
-/// it. It spans a good portion of the screen width (up to the
-/// 900pt iPad column), never a thin strip.
+/// it. A compact pill, ONE LINE ONLY (owner, Dec 1, 2026 — the
+/// old full-width banner wrapped to 2–3 lines and read too wide
+/// and too thick): the pill hugs its message, truncating what
+/// does not fit, with slimmer vertical padding and side margins
+/// so it never runs edge-to-edge. The longest copies are trimmed
+/// to fit one line where possible; the rest truncate.
 public struct ToastBanner: View {
     public let toast: Toast
     public let onDismiss: () -> Void
@@ -1406,17 +1410,19 @@ public struct ToastBanner: View {
         }
     }
     public var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: iconName)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(bannerText)
-                .padding(.top, 1)
                 .accessibilityHidden(true)
+            // One line only (owner, Dec 1, 2026): no wrapping, no
+            // max-width stretch — the pill hugs the message and
+            // truncates what does not fit.
             Text(toast.message)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(bannerText)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .lineLimit(1)
+                .truncationMode(.tail)
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
@@ -1431,20 +1437,22 @@ public struct ToastBanner: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss")
         }
-        .padding(16)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 14)
         .background(bannerBackground)
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 20)
                 .stroke(
                     toast.kind == .error ? DesignTokens.errorBorder : Color.clear,
                     lineWidth: 1
                 )
         )
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: 20))
         .shadow(color: Color.black.opacity(0.15), radius: 8, x: 0, y: 4)
-        // A good portion of the screen width, up to the 900pt iPad
-        // column — never a thin strip.
-        .frame(maxWidth: horizontalSizeClass == .regular ? 900 : .infinity)
+        // Sized to its content (up to the 600pt iPad column),
+        // never a thin strip and never edge-to-edge: the side
+        // margins keep the pill off the screen edges.
+        .frame(maxWidth: horizontalSizeClass == .regular ? 600 : .infinity)
         .padding(.horizontal, 16)
     }
 }

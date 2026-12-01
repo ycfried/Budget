@@ -1072,7 +1072,7 @@ public final class TransactionsViewModel {
         }
         // Genuinely not found: clear the pending jump and say so.
         pendingJumpId = nil
-        confirm("That transaction is not in the loaded list — tap Load more for older ones.", kind: .info)
+        confirm("Not in the loaded list — tap Load More.", kind: .info)
     }
 
     /// Apply a filter change (status / month / card / week / dates /
@@ -1222,9 +1222,9 @@ public final class TransactionsViewModel {
         } catch let error as OnBudgetError {
             if !quiet {
                 if case .adminOnly = error {
-                    confirm("Sync isn't available for members yet — the server update is still on its way. Try again later.", kind: .error)
+                    confirm("Sync isn't available for members yet.", kind: .error)
                 } else if case .forbidden = error {
-                    confirm("Sync isn't available for members yet — the server update is still on its way. Try again later.", kind: .error)
+                    confirm("Sync isn't available for members yet.", kind: .error)
                 } else {
                     confirmError(error.displayMessage)
                 }
@@ -1445,7 +1445,7 @@ public final class TransactionsViewModel {
         let previousFundId = transaction.eventFundId
         applyLocalEventFund(fund?.id, to: transaction.id)
         if let fund {
-            confirm("Moved to \(fund.name) — it counts against the fund now, not weekly spending.", kind: .success)
+            confirm("Moved to \(fund.name).", kind: .success)
         } else {
             confirm("Moved back to regular spending.", kind: .success)
         }
@@ -1563,7 +1563,7 @@ public final class TransactionsViewModel {
         }
         do {
             try await client.rpcs.removeRecurringExpense(pExpenseId: expense.id, pReason: "")
-            confirm("Expense removed — the transaction counts as a purchase again.", kind: .success)
+            confirm("Expense removed.", kind: .success)
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
