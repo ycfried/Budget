@@ -1369,7 +1369,11 @@ public struct TransactionsFilterSheet: View {
             // without applying, exactly like Cancel did (item 5
             // removes the Cancel button now that Back exists).
             ToolbarItem(placement: .topBarLeading) {
-                BackButton(action: cancel)
+                // Build 129: 44pt here, not the 60pt default — a
+                // 60pt frame inside a toolbar item would distort
+                // the navigation bar, and this sheet was verified
+                // fine.
+                BackButton(action: cancel, hitSize: 44)
             }
             // Keyboard Done (owner, Nov 13, 2026): the decimal
             // pad has no return key and no other way to dismiss
@@ -1625,8 +1629,11 @@ struct DateRangeCalendarView: View {
             ToolbarItem(placement: .topBarLeading) {
                 // Build 124 (owner, Nov 29, 2026): the shared
                 // BackButton — the bare chevron here was ~9x15pt
-                // and nearly untappable.
-                BackButton(action: { dismiss() })
+                // and nearly untappable. Build 129: 44pt here, not
+                // the 60pt default — a 60pt frame inside a toolbar
+                // item would distort the navigation bar, and this
+                // page was verified fine.
+                BackButton(action: { dismiss() }, hitSize: 44)
             }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button("Clear") { choose(.allTime) }

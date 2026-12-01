@@ -257,6 +257,11 @@ public struct AddTransactionView: View {
             )
         }
         .scrollIndicators(.hidden)
+        // Owner, Nov 30, 2026 (whole-app audit — the Filters
+        // rule): dragging the form dismisses the keyboard too —
+        // the amount field is a decimal pad with no return key,
+        // so Done + drag are the two ways out.
+        .scrollDismissesKeyboard(.interactively)
         // The funds view model's default-rate preview needs the
         // household's real charity settings (not the assumed 10%):
         // load them once, when this step first appears. A failed
@@ -477,6 +482,12 @@ public struct AddPurchaseForm: View {
     @State private var errorMessage: String?
     @State private var showingDuplicateConfirm: Bool = false
     @State private var duplicateLabel: String = ""
+    /// Which field holds the keyboard (owner, Nov 30, 2026 —
+    /// whole-app audit): the amount field is a decimal pad with
+    /// no return key, so the keyboard toolbar's Done button is
+    /// the way out. One Bool covers every field in this form —
+    /// Done resigns whichever holds it.
+    @FocusState private var keyboardFocused: Bool
 
     public init(viewModel: TransactionsViewModel, onDone: @escaping () -> Void) {
         self.viewModel = viewModel
@@ -505,13 +516,14 @@ public struct AddPurchaseForm: View {
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .textInputAutocapitalization(.words)
+                        .focused($keyboardFocused)
                 }
                 .onChange(of: merchant) { _, new in
                     if new.count > 80 { merchant = String(new.prefix(80)) }
                 }
 
                 FormField("Amount", required: true) {
-                    DollarTextField(text: $amountText, minHeight: 48)
+                    DollarTextField(text: $amountText, minHeight: 48, focus: $keyboardFocused)
                 }
 
                 FormField("Date") {
@@ -531,6 +543,21 @@ public struct AddPurchaseForm: View {
                     SoftErrorBox(errorMessage)
                 }
 
+                Text("Never enter a full card number.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+        }
+        .scrollIndicators(.hidden)
+        // Owner, Nov 30, 2026 (whole-app audit — the Filters
+        // pattern): the Save button is pinned below the scrolling
+        // fields via safeAreaInset, so it can never sit behind
+        // the keyboard — it used to sit at the bottom of this
+        // ScrollView, past the fields. The footnote stays in the
+        // scroll content above it.
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                Divider()
                 // Build 70, item 5 (owner, Nov 24, 2026): the
                 // Cancel button is gone — the SheetHeader X +
                 // swipe-right dismiss without saving, so Cancel
@@ -538,13 +565,24 @@ public struct AddPurchaseForm: View {
                 Button("Add Transaction") { save() }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(viewModel.isSaving)
-
-                Text("Never enter a full card number.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(DesignTokens.muted)
+            }
+            .background(DesignTokens.surface)
+        }
+        // Dragging the form dismisses the keyboard too — the
+        // decimal pad has no return key, so Done + drag are the
+        // two ways out (owner, Nov 13, 2026 — the Filters rule).
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            // Keyboard Done (owner, Nov 13, 2026): the decimal
+            // pad has no return key and no other way to dismiss
+            // it — this button resigns whichever field holds it.
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { keyboardFocused = false }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
             }
         }
-        .scrollIndicators(.hidden)
         // No toolbar Back here (owner, Nov 14, 2026): the sheet
         // has no NavigationStack any more — the back chevron lives
         // in the SheetHeader above this form.
@@ -655,6 +693,12 @@ public struct AddDonationForm: View {
     @State private var errorMessage: String?
     @State private var showingDuplicateConfirm: Bool = false
     @State private var duplicateLabel: String = ""
+    /// Which field holds the keyboard (owner, Nov 30, 2026 —
+    /// whole-app audit): the amount field is a decimal pad with
+    /// no return key, so the keyboard toolbar's Done button is
+    /// the way out. One Bool covers every field in this form —
+    /// Done resigns whichever holds it.
+    @FocusState private var keyboardFocused: Bool
 
     public init(viewModel: TransactionsViewModel, onDone: @escaping () -> Void) {
         self.viewModel = viewModel
@@ -690,13 +734,14 @@ public struct AddDonationForm: View {
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .textInputAutocapitalization(.words)
+                        .focused($keyboardFocused)
                 }
                 .onChange(of: organization) { _, new in
                     if new.count > 80 { organization = String(new.prefix(80)) }
                 }
 
                 FormField("Amount", required: true) {
-                    DollarTextField(text: $amountText, minHeight: 48)
+                    DollarTextField(text: $amountText, minHeight: 48, focus: $keyboardFocused)
                 }
 
                 FormField("Date") {
@@ -723,6 +768,7 @@ public struct AddDonationForm: View {
                                 .stroke(DesignTokens.border, lineWidth: 1)
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .focused($keyboardFocused)
                 }
                 .onChange(of: note) { _, new in
                     if new.count > 120 { note = String(new.prefix(120)) }
@@ -731,7 +777,17 @@ public struct AddDonationForm: View {
                 if let errorMessage {
                     SoftErrorBox(errorMessage)
                 }
-
+            }
+        }
+        .scrollIndicators(.hidden)
+        // Owner, Nov 30, 2026 (whole-app audit — the Filters
+        // pattern): the Save button is pinned below the scrolling
+        // fields via safeAreaInset, so it can never sit behind
+        // the keyboard — it used to sit at the bottom of this
+        // ScrollView, past the fields.
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                Divider()
                 // Build 70, item 5 (owner, Nov 24, 2026): the
                 // Cancel button is gone — the SheetHeader X +
                 // swipe-right dismiss without saving, so Cancel
@@ -740,8 +796,23 @@ public struct AddDonationForm: View {
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(viewModel.isSaving)
             }
+            .background(DesignTokens.surface)
         }
-        .scrollIndicators(.hidden)
+        // Dragging the form dismisses the keyboard too — the
+        // decimal pad has no return key, so Done + drag are the
+        // two ways out (owner, Nov 13, 2026 — the Filters rule).
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            // Keyboard Done (owner, Nov 13, 2026): the decimal
+            // pad has no return key and no other way to dismiss
+            // it — this button resigns whichever field holds it.
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { keyboardFocused = false }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
+            }
+        }
         // No toolbar Back here (owner, Nov 14, 2026): the sheet
         // has no NavigationStack any more — the back chevron lives
         // in the SheetHeader above this form.

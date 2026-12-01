@@ -1,0 +1,323 @@
+import SwiftUI
+import OnBudgetKit
+
+// MARK: - Merchants page (owner, Nov 30, 2026)
+//
+// The Merchants page replaces Merchant Rules in place (same
+// Transactions chip — one place, not two). One row per merchant:
+// icon tile, name ALL CAPS, a second line naming what's set
+// ("Zelle · Purchase", "No rule yet", "Always Charity").
+// Every merchant that ever appeared is listed. Admin-only — the
+// Transactions chip that reaches here is admin-gated, and a
+// member who somehow lands here sees nothing but a note.
+//
+// Governing rule (owner, Nov 30, 2026): one merchant, one entry.
+// The rows come from `MerchantEntries.build`, which groups rules
+// and aliases by bank name — a merchant with two rules today
+// shows one entry backed by the bank-name rule, with the stale
+// display-name rule offered for removal in the editor's
+// Included spellings. The page never shows or creates a second
+// entry for the same merchant.
+//
+// The page is built with a PINNED back button from the start
+// (PinnedPageHeader above the ScrollView via safeAreaInset) and
+// the edge swipe (`.edgeSwipeBack()`), so the back control can
+// never scroll away and the swipe always works.
+
+@MainActor
+final class MerchantListViewModel: ObservableObject {
+    enum Filter: String, CaseIterable {
+        case all = "All"
+        case noRule = "No Rule"
+        case noIcon = "No Icon"
+        case p2p = "P2P"
+    }
+
+    @Published var entries: [MerchantEntry] = []
+    @Published var isLoading = true
+    @Published var loadError: String?
+    @Published var searchText = ""
+    @Published var filter: Filter = .all
+
+    private let context: SettingsContext
+    private let showToast: (String, ToastStyle.Kind) -> Void
+
+    init(context: SettingsContext, showToast: @escaping (String, ToastStyle.Kind) -> Void) {
+        self.context = context
+        self.showToast = showToast
+    }
+
+    var filteredEntries: [MerchantEntry] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return entries.filter { entry in
+            switch filter {
+            case .all:
+                break
+            case .noRule:
+                guard !entry.hasRule else { return false }
+            case .noIcon:
+                guard !entry.hasIcon else { return false }
+            case .p2p:
+                // Could be a P2P payment: has a method set, or its
+                // payments come through as transfers under a
+                // person's name (the same test the editor uses for
+                // showing the chips).
+                guard entry.p2pMethod != nil || MerchantEntries.isPersonLike(entry.bankName) else { return false }
+            }
+            guard !query.isEmpty else { return true }
+            let squashQuery = MerchantDisplayName.squash(query)
+            return MerchantDisplayName.squash(entry.displayName).contains(squashQuery)
+                || MerchantDisplayName.squash(entry.bankName).contains(squashQuery)
+        }
+    }
+
+    func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            async let rulesLoad = context.client.postgrest.merchantRules(householdId: context.householdId)
+            async let aliasesLoad = context.client.postgrest.merchantAliases(householdId: context.householdId)
+            async let merchantsLoad = context.client.postgrest.distinctMerchants(householdId: context.householdId)
+            let rules = try await rulesLoad
+            let aliases = try await aliasesLoad
+            let merchants = try await merchantsLoad
+            entries = MerchantEntries.build(merchants: merchants, rules: rules, aliases: aliases)
+            loadError = nil
+        } catch {
+            loadError = OnBudgetError.displayMessage(for: error)
+        }
+    }
+
+    func editorViewModel(for bankName: String) -> MerchantEditorViewModel {
+        MerchantEditorViewModel(
+            client: context.client,
+            householdId: context.householdId,
+            bankName: bankName,
+            transaction: nil,
+            fromTransaction: false,
+            showToast: showToast,
+            onSaved: { [weak self] in
+                guard let self else { return }
+                Task { await self.load() }
+            },
+            onRemoved: { [weak self] in
+                guard let self else { return }
+                Task { await self.load() }
+            }
+        )
+    }
+}
+
+struct MerchantListView: View {
+    let context: SettingsContext
+    @ObservedObject var toast: ToastState
+    let onBack: () -> Void
+
+    @StateObject private var viewModel: MerchantListViewModel
+    @State private var editorViewModel: MerchantEditorViewModel?
+    @State private var editorOpen = false
+
+    init(context: SettingsContext, toast: ToastState, onBack: @escaping () -> Void) {
+        self.context = context
+        self.toast = toast
+        self.onBack = onBack
+        _viewModel = StateObject(wrappedValue: MerchantListViewModel(context: context, showToast: { message, kind in
+            toast.show(message, kind: kind)
+        }))
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Merchants")
+                    .font(.largeTitle)
+                    .fontWeight(.bold)
+                    .foregroundStyle(DesignTokens.ink)
+                if !context.isAdmin {
+                    // Admin-only (members see nothing, as today):
+                    // the chip that reaches here is admin-gated,
+                    // so this is only a backstop.
+                    Text("Only the admin can manage merchants.")
+                        .font(.system(size: 15))
+                        .foregroundStyle(DesignTokens.muted)
+                } else if viewModel.isLoading {
+                    merchantSkeleton
+                } else if let loadError = viewModel.loadError {
+                    SoftErrorBox(loadError)
+                    Button("Try Again") {
+                        Task { await viewModel.load() }
+                    }
+                    .buttonStyle(TertiaryButtonStyle())
+                } else if viewModel.entries.isEmpty {
+                    Text("No merchants yet.")
+                        .font(.system(size: 15))
+                        .foregroundStyle(DesignTokens.muted)
+                } else {
+                    searchField
+                    filterChips
+                    if viewModel.filteredEntries.isEmpty {
+                        Text("No merchants match.")
+                            .font(.system(size: 15))
+                            .foregroundStyle(DesignTokens.muted)
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(viewModel.filteredEntries) { entry in
+                                merchantRow(entry)
+                                if entry.id != viewModel.filteredEntries.last?.id {
+                                    Divider()
+                                        .padding(.leading, 52)
+                                }
+                            }
+                        }
+                        .background(DesignTokens.surface)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(DesignTokens.border, lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+            }
+            .padding([.horizontal, .bottom])
+            .padding(.top, 16)
+        }
+        // Pinned page header (owner, Nov 30, 2026 — whole-app
+        // audit): the shared PinnedPageHeader above the ScrollView
+        // via safeAreaInset — never as its first row. Built pinned
+        // from the start.
+        .safeAreaInset(edge: .top) {
+            PinnedPageHeader(onBack: onBack)
+        }
+        .background(DesignTokens.background)
+        .task { await viewModel.load() }
+        // Edge swipe (owner, Nov 30, 2026 — Abi: swipe-back does
+        // nothing on the subpages): a rightward drag from the left
+        // edge pops, every time, even over the ScrollView.
+        .edgeSwipeBack(onPop: onBack)
+        .sheet(isPresented: $editorOpen) {
+            if let editorViewModel {
+                MerchantEditorView(viewModel: editorViewModel)
+            }
+        }
+    }
+
+    // MARK: - Search + filters
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DesignTokens.muted)
+            TextField("Search merchants", text: $viewModel.searchText)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.characters)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(DesignTokens.surface)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// The four filters (owner, Nov 30, 2026 — recommendations):
+    /// All / No Rule / No Icon / P2P. No fifth "Needs Review"
+    /// filter — the Review queue already surfaces the unsure
+    /// ones.
+    private var filterChips: some View {
+        HStack(spacing: 8) {
+            ForEach(MerchantListViewModel.Filter.allCases, id: \.self) { filter in
+                Button(filter.rawValue) {
+                    viewModel.filter = filter
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(viewModel.filter == filter ? DesignTokens.primaryFill : DesignTokens.surface)
+                .foregroundStyle(viewModel.filter == filter ? .white : DesignTokens.ink)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(viewModel.filter == filter ? Color.clear : DesignTokens.border, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+    }
+
+    // MARK: - Rows
+
+    /// One row per merchant: icon tile, name ALL CAPS, second
+    /// line naming what's set. The whole row is the button — it
+    /// opens the unified editor pre-filled for that merchant.
+    private func merchantRow(_ entry: MerchantEntry) -> some View {
+        Button {
+            editorViewModel = viewModel.editorViewModel(for: entry.bankName)
+            editorOpen = true
+        } label: {
+            HStack(spacing: 12) {
+                TransactionIconView(
+                    merchant: entry.bankName,
+                    p2pMethod: entry.p2pMethod,
+                    size: 40
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(TransactionFormatting.displayMerchant(entry.displayName))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Text(entry.detailLine)
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(TransactionFormatting.displayMerchant(entry.displayName)), \(entry.detailLine)")
+    }
+
+    /// Skeleton mirroring the list while it loads (the standing
+    /// rule: skeletons mirror the loaded page).
+    private var merchantSkeleton: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<6, id: \.self) { index in
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(DesignTokens.skeleton)
+                        .frame(width: 40, height: 40)
+                    VStack(alignment: .leading, spacing: 6) {
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(DesignTokens.skeleton)
+                            .frame(width: 140, height: 16)
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(DesignTokens.skeleton)
+                            .frame(width: 90, height: 12)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                if index < 5 {
+                    Divider()
+                        .padding(.leading, 52)
+                }
+            }
+        }
+        .background(DesignTokens.surface)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .disabled(true)
+    }
+}

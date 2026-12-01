@@ -189,10 +189,27 @@ struct SettingsToastOverlay: ViewModifier {
                         }
                     }
             )
-            .overlay {
+            .overlay(alignment: .top) {
                 if let toast = toastState.current {
                     GeometryReader { proxy in
                         ZStack(alignment: .top) {
+                            // Greedy full-screen layer (owner, Nov
+                            // 30, 2026 — the toast rendered
+                            // MID-PAGE, build 128): it forces the
+                            // overlay to fill the parent's whole
+                            // frame, so the banner pins to the
+                            // screen top. It is NOT a tap catcher —
+                            // allowsHitTesting(false) — the build
+                            // 127 freeze fix stands: taps pass
+                            // straight through to the page, and
+                            // tap-elsewhere-dismiss stays on the
+                            // simultaneous gesture above. The
+                            // alignment: .top above is the second
+                            // guard — even a banner-sized overlay
+                            // sits at the parent's top edge, never
+                            // centred.
+                            Color.clear
+                                .allowsHitTesting(false)
                             // Scale entrance (audit X-P2-9, Nov 12 2026): the
                             // toast used to fade in too (`.combined(with:
                             // .opacity)`), the app's only opacity fade. Toasts

@@ -49,9 +49,9 @@ public struct ReviewView: View {
     /// count.)
     private var allClear: Bool {
         viewModel.restorations.isEmpty && viewModel.heldRefunds.isEmpty
-            && viewModel.pendingDuplicates.isEmpty && viewModel.pendingP2PReview.isEmpty && !viewModel.hasUnlinkedRefunds
+            && viewModel.pendingDuplicates.isEmpty && viewModel.pendingP2PReview.isEmpty && viewModel.merchantPairCandidates.isEmpty && !viewModel.hasUnlinkedRefunds
             && viewModel.restorationsError == nil && viewModel.heldError == nil
-            && viewModel.duplicatesError == nil && viewModel.p2pReviewError == nil && viewModel.refundLinksError == nil
+            && viewModel.duplicatesError == nil && viewModel.p2pReviewError == nil && viewModel.merchantPairsError == nil && viewModel.refundLinksError == nil
     }
 
     public var body: some View {
@@ -68,6 +68,7 @@ public struct ReviewView: View {
                 // then Payments to People, Resolved, Refund Links,
                 // Restorations last.
                 duplicatesSection
+                merchantPairsSection
                 p2pReviewSection
                 decidedP2PSection
                 resolvedSection
@@ -249,6 +250,45 @@ public struct ReviewView: View {
                     FundsSmallTertiaryButton("Show More") {
                         dedupeShownCount += 20
                     }
+                }
+            }
+        }
+    }
+
+    // MARK: 1b — Possibly Same Merchant
+
+    /// Merchants that look like the same merchant under two
+    /// spellings (owner, Nov 30, 2026 — Possibly Same Merchant):
+    /// one name contained in the other, same words with a
+    /// different ending — a store number, ".COM", punctuation.
+    /// The app only ever suggests: "Same Merchant" merges the
+    /// two into ONE entry (the merged spelling lands in the
+    /// surviving entry's Included spellings, removable later);
+    /// "Separate" means different, never asked again. NEVER
+    /// auto-merges. Candidates are capped at 20 by the builder,
+    /// so there is no Show More here. Sits right after Possible
+    /// Duplicates — it is the same kind of one-tap review.
+    private var merchantPairsSection: some View {
+        ReviewSectionCard(
+            icon: "tag",
+            title: "Possibly Same Merchant",
+            count: viewModel.merchantPairCandidates.count
+        ) {
+            if let error = viewModel.merchantPairsError {
+                FundsErrorBox(error)
+            } else if viewModel.merchantPairCandidates.isEmpty {
+                FundsMuted("No merchants that look the same.")
+            } else {
+                ForEach(viewModel.merchantPairCandidates) { candidate in
+                    MerchantPairCard(
+                        candidate: candidate,
+                        onSameMerchant: {
+                            Task { await viewModel.mergeMerchantPair(candidate) }
+                        },
+                        onSeparate: {
+                            Task { await viewModel.separateMerchantPair(candidate) }
+                        }
+                    )
                 }
             }
         }
@@ -701,6 +741,70 @@ private struct RefundLinkCard: View {
 // to sit below the buttons is gone, owner Nov 30, 2026 — it was
 // confusing and did nothing anyone could see.)
 
+/// One "Possibly Same Merchant" pair (owner, Nov 30, 2026):
+/// two spellings that look like the same merchant, the reason
+/// the app thinks so, and the prominent two-button row — "Same
+/// Merchant" solid blue, "Separate" the distinct outline, equal
+/// width and same height (the duplicate cards' row). The app
+/// only ever suggests — never auto-merges.
+public struct MerchantPairCard: View {
+    public let candidate: MerchantPairCandidate
+    public let onSameMerchant: () -> Void
+    public let onSeparate: () -> Void
+
+    public init(candidate: MerchantPairCandidate, onSameMerchant: @escaping () -> Void, onSeparate: @escaping () -> Void) {
+        self.candidate = candidate
+        self.onSameMerchant = onSameMerchant
+        self.onSeparate = onSeparate
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // The two spellings, each with its icon tile — the
+            // surviving entry first, the merged-away one second.
+            HStack(spacing: 10) {
+                TransactionIconView(merchant: candidate.survivingName, size: 32)
+                Text(TransactionFormatting.displayMerchant(candidate.survivingName))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+            }
+            HStack(spacing: 10) {
+                TransactionIconView(merchant: candidate.mergedName, size: 32)
+                Text(TransactionFormatting.displayMerchant(candidate.mergedName))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+            }
+            Text(candidate.reason)
+                .font(.system(size: 14))
+                .foregroundStyle(DesignTokens.muted)
+            // Same two-button row as the duplicate cards: equal
+            // width, same height, solid blue vs outline. No two
+            // adjacent buttons share a colour or treatment.
+            HStack(spacing: 12) {
+                Button {
+                    onSameMerchant()
+                } label: {
+                    Text("Same Merchant")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                Button {
+                    onSeparate()
+                } label: {
+                    Text("Separate")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(OutlineButtonStyle())
+            }
+        }
+        .padding(12)
+        .background(DesignTokens.inset)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
 public struct DuplicatePairCard: View {
     public let candidate: DuplicateCandidate
     public let keep: Transaction?
@@ -927,7 +1031,11 @@ private struct P2PReviewHeader: View {
 /// checkmark, like the Actions sheet's Mark-as. One tap resolves
 /// (pending) or applies the change (decided); tapping the current
 /// chip is a no-op for the caller — the row just collapses.
-private struct P2PMethodChips: View {
+/// The four brand chips (owner, Nov 30, 2026 — the P2P deciding
+/// card): one tap resolves the payment method. Shared with the
+/// Merchants editor, which shows the same chips for a merchant
+/// that could be a P2P payment (see `MerchantEditorView`).
+struct P2PMethodChips: View {
     let current: P2PMethodChoice?
     let onChoose: (P2PMethodChoice) -> Void
 

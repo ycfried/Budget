@@ -449,8 +449,7 @@ struct ProfileSettingsView: View {
                             // primary blue #2f6bff everywhere — never
                             // black/grey.
                             .foregroundStyle(DesignTokens.primary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
+                            .hitArea44()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("About \(viewModel.faceIDLabel)")

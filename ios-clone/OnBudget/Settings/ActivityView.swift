@@ -298,13 +298,9 @@ struct ActivityView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    BackButton(action: onBack)
-                    Spacer()
-                }
                 Text("General Activity")
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
+                        .font(.largeTitle)
+                        .fontWeight(.bold)
                 // No subtitle (owner, Nov 12 2026): the title + the
                 // list speak for themselves.
 
@@ -348,16 +344,25 @@ struct ActivityView: View {
                     }
                 }
             }
-            .padding()
+            .padding([.horizontal, .bottom])
+            .padding(.top, 16)
+        }
+        // Pinned page header (owner, Nov 30, 2026 — whole-app
+        // audit): the shared PinnedPageHeader above the
+        // ScrollView via safeAreaInset — never as its first row.
+        .safeAreaInset(edge: .top) {
+            PinnedPageHeader(onBack: onBack)
         }
         .task { await viewModel.load() }
-        // Build 111 (owner, Nov 27, 2026): explicit
-        // swipe-right-to-pop fallback — the system pop gesture
-        // did nothing on the Settings stack despite
-        // `.enableSwipeBack()` from the shell, so this page does
-        // not rely on it alone either. Fires only when the system
-        // gesture is disabled; never double-pops.
-        .popSwipeBack()
+        // Build 129 (owner, Nov 30, 2026 — Abi: swipe-back does
+        // nothing on Activity): the system pop gesture has
+        // nothing to drive on this custom subpage (hidden nav
+        // bar), and the `.popSwipeBack()` UIKit fallback is
+        // unreliable here — so the page carries its own edge
+        // swipe instead (see `.edgeSwipeBack()`): a rightward
+        // drag from the left edge pops, every time, even over the
+        // ScrollView.
+        .edgeSwipeBack(onPop: onBack)
     }
 
     /// Build 99 (loading audit): skeleton of the activity list

@@ -159,8 +159,7 @@ public struct CharityRateSection: View {
                         Image(systemName: "info.circle")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
-                            .padding(6)
-                            .contentShape(Rectangle())
+                            .hitArea44()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("How it works")
@@ -197,8 +196,7 @@ public struct CharityRateSection: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
-                        .padding(6)
-                        .contentShape(Rectangle())
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("How it works")
@@ -746,6 +744,7 @@ public struct SpendingAllowanceSection: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("About the large purchase threshold")
@@ -804,6 +803,7 @@ public struct SpendingAllowanceSection: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("About the weekly allowance")
@@ -895,6 +895,7 @@ public struct SpendingAllowanceSection: View {
                             Image(systemName: "info.circle")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(DesignTokens.primary)
+                                .hitArea44()
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("About the temporary allowance")
@@ -1204,8 +1205,7 @@ public struct AdjustWeeklyBudgetSheet: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
-                        .padding(6)
-                        .contentShape(Rectangle())
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("About this mode")

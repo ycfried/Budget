@@ -1317,13 +1317,28 @@ public struct PostgrestClient {
         ))
     }
 
+    /// Merchant separations (merchant-separations.sql): pairs the
+    /// owner answered "Separate" on in the Possibly Same Merchant
+    /// Review section. RLS: household members can read their own
+    /// household's rows.
+    public func merchantSeparations(householdId: UUID) async throws -> [MerchantSeparation] {
+        try await fetch(PostgrestQuery(
+            table: "merchant_separations",
+            columns: "household_id,name_a,name_b,decided_at",
+            filters: [.householdId(householdId)]
+        ))
+    }
+
     /// Merchant name rules (build 30, `merchant_rules`), ordered
     /// by display name. RLS: household members can read their own
-    /// household's rules.
+    /// household's rules. `p2p_method` is selected since the
+    /// Merchants redesign (owner, Nov 30, 2026) — the editor and
+    /// the Review chips read and write the same field, so both
+    /// places must see it.
     public func merchantRules(householdId: UUID) async throws -> [MerchantRule] {
         try await fetch(PostgrestQuery(
             table: "merchant_rules",
-            columns: "id,household_id,pattern_text,match_type,display_name,fixed_kind,created_at,source_merchant",
+            columns: "id,household_id,pattern_text,match_type,display_name,fixed_kind,p2p_method,created_at,source_merchant",
             filters: [.householdId(householdId)],
             orders: [PostgrestOrder("display_name", ascending: true)]
         ))

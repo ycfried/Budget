@@ -169,6 +169,15 @@ public final class FundsViewModel: ObservableObject {
     @Published public var resolvedP2PReviewError: String?
     @Published public var resolvedDuplicates: [DuplicateCandidate] = []
     @Published public var resolvedError: String?
+    /// Possibly Same Merchant (owner, Nov 30, 2026): merchants
+    /// that look like the same merchant under two spellings (one
+    /// name contained in the other, same words with a different
+    /// ending). The app only ever suggests — never auto-merges.
+    /// `merchantPairEntries` is the entry list the candidates were
+    /// built from, so a merge can find the merged spelling's rule.
+    @Published public var merchantPairCandidates: [MerchantPairCandidate] = []
+    @Published public var merchantPairsError: String?
+    private var merchantPairEntries: [MerchantEntry] = []
     @Published public var refundSuggestions: [RefundSuggestion] = []
     @Published public var hasUnlinkedRefunds = false
     @Published public var refundLinksError: String?
@@ -333,10 +342,10 @@ public final class FundsViewModel: ObservableObject {
     // MARK: - Derived
 
     /// Review badge count: pending held refunds + pending duplicate
-    /// pairs + pending P2P review items + refund-link suggestions
-    /// (spec §9.2).
+    /// pairs + pending P2P review items + possible-same-merchant
+    /// pairs + refund-link suggestions (spec §9.2).
     public var reviewCount: Int {
-        pendingHeldRefunds.count + pendingDuplicates.count + pendingP2PReview.count + refundSuggestions.count
+        pendingHeldRefunds.count + pendingDuplicates.count + pendingP2PReview.count + merchantPairCandidates.count + refundSuggestions.count
     }
 
     /// Held rows still awaiting a decision. The live CHECK stores
@@ -518,6 +527,7 @@ public final class FundsViewModel: ObservableObject {
             duplicateTransactions = [:]; pendingP2PReview = []
             p2pReviewTransactions = [:]; resolvedP2PReview = []
             resolvedP2PReviewTransactions = [:]; resolvedDuplicates = []; refundSuggestions = []
+            merchantPairCandidates = []; merchantPairsError = nil
             return
         }
         async let restorationsLoad: Void = loadRestorations()
@@ -526,12 +536,14 @@ public final class FundsViewModel: ObservableObject {
         async let resolvedDuplicatesLoad: Void = loadResolvedDuplicates()
         async let p2pLoad: Void = loadP2PReview()
         async let resolvedP2PLoad: Void = loadResolvedP2PReview()
+        async let pairsLoad: Void = loadMerchantPairs()
         await restorationsLoad
         await heldLoad
         await pendingDuplicatesLoad
         await resolvedDuplicatesLoad
         await p2pLoad
         await resolvedP2PLoad
+        await pairsLoad
     }
 
     /// The review queues plus their suggestions, for the full
@@ -2617,6 +2629,135 @@ public final class FundsViewModel: ObservableObject {
                 if let current = resolvedP2PReview.firstIndex(where: { $0.id == item.id }) {
                     resolvedP2PReview[current] = item
                 }
+                toast = Toast(message: userMessage(for: error), kind: .error)
+            }
+        }
+    }
+
+    // MARK: - Review: Possibly Same Merchant
+
+    /// Load the look-alike merchant pairs (owner, Nov 30, 2026):
+    /// conservative candidates only — one name contained in the
+    /// other, same words with a different ending — from the same
+    /// entry build the Merchants page uses, so Review and the page
+    /// agree. Pairs already merged (an alias row) or separated
+    /// (a separation row) never come back. Charity merchants are
+    /// never candidates (the TOIREMORG $2 pair is two real gifts).
+    private func loadMerchantPairs() async {
+        guard context.isAdmin else {
+            merchantPairCandidates = []
+            merchantPairsError = nil
+            return
+        }
+        do {
+            async let rulesLoad = context.client.postgrest.merchantRules(householdId: context.householdId)
+            async let aliasesLoad = context.client.postgrest.merchantAliases(householdId: context.householdId)
+            async let separationsLoad = context.client.postgrest.merchantSeparations(householdId: context.householdId)
+            async let merchantsLoad = context.client.postgrest.distinctMerchants(householdId: context.householdId)
+            let rules = try await rulesLoad
+            let aliases = try await aliasesLoad
+            let separations = try await separationsLoad
+            let merchants = try await merchantsLoad
+            let entries = MerchantEntries.build(merchants: merchants, rules: rules, aliases: aliases)
+            merchantPairEntries = entries
+            merchantPairCandidates = MerchantEntries.candidates(entries: entries, aliases: aliases, separations: separations)
+            merchantPairsError = nil
+        } catch {
+            merchantPairCandidates = []
+            merchantPairsError = "Could not load possible same merchants. Try again."
+        }
+    }
+
+    /// Merge one pair into ONE entry (owner, Nov 30, 2026 — Same
+    /// Merchant): the merged spelling's rule is re-pointed at the
+    /// surviving display name — same pattern, match, kind, and
+    /// method; only the name changes — so old + new rows under
+    /// either spelling show the one name and follow the one rule,
+    /// and the merged-away spelling appears nowhere as its own
+    /// entry (it lands in the surviving entry's Included
+    /// spellings, removable later). No new server code: the
+    /// existing 6-arg create / update re-apply to old rows and
+    /// catch new rows at ingestion. The 6-arg update clears
+    /// p_p2p_method when passed null, so a rule WITH a method
+    /// uses the 6-arg form and a rule without one uses the 5-arg
+    /// form (which leaves it untouched). Optimistic, like the P2P
+    /// resolve: the card leaves at once, a failure puts it back
+    /// and answers with a RED toast.
+    public func mergeMerchantPair(_ candidate: MerchantPairCandidate) async {
+        guard let mergedEntry = merchantPairEntries.first(where: {
+            MerchantDisplayName.key($0.displayName) == MerchantDisplayName.key(candidate.mergedName)
+        }) else {
+            toast = Toast(message: "Couldn't find that merchant. Try again.", kind: .error)
+            return
+        }
+        guard let index = merchantPairCandidates.firstIndex(where: { $0.id == candidate.id }) else { return }
+        merchantPairCandidates.remove(at: index)
+        let survivorDisplay = candidate.survivingName
+        let mergedDisplay = candidate.mergedName
+        succeed("Merged — \(TransactionFormatting.displayMerchant(mergedDisplay)) now shows as \(TransactionFormatting.displayMerchant(survivorDisplay)).")
+        Task {
+            do {
+                if let rule = mergedEntry.backingRule {
+                    if let method = rule.p2pMethod {
+                        try await context.client.rpcs.updateMerchantRule(
+                            pRuleId: rule.id,
+                            pDisplayName: survivorDisplay,
+                            pFixedKind: rule.fixedKind,
+                            pMatchType: rule.matchType,
+                            pPattern: rule.patternText,
+                            pP2PMethod: method
+                        )
+                    } else {
+                        try await context.client.rpcs.updateMerchantRule(
+                            pRuleId: rule.id,
+                            pDisplayName: survivorDisplay,
+                            pFixedKind: rule.fixedKind,
+                            pMatchType: rule.matchType,
+                            pPattern: rule.patternText
+                        )
+                    }
+                } else {
+                    _ = try await context.client.rpcs.createMerchantRule(
+                        pHouseholdId: context.householdId,
+                        pPattern: mergedEntry.bankName,
+                        pMatchType: "exact",
+                        pDisplayName: survivorDisplay,
+                        pFixedKind: nil
+                    )
+                }
+                await refresh()
+            } catch {
+                merchantPairCandidates.insert(candidate, at: min(index, merchantPairCandidates.count))
+                toast = Toast(message: userMessage(for: error), kind: .error)
+            }
+        }
+    }
+
+    /// Separate means different, never asked again (owner, Nov 30,
+    /// 2026): the pair is recorded by bank name (the stable
+    /// identity — display names can change), and the candidates
+    /// reload without it. Optimistic, like the merge: the card
+    /// leaves at once, a failure puts it back with a RED toast.
+    public func separateMerchantPair(_ candidate: MerchantPairCandidate) async {
+        guard let index = merchantPairCandidates.firstIndex(where: { $0.id == candidate.id }) else { return }
+        merchantPairCandidates.remove(at: index)
+        succeed("Kept separate — these two won't be suggested again.")
+        Task {
+            do {
+                let survivingEntry = merchantPairEntries.first(where: {
+                    MerchantDisplayName.key($0.displayName) == MerchantDisplayName.key(candidate.survivingName)
+                })
+                let mergedEntry = merchantPairEntries.first(where: {
+                    MerchantDisplayName.key($0.displayName) == MerchantDisplayName.key(candidate.mergedName)
+                })
+                try await context.client.rpcs.recordMerchantSeparation(
+                    pHouseholdId: context.householdId,
+                    pNameA: survivingEntry?.bankName ?? candidate.survivingName,
+                    pNameB: mergedEntry?.bankName ?? candidate.mergedName
+                )
+                await loadMerchantPairs()
+            } catch {
+                merchantPairCandidates.insert(candidate, at: min(index, merchantPairCandidates.count))
                 toast = Toast(message: userMessage(for: error), kind: .error)
             }
         }

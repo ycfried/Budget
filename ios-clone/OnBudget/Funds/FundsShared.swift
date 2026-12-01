@@ -337,6 +337,51 @@ public struct FundsInkOutlineButton: View {
     }
 }
 
+/// Destructive outline button (owner, Nov 30, 2026 — the
+/// expanded spending-fund card's Delete): the same outline shape
+/// and sizing as `FundsInkOutlineButton`, but in the standard
+/// destructive red #dc2626 (`DesignTokens.errorText`) for both
+/// text and border — a real button, not bare red text (the old
+/// `FundsEditorDangerButton` treatment did not read as tappable
+/// beside solid-blue Edit Fund and the ink-outline End Fund).
+/// Never the soft-red fill: the fill read as a second pale button
+/// beside End Fund. With Edit Fund solid blue, End Fund ink
+/// outline, and Delete red outline, the three buttons in the
+/// group are all distinct (standing rule: no two in a group of
+/// three share a colour or look very similar).
+public struct FundsDangerOutlineButton: View {
+    public let label: String
+    public let isBusy: Bool
+    public let isLarge: Bool
+    public let action: () -> Void
+
+    public init(_ label: String, isBusy: Bool = false, isLarge: Bool = false, action: @escaping () -> Void) {
+        self.label = label
+        self.isBusy = isBusy
+        self.isLarge = isLarge
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Text(TitleCase.apply(to: label))
+                .font(.system(size: isLarge ? 17 : 15, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, isLarge ? 16 : 13)
+                .padding(.horizontal, 18)
+                .background(DesignTokens.surface)
+                .foregroundStyle(DesignTokens.errorText)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(DesignTokens.errorText, lineWidth: 1.5)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .disabled(isBusy)
+        .opacity(isBusy ? 0.6 : 1.0)
+    }
+}
+
 public struct FundsSlateOutlineButton: View {
     public let label: String
     public let isBusy: Bool
@@ -605,11 +650,17 @@ public struct FundsTextField: View {
     public let placeholder: String
     @Binding public var text: String
     public let axis: Axis
+    @FocusState private var isFocused: Bool
+    /// Optional external focus (owner, Nov 30, 2026 — whole-app
+    /// audit): when a form passes one, its keyboard toolbar's
+    /// Done button resigns it. Nil keeps the internal focus.
+    private var externalFocus: FocusState<Bool>.Binding?
 
-    public init(_ placeholder: String, text: Binding<String>, axis: Axis = .horizontal) {
+    public init(_ placeholder: String, text: Binding<String>, axis: Axis = .horizontal, focus: FocusState<Bool>.Binding? = nil) {
         self.placeholder = placeholder
         self._text = text
         self.axis = axis
+        self.externalFocus = focus
     }
 
     public var body: some View {
@@ -620,6 +671,7 @@ public struct FundsTextField: View {
             // Mode and invisible on white.
             .foregroundColor(DesignTokens.ink)
             .font(.system(size: 17))
+            .focused(externalFocus ?? $isFocused)
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
@@ -1010,16 +1062,27 @@ public struct FundsBreakdownRow: View {
     public let value: String
     public let isNegative: Bool
     public let isInflow: Bool
+    /// Optional leading glyph (owner, Nov 30, 2026 — the spending
+    /// fund's Duration row wears a clock: the fund is temporary).
+    /// Muted, the same colour as the label and the card's other
+    /// row glyphs; no new text, no new line.
+    public let icon: String?
 
-    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false) {
+    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false, icon: String? = nil) {
         self.label = label
         self.value = value
         self.isNegative = isNegative
         self.isInflow = isInflow
+        self.icon = icon
     }
 
     public var body: some View {
         HStack {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+            }
             Text(label)
                 .foregroundStyle(DesignTokens.muted)
             Spacer()
@@ -1404,8 +1467,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
                     Image(systemName: "pencil")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(hintColor)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Rename \(TitleCase.apply(to: title))")
@@ -1427,8 +1489,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("About \(TitleCase.apply(to: title))")
@@ -1548,10 +1609,27 @@ public struct FundsToastOverlay: ViewModifier {
                         }
                     }
             )
-            .overlay {
+            .overlay(alignment: .top) {
                 if let toast {
                     GeometryReader { proxy in
                         ZStack(alignment: .top) {
+                            // Greedy full-screen layer (owner, Nov
+                            // 30, 2026 — the toast rendered
+                            // MID-PAGE, build 128): it forces the
+                            // overlay to fill the parent's whole
+                            // frame, so the banner pins to the
+                            // screen top. It is NOT a tap catcher —
+                            // allowsHitTesting(false) — the build
+                            // 127 freeze fix stands: taps pass
+                            // straight through to the page, and
+                            // tap-elsewhere-dismiss stays on the
+                            // simultaneous gesture above. The
+                            // alignment: .top above is the second
+                            // guard — even a banner-sized overlay
+                            // sits at the parent's top edge, never
+                            // centred.
+                            Color.clear
+                                .allowsHitTesting(false)
                             ToastBanner(toast: toast) {
                                 dismissTask?.cancel()
                                 self.toast = nil
@@ -1656,17 +1734,22 @@ public struct FundsMoneyField: View {
     public let label: String
     public let required: Bool
     @Binding public var text: String
+    /// Optional external focus (owner, Nov 30, 2026 — whole-app
+    /// audit): forwarded to the DollarTextField so the form's
+    /// keyboard Done button can dismiss the decimal pad.
+    private var externalFocus: FocusState<Bool>.Binding?
 
-    public init(_ label: String, required: Bool = true, text: Binding<String>) {
+    public init(_ label: String, required: Bool = true, text: Binding<String>, focus: FocusState<Bool>.Binding? = nil) {
         self.label = label
         self.required = required
         self._text = text
+        self.externalFocus = focus
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             FieldLabel(label, required: required)
-            DollarTextField(text: $text)
+            DollarTextField(text: $text, focus: externalFocus)
         }
     }
 }

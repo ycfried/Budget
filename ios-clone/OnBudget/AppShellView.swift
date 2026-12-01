@@ -687,7 +687,7 @@ public struct AppShellView: View {
                     LoadingView()
                 }
             case .merchantNames:
-                MerchantNamesPageView(context: context, toast: historyToast, onBack: popTransactionsSubpage)
+                MerchantListView(context: context, toast: historyToast, onBack: popTransactionsSubpage)
                     .enableSwipeBack()
                     .toolbar(.hidden, for: .navigationBar)
             }

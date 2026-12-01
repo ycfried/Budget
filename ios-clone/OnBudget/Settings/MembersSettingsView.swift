@@ -582,8 +582,7 @@ struct MembersSettingsView: View {
                             Image(systemName: "pencil")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(DesignTokens.primary)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
+                                .hitArea44()
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Rename household")
@@ -605,8 +604,7 @@ struct MembersSettingsView: View {
                         // primary blue #2f6bff everywhere — never
                         // black/grey.
                         .foregroundStyle(DesignTokens.primary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("About Member Roles")
@@ -943,8 +941,7 @@ struct MembersSettingsView: View {
                         // primary blue #2f6bff everywhere — never
                         // black/grey.
                         .foregroundStyle(DesignTokens.primary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("About Delete Account")

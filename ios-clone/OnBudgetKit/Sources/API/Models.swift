@@ -1654,6 +1654,13 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
     public let matchType: String
     public let displayName: String
     public let fixedKind: String?
+    /// The P2P payment method this merchant is taught
+    /// (`merchant_rules.p2p_method`: zelle / paypal / venmo /
+    /// cash_app / not_p2p, nil when untaught). Decoded since the
+    /// Merchants redesign (owner, Nov 30, 2026) — before it the
+    /// app never read the column, so the Review chips and the
+    /// Merchants editor could not agree.
+    public let p2pMethod: String?
     public let createdAt: String?
     public let sourceMerchant: String?
 
@@ -1664,6 +1671,7 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
         case matchType = "match_type"
         case displayName = "display_name"
         case fixedKind = "fixed_kind"
+        case p2pMethod = "p2p_method"
         case createdAt = "created_at"
         case sourceMerchant = "source_merchant"
     }
@@ -1677,6 +1685,7 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
         matchType = rawMatchType == "prefix" ? "includes" : rawMatchType
         displayName = try container.decode(String.self, forKey: .displayName)
         fixedKind = try container.decodeIfPresent(String.self, forKey: .fixedKind)
+        p2pMethod = try container.decodeIfPresent(String.self, forKey: .p2pMethod)
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
         sourceMerchant = try container.decodeIfPresent(String.self, forKey: .sourceMerchant)
     }
@@ -1829,6 +1838,25 @@ public struct MerchantAlias: Equatable, Codable {
         case nameB = "name_b"
         case confirmedBy = "confirmed_by"
         case createdAt = "created_at"
+    }
+}
+
+/// One row of `merchant_separations` (merchant-separations.sql):
+/// a pair of merchant spellings the owner answered "Separate" on
+/// in the Possibly Same Merchant Review section. The pair is
+/// never suggested again. Names are stored normalized
+/// (`merchant_rule_key`) and ordered (name_a < name_b).
+public struct MerchantSeparation: Equatable, Codable {
+    public let householdId: UUID
+    public let nameA: String
+    public let nameB: String
+    public let decidedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case householdId = "household_id"
+        case nameA = "name_a"
+        case nameB = "name_b"
+        case decidedAt = "decided_at"
     }
 }
 
