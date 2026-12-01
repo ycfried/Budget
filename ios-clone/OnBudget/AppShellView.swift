@@ -266,13 +266,26 @@ public struct AppShellView: View {
         // because it intentionally lands on a sub-view. The
         // accordion/expand behavior WITHIN a page is unchanged —
         // this only resets when LEAVING a tab and coming back.
-        .onChange(of: appState.selectedTab) { _, newTab in
+        .onChange(of: appState.selectedTab) { oldTab, newTab in
             appState.toast = nil
             if appState.suppressNextTabReset {
                 appState.suppressNextTabReset = false
             } else {
                 transactionsPath = []
                 appState.expandedCard = nil
+                // Filters live only on the Transactions page
+                // (owner, Dec 1, 2026): leaving the tab resets
+                // Transactions to zero filters — kind, dates,
+                // search, all cleared — so the page never resumes
+                // a stale filter. In-page sheets (Actions, Filters,
+                // export, Add) never change the tab, so they never
+                // reset; a programmatic jump TO Transactions sets
+                // suppressNextTabReset and lands on its own filter
+                // (week / jump), so it is unaffected — this only
+                // fires when LEAVING Transactions.
+                if oldTab == .transactions {
+                    transactionsViewModel?.clearSearchAndFilters()
+                }
             }
             // Build 42 (owner, Nov 17, 2026 — Home stale after
             // Funds changes): Home's figures load once at boot

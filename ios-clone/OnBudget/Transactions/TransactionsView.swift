@@ -953,7 +953,14 @@ public struct TransactionsView: View {
                 // white card with a divider between rows — not a
                 // separate card per transaction. The divider insets to
                 // the text column (row padding 14 + icon 40 + gap 10).
-                VStack(spacing: 0) {
+                // Lazy (speed, Dec 1, 2026 — the search-typing lag):
+                // a plain VStack instantiated EVERY row up front, so
+                // each keystroke (and each re-render) paid for the
+                // whole loaded page, including rows far off-screen.
+                // LazyVStack only builds the visible rows; the card
+                // background / dividers / shadow stay on the
+                // container, so the look is unchanged.
+                LazyVStack(spacing: 0) {
                     ForEach(shown) { transaction in
                         TransactionRowView(
                             transaction: transaction,
@@ -1326,12 +1333,20 @@ public struct TransactionsFilterSheet: View {
 
                 }
                 .padding()
-            }
-            // Build 75 (F-10): the action bar is pinned below the
-            // scrolling fields (safeAreaInset), so Apply + Reset
-            // are always reachable — they used to sit inside the
-            // ScrollView at the bottom, past the fields.
-            .safeAreaInset(edge: .bottom) {
+                // The action bar lives INSIDE the scroll content
+                // (owner, Dec 1, 2026 — the Filters sheet cut
+                // "Reset Filters" off at its bottom edge): the bar
+                // used to be pinned below the fields with
+                // safeAreaInset (build 75, F-10), but a
+                // NavigationStack + ScrollView + safeAreaInset bar
+                // is not counted in the fitted sheet's measured
+                // height, so the bottom button was clipped at the
+                // sheet's edge. Inside the content, the fitted
+                // sizing measures Apply + Reset too, so they can
+                // never be cut off. The sheet sizes to its content
+                // (no scrolling on a normal phone), so the buttons
+                // stay visible without scrolling, exactly as the
+                // pinned bar showed them.
                 VStack(alignment: .leading, spacing: 12) {
                     Divider()
                     // Build 70, item 5 (owner, Nov 24, 2026): the

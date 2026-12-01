@@ -892,7 +892,18 @@ public struct TransactionFilters: Equatable {
             case .posted: guard tx.state == .verified else { return false }
             case .refunds: guard tx.kind == .refund else { return false }
             case .charity: guard tx.kind == .charity else { return false }
-            case .spending: guard tx.kind == .charge else { return false }
+            // Spending (owner, Dec 1, 2026 — the Chanuka rows):
+            // a charge tagged to an event fund counts against
+            // the fund, not weekly spending — spendingTotal
+            // already counts it 0 — so it must not appear under
+            // the Spending filter either. Otherwise the list and
+            // the count include it while the total excludes it
+            // and the screen contradicts itself (Nov 29 – Dec 5
+            // read 13 rows / $230.68: the 13 charges sum to
+            // $500.36, the two fund rows to $269.68). Fund-tagged
+            // rows stay visible under All / no filter and under
+            // their fund.
+            case .spending: guard tx.kind == .charge, tx.eventFundId == nil else { return false }
             case .extraFund: guard tx.kind == .fundCharge else { return false }
             // Build 70 (owner, Nov 24, 2026): the Tzedaka filter
             // shows ONLY actual Tzedaka transactions (kind
