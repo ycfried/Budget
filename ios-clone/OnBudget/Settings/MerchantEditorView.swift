@@ -18,9 +18,11 @@ import OnBudgetKit
 //    content unchanged.
 //  * "Show as", with a ⓘ that reveals the naming-rule paragraph
 //    on tap. The paragraph never shows inline any more.
-//  * Matches, right after the name (NOT at the end): two compact
-//    radio rows in ONE small card, one short example line each,
-//    with the "Applies to" scope picker inside it.
+//  * Matches, right after the name: two compact radio rows in
+//    ONE small card, one short example line each. The "Applies
+//    to" scope picker is its own section at the bottom, just
+//    above Save — it is rarely used and must not sit in the
+//    middle of the sheet (owner, Dec 1, 2026).
 //  * "Counts as": one row with the picker only — no repeated row
 //    label (the section header is the label).
 //  * Icon: one row — current icon, "Choose" (a picker of the
@@ -57,8 +59,15 @@ import OnBudgetKit
 //    ("Nothing matched") and keeps the form open. Never a green
 //    success toast, never silence (owner, Nov 30, 2026).
 //
-// Icons stay per-device for this build (curated map + bucket +
-// UserDefaults, phase 1) — they are NOT migrated server-side.
+// Icons (owner, Dec 1, 2026 — merchant icons): the icon is
+// part of the rule (`merchant_rules.icon_domain`) — picked,
+// uploaded, or pasted as a website — so it applies to the rows
+// the rule covers, inside its scope, and survives a rename.
+// The per-device pick still applies at once for the display;
+// the curated map, the server-curated list and the internet
+// lookup fill in merchants with no taught icon. User-supplied
+// URLs stay on that household's rule only — never promoted
+// into the global curated list.
 
 @MainActor
 final class MerchantEditorViewModel: ObservableObject {
@@ -90,6 +99,23 @@ final class MerchantEditorViewModel: ObservableObject {
     /// scopes it to those card suffixes (owner, Dec 1, 2026 —
     /// rule-scope contract: `merchant_rules.scope_suffixes`).
     @Published var scopeSuffixes: [String]?
+    /// The icon domain saved with the rule (`merchant_rules.
+    /// icon_domain`, owner, Dec 1, 2026 — merchant icons): a real
+    /// domain (picked from Choose, or pasted as a website) or a
+    /// Storage slug (an uploaded icon). Nil when no icon is
+    /// taught. The icon is part of the rule — it applies to the
+    /// rows the rule covers, inside its scope, and it survives a
+    /// rename (the old per-device pick, keyed by the bank name,
+    /// stopped matching once the row wore the new display name —
+    /// the INTEREST DEPOSIT → MONTHLY INTEREST case, Dec 1,
+    /// 2026). Saved with the rule on Save; the per-device pick
+    /// still applies at once for the display until then.
+    @Published var iconDomain: String?
+    /// The merchant's website, as typed in the editor's Website
+    /// field — the domain the icon comes from. A picked icon
+    /// fills it with its domain; an upload clears it (a Storage
+    /// slug is not a website). Empty when no icon is set.
+    @Published var website = ""
     /// The accounts that actually carry this charge (card
     /// suffixes from the household's rows) — what the "Applies
     /// to" picker offers. Best-effort: a failed read hides the
@@ -133,6 +159,7 @@ final class MerchantEditorViewModel: ObservableObject {
     private var loadedKind: String?
     private var loadedMethod: String?
     private var loadedScope: [String]?
+    private var loadedIconDomain: String?
 
     /// The bank name this editor is for (the row's merchant, or
     /// the list entry's bank name).
@@ -237,6 +264,11 @@ final class MerchantEditorViewModel: ObservableObject {
             let rules = try await rulesLoad
             let aliases = try await aliasesLoad
             allMerchants = (try? await merchantsLoad) ?? []
+            // The icon resolver reads the rules synchronously (the
+            // rule's icon survives a rename — owner, Dec 1, 2026,
+            // merchant icons), so hand them over as soon as they
+            // land.
+            TransactionIconLookup.setRuleIconRules(rules)
             let entries = MerchantEntries.build(merchants: allMerchants, rules: rules, aliases: aliases)
             // The entry for this bank name: the one whose bank
             // name or display name matches it (the row wears the
@@ -295,6 +327,11 @@ final class MerchantEditorViewModel: ObservableObject {
         fixedKind = entry.fixedKind
         selectedMethod = entry.p2pMethod.flatMap { P2PMethodChoice(rawValue: $0) }
         scopeSuffixes = entry.scopeSuffixes
+        iconDomain = entry.iconDomain
+        // The Website field shows the icon's domain when it is a
+        // real domain; an upload's Storage slug is not a website,
+        // so the field stays empty for it.
+        website = (entry.iconDomain?.contains(".") == true) ? (entry.iconDomain ?? "") : ""
         p2pExpanded = false
         loadedDisplay = entry.displayName
         loadedMatch = entry.matchType
@@ -302,10 +339,109 @@ final class MerchantEditorViewModel: ObservableObject {
         loadedKind = entry.fixedKind
         loadedMethod = entry.p2pMethod
         loadedScope = entry.scopeSuffixes
+        loadedIconDomain = entry.iconDomain
         formError = nil
     }
 
     func noteIconStateChanged() { iconStateVersion += 1 }
+
+    // MARK: - Website icon (owner, Dec 1, 2026 — merchant icons)
+
+    /// Normalize a pasted website into a bare domain
+    /// ("https://www.example.com/path" → "example.com"). Nil
+    /// when the text has no usable host — the save refuses it
+    /// with a red toast instead of saving a useless domain.
+    private func domainFromWebsite(_ text: String) -> String? {
+        var value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !value.isEmpty else { return nil }
+        if !value.contains("://") { value = "https://" + value }
+        guard let url = URL(string: value), let host = url.host, !host.isEmpty else { return nil }
+        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        guard bare.contains(".") else { return nil }
+        return bare
+    }
+
+    /// The icon domain this save carries: the Website field wins
+    /// when it names a site; otherwise the picked/uploaded icon
+    /// (a Storage slug survives as-is — it is not a website).
+    /// Nil when no icon is set — nil clears the rule's icon,
+    /// like nil clears the method and the scope.
+    private var effectiveIconDomain: String? {
+        if let domain = domainFromWebsite(website) { return domain }
+        if let icon = iconDomain, !icon.contains(".") { return icon }
+        return nil
+    }
+
+    /// Whether the site actually has a usable favicon: its
+    /// `/favicon.ico` answers 200, or its homepage declares a
+    /// `rel=icon` link whose target answers 200 (the same
+    /// liveness check the server's lookup runs — a site like
+    /// mackenzie-childs.com has no `/favicon.ico` but a real
+    /// icon at its declared link). A site with neither keeps the
+    /// monogram: the save refuses the domain with a red toast
+    /// instead of saving an icon that can never render.
+    private func websiteHasFavicon(_ domain: String) async -> Bool {
+        let session = URLSession(configuration: .default)
+        func ok(_ urlString: String) async -> Bool {
+            guard let url = URL(string: urlString) else { return false }
+            var request = URLRequest(url: url, timeoutInterval: 10)
+            request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+            guard let (_, response) = try? await session.data(for: request),
+                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return false }
+            return true
+        }
+        if await ok("https://\(domain)/favicon.ico") { return true }
+        guard let pageURL = URL(string: "https://\(domain)/"),
+              let (data, response) = try? await session.data(from: pageURL),
+              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let html = String(data: data, encoding: .utf8) else { return false }
+        let lower = html.lowercased()
+        var searchFrom = lower.startIndex
+        while let relRange = lower.range(of: "rel=", range: searchFrom..<lower.endIndex) {
+            let afterRel = lower[relRange.upperBound...]
+            let quote: Character = afterRel.first == "\"" ? "\"" : (afterRel.first == "'" ? "'" : "\0")
+            guard quote != "\0" else { searchFrom = lower.index(after: relRange.lowerBound); continue }
+            let valueStart = lower.index(after: relRange.upperBound)
+            guard let valueEnd = lower[valueStart...].firstIndex(of: quote) else { break }
+            let relValue = String(lower[valueStart..<valueEnd])
+            if relValue.contains("icon") {
+                let rest = lower[valueEnd...]
+                if let hrefRange = rest.range(of: "href=") {
+                    let afterHref = rest[hrefRange.upperBound...]
+                    let hrefQuote: Character = afterHref.first == "\"" ? "\"" : (afterHref.first == "'" ? "'" : "\0")
+                    if hrefQuote != "\0" {
+                        let hrefStart = rest.index(after: hrefRange.upperBound)
+                        if let hrefEnd = rest[hrefStart...].firstIndex(of: hrefQuote) {
+                            let href = String(rest[hrefStart..<hrefEnd])
+                            let target: String
+                            if href.hasPrefix("http") { target = href }
+                            else if href.hasPrefix("//") { target = "https:" + href }
+                            else if href.hasPrefix("/") { target = "https://\(domain)\(href)" }
+                            else { target = "https://\(domain)/\(href)" }
+                            if await ok(target) { return true }
+                        }
+                    }
+                }
+            }
+            searchFrom = lower.index(after: relRange.lowerBound)
+        }
+        return false
+    }
+
+    /// The success toast, fired a beat after the sheet
+    /// dismisses: the toast fired inside save() — at the same
+    /// moment the sheet tears down — never reached the owner
+    /// (Dec 1, 2026 — no toast after a merchant save), and the
+    /// dismiss is the only thing in the path that can swallow
+    /// it. A short delay lands the toast on the list, after the
+    /// teardown. Error toasts stay immediate — the form stays
+    /// open for those, so nothing tears down under them.
+    private func showSavedToast(_ message: String) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            await MainActor.run { showToast(message, .success) }
+        }
+    }
 
     // MARK: - Save
 
@@ -333,8 +469,32 @@ final class MerchantEditorViewModel: ObservableObject {
                 return false
             }
         }
+        // A Website that names no site is a red toast, never a
+        // saved useless domain (owner, Dec 1, 2026 — merchant
+        // icons: a site with no usable favicon falls back to the
+        // monogram).
+        let websiteText = website.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !websiteText.isEmpty, domainFromWebsite(websiteText) == nil {
+            formError = "That website doesn't look like a site address."
+            showToast("That website doesn't look like a site address.", .error)
+            return false
+        }
+        let iconValue = effectiveIconDomain
         let methodValue = selectedMethod?.ruleValue
         let scopeChanged = (scopeSuffixes ?? []).sorted() != (loadedScope ?? []).sorted()
+        // A new website domain must actually have a usable
+        // favicon, or the save refuses: saving it would leave
+        // rows trying an icon that can never render, and the
+        // save would half-apply — the name saved, the icon
+        // silently not. A domain already on the rule skips the
+        // check (it rendered before, or the user is keeping it).
+        if let iconValue, iconValue.contains("."), iconValue != loadedIconDomain {
+            guard await websiteHasFavicon(iconValue) else {
+                formError = "That site has no icon we can use — check the address, or clear it to save without an icon."
+                showToast("That site has no icon we can use.", .error)
+                return false
+            }
+        }
         // Nothing changed: a red toast, never a green success
         // toast, never silence (naming rule point 7 + the
         // owner, Nov 30, 2026 red-toast rule). The form stays open.
@@ -344,7 +504,8 @@ final class MerchantEditorViewModel: ObservableObject {
             && (matchType == "includes" ? MerchantDisplayName.key(words) == MerchantDisplayName.key(loadedWords) : true)
             && fixedKind == loadedKind
             && methodValue == loadedMethod
-            && !scopeChanged {
+            && !scopeChanged
+            && iconValue == loadedIconDomain {
             showToast("Nothing changed.", .error)
             return false
         }
@@ -353,7 +514,8 @@ final class MerchantEditorViewModel: ObservableObject {
             && matchType == "exact"
             && fixedKind == nil
             && methodValue == nil
-            && scopeSuffixes == nil {
+            && scopeSuffixes == nil
+            && iconValue == nil {
             showToast("Nothing changed.", .error)
             return false
         }
@@ -365,12 +527,16 @@ final class MerchantEditorViewModel: ObservableObject {
                 // Re-renaming edits the SAME rule (match by
                 // pattern and by display name) — never spawns a
                 // second one. Saving re-applies the rule to
-                // matching rows server-side. The 7-arg overload
-                // carries the method and the scope together (the
-                // rule-scope contract, owner, Dec 1, 2026); a nil
-                // method clears it — nil only ever means no method
-                // was taught, so the clear is a no-op — and a nil
-                // scope clears it back to all accounts.
+                // matching rows server-side. The 8-arg overload
+                // carries the method, the scope and the icon
+                // together (the rule-scope contract, owner, Dec 1,
+                // 2026, extended to the icon); a nil method /
+                // scope / icon clears it — nil only ever means
+                // nothing was taught, so the clear is a no-op —
+                // and a nil scope clears it back to all accounts.
+                // The 8-arg form takes all 8 args (server PR
+                // #126: no default on p_icon_domain, or live
+                // calls go ambiguous).
                 let pattern = matchType == "includes" ? words : bankName
                 try await client.rpcs.updateMerchantRule(
                     pRuleId: rule.id,
@@ -379,9 +545,19 @@ final class MerchantEditorViewModel: ObservableObject {
                     pMatchType: matchType,
                     pPattern: pattern,
                     pP2PMethod: methodValue,
-                    pScopeSuffixes: scopeSuffixes
+                    pScopeSuffixes: scopeSuffixes,
+                    pIconDomain: iconValue
                 )
-                showToast("Saved.", .success)
+                // The success toast fires only when the re-read
+                // rule carries everything this save wrote — the
+                // whole save, name + icon + scope, actually
+                // persisted (owner, Dec 1, 2026 — the missing
+                // save toast is why the icon bug went unnoticed).
+                guard await verifySaved(ruleId: rule.id, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
+                    showToast("Saved, but the icon didn't stick. Try again.", .error)
+                    return false
+                }
+                showSavedToast("Saved.")
             } else if fromTransaction {
                 // No rule yet, opened from a transaction: teach
                 // the rule from the row and rename every matching
@@ -402,13 +578,13 @@ final class MerchantEditorViewModel: ObservableObject {
                     showToast("Nothing matched — check the words to match.", .error)
                     return false
                 }
-                // A chosen payment method or scope rides a
+                // A chosen payment method, scope or icon rides a
                 // follow-up update on the rule the rename just
-                // taught (the rename RPC carries neither). A failed
-                // follow-up keeps the form open on the saved rule,
-                // so the method / scope can be retried — the name
-                // itself already saved.
-                if methodValue != nil || scopeSuffixes != nil {
+                // taught (the rename RPC carries none of them). A
+                // failed follow-up keeps the form open on the saved
+                // rule, so the method / scope / icon can be
+                // retried — the name itself already saved.
+                if methodValue != nil || scopeSuffixes != nil || iconValue != nil {
                     await load()
                     if let rule = entry?.backingRule {
                         do {
@@ -419,17 +595,21 @@ final class MerchantEditorViewModel: ObservableObject {
                                 pMatchType: rule.matchType,
                                 pPattern: rule.patternText,
                                 pP2PMethod: methodValue,
-                                pScopeSuffixes: scopeSuffixes
+                                pScopeSuffixes: scopeSuffixes,
+                                pIconDomain: iconValue
                             )
                         } catch {
-                            showToast("Name saved, but the payment method or scope didn't stick. Try again.", .error)
+                            showToast("Name saved, but the payment method, scope or icon didn't stick. Try again.", .error)
                             return false
                         }
                     }
                 }
-                showToast(
-                    renamed == 1 ? "Renamed 1 transaction." : "Renamed \(renamed) transactions.",
-                    .success
+                guard await verifySaved(ruleId: nil, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
+                    showToast("Saved, but the icon didn't stick. Try again.", .error)
+                    return false
+                }
+                showSavedToast(
+                    renamed == 1 ? "Renamed 1 transaction." : "Renamed \(renamed) transactions."
                 )
             } else {
                 // No rule yet, opened from the Merchants page:
@@ -437,16 +617,21 @@ final class MerchantEditorViewModel: ObservableObject {
                 // server-side). The no-change check above is the
                 // silent-no-op guard here — create returns an id,
                 // not a count.
-                _ = try await client.rpcs.createMerchantRule(
+                let createdId = try await client.rpcs.createMerchantRule(
                     pHouseholdId: householdId,
                     pPattern: matchType == "includes" ? words : bankName,
                     pMatchType: matchType,
                     pDisplayName: display,
                     pFixedKind: fixedKind,
                     pP2PMethod: methodValue,
-                    pScopeSuffixes: scopeSuffixes
+                    pScopeSuffixes: scopeSuffixes,
+                    pIconDomain: iconValue
                 )
-                showToast("Saved.", .success)
+                guard await verifySaved(ruleId: createdId, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
+                    showToast("Saved, but the icon didn't stick. Try again.", .error)
+                    return false
+                }
+                showSavedToast("Saved.")
             }
             onSaved()
             return true
@@ -454,6 +639,33 @@ final class MerchantEditorViewModel: ObservableObject {
             showToast(OnBudgetError.displayMessage(for: error), .error)
             return false
         }
+    }
+
+    /// Re-read the rule this save wrote and confirm the name,
+    /// method, scope and icon all landed (owner, Dec 1, 2026 —
+    /// the save toast must only fire when the WHOLE save actually
+    /// persisted; the icon silently not saving is the live bug).
+    /// True when the re-read matches — or when the re-read itself
+    /// fails: a failed re-read must not report a failure the RPCs
+    /// say succeeded, it only means the check couldn't run.
+    /// Nil ruleId (rename path) matches by display name + scope
+    /// instead of by id.
+    private func verifySaved(ruleId: UUID?, display: String, method: String?, scope: [String]?, icon: String?) async -> Bool {
+        guard let rules = try? await client.postgrest.merchantRules(householdId: householdId) else { return true }
+        let rule: MerchantRule?
+        if let ruleId {
+            rule = rules.first { $0.id == ruleId }
+        } else {
+            rule = rules.first {
+                MerchantDisplayName.key($0.displayName) == MerchantDisplayName.key(display)
+                && ($0.scopeSuffixes ?? []).sorted() == (scope ?? []).sorted()
+            }
+        }
+        guard let rule else { return false }
+        return MerchantDisplayName.key(rule.displayName) == MerchantDisplayName.key(display)
+            && rule.p2pMethod == method
+            && (rule.scopeSuffixes ?? []).sorted() == (scope ?? []).sorted()
+            && rule.iconDomain == icon
     }
 
     /// The editor is only ever opened from a transaction with an
@@ -499,16 +711,23 @@ final class MerchantEditorViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Icon (per-device, phase 1)
+    // MARK: - Icon (per-device pick + rule icon, owner Dec 1, 2026)
 
     /// Choose one of the icons the app already knows (owner, Dec
     /// 1, 2026 — the editor's Choose): a built-in brand or bank
-    /// icon, recorded as this merchant's picked icon. It applies
-    /// at once, like an upload — there is no Save step for icons.
+    /// icon, recorded as this merchant's picked icon so it shows
+    /// at once, AND staged on the rule — the Website field fills
+    /// with its domain — so Save carries it onto the rule and it
+    /// survives a rename (the old pick-only path keyed by the
+    /// bank name, so INTEREST DEPOSIT → MONTHLY INTEREST lost
+    /// the icon the moment the row wore the new name). A pick
+    /// with no Save stays per-device-only, like before.
     /// (A payment-method brand tile still wins while a method is
     /// set; the pick shows once the method is cleared.)
     func chooseIcon(domain: String) {
         TransactionIconLookup.recordPickedIconDomain(domain, forMerchant: bankName)
+        iconDomain = domain
+        website = domain
         showToast("Icon updated.", .success)
         refreshIconLists()
     }
@@ -568,6 +787,12 @@ final class MerchantEditorViewModel: ObservableObject {
         if let googleURL = TransactionIconLookup.faviconURL(forDomain: target.domain) {
             FaviconImageLoader.shared.evict(url: googleURL)
         }
+        // Stage the upload on the rule too: the slug is not a
+        // website, so the Website field clears (a slug shown
+        // there would read as a site address) and Save carries
+        // the slug onto the rule, where it survives a rename.
+        iconDomain = target.domain
+        website = ""
         showToast(target.isSlug ? "Icon uploaded." : "Icon updated.", .success)
         refreshIconLists()
     }
@@ -576,15 +801,43 @@ final class MerchantEditorViewModel: ObservableObject {
         // A picked icon (Choose) clears with one tap — there is no
         // bucket file to delete for it. The merchant then falls
         // back to its curated icon, if it has one; tapping Remove
-        // again removes that one the usual way.
+        // again removes that one the usual way. The rule's icon
+        // clears with it, so Save carries the removal onto the
+        // rule instead of the rule re-applying the icon to the
+        // rows on the next load.
         if TransactionIconLookup.pickedIconDomain(for: bankName) != nil {
             TransactionIconLookup.clearPickedIconDomain(forMerchant: bankName)
+            iconDomain = nil
+            website = ""
             showToast("Icon removed.", .success)
             refreshIconLists()
             return
         }
         guard let domain = TransactionIconLookup.merchantDomain(for: bankName) else {
             showToast("That merchant has no icon to remove.", .error)
+            return
+        }
+        // A rule-taught real domain (Website field, or a pick
+        // saved earlier) clears WITHOUT the bucket delete and
+        // WITHOUT the removed-domain record: recording it removed
+        // would suppress the curated icon for that domain
+        // device-wide, and the rule icon is not a bucket file.
+        // The rule's icon clears on Save; the curated icon, if
+        // any, shows again. An upload's slug takes the usual
+        // path below — its bucket file and per-device record are
+        // what must go, and the slug is merchant-specific, so
+        // recording it removed poisons nothing else.
+        if domain.contains("."), domain == entry?.iconDomain {
+            iconDomain = nil
+            website = ""
+            if let iconURL = TransactionIconLookup.iconURL(for: bankName) {
+                FaviconImageLoader.shared.evict(url: iconURL)
+            }
+            if let googleURL = TransactionIconLookup.faviconURL(forDomain: domain) {
+                FaviconImageLoader.shared.evict(url: googleURL)
+            }
+            showToast("Icon removed.", .success)
+            refreshIconLists()
             return
         }
         let iconURL = TransactionIconLookup.iconURL(for: bankName)
@@ -601,6 +854,8 @@ final class MerchantEditorViewModel: ObservableObject {
         if let iconURL { FaviconImageLoader.shared.evict(url: iconURL) }
         if let googleURL { FaviconImageLoader.shared.evict(url: googleURL) }
         TransactionIconLookup.recordNeedsIcon(bankName)
+        iconDomain = nil
+        website = ""
         showToast("Icon removed.", .success)
         refreshIconLists()
     }
@@ -1158,6 +1413,30 @@ struct MerchantEditorView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(DesignTokens.muted)
                 .lineLimit(1)
+            // Owner, Dec 1, 2026 — the merchant's website, the
+            // manual override for its icon: paste the site, STAGE
+            // fetches its favicon and saves the domain with the
+            // rule, so it applies to every matching row (and
+            // survives a rename). A site with no usable favicon
+            // keeps the monogram — the save refuses the address
+            // with a red toast instead of saving an icon that can
+            // never render. The field shows the picked icon's
+            // domain too; an upload clears it (a Storage slug is
+            // not a website).
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Website")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+                TextField("example.com", text: $viewModel.website)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .textFieldStyle(.roundedBorder)
+                Text("Paste the merchant's site to use its icon.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
+            }
         }
     }
 
