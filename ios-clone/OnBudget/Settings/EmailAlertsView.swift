@@ -501,8 +501,10 @@ struct EmailAlertsView: View {
                 // Owner, Dec 1, 2026: say out loud that more than
                 // one email can be connected — the list only ever
                 // showed one, so nothing suggested a second was
-                // possible. One short line, no paragraph.
+                // possible. One short line, truncated if needed,
+                // never wrapping to two lines.
                 MutedLine(text: "More than one email can be connected. Each one gets scanned for bank alerts.")
+                    .lineLimit(1)
                 // Owner, Nov 30, 2026 (item 6): same as the Bank
                 // Connection pair (item 5) — both buttons fit on
                 // ONE row on iPhone, single-line. Dec 1, 2026:
@@ -510,13 +512,20 @@ struct EmailAlertsView: View {
                 // connected ("Connect" when none is) — longer than
                 // half the row, so it sizes to its content
                 // instead of truncating; "Check Now" takes the
-                // rest. Colours unchanged.
+                // rest. Owner, Dec 1, 2026 (hard constraint):
+                // the row must fit cleanly on the phone — both
+                // buttons shrink-to-fit (minimumScaleFactor)
+                // rather than wrapping or cutting off, so a
+                // narrower phone just sets the labels a touch
+                // smaller instead of truncating them.
+                // Colours unchanged.
                 HStack(spacing: 12) {
                     Button(viewModel.isConnecting ? "Connecting…" : (viewModel.connections.isEmpty ? "Connect" : "Add Another Email")) {
                         Task { await viewModel.connectTapped() }
                     }
                     .buttonStyle(PrimaryButtonStyle())
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .fixedSize(horizontal: !viewModel.connections.isEmpty && !viewModel.isConnecting, vertical: false)
                     .disabled(viewModel.isConnecting)
                     Button(viewModel.isChecking ? "Checking…" : "Check Now") {
@@ -524,6 +533,7 @@ struct EmailAlertsView: View {
                     }
                     .buttonStyle(TertiaryButtonStyle())
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .disabled(viewModel.isChecking)
                 }
             }
