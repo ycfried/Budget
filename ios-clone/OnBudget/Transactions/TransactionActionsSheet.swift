@@ -119,6 +119,9 @@ public struct TransactionActionsSheet: View {
         /// a charge subtracts from it (Available → Pending →
         /// carried debt).
         case savingsConfirm
+        /// Split this purchase between Spending and Tzedaka
+        /// (owner, Dec 1, 2026): the editor, not a confirm.
+        case split
     }
 
     enum ActionKind: Hashable {
@@ -138,6 +141,9 @@ public struct TransactionActionsSheet: View {
         case exclude
         case delete
         case rename
+        /// Split this purchase between Spending and Tzedaka
+        /// (owner, Dec 1, 2026 — Purchases & Tzedaka only).
+        case split
     }
 
     struct SheetAction: Identifiable {
@@ -212,6 +218,12 @@ public struct TransactionActionsSheet: View {
     /// sheet, pre-filled for this row.
     @State private var merchantEditorViewModel: MerchantEditorViewModel?
     @State private var showMerchantEditor = false
+    /// Split editor (owner, Dec 1, 2026): the amount the user
+    /// types, and which destination it goes to — the other part
+    /// is always the remainder, so the parts can never over-split.
+    @State private var splitAmount: String = ""
+    @State private var splitDestination: SplitDestination = .tzedaka
+    @State private var splitError: String?
 
     public init(
         transaction: Transaction,
@@ -268,6 +280,36 @@ public struct TransactionActionsSheet: View {
         case .charge, .income, .refund, .cashback: return true
         default: return false
         }
+    }
+
+    /// Whether "Split" is offered for this row (owner, Dec 1,
+    /// 2026 — Purchases & Tzedaka only): admin only, a charge of
+    /// more than 1¢ (a 1¢ charge has no two positive parts), and
+    /// a live row — never a reversed or trashed one. Members and
+    /// income rows never see it (the sheet never renders a row
+    /// that cannot work, owner rule Nov 13, 2026).
+    private var canSplit: Bool {
+        guard isAdmin else { return false }
+        guard transaction.kind == .charge, transaction.amountCents > 1 else { return false }
+        guard transaction.state != .reversed && !transaction.isInTrash else { return false }
+        return true
+    }
+
+    /// The "Split" row (owner, Dec 1, 2026): when the row is
+    /// already split, the subline names the parts — otherwise it
+    /// says what splitting does.
+    private var splitAction: SheetAction? {
+        guard canSplit else { return nil }
+        let parts = viewModel.splitParts(for: transaction)
+        let subline: String
+        if parts.isEmpty {
+            subline = "Part purchase, part Tzedaka"
+        } else {
+            let tzedaka = parts.filter { $0.destination == .tzedaka }.reduce(0) { $0 + $1.amountCents }
+            let spending = parts.filter { $0.destination == .spending }.reduce(0) { $0 + $1.amountCents }
+            subline = "\(MoneyFormat.formatCents(tzedaka)) Tzedaka · \(MoneyFormat.formatCents(spending)) Spending"
+        }
+        return SheetAction(id: .split, label: "Split", subline: subline, colorHex: DesignTokens.inkHex, icon: "square.split.2x1")
     }
 
     /// The plain label for a reclassify kind. Build 62: a charge
@@ -444,6 +486,10 @@ public struct TransactionActionsSheet: View {
                 // choice (out of weekly spending, into the fixed
                 // expenses), not a "More" afterthought.
                 group1 += [reclassify(.expense)].compactMap { $0 }
+                // Split (owner, Dec 1, 2026): a counting choice —
+                // part of the purchase counts as Tzedaka — so it
+                // sits in Group 1 with the other counting rows.
+                if let split = splitAction { group1.append(split) }
                 group1.append(extraFund)
                 if canDesignateAsSavings { group1.append(designate) }
                 group1.append(exclude)
@@ -833,6 +879,7 @@ public struct TransactionActionsSheet: View {
                 case .deleteConfirm: deleteConfirmContent
                 case .excludeConfirm: excludeConfirmContent
                 case .savingsConfirm: savingsConfirmContent
+                case .split: splitContent
                 }
             }
         }
@@ -908,6 +955,8 @@ public struct TransactionActionsSheet: View {
         case .savingsConfirm: return "Add to \(extraFundName)"
         case .deleteConfirm:
             return transaction.source == .manual ? "Delete Transaction" : "Move to Trash"
+        case .split:
+            return "Split Purchase"
         }
     }
 
@@ -1152,6 +1201,24 @@ public struct TransactionActionsSheet: View {
             }
         case .designateSavings:
             flow = .savingsConfirm
+        case .split:
+            // Pre-fill from the existing split when there is one
+            // (the Tzedaka part is the entered amount, Spending
+            // the remainder); otherwise start empty with Tzedaka
+            // as the entered destination.
+            let parts = viewModel.splitParts(for: transaction)
+            if let tzedaka = parts.first(where: { $0.destination == .tzedaka }) {
+                splitDestination = .tzedaka
+                splitAmount = String(format: "%.2f", Double(tzedaka.amountCents) / 100.0)
+            } else if let first = parts.first {
+                splitDestination = first.destination
+                splitAmount = String(format: "%.2f", Double(first.amountCents) / 100.0)
+            } else {
+                splitDestination = .tzedaka
+                splitAmount = ""
+            }
+            splitError = nil
+            flow = .split
         case .exclude:
             flow = .excludeConfirm
         case .rename:
@@ -1326,6 +1393,129 @@ public struct TransactionActionsSheet: View {
             return "This adds \(amount) to the \(extraFundName) Available balance — “\(merchant)” is already in checking, so it counts immediately, with no pending state. If money is owed back, the fund's shortfall is covered first and the rest is added to Available."
         }
         return "This takes \(amount) out of the \(extraFundName) Available balance for “\(merchant)”. If Available runs out, the rest comes from Pending top-ups, then adds to carried debt. The transaction row itself stays a charge — it still counts toward weekly spending; only the fund balance moves."
+    }
+
+    // MARK: - Split purchase (owner, Dec 1, 2026)
+
+    /// The split editor: one amount field + which destination it
+    /// goes to; the other part is ALWAYS the remainder, shown
+    /// read-only — there is no free total field, so the parts can
+    /// never over-split and always sum exactly to the charge.
+    /// Only Spending and Tzedaka (owner scope — no Savings, event
+    /// fund, or Excluded destinations in this version). The row
+    /// stays ONE row: the parts are allocations, not new
+    /// transactions. Save dismisses at once (the optimistic
+    /// pattern — the toast fires on the main page, the RPC +
+    /// reload run behind it); a failure surfaces as a red toast
+    /// and the parts revert.
+    private var splitContent: some View {
+        let total = transaction.amountCents
+        let entered = TransactionFormatting.parseDollarsStrict(splitAmount) ?? 0
+        let remainder = total - entered
+        let otherDestination: SplitDestination = splitDestination == .tzedaka ? .spending : .tzedaka
+        return VStack(alignment: .leading, spacing: 16) {
+            summaryHeader
+            Text("Split \(TransactionFormatting.amountDisplay(for: transaction).text) between Tzedaka and Spending. The Tzedaka part counts as a gift; the Spending part counts against the weekly allowance.")
+                .font(.system(size: 15))
+                .foregroundStyle(DesignTokens.ink)
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel("This Amount Goes To", required: true)
+                HStack(spacing: 8) {
+                    ForEach([SplitDestination.tzedaka, SplitDestination.spending], id: \.self) { destination in
+                        Button {
+                            splitDestination = destination
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: destination == .tzedaka ? "heart" : "bag")
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text(destination.label)
+                                    .font(.system(size: 15, weight: .semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(DesignTokens.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(splitDestination == destination ? DesignTokens.primary : DesignTokens.border, lineWidth: splitDestination == destination ? 1.5 : 1)
+                            )
+                            .overlay(alignment: .topTrailing) {
+                                if splitDestination == destination {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.primary)
+                                        .background(Circle().fill(DesignTokens.surface))
+                                        .offset(x: 6, y: -6)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(DesignTokens.ink)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel("Amount for \(splitDestination.label)", required: true)
+                DollarTextField(text: $splitAmount, minHeight: 48)
+                // The remainder, auto-filled — never typed, so the
+                // two parts always add up to the charge exactly.
+                HStack {
+                    Text("The Rest Goes to \(otherDestination.label)")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.actionSlate)
+                    Spacer()
+                    Text(entered > 0 && entered < total ? MoneyFormat.formatCents(remainder) : MoneyFormat.formatCents(total))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                }
+            }
+            if let splitError {
+                SoftErrorBox(splitError)
+            }
+            // Build 70, item 5 (owner, Nov 24, 2026): no Cancel —
+            // the header back chevron + swipe-right return to the
+            // list, so Cancel duplicated them.
+            Button("Save Split") {
+                Task {
+                    guard !isWorking else { return }
+                    guard let cents = TransactionFormatting.parseDollarsStrict(splitAmount),
+                          cents > 0 else {
+                        splitError = "Enter an amount for \(splitDestination.label)."
+                        return
+                    }
+                    guard cents < total else {
+                        splitError = "Enter less than the full \(TransactionFormatting.amountDisplay(for: transaction).text) — the rest goes to \(otherDestination.label)."
+                        return
+                    }
+                    isWorking = true
+                    let parts = SplitMath.twoParts(totalCents: total, firstAmountCents: cents, firstDestination: splitDestination)
+                    let ok = await viewModel.setTransactionSplit(transaction, parts: parts)
+                    isWorking = false
+                    if ok { onDismiss() }
+                }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(isWorking)
+            // Remove Split is the one destructive-looking action
+            // here, and it is a quiet red text row — not a second
+            // filled button next to Save (the standing rule: no
+            // two adjacent buttons share a colour or treatment).
+            if !viewModel.splitParts(for: transaction).isEmpty {
+                Button("Remove Split") {
+                    Task {
+                        guard !isWorking else { return }
+                        isWorking = true
+                        let ok = await viewModel.setTransactionSplit(transaction, parts: [])
+                        isWorking = false
+                        if ok { onDismiss() }
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DesignTokens.errorText)
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+        }
     }
 
     // MARK: - Extra Fund

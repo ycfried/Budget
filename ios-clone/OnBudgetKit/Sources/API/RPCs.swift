@@ -1242,6 +1242,47 @@ extension RPCClient {
         ])
     }
 
+    // MARK: - Split transactions (owner, Dec 1, 2026 — Purchases
+    // & Tzedaka only). Written against the server contract; the
+    // server half lands in parallel — until it does these calls
+    // fail server-side and the caller reports the server side as
+    // pending, never as a different RPC name.
+
+    /// `set_transaction_split(p_transaction_id, p_parts)`:
+    /// replaces a purchase's parts with `pParts` — an array of
+    /// `{destination, amount_cents}` that must sum exactly to the
+    /// transaction amount (the server validates). An empty array
+    /// clears the split. `destination` is 'spending' | 'tzedaka'.
+    public func setTransactionSplit(pTransactionId: UUID, pParts: [(destination: SplitDestination, amountCents: Int)]) async throws {
+        let parts: [[String: Any]] = pParts.map { part in
+            ["destination": part.destination.rawValue, "amount_cents": part.amountCents]
+        }
+        try await callVoid(name: "set_transaction_split", params: [
+            "p_transaction_id": pTransactionId.uuidString,
+            "p_parts": parts,
+        ])
+    }
+
+    /// `get_transaction_split(p_transaction_id)`: the purchase's
+    /// parts, in sort order — empty when it is not split.
+    public func getTransactionSplit(pTransactionId: UUID) async throws -> [SplitAllocation] {
+        try await call(name: "get_transaction_split", params: [
+            "p_transaction_id": pTransactionId.uuidString,
+        ])
+    }
+
+    /// `decide_split_refund_review(p_review_item_id,
+    /// p_destination)`: the one-tap answer for a refund on a split
+    /// charge — which part the refund comes off, 'spending' |
+    /// 'tzedaka'. A pending (undecided) refund affects no totals
+    /// until this is called.
+    public func decideSplitRefundReview(pReviewItemId: UUID, pDestination: SplitDestination) async throws {
+        try await callVoid(name: "decide_split_refund_review", params: [
+            "p_review_item_id": pReviewItemId.uuidString,
+            "p_destination": pDestination.rawValue,
+        ])
+    }
+
     /// `update_merchant_rule(p_rule_id, p_display_name,
     /// p_fixed_kind, p_match_type, p_pattern)` — the pattern is
     /// editable (owner, Nov 15, 2026 — build 34): pass the new

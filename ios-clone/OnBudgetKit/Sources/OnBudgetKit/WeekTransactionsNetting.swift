@@ -66,11 +66,20 @@ public enum WeekTransactionsNetting {
     /// fund charge goes back to the fund, never to spending),
     /// which clamps each charge's hidden amount to that charge's
     /// net contribution.
-    public static func hiddenLinkedRefundAmounts(loaded: [Transaction], shown: [Transaction]) -> [UUID: Int] {
+    /// Split purchases (owner, Dec 1, 2026): refunds in
+    /// `excludingRefundIds` — a split-refund still pending review
+    /// or decided to come off Tzedaka — net nothing against
+    /// spending, so they are left out here (the shown-refund arm
+    /// in `spendingTotal` skips the same ids).
+    public static func hiddenLinkedRefundAmounts(
+        loaded: [Transaction],
+        shown: [Transaction],
+        excludingRefundIds: Set<UUID> = []
+    ) -> [UUID: Int] {
         let shownIds = Set(shown.map(\.id))
         var byPurchase: [UUID: Int] = [:]
         for tx in loaded where tx.kind == .refund && !tx.isInTrash && tx.state != .reversed {
-            guard !shownIds.contains(tx.id), let purchaseId = tx.originalPurchaseId else { continue }
+            guard !shownIds.contains(tx.id), !excludingRefundIds.contains(tx.id), let purchaseId = tx.originalPurchaseId else { continue }
             byPurchase[purchaseId, default: 0] += abs(tx.amountCents)
         }
         return byPurchase.filter { shownIds.contains($0.key) }
@@ -81,8 +90,8 @@ public enum WeekTransactionsNetting {
     /// rule (build 64, Nov 23, 2026), NOT the audit's fund-first
     /// logic:
     /// - A charge counts `amount − fund_allocation` (gross for a
-    ///   plain charge; a split cannot happen, so the allocation
-    ///   is 0 or the whole amount).
+    ///   plain charge; for a split charge, only its Spending part
+    ///   — see below).
     /// - A fund charge counts `amount − fund_allocation` = 0: the
     ///   whole charge is covered by the fund, so it is not
     ///   weekly spending.
@@ -97,8 +106,20 @@ public enum WeekTransactionsNetting {
     ///   server's unlinked-refund rule.
     /// - PENDING refunds count right away, same as pending
     ///   charges; trashed and reversed rows never count.
+    /// - Split purchases (owner, Dec 1, 2026): a split charge
+    ///   counts only its Spending part (see SplitMath) — the
+    ///   Tzedaka part never touches spending. A refund on a split
+    ///   charge in `nonSpendingRefundIds` — still pending review,
+    ///   or decided to come off Tzedaka — nets NOTHING against
+    ///   spending (a decided-'spending' refund nets normally,
+    ///   capped at the Spending part).
     /// - The total is floored at 0.
-    public static func spendingTotal(shown: [Transaction], linkedRefundAmounts: [UUID: Int] = [:]) -> Int {
+    public static func spendingTotal(
+        shown: [Transaction],
+        linkedRefundAmounts: [UUID: Int] = [:],
+        splitParts: [UUID: [SplitAllocation]] = [:],
+        nonSpendingRefundIds: Set<UUID> = []
+    ) -> Int {
         /// A charge's net contribution to weekly spending:
         /// gross minus whatever the fund covers (0 for a plain
         /// charge, the whole amount for a fund charge).
@@ -106,8 +127,14 @@ public enum WeekTransactionsNetting {
         /// tagged to an event fund contributes 0 — it counts
         /// against the fund, not the week (same rule as the
         /// server engine's chargeContribution).
+        /// Split purchases (owner, Dec 1, 2026): a split charge
+        /// contributes only its Spending part.
         func netContribution(of tx: Transaction) -> Int {
             guard tx.eventFundId == nil else { return 0 }
+            let parts = SplitMath.parts(for: tx.id, in: splitParts)
+            if !parts.isEmpty {
+                return SplitMath.spendingCents(for: tx, parts: parts)
+            }
             return max(0, tx.amountCents - tx.fundAllocationCents)
         }
         let live = shown.filter {
@@ -125,13 +152,15 @@ public enum WeekTransactionsNetting {
         // Linked refunds, cumulative per purchase: the hidden
         // amounts (refunds not themselves shown) plus the shown
         // refund rows linked to a shown charge. Each purchase
-        // nets at most its own contribution.
+        // nets at most its own contribution. A refund on a split
+        // charge whose review is still pending nets nothing yet.
         var refundedByPurchase: [UUID: Int] = [:]
         for (purchaseId, amount) in linkedRefundAmounts where contributionByPurchase[purchaseId] != nil {
             refundedByPurchase[purchaseId, default: 0] += amount
         }
         var unlinkedRefundTotal = 0
         for tx in live where tx.kind == .refund {
+            guard !nonSpendingRefundIds.contains(tx.id) else { continue }
             if let purchaseId = tx.originalPurchaseId,
                contributionByPurchase[purchaseId] != nil {
                 refundedByPurchase[purchaseId, default: 0] += abs(tx.amountCents)

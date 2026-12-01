@@ -1657,6 +1657,114 @@ public struct P2PReviewItem: Equatable, Codable, Identifiable {
     }
 }
 
+// MARK: - Split transactions (owner, Dec 1, 2026)
+
+/// Where one part of a split purchase counts: weekly spending or
+/// a Tzedaka gift. Purchases & Tzedaka only — no income splits,
+/// and no Savings / event-fund / Excluded destinations in this
+/// version (owner scope, Dec 1, 2026).
+public enum SplitDestination: String, Codable, CaseIterable, Sendable {
+    case spending
+    case tzedaka
+
+    /// The user-facing label (Title Case, owner standing rule).
+    public var label: String {
+        switch self {
+        case .spending: return "Spending"
+        case .tzedaka: return "Tzedaka"
+        }
+    }
+}
+
+/// One part of a split purchase — a row of `split_allocations`.
+/// The parent transaction stays ONE row with its full amount and
+/// bank identity; the parts are allocations, not transactions.
+/// `amountCents` is always > 0 and the parts always sum exactly
+/// to the parent's amount (enforced by
+/// `set_transaction_split` server-side and by the editor
+/// client-side, which auto-computes the remainder).
+public struct SplitAllocation: Equatable, Codable, Identifiable, Sendable {
+    public let id: UUID
+    public let transactionId: UUID
+    public let householdId: UUID
+    public let destination: SplitDestination
+    public let amountCents: Int
+    public let sortOrder: Int
+    public let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case transactionId = "transaction_id"
+        case householdId = "household_id"
+        case destination
+        case amountCents = "amount_cents"
+        case sortOrder = "sort_order"
+        case createdAt = "created_at"
+    }
+
+    public init(id: UUID, transactionId: UUID, householdId: UUID, destination: SplitDestination, amountCents: Int, sortOrder: Int, createdAt: String) {
+        self.id = id
+        self.transactionId = transactionId
+        self.householdId = householdId
+        self.destination = destination
+        self.amountCents = amountCents
+        self.sortOrder = sortOrder
+        self.createdAt = createdAt
+    }
+}
+
+/// One row of `split_refund_review_items` (owner, Dec 1, 2026):
+/// a refund on a split charge, flagged for a human tap. Refunds
+/// on splits are NOT proportional and NOT automatic — the user
+/// decides which part the refund comes off. A pending (undecided)
+/// item affects NO totals yet. `decidedDestination` is
+/// 'spending' | 'tzedaka' once decided, nil while pending.
+public struct SplitRefundReviewItem: Equatable, Codable, Identifiable, Sendable {
+    public let id: UUID
+    public let householdId: UUID
+    public let refundTransactionId: UUID
+    public let splitTransactionId: UUID
+    public let amountCents: Int
+    public let status: String
+    public let decidedDestination: SplitDestination?
+    public let decidedAt: String?
+    public let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case householdId = "household_id"
+        case refundTransactionId = "refund_transaction_id"
+        case splitTransactionId = "split_transaction_id"
+        case amountCents = "amount_cents"
+        case status
+        case decidedDestination = "decided_destination"
+        case decidedAt = "decided_at"
+        case createdAt = "created_at"
+    }
+
+    public var isPending: Bool { status == "pending" }
+
+    /// A copy of this item as decided with the given destination
+    /// (the optimistic update, same pattern as
+    /// `P2PReviewItem.resolved`): status 'decided', the new
+    /// destination, and the decide time. The memberwise init is
+    /// module-internal, so the app target builds decided copies
+    /// through this.
+    public func decided(with destination: SplitDestination, at date: Date = Date()) -> SplitRefundReviewItem {
+        SplitRefundReviewItem(
+            id: id,
+            householdId: householdId,
+            refundTransactionId: refundTransactionId,
+            splitTransactionId: splitTransactionId,
+            amountCents: amountCents,
+            status: "decided",
+            decidedDestination: destination,
+            decidedAt: ISO8601DateFormatter().string(from: date),
+            createdAt: createdAt
+        )
+    }
+}
+
 /// One row of `merchant_aliases` — admin-confirmed evidence that two
 /// merchant spellings are the same place (live.js:2068).
 /// A merchant name rule (build 30, `merchant_rules`): one pattern

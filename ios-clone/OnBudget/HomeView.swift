@@ -143,6 +143,10 @@ public final class HomeViewModel: ObservableObject {
     /// (or to nothing) only then, so a fund never pops in after
     /// the rest of the page has loaded.
     @Published public var eventFundsLoaded = false
+    /// Split parts by transaction id (owner, Dec 1, 2026): the
+    /// recent rows' "· Split" labels resolve through this map.
+    /// Best-effort — a failed fetch leaves the previous map.
+    @Published public var splitParts: [UUID: [SplitAllocation]] = [:]
 
     /// The in-flight refresh, if any — so a second caller (Home
     /// appearing while the boot preload is still running) awaits
@@ -191,6 +195,12 @@ public final class HomeViewModel: ObservableObject {
     public func eventFundName(for transaction: Transaction) -> String? {
         guard let id = transaction.eventFundId else { return nil }
         return eventFundNamesById[id]
+    }
+
+    /// The split parts for one recent row — empty when the row is
+    /// not split (owner, Dec 1, 2026).
+    public func splitParts(for transaction: Transaction) -> [SplitAllocation] {
+        SplitMath.parts(for: transaction.id, in: splitParts)
     }
 
     /// Hide a fund from Home (build 48, owner Nov 19, 2026 — the
@@ -325,6 +335,52 @@ public final class HomeViewModel: ObservableObject {
         }
         let charityPendingTask = Task<[Int], Error> {
             try await client.postgrest.provisionalCharityGiftAmounts(householdId: householdId)
+        }
+        // Split purchases (owner, Dec 1, 2026): the Tzedaka part
+        // of a split purchase counts as a gift exactly like a
+        // charity-gift row — but the whole-history server queries
+        // above only see kind='charity' rows, so the split parts
+        // are added here from the parents' state (verified →
+        // given, provisional → pending). Best-effort: a failed
+        // read adds $0 rather than failing the charity section
+        // (the table does not exist until the server half lands).
+        let splitCharityTask = Task<(given: Int, pending: Int), Never> {
+            do {
+                let splits = try await client.postgrest.splitAllocations(householdId: householdId)
+                guard !splits.isEmpty else { return (0, 0) }
+                let ids = Array(Set(splits.map(\.transactionId)))
+                let parents: [Transaction] = try await client.postgrest.fetch(
+                    PostgrestQuery(
+                        table: "transactions",
+                        columns: "*",
+                        filters: [.in("id", ids.map { $0.uuidString })]
+                    )
+                )
+                var map: [UUID: [SplitAllocation]] = [:]
+                for row in splits {
+                    map[row.transactionId, default: []].append(row)
+                }
+                let totals = SplitMath.charityTotals(transactions: parents, splits: map)
+                return (totals.givenCents, totals.pendingCents)
+            } catch {
+                return (0, 0)
+            }
+        }
+        // The same split list as a lookup for the recent rows'
+        // "· Split" labels (owner, Dec 1, 2026). A second fetch
+        // of a tiny table — the charity task above keeps its own
+        // copy so its parents join stays one task.
+        let splitPartsTask = Task<[UUID: [SplitAllocation]], Never> {
+            do {
+                let splits = try await client.postgrest.splitAllocations(householdId: householdId)
+                var map: [UUID: [SplitAllocation]] = [:]
+                for row in splits {
+                    map[row.transactionId, default: []].append(row)
+                }
+                return map
+            } catch {
+                return [:]
+            }
         }
         let fundLedgerTask = Task<[FundLedgerEntry], Error> {
             try await client.postgrest.fundLedger(householdId: householdId)
@@ -468,10 +524,15 @@ public final class HomeViewModel: ObservableObject {
                 let pendingAmounts = try await charityPendingTask.value
                 let cashGiftCents = (try? await charityCashGiftsTask.value)?
                     .reduce(0) { $0 + $1.amountCents } ?? 0
+                // Split Tzedaka parts (owner, Dec 1, 2026): the
+                // server queries above only see kind='charity'
+                // rows — the parts on split purchases are added
+                // here (verified → given, provisional → pending).
+                let splitCharity = await splitCharityTask.value
                 charitySummary = CharitySummary(
                     committedCents: income.filter { $0.status == "active" }.reduce(0) { $0 + $1.committedCents },
-                    givenCents: givenAmounts.reduce(0, +) + cashGiftCents,
-                    pendingGiftCents: pendingAmounts.reduce(0, +),
+                    givenCents: givenAmounts.reduce(0, +) + cashGiftCents + splitCharity.given,
+                    pendingGiftCents: pendingAmounts.reduce(0, +) + splitCharity.pending,
                     defaultRateBp: settings?.defaultRateBp ?? 1000,
                     cashGiftCents: cashGiftCents)
             } catch let error as OnBudgetError {
@@ -601,6 +662,12 @@ public final class HomeViewModel: ObservableObject {
         // first, so a later refresh never re-shows the skeleton
         // while the previous cards are still on screen.
         eventFundsLoaded = true
+
+        // Split parts (owner, Dec 1, 2026): the recent rows' "·
+        // Split" labels resolve through this map. Best-effort
+        // like the active funds above — a failed fetch leaves
+        // the previous map, never fails Home.
+        splitParts = await splitPartsTask.value
 
         // Widget snapshot (build 17): the two numbers the Home-screen
         // widget shows — the same figures as the hero and Charity
@@ -3604,6 +3671,16 @@ private struct HomeCardSkeletonBody: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(DesignTokens.muted)
                                 .lineLimit(1)
+                        }
+                        // Split purchase (owner, Dec 1, 2026): the
+                        // small "· Split" label, same grey as the
+                        // fund label — the row keeps its total in
+                        // Spending ink; the parts show in
+                        // Transactions when the row is opened.
+                        if !viewModel.splitParts(for: row).isEmpty {
+                            Text("· Split")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(DesignTokens.muted)
                         }
                         Text("\(AppDates.relativeDay(row.date)) · \(cardLabel(row))")
                             .font(.system(size: 13))
