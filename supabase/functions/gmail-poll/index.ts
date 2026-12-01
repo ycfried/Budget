@@ -421,7 +421,7 @@ Deno.serve(async (req) => {
             // on the ORIGINAL merchant text, so name patterns still
             // match as before.
             const ruled = applyMerchantRuleToMerchant(
-              merchantRules, normalizeMerchant(parsed.merchant).slice(0, 80), parsed.amountCents);
+              merchantRules, normalizeMerchant(parsed.merchant).slice(0, 80), parsed.amountCents, parsed.cardSuffix);
             const merchant = ruled.merchant;
             const dedupeHash = await canonicalHash(merchant, parsed.date, parsed.amountCents, parsed.cardSuffix);
             const kind = ruled.kindOverride ?? classifyMerchantOnly(parsed.merchant, parsed.amountCents);

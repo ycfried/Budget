@@ -214,6 +214,10 @@ export type MerchantRule = {
   match_type: 'exact' | 'includes' | 'prefix';
   display_name: string;
   fixed_kind?: string | null;
+  // Per-account scope (Dec 1, 2026): null/empty = applies to all
+  // accounts (today's behaviour); otherwise only transactions
+  // whose card suffix is in the list.
+  scope_suffixes?: string[] | null;
   created_at?: string;
 };
 
@@ -227,9 +231,24 @@ export function fixedKindApplies(fixedKind: string | null | undefined, amountCen
   return true;
 }
 
+// Per-account scope (Dec 1, 2026): an unscoped rule (null or empty
+// scope_suffixes) applies to every account. A scoped rule applies
+// only when the transaction's card suffix is in the list — an
+// unknown suffix ('0000', or no suffix supplied) never matches a
+// scoped rule, so a scoped rule can never rename a transaction on
+// a card it was not taught for. Mirrors the scope filter in
+// supabase/merchant-rule-scope.sql — keep the two in step.
+export function ruleScopeApplies(rule: MerchantRule, cardSuffix?: string | null): boolean {
+  const scope = rule.scope_suffixes;
+  if (!scope || scope.length === 0) return true;
+  const suffix = String(cardSuffix ?? '0000').slice(-4);
+  return scope.some((s) => String(s).slice(-4) === suffix);
+}
+
 export function matchMerchantRule(
   rules: MerchantRule[],
   merchant: string,
+  cardSuffix?: string | null,
 ): MerchantRule | null {
   const key = merchantRuleKey(merchant);
   const squash = merchantRuleSquash(merchant);
@@ -238,6 +257,7 @@ export function matchMerchantRule(
   let bestTier = 99;
   let bestLen = -1;
   for (const r of rules ?? []) {
+    if (!ruleScopeApplies(r, cardSuffix)) continue;
     const pk = merchantRuleKey(r.pattern_key);
     if (!pk) continue;
     let tier = -1;
@@ -262,8 +282,9 @@ export function applyMerchantRuleToMerchant(
   rules: MerchantRule[],
   merchant: string,
   amountCents: number,
+  cardSuffix?: string | null,
 ): { merchant: string; kindOverride: string | null } {
-  const rule = matchMerchantRule(rules, merchant);
+  const rule = matchMerchantRule(rules, merchant, cardSuffix);
   if (!rule) return { merchant: normalizeMerchant(merchant), kindOverride: null };
   const kindOverride = fixedKindApplies(rule.fixed_kind ?? null, amountCents)
     ? String(rule.fixed_kind)
@@ -280,7 +301,7 @@ export async function loadMerchantRules(
 ): Promise<MerchantRule[]> {
   try {
     const { data, error } = await supabaseAdmin.from('merchant_rules')
-      .select('pattern_key, pattern_squash, match_type, display_name, fixed_kind, created_at')
+      .select('pattern_key, pattern_squash, match_type, display_name, fixed_kind, scope_suffixes, created_at')
       .eq('household_id', householdId)
       .order('created_at', { ascending: true });
     if (error || !data) return [];
@@ -408,8 +429,8 @@ export function autoMergeEligible(
     }
   }
   if (!related && opts.rules) {
-    const rb = matchMerchantRule(opts.rules, bankRow.merchant);
-    const re = matchMerchantRule(opts.rules, emailRow.merchant);
+    const rb = matchMerchantRule(opts.rules, bankRow.merchant, bankRow.card_suffix);
+    const re = matchMerchantRule(opts.rules, emailRow.merchant, emailRow.card_suffix);
     if (rb && re && normalizeMerchant(rb.display_name) === normalizeMerchant(re.display_name)) related = true;
   }
   if (!related) return { eligible: false, reason: 'merchants not related' };
@@ -777,7 +798,7 @@ export async function flagLookalikes(
   try {
     if (isToiremorgMerchant(newRow.merchant)) return 0;
     const { data: rows } = await supabaseAdmin.from('transactions')
-      .select('id, merchant, source, created_at, excluded, state')
+      .select('id, merchant, source, created_at, excluded, state, card_suffix')
       .eq('household_id', householdId)
       .eq('date', newRow.date)
       .eq('amount_cents', newRow.amount_cents)
@@ -808,11 +829,14 @@ export async function flagLookalikes(
       aliasSet.add(`${x}|${y}`);
       aliasSet.add(`${y}|${x}`);
     }
-    const related = (m1: string, m2: string): boolean => {
+    // A rule is relatedness evidence only when it applies to the
+    // row's own card (scope_suffixes, Dec 1, 2026) — a rule scoped
+    // to another card must not link two rows on this one.
+    const related = (m1: string, s1: string | undefined, m2: string, s2: string | undefined): boolean => {
       if (merchantsRelated(m1, m2)) return true;
       if (aliasSet.has(`${merchantRuleSquash(m1)}|${merchantRuleSquash(m2)}`)) return true;
-      const r1 = matchMerchantRule(rules, m1);
-      const r2 = matchMerchantRule(rules, m2);
+      const r1 = matchMerchantRule(rules, m1, s1);
+      const r2 = matchMerchantRule(rules, m2, s2);
       return !!r1 && !!r2 && normalizeMerchant(r1.display_name) === normalizeMerchant(r2.display_name);
     };
     // A pair with a candidate row in ANY status (pending, merged,
@@ -866,7 +890,7 @@ export async function flagLookalikes(
         merchantRuleSquash(newRow.merchant) === merchantRuleSquash(r.merchant) &&
         ((newRow.source === 'plaid' && isEmailSource(r.source)) ||
           (r.source === 'plaid' && isEmailSource(newRow.source)));
-      if (!identicalBankEmail && !related(newRow.merchant, r.merchant)) continue;
+      if (!identicalBankEmail && !related(newRow.merchant, newRow.card_suffix, r.merchant, r.card_suffix)) continue;
       const [canonical, duplicate] = pickCanonicalPair(
         { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at },
         newRow,
