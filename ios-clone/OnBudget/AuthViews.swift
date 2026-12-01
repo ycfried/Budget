@@ -376,47 +376,48 @@ public struct AuthView: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 12))
 
-            // Confirm Password (owner, Nov 30, 2026 — the whole
-            // screen jumped when toggling modes): the field is
-            // ALWAYS in the layout, so the form height never
-            // changes between modes and the logo, toggle, Email
-            // and Password never move — only the field itself
-            // appears below the password area. In Sign In mode it
-            // is invisible, disabled (never focusable) and hidden
-            // from VoiceOver. The two fields must match (validated
-            // in createAccountTapped via AuthValidation).
-            VStack(alignment: .leading, spacing: 12) {
-                FieldLabel("Confirm Password", required: true, weight: .bold)
-                HStack(spacing: 12) {
-                    Group {
-                        if showConfirmPassword {
-                            TextField("Confirm Password", text: $confirmPassword)
-                                .accessibilityIdentifier("auth.confirmPassword")
-                        } else {
-                            SecureField("Confirm Password", text: $confirmPassword)
-                                .accessibilityIdentifier("auth.confirmPassword")
+            // Confirm Password (owner, Dec 1, 2026): the field is
+            // in the layout ONLY in Create Account mode. The Nov 30
+            // always-in-layout version (opacity 0 in Sign In mode)
+            // left a dead ~90pt gap between the Password field and
+            // the Sign In button. Now the button sits directly
+            // under Password in Sign In mode, and in Create Account
+            // mode the field appears and pushes the button down —
+            // the logo, toggle, Email and Password never move
+            // (top stays anchored, only the bottom extends).
+            // The two fields must match (validated in
+            // createAccountTapped via AuthValidation).
+            if authMode == .createAccount {
+                VStack(alignment: .leading, spacing: 12) {
+                    FieldLabel("Confirm Password", required: true, weight: .bold)
+                    HStack(spacing: 12) {
+                        Group {
+                            if showConfirmPassword {
+                                TextField("Confirm Password", text: $confirmPassword)
+                                    .accessibilityIdentifier("auth.confirmPassword")
+                            } else {
+                                SecureField("Confirm Password", text: $confirmPassword)
+                                    .accessibilityIdentifier("auth.confirmPassword")
+                            }
                         }
+                        .foregroundColor(DesignTokens.ink)
+                        .textContentType(.newPassword)
+                        Button { showConfirmPassword.toggle() } label: {
+                            Image(systemName: showConfirmPassword ? "eye.slash" : "eye")
+                                .font(.system(size: 18))
+                                .foregroundStyle(DesignTokens.primary)
+                        }
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel(showConfirmPassword ? "Hide Confirm Password" : "Show Confirm Password")
                     }
-                    .foregroundColor(DesignTokens.ink)
-                    .textContentType(.newPassword)
-                    Button { showConfirmPassword.toggle() } label: {
-                        Image(systemName: showConfirmPassword ? "eye.slash" : "eye")
-                            .font(.system(size: 18))
-                            .foregroundStyle(DesignTokens.primary)
-                    }
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-                    .accessibilityLabel(showConfirmPassword ? "Hide Confirm Password" : "Show Confirm Password")
+                    .padding(.horizontal, 14)
+                    .frame(height: 48, alignment: .leading)
+                    .background(DesignTokens.fieldBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
-                .padding(.horizontal, 14)
-                .frame(height: 48, alignment: .leading)
-                .background(DesignTokens.fieldBackground)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            .opacity(authMode == .createAccount ? 1 : 0)
-            .disabled(authMode != .createAccount)
-            .accessibilityHidden(authMode != .createAccount)
 
             if let message {
                 if messageIsError { DismissableErrorBox(message) { self.message = nil } } else { InfoBox(message) }
