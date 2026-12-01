@@ -644,7 +644,7 @@ Deno.serve(async (req) => {
           if (Number.isFinite(arrivalSigned) && /^\d{4}-\d{2}-\d{2}$/.test(arrivalDate)) {
             const arrivalMerchant = normalizeMerchant(String(tx.merchant_name ?? tx.name ?? 'UNKNOWN')).slice(0, 80);
             syncArrivals.push({
-              merchant: applyMerchantRuleToMerchant(merchantRules, arrivalMerchant, arrivalSigned).merchant,
+              merchant: applyMerchantRuleToMerchant(merchantRules, arrivalMerchant, arrivalSigned, maskByAccount.get(tx.account_id) ?? '0000').merchant,
               date: arrivalDate,
               amount_cents: arrivalSigned,
               card_suffix: maskByAccount.get(tx.account_id) ?? '0000',
@@ -1036,8 +1036,11 @@ async function upsertPlaidTx(
   // the same way) hash identically. A rule's fixed kind overrides
   // the classifier (sign-guarded inside); otherwise classify on the
   // ORIGINAL name, so name patterns (PAYMENT, INTERNAL TRANSFER,
-  // CHARITY, ...) still match as before.
-  const ruled = applyMerchantRuleToMerchant(rules, merchant, signed);
+  // CHARITY, ...) still match as before. The suffix is derived
+  // first: a rule scoped to another card must not rename this row
+  // (Dec 1, 2026).
+  const suffix = maskByAccount.get(tx.account_id) ?? '0000';
+  const ruled = applyMerchantRuleToMerchant(rules, merchant, signed, suffix);
   const displayMerchant = ruled.merchant;
   const p2pMethod = keywordP2P ?? ruled.p2pMethod;
   // Plaid merchant logo (owner, Dec 1, 2026): Plaid sends a
@@ -1060,7 +1063,6 @@ async function upsertPlaidTx(
     && plaidCategoryIndicatesTransfer(tx);
   const date = String(tx.date ?? '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { result: 'skipped', reason: 'invalid-date' };
-  const suffix = maskByAccount.get(tx.account_id) ?? '0000';
   const hash = await canonicalHash(displayMerchant, date, signed, suffix);
   const kind = ruled.kindOverride
     ? (ruled.kindOverride as ReturnType<typeof classifyKind>)

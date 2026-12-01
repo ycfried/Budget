@@ -203,7 +203,7 @@ Deno.serve(async (req) => {
     // stored AND hashed, so this alert hashes like its bank row.
     const merchantRules = await loadMerchantRules(supabase, householdId);
     const ruled = applyMerchantRuleToMerchant(
-      merchantRules, normalizeMerchant(merchantRaw).slice(0, 80), amountCents);
+      merchantRules, normalizeMerchant(merchantRaw).slice(0, 80), amountCents, cardSuffix);
     const merchant = ruled.merchant;
     const dedupeHash = await canonicalHash(merchant, date, amountCents, cardSuffix);
     // A rule's fixed kind overrides the classifier (sign-guarded
