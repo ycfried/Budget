@@ -1798,6 +1798,16 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
     /// behaviour); a non-null array scopes the rule to
     /// transactions whose card suffix is in the list.
     public let scopeSuffixes: [String]?
+    /// The icon domain saved with the rule
+    /// (`merchant_rules.icon_domain`, owner, Dec 1, 2026 —
+    /// merchant icons): a real domain (picked from Choose, or
+    /// pasted as a website in the editor) or a Storage slug
+    /// (an uploaded icon). Nil when no icon was taught. The
+    /// icon is part of the rule — it applies to the rows the
+    /// rule covers, inside its scope, and it survives a rename
+    /// (the old per-device pick, keyed by the bank name, stopped
+    /// matching once the row wore the new display name).
+    public let iconDomain: String?
     public let createdAt: String?
     public let sourceMerchant: String?
 
@@ -1810,6 +1820,7 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
         case fixedKind = "fixed_kind"
         case p2pMethod = "p2p_method"
         case scopeSuffixes = "scope_suffixes"
+        case iconDomain = "icon_domain"
         case createdAt = "created_at"
         case sourceMerchant = "source_merchant"
     }
@@ -1825,8 +1836,30 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
         fixedKind = try container.decodeIfPresent(String.self, forKey: .fixedKind)
         p2pMethod = try container.decodeIfPresent(String.self, forKey: .p2pMethod)
         scopeSuffixes = try container.decodeIfPresent([String].self, forKey: .scopeSuffixes)
+        iconDomain = try container.decodeIfPresent(String.self, forKey: .iconDomain)
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
         sourceMerchant = try container.decodeIfPresent(String.self, forKey: .sourceMerchant)
+    }
+}
+
+/// One server-curated merchant → domain row (owner, Dec 1,
+/// 2026 — merchant icons): the global list of famous merchants
+/// and their official sites, extendable without an app release.
+public struct CuratedMerchantDomain: Equatable, Codable {
+    public let keyword: String
+    public let domain: String
+}
+
+/// One FOUND internet-lookup row (owner, Dec 1, 2026 —
+/// merchant icons): a merchant the server already resolved to
+/// a domain, cached so the app shows its icon at once.
+public struct FoundMerchantDomainLookup: Equatable, Codable {
+    public let merchantKey: String
+    public let domain: String
+
+    enum CodingKeys: String, CodingKey {
+        case merchantKey = "merchant_key"
+        case domain
     }
 }
 
