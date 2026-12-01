@@ -1229,6 +1229,25 @@ extension RPCClient {
         ])
     }
 
+    /// `create_merchant_rule` 8-arg overload (owner, Dec 1, 2026 —
+    /// merchant icons): same as the 7-arg overload plus
+    /// `p_icon_domain` — the icon domain saved with the rule (a
+    /// real domain, or a Storage slug for an upload), or null
+    /// for no icon. Written against the server contract; the
+    /// server half lands in parallel.
+    public func createMerchantRule(pHouseholdId: UUID, pPattern: String, pMatchType: String, pDisplayName: String, pFixedKind: String?, pP2PMethod: String?, pScopeSuffixes: [String]?, pIconDomain: String?) async throws -> UUID {
+        try await callScalar(name: "create_merchant_rule", params: [
+            "p_household_id": pHouseholdId.uuidString,
+            "p_pattern": pPattern,
+            "p_match_type": pMatchType,
+            "p_display_name": pDisplayName,
+            "p_fixed_kind": pFixedKind ?? NSNull(),
+            "p_p2p_method": pP2PMethod ?? NSNull(),
+            "p_scope_suffixes": pScopeSuffixes ?? NSNull(),
+            "p_icon_domain": pIconDomain ?? NSNull(),
+        ])
+    }
+
     /// `resolve_p2p_review_item(p_item_id, p_method)` (owner, Nov
     /// 30, 2026 — P2P review queue, layer 2): admin-only. The
     /// answer becomes a merchant rule (so the merchant is never
@@ -1334,6 +1353,27 @@ extension RPCClient {
             "p_pattern": pPattern ?? NSNull(),
             "p_p2p_method": pP2PMethod ?? NSNull(),
             "p_scope_suffixes": pScopeSuffixes ?? NSNull(),
+        ])
+    }
+
+    /// `update_merchant_rule` 8-arg overload (owner, Dec 1, 2026 —
+    /// merchant icons): same as the 7-arg overload plus
+    /// `p_icon_domain` — the icon domain saved with the rule (a
+    /// real domain, or a Storage slug for an upload). Null CLEARS
+    /// the icon domain, like null clears the method and the scope
+    /// above — callers must always pass the current domain, never
+    /// null when one is set. Written against the server contract;
+    /// the server half lands in parallel.
+    public func updateMerchantRule(pRuleId: UUID, pDisplayName: String, pFixedKind: String?, pMatchType: String, pPattern: String?, pP2PMethod: String?, pScopeSuffixes: [String]?, pIconDomain: String?) async throws {
+        try await callVoid(name: "update_merchant_rule", params: [
+            "p_rule_id": pRuleId.uuidString,
+            "p_display_name": pDisplayName,
+            "p_fixed_kind": pFixedKind ?? NSNull(),
+            "p_match_type": pMatchType,
+            "p_pattern": pPattern ?? NSNull(),
+            "p_p2p_method": pP2PMethod ?? NSNull(),
+            "p_scope_suffixes": pScopeSuffixes ?? NSNull(),
+            "p_icon_domain": pIconDomain ?? NSNull(),
         ])
     }
 

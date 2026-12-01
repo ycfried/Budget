@@ -1388,7 +1388,7 @@ public struct PostgrestClient {
         do {
             return try await fetch(PostgrestQuery(
                 table: "merchant_rules",
-                columns: "id,household_id,pattern_text,match_type,display_name,fixed_kind,p2p_method,scope_suffixes,created_at,source_merchant",
+                columns: "id,household_id,pattern_text,match_type,display_name,fixed_kind,p2p_method,scope_suffixes,icon_domain,created_at,source_merchant",
                 filters: [.householdId(householdId)],
                 orders: [PostgrestOrder("display_name", ascending: true)]
             ))
@@ -1400,6 +1400,33 @@ public struct PostgrestClient {
                 orders: [PostgrestOrder("display_name", ascending: true)]
             ))
         }
+    }
+
+    /// The server-side curated merchant → domain list (owner,
+    /// Dec 1, 2026 — merchant icons): famous merchants and
+    /// their official sites, extendable without an app release.
+    /// Global reference data — no household filter. Small table,
+    /// fetched whole and cached in the app.
+    public func curatedMerchantDomains() async throws -> [CuratedMerchantDomain] {
+        try await fetch(PostgrestQuery(
+            table: "curated_merchant_domains",
+            columns: "keyword,domain",
+            orders: [PostgrestOrder("keyword", ascending: true)]
+        ))
+    }
+
+    /// The internet lookup's FOUND rows (owner, Dec 1, 2026 —
+    /// merchant icons): merchants the server already resolved
+    /// to a domain, so the app shows their icon at once without
+    /// calling the lookup again. Negatives are not fetched —
+    /// the server cache answers those, and the app dedupes
+    /// per session.
+    public func foundMerchantDomainLookups() async throws -> [FoundMerchantDomainLookup] {
+        try await fetch(PostgrestQuery(
+            table: "merchant_domain_lookups",
+            columns: "merchant_key,domain",
+            filters: [.equal("status", "found")]
+        ))
     }
 
     /// The card suffixes that carry this merchant's charge (owner,
