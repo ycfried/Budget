@@ -739,6 +739,7 @@ struct MerchantEditorView: View {
                         iconSection
                         paymentMethodSection
                         includedSpellingsSection
+                        scopeSection
                         if let formError = viewModel.formError {
                             SoftErrorBox(formError)
                         }
@@ -924,7 +925,9 @@ struct MerchantEditorView: View {
     /// Includes as two compact radio rows in ONE small card, one
     /// short example line each; the words field sits under the
     /// Includes row when it is selected. The "Applies to" scope
-    /// picker lives in the same card, under a divider.
+    /// picker used to live in this card, under a divider — it
+    /// moved to its own section at the bottom of the sheet
+    /// (owner, Dec 1, 2026: it usually won't be used).
     private var matchesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionLabel("Matches")
@@ -959,10 +962,6 @@ struct MerchantEditorView: View {
                         .padding(.horizontal, 12)
                         .padding(.bottom, 12)
                 }
-                if !viewModel.availableSuffixes.isEmpty {
-                    Divider()
-                    scopeRows
-                }
             }
             .background(DesignTokens.surface)
             .overlay(
@@ -973,48 +972,62 @@ struct MerchantEditorView: View {
         }
     }
 
-    /// "Applies to": all accounts, or only the accounts picked
-    /// (owner, Dec 1, 2026 — rule-scope contract). The picker
-    /// lists only the accounts that actually carry this charge.
-    private var scopeRows: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Applies to")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(DesignTokens.ink)
-            Button {
-                viewModel.scopeSuffixes = nil
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: viewModel.scopeSuffixes == nil ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 20))
-                        .foregroundStyle(viewModel.scopeSuffixes == nil ? DesignTokens.primary : DesignTokens.muted)
-                    Text("All accounts")
-                        .font(.system(size: 15))
-                        .foregroundStyle(DesignTokens.ink)
-                }
-            }
-            .buttonStyle(.plain)
-            ForEach(viewModel.availableSuffixes, id: \.self) { suffix in
-                let picked = viewModel.scopeSuffixes?.contains(suffix) == true
-                Button {
-                    viewModel.toggleScope(suffix)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: picked ? "checkmark.square.fill" : "square")
-                            .font(.system(size: 20))
-                            .foregroundStyle(picked ? DesignTokens.primary : DesignTokens.muted)
-                        Text("··\(suffix)")
-                            .font(.system(size: 15))
-                            .foregroundStyle(DesignTokens.ink)
+    /// "Applies to": its own section at the bottom of the
+    /// sheet (owner, Dec 1, 2026 — it usually won't be used,
+    /// so it shouldn't sit in the middle of the page). All
+    /// accounts stays the default; scoped picks work exactly
+    /// as before; the picker still lists only the accounts
+    /// that actually carry this charge. Hidden entirely when
+    /// the merchant has only one account.
+    private var scopeSection: some View {
+        Group {
+            if !viewModel.availableSuffixes.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionLabel("Applies to")
+                    VStack(alignment: .leading, spacing: 10) {
+                        Button {
+                            viewModel.scopeSuffixes = nil
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: viewModel.scopeSuffixes == nil ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 20))
+                                    .foregroundStyle(viewModel.scopeSuffixes == nil ? DesignTokens.primary : DesignTokens.muted)
+                                Text("All accounts")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(DesignTokens.ink)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        ForEach(viewModel.availableSuffixes, id: \.self) { suffix in
+                            let picked = viewModel.scopeSuffixes?.contains(suffix) == true
+                            Button {
+                                viewModel.toggleScope(suffix)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: picked ? "checkmark.square.fill" : "square")
+                                        .font(.system(size: 20))
+                                        .foregroundStyle(picked ? DesignTokens.primary : DesignTokens.muted)
+                                    Text("··\(suffix)")
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(DesignTokens.ink)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Text("Only payments from the accounts you pick follow these settings.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(DesignTokens.muted)
                     }
+                    .padding(12)
+                    .background(DesignTokens.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(DesignTokens.border, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
-                .buttonStyle(.plain)
             }
-            Text("Only payments from the accounts you pick follow these settings.")
-                .font(.system(size: 13))
-                .foregroundStyle(DesignTokens.muted)
         }
-        .padding(12)
     }
 
     /// One match option as a whole-row button: the selected row
@@ -1247,7 +1260,9 @@ struct MerchantEditorView: View {
                 SkeletonBlock(width: nil, height: 36, cornerRadius: 8)
             }
             // Matches: label + question + one card (two radio
-            // rows + the applies-to line).
+            // rows). The applies-to picker used to live in this
+            // card — it moved to its own section at the bottom
+            // (owner, Dec 1, 2026).
             VStack(alignment: .leading, spacing: 8) {
                 SkeletonBlock(width: 70, height: 15)
                 SkeletonBlock(width: 230, height: 14)
@@ -1266,7 +1281,6 @@ struct MerchantEditorView: View {
                             SkeletonBlock(width: 200, height: 13)
                         }
                     }
-                    SkeletonBlock(width: 110, height: 14)
                 }
                 .padding(12)
                 .background(DesignTokens.surface)
@@ -1300,6 +1314,30 @@ struct MerchantEditorView: View {
             VStack(alignment: .leading, spacing: 8) {
                 SkeletonBlock(width: 120, height: 15)
                 SkeletonBlock(width: nil, height: 48, cornerRadius: 10)
+            }
+            // Applies to: label + card (two pick rows + helper
+            // line) — its own section at the bottom, mirroring
+            // the loaded page (owner, Dec 1, 2026).
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonBlock(width: 80, height: 15)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        SkeletonBlock(width: 20, height: 20, cornerRadius: 10)
+                        SkeletonBlock(width: 100, height: 15)
+                    }
+                    HStack(spacing: 10) {
+                        SkeletonBlock(width: 20, height: 20, cornerRadius: 10)
+                        SkeletonBlock(width: 80, height: 15)
+                    }
+                    SkeletonBlock(width: 230, height: 13)
+                }
+                .padding(12)
+                .background(DesignTokens.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(DesignTokens.border, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10))
             }
             // Save button.
             SkeletonBlock(width: nil, height: 44, cornerRadius: 10)
