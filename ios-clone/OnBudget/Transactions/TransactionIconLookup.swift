@@ -461,6 +461,47 @@ public enum TransactionIconLookup {
         return iconURL(for: merchant)
     }
 
+    /// The icon URL for a row that carries a Plaid logo
+    /// (`transactions.logo_url`, stored at sync): the same order
+    /// as `iconURL(for:marker:)` above, with the Plaid logo
+    /// slotted in after the P2P marker and before the curated
+    /// favicon —
+    ///   1. the P2P marker's brand favicon (a clean-name Zelle
+    ///      row still resolves here);
+    ///   2. a user-removed icon stays a monogram — a Plaid logo
+    ///      never resurrects an icon the owner removed (the
+    ///      removal is recorded against the curated domain or
+    ///      the custom slug; either way `rawMerchantDomain`
+    ///      finds it);
+    ///   3. a user-set custom icon wins — the existing path is
+    ///      used so the Storage layer serves the uploaded bytes
+    ///      (the custom slug resolves through `resolvedDomain`);
+    ///      returning the Plaid URL here would let the disk
+    ///      cache (keyed by that URL) shadow the upload;
+    ///   4. the Plaid logo itself;
+    ///   5. the curated domain favicon (or higher-resolution
+    ///      override), then the monogram fallback when nothing
+    ///      resolves.
+    /// The bundled Zelle mark is NOT decided here — the view
+    /// checks `isBundledZelle` before this, so a Zelle row never
+    /// reaches the Plaid logo even when Plaid also sent one.
+    public static func iconURL(for merchant: String, marker: String?, logoURL: URL?) -> URL? {
+        if let method = normalizedP2PMethod(marker),
+           let domain = p2pMethodDomains.first(where: { $0.method == method })?.domain {
+            guard !removedIconDomains().contains(domain) else { return nil }
+            return faviconURL(forDomain: domain)
+        }
+        if let raw = rawMerchantDomain(for: merchant),
+           removedIconDomains().contains(raw) {
+            return nil
+        }
+        if customIconDomains()[customIconKey(for: merchant)] != nil {
+            return iconURL(for: merchant)
+        }
+        if let logoURL { return logoURL }
+        return iconURL(for: merchant)
+    }
+
     /// The curated domain for a row, marker first: the Storage
     /// key (`<domain>.png`) the logo layer uses. Mirrors iconURL
     /// above — a removed domain returns nil here too.
@@ -746,6 +787,15 @@ public enum TransactionIconLookup {
     /// behaviour exactly.
     public static func recordNeedsIcon(_ merchant: String, marker: String?) {
         guard iconURL(for: merchant, marker: marker) == nil else { return }
+        recordNeedsIcon(merchant)
+    }
+
+    /// Marker- and logo-aware catch-up recording: a row whose
+    /// Plaid logo resolves already HAS an icon, so it is never
+    /// added to the Merchants Without an Icon list — same rule
+    /// as the marker variant above.
+    public static func recordNeedsIcon(_ merchant: String, marker: String?, logoURL: URL?) {
+        guard iconURL(for: merchant, marker: marker, logoURL: logoURL) == nil else { return }
         recordNeedsIcon(merchant)
     }
 

@@ -141,6 +141,7 @@ public struct TransactionRowView: View {
                             // the monogram, never the bank logo.
                             isBankRow: transaction.kind == .transfer || transaction.kind == .payment,
                             p2pMethod: transaction.p2pMethod,
+                            plaidLogoURL: transaction.plaidLogoURL,
                             size: iconSize
                         )
                         // Owner, Nov 26, 2026 (Needs Review): the

@@ -97,11 +97,14 @@ final class TransactionIconLookupTests: XCTestCase {
     /// The removed / confirmed / custom sets live in
     /// UserDefaults, shared with the app — every test here
     /// clears them first and last, so a recorded removal can
-    /// never leak into the curated-map tests above.
+    /// never leak into the curated-map tests above. The
+    /// needs-icon list is cleared too (the Plaid-logo tests
+    /// record into it).
     override func tearDown() {
         UserDefaults.standard.removeObject(forKey: "hb-merchant-removed-icon-domains")
         UserDefaults.standard.removeObject(forKey: "hb-merchant-confirmed-icon-domains")
         UserDefaults.standard.removeObject(forKey: "hb-merchant-custom-icon-domains")
+        UserDefaults.standard.removeObject(forKey: "hb-merchants-needing-icon")
         super.tearDown()
     }
 
@@ -243,5 +246,104 @@ final class TransactionIconLookupTests: XCTestCase {
         """.data(using: .utf8)!
         let legacy = try! JSONDecoder().decode(Transaction.self, from: withoutMarker)
         XCTAssertNil(legacy.p2pMethod)
+    }
+
+    // MARK: - Plaid logo (owner, Dec 1, 2026 — most merchants
+    // have no icon because only big brands are on the curated
+    // list; Plaid sends a logo with many transactions and the
+    // sync used to throw it away)
+
+    private var plaidLogo: URL { URL(string: "https://plaid-merchant-logos.plaid.com/abc123.png")! }
+
+    func testPlaidLogoResolvesForUnmappedMerchant() {
+        // THE Timepiece has no curated domain — with a Plaid logo
+        // it resolves to that logo; without one it stays a
+        // monogram, exactly as before.
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "THE Timepiece", marker: nil, logoURL: plaidLogo)?.absoluteString,
+            "https://plaid-merchant-logos.plaid.com/abc123.png"
+        )
+        XCTAssertNil(TransactionIconLookup.iconURL(for: "THE Timepiece", marker: nil, logoURL: nil))
+    }
+
+    func testPlaidLogoBeforeCuratedFavicon() {
+        // A mapped merchant with a Plaid logo wears the Plaid
+        // logo, not the Google favicon for its curated domain.
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "Amazon", marker: nil, logoURL: plaidLogo)?.absoluteString,
+            "https://plaid-merchant-logos.plaid.com/abc123.png"
+        )
+        // Without a logo the curated favicon is unchanged.
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "Amazon", marker: nil, logoURL: nil)?.absoluteString,
+            "https://www.google.com/s2/favicons?sz=128&domain=amazon.com"
+        )
+    }
+
+    func testMarkerWinsOverPlaidLogo() {
+        // The P2P marker is first: a Zelle row with a Plaid logo
+        // still wears the Zelle brand favicon.
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "CHONI MARASOW", marker: "zelle", logoURL: plaidLogo)?.absoluteString,
+            "https://www.google.com/s2/favicons?sz=128&domain=zellepay.com"
+        )
+    }
+
+    func testRemovedDomainSuppressesPlaidLogo() {
+        // A removed icon stays a monogram — the Plaid logo must
+        // not resurrect a logo the owner took away.
+        XCTAssertNotNil(TransactionIconLookup.iconURL(for: "Amazon", marker: nil, logoURL: plaidLogo))
+        TransactionIconLookup.recordRemovedIconDomain("amazon.com")
+        XCTAssertNil(TransactionIconLookup.iconURL(for: "Amazon", marker: nil, logoURL: plaidLogo))
+        TransactionIconLookup.clearRemovedIconDomain("amazon.com")
+        XCTAssertNotNil(TransactionIconLookup.iconURL(for: "Amazon", marker: nil, logoURL: plaidLogo))
+    }
+
+    func testCustomIconWinsOverPlaidLogo() {
+        // A user-set custom icon wins over the Plaid logo: the
+        // lookup falls through to the existing path, which
+        // resolves the custom slug (the Storage layer serves the
+        // uploaded bytes for it).
+        XCTAssertTrue(TransactionIconLookup.recordCustomIconDomain("belluno-cafe", forMerchant: "BELLUNO CAFE"))
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "BELLUNO CAFE", marker: nil, logoURL: plaidLogo)?.absoluteString,
+            "https://www.google.com/s2/favicons?sz=128&domain=belluno-cafe"
+        )
+    }
+
+    func testNeedsIconSkipsMerchantWithPlaidLogo() {
+        // A merchant whose Plaid logo resolves is not a merchant
+        // missing an icon — it never lands on the Merchants
+        // Without an Icon list. Without a logo it is recorded,
+        // exactly as before.
+        TransactionIconLookup.recordNeedsIcon("BELLUNO CAFE", marker: nil, logoURL: plaidLogo)
+        XCTAssertFalse(TransactionIconLookup.needsIconMerchants().contains("BELLUNO CAFE"))
+        TransactionIconLookup.recordNeedsIcon("BELLUNO CAFE", marker: nil, logoURL: nil)
+        XCTAssertTrue(TransactionIconLookup.needsIconMerchants().contains("BELLUNO CAFE"))
+    }
+
+    func testTransactionDecodesLogoURL() {
+        // The fetches select `*`, so `logo_url` arrives with the
+        // row; the model must decode it — and rows fetched before
+        // the column existed (key absent) must still decode as
+        // nil. Only https links count as a usable logo URL.
+        let withLogo = """
+        {"id":"2289a594-22fb-4c34-b550-8aae87ca1a5d","household_id":"647d1f23-606f-43af-92e5-1de2f1f34377","date":"2026-11-21","merchant":"BELLUNO CAFE","amount_cents":1608,"card_suffix":"0000","source":"plaid","state":"verified","kind":"charge","fund_allocation_cents":0,"excluded":false,"exclude_reason":"","late":false,"dedupe_hash":"x","created_at":"2026-11-21T00:00:00Z","logo_url":"https://plaid-merchant-logos.plaid.com/abc123.png"}
+        """.data(using: .utf8)!
+        let decoded = try! JSONDecoder().decode(Transaction.self, from: withLogo)
+        XCTAssertEqual(decoded.logoUrl, "https://plaid-merchant-logos.plaid.com/abc123.png")
+        XCTAssertEqual(decoded.plaidLogoURL?.absoluteString, "https://plaid-merchant-logos.plaid.com/abc123.png")
+        let withoutLogo = """
+        {"id":"2289a594-22fb-4c34-b550-8aae87ca1a5d","household_id":"647d1f23-606f-43af-92e5-1de2f1f34377","date":"2026-11-21","merchant":"BELLUNO CAFE","amount_cents":1608,"card_suffix":"0000","source":"plaid","state":"verified","kind":"charge","fund_allocation_cents":0,"excluded":false,"exclude_reason":"","late":false,"dedupe_hash":"x","created_at":"2026-11-21T00:00:00Z"}
+        """.data(using: .utf8)!
+        let legacy = try! JSONDecoder().decode(Transaction.self, from: withoutLogo)
+        XCTAssertNil(legacy.logoUrl)
+        XCTAssertNil(legacy.plaidLogoURL)
+        let nonHttps = """
+        {"id":"2289a594-22fb-4c34-b550-8aae87ca1a5d","household_id":"647d1f23-606f-43af-92e5-1de2f1f34377","date":"2026-11-21","merchant":"BELLUNO CAFE","amount_cents":1608,"card_suffix":"0000","source":"plaid","state":"verified","kind":"charge","fund_allocation_cents":0,"excluded":false,"exclude_reason":"","late":false,"dedupe_hash":"x","created_at":"2026-11-21T00:00:00Z","logo_url":"http://example.com/logo.png"}
+        """.data(using: .utf8)!
+        let plain = try! JSONDecoder().decode(Transaction.self, from: nonHttps)
+        XCTAssertEqual(plain.logoUrl, "http://example.com/logo.png")
+        XCTAssertNil(plain.plaidLogoURL)
     }
 }
