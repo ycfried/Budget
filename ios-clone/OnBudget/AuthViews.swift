@@ -119,6 +119,50 @@ public struct AuthFooter: View {
     }
 }
 
+// MARK: - Clear button for text fields
+
+/// iOS-standard clear button (owner, Dec 1, 2026): a small × in a
+/// grey circle at the trailing end INSIDE the field, visible only
+/// when the field is non-empty — one tap erases the whole field, so
+/// the user never has to hold backspace. It is an overlay, so it
+/// never takes layout space: the field's size and the text position
+/// never shift when it appears or disappears. Callers reserve the
+/// trailing space permanently (36pt trailing padding instead of
+/// 14pt), so typed text never runs underneath the ×. Password
+/// fields do NOT get one — the eye (show/hide) toggle already lives
+/// at the trailing end and a second control would crowd it.
+private struct ClearButtonModifier: ViewModifier {
+    @Binding var text: String
+    var label: String
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .trailing) {
+                if !text.isEmpty {
+                    Button {
+                        text = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(.secondary)
+                    }
+                    // 44pt hit area (audit A-P2-8): the 18pt glyph
+                    // stays, the tappable frame is 44pt tall.
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(label)
+                }
+            }
+    }
+}
+
+private extension View {
+    func clearButton(text: Binding<String>, label: String) -> some View {
+        modifier(ClearButtonModifier(text: text, label: label))
+    }
+}
+
 // MARK: - Sign-in / create-account
 
 public struct AuthView: View {
@@ -230,6 +274,12 @@ public struct AuthView: View {
                 // iPad width (owner, Nov 12, 2026): same treatment
                 // as the Weekly Budget sheet — 600pt width in the
                 // regular size class, in a full-screen cover.
+                // Build 64 (C-5, follow-up) pattern, like
+                // AddTransactionView: the overlay inside the cover —
+                // the rate-limit countdown toast fires through
+                // AppViewModel.showToast, which the root popup
+                // cannot show from underneath this cover.
+                .toastOverlay($appState.toast)
         }
         .onAppear {
             // Sign-out lands here fresh: password and message
@@ -307,12 +357,18 @@ public struct AuthView: View {
                 // horizontal padding — the SAME height as the
                 // Password field below (the Password row used to
                 // render taller, because its 44pt eye/biometric
-                // buttons stretched its padding).
-                .padding(.horizontal, 14)
+                // buttons stretched its padding). The trailing
+                // padding is 36pt, not 14pt: it permanently reserves
+                // room for the clear × (owner, Dec 1, 2026), so
+                // typed text never runs underneath it and never
+                // shifts when the × appears or disappears.
+                .padding(.leading, 14)
+                .padding(.trailing, 36)
                 .frame(height: 48, alignment: .leading)
                 .background(DesignTokens.surface)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clearButton(text: $email, label: "Clear email")
 
             FieldLabel("Password", required: true, weight: .bold)
             HStack(spacing: 12) {
@@ -721,11 +777,18 @@ public struct NameStepView: View {
                     .textContentType(.givenName)
                     .textInputAutocapitalization(.words)
                     .accessibilityIdentifier("auth.firstName")
-                    .padding(.horizontal, 14)
+                    // Trailing padding is 36pt, not 14pt: it
+                    // permanently reserves room for the clear ×
+                    // (owner, Dec 1, 2026), so typed text never
+                    // runs underneath it and never shifts when the
+                    // × appears or disappears.
+                    .padding(.leading, 14)
+                    .padding(.trailing, 36)
                     .padding(.vertical, 14)
                     .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clearButton(text: $firstName, label: "Clear first name")
                     .onChange(of: firstName) { message = nil }
                 FieldLabel("Last Name", required: true, weight: .bold)
                 TextField("Last Name", text: $lastName)
@@ -738,11 +801,18 @@ public struct NameStepView: View {
                     .textContentType(.familyName)
                     .textInputAutocapitalization(.words)
                     .accessibilityIdentifier("auth.lastName")
-                    .padding(.horizontal, 14)
+                    // Trailing padding is 36pt, not 14pt: it
+                    // permanently reserves room for the clear ×
+                    // (owner, Dec 1, 2026), so typed text never
+                    // runs underneath it and never shifts when the
+                    // × appears or disappears.
+                    .padding(.leading, 14)
+                    .padding(.trailing, 36)
                     .padding(.vertical, 14)
                     .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clearButton(text: $lastName, label: "Clear last name")
                     .onChange(of: lastName) { message = nil }
                 if let message { DismissableErrorBox(message) { self.message = nil } }
                 Button(busy ? "Creating Account…" : "Create Account") { Task { await createAccount() } }
@@ -846,6 +916,15 @@ public struct ForgotPasswordSheet: View {
     /// confirmation state and stays open until the user taps Done.
     @State private var sent = false
     @State private var sentEmail = ""
+    /// Live rate-limit countdown (owner, Dec 1, 2026): GoTrue
+    /// answers a too-soon resend with 429 "For security purposes,
+    /// you can only request this after N seconds" — the number is
+    /// the server's own remaining time. While a countdown is
+    /// running, the sheet shows the app's one-line top toast
+    /// ticking down each second and clears it when the cooldown
+    /// ends; the static red box is never used for this case.
+    @State private var cooldownRemaining: Int?
+    @State private var countdownTask: Task<Void, Never>?
 
     public init(email: String) {
         self._email = State(initialValue: email)
@@ -932,6 +1011,13 @@ public struct ForgotPasswordSheet: View {
         // Spacer is gone: it stretched the middle empty against
         // the tall form sheet.
         .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        // Dismissing mid-countdown stops the ticking task and
+        // clears the countdown toast, so it never lingers over
+        // the sign-in screen after the sheet is gone.
+        .onDisappear {
+            stopCountdown()
+            clearCountdownToastIfOurs()
+        }
     }
 
     /// One step row: bold "Step N:" + short text. Used by the
@@ -948,6 +1034,14 @@ public struct ForgotPasswordSheet: View {
     }
 
     private func send() async {
+        // A countdown already running: just re-show the toast with
+        // the current remaining time — re-hitting the server while
+        // it is still rate-limiting us buys nothing. The button
+        // stays tappable throughout (no greyed-out buttons).
+        if let remaining = cooldownRemaining {
+            appState.showToast("You can resend in \(remaining)s", kind: .info)
+            return
+        }
         let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard AuthValidation.isValidEmail(trimmed) else {
             message = "Enter a valid email address."
@@ -962,13 +1056,84 @@ public struct ForgotPasswordSheet: View {
             sent = true
             sentEmail = trimmed
         } catch let error as OnBudgetError {
-            // Audit A-P2-7: the sanitised displayMessage, never raw
-            // transport text.
-            message = error.displayMessage
             busy = false
+            // Rate-limited: the frozen red box is gone for this
+            // case — the live countdown toast carries it instead
+            // (owner, Dec 1, 2026). Every other error keeps the
+            // inline box, with the sanitised displayMessage, never
+            // raw transport text (audit A-P2-7).
+            if case .rateLimited(let serverMessage) = error {
+                startCooldown(from: serverMessage)
+            } else {
+                message = error.displayMessage
+            }
         } catch {
             message = "Could not send the reset link. Try again."
             busy = false
+        }
+    }
+
+    /// Parse the server's remaining seconds out of GoTrue's message
+    /// ("…you can only request this after N seconds"). The number is
+    /// the server's own remaining time, so the countdown shows the
+    /// real wait — not a hardcoded guess. Fallback 3s: the number
+    /// the owner actually saw, and a safe over-estimate of the
+    /// project's 2s `rate_limit_email_sent` (verified via the
+    /// Supabase Management API, Dec 1, 2026).
+    private static func rateLimitSeconds(from message: String) -> Int? {
+        guard let regex = try? NSRegularExpression(pattern: #"after (\d+) seconds?"#),
+              let match = regex.firstMatch(
+                in: message,
+                range: NSRange(message.startIndex..., in: message)),
+              let digitRange = Range(match.range(at: 1), in: message) else {
+            return nil
+        }
+        return Int(message[digitRange])
+    }
+
+    /// Start the live countdown toast from the server's message.
+    private func startCooldown(from serverMessage: String) {
+        startCooldown(seconds: Self.rateLimitSeconds(from: serverMessage) ?? 3)
+    }
+
+    /// Show the one-line top toast ticking down each second, and
+    /// clear it on its own when the cooldown ends. Each tick posts
+    /// a fresh toast (a new id restarts the 4s auto-dismiss), so the
+    /// banner never vanishes mid-countdown; the banner has no entry
+    /// animation, so the text just updates in place.
+    private func startCooldown(seconds: Int) {
+        stopCountdown()
+        let total = max(seconds, 1)
+        cooldownRemaining = total
+        appState.showToast("You can resend in \(total)s", kind: .info)
+        countdownTask = Task {
+            while let remaining = cooldownRemaining, remaining > 0 {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                let next = remaining - 1
+                cooldownRemaining = next
+                if next > 0 {
+                    appState.showToast("You can resend in \(next)s", kind: .info)
+                } else {
+                    // Cooldown over: the toast clears itself.
+                    clearCountdownToastIfOurs()
+                    cooldownRemaining = nil
+                }
+            }
+        }
+    }
+
+    private func stopCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        cooldownRemaining = nil
+    }
+
+    /// Clear the countdown toast — but only if it is still the one
+    /// showing. Another action may have replaced it meanwhile.
+    private func clearCountdownToastIfOurs() {
+        if appState.toast?.message.hasPrefix("You can resend in") == true {
+            appState.toast = nil
         }
     }
 }
