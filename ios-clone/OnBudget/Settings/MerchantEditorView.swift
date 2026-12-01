@@ -690,8 +690,14 @@ struct MerchantEditorView: View {
     @State private var screenHeight: CGFloat = 0
 
     /// The fitted sheet height, once every part is measured.
+    /// The save bar is hidden while loading, so its height is
+    /// 0 then — it must NOT gate the height, or the sheet
+    /// opens at the large detent (tall and mostly empty) on
+    /// iPhone and only shrinks to fit once the data lands
+    /// (owner, Dec 1, 2026 — the merchant editor opened blank
+    /// on first tap). The bar adds its height once it appears.
     private var sheetHeight: CGFloat? {
-        guard contentHeight > 0, headerHeight > 0, saveBarHeight > 0, screenHeight > 0 else { return nil }
+        guard contentHeight > 0, headerHeight > 0, screenHeight > 0 else { return nil }
         return min(headerHeight + contentHeight + saveBarHeight, screenHeight * 0.92)
     }
 
@@ -772,7 +778,15 @@ struct MerchantEditorView: View {
             // sheet first lays out large, then shrinks to fit.
             if height > screenHeight { screenHeight = height }
         }
-        .task { await viewModel.load() }
+        // The rule data may already be loaded — the Actions
+        // sheet prefetches it when it opens (owner, Dec 1,
+        // 2026 — the merchant editor opened blank on first
+        // tap while the first fetch was still running), so a
+        // second fetch here would flash the skeleton over
+        // content that is already there. Only fetch when the
+        // entry is not loaded yet (first open, or a failed
+        // prefetch retries here).
+        .task { if viewModel.entry == nil { await viewModel.load() } }
         .photosPicker(
             isPresented: $viewModel.showingIconPicker,
             selection: $viewModel.iconPickerItem,

@@ -1100,6 +1100,21 @@ public struct TransactionActionsSheet: View {
             }
             linkedSummaryLoaded = true
         }
+        // Owner, Dec 1, 2026 — the merchant editor opened blank
+        // on first tap: its rule fetch only started when the
+        // sheet appeared, and the first fetch takes seconds.
+        // Start it when this sheet opens instead, so the data is
+        // usually ready before Edit Merchant is tapped. If the
+        // tap lands before the fetch finishes, the editor still
+        // opens at once on its skeleton and flips to content
+        // when the fetch lands.
+        .task {
+            if merchantEditorViewModel == nil {
+                let editorViewModel = makeMerchantEditorViewModel()
+                merchantEditorViewModel = editorViewModel
+                await editorViewModel.load()
+            }
+        }
     }
 
     private var flowTitle: String {
@@ -1348,6 +1363,32 @@ public struct TransactionActionsSheet: View {
         }
     }
 
+    /// Build the merchant editor's view model for this row.
+    /// The Actions sheet prefetches it on open (see the
+    /// prefetch `.task` on the body) and the Edit Merchant tap
+    /// reuses it, so the first tap lands on content instead of
+    /// a blank sheet while a cold fetch runs (owner, Dec 1,
+    /// 2026). One builder for both paths, so the prefetch and
+    /// the tap can never drift apart.
+    private func makeMerchantEditorViewModel() -> MerchantEditorViewModel {
+        MerchantEditorViewModel(
+            client: viewModel.client,
+            householdId: viewModel.householdId,
+            bankName: transaction.merchant,
+            transaction: transaction,
+            fromTransaction: true,
+            showToast: { message, kind in viewModel.showConfirmation(message, kind: kind) },
+            onSaved: {
+                Task { await viewModel.load() }
+                onDismiss()
+            },
+            onRemoved: {
+                Task { await viewModel.load() }
+                onDismiss()
+            }
+        )
+    }
+
     private func select(_ action: ActionKind) {
         switch action {
         case .charity:
@@ -1439,22 +1480,14 @@ public struct TransactionActionsSheet: View {
             // tagged, not two. On save/remove the list reloads
             // (same-content reload keeps the rows visible) and
             // this sheet closes — the renamed row is behind it.
-            merchantEditorViewModel = MerchantEditorViewModel(
-                client: viewModel.client,
-                householdId: viewModel.householdId,
-                bankName: transaction.merchant,
-                transaction: transaction,
-                fromTransaction: true,
-                showToast: { message, kind in viewModel.showConfirmation(message, kind: kind) },
-                onSaved: {
-                    Task { await viewModel.load() }
-                    onDismiss()
-                },
-                onRemoved: {
-                    Task { await viewModel.load() }
-                    onDismiss()
-                }
-            )
+            // Owner, Dec 1, 2026: reuse the view model the
+            // Actions sheet prefetched on open when it is there
+            // (its rule data is usually loaded already), so the
+            // first tap lands on content instead of a blank
+            // sheet while a cold fetch runs.
+            if merchantEditorViewModel == nil {
+                merchantEditorViewModel = makeMerchantEditorViewModel()
+            }
             showMerchantEditor = true
         case .delete:
             flow = .deleteConfirm
