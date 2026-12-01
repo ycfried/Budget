@@ -498,18 +498,26 @@ struct EmailAlertsView: View {
             }
 
             if viewModel.isAdmin {
+                // Owner, Dec 1, 2026: say out loud that more than
+                // one email can be connected — the list only ever
+                // showed one, so nothing suggested a second was
+                // possible. One short line, no paragraph.
+                MutedLine(text: "More than one email can be connected. Each one gets scanned for bank alerts.")
                 // Owner, Nov 30, 2026 (item 6): same as the Bank
                 // Connection pair (item 5) — both buttons fit on
-                // ONE row on iPhone, single-line, with short
-                // labels ("Connect" / "Check Now") that are clear
-                // inside the labelled "Email Alerts" section.
-                // Colours unchanged.
+                // ONE row on iPhone, single-line. Dec 1, 2026:
+                // the label is "Add Another Email" once one is
+                // connected ("Connect" when none is) — longer than
+                // half the row, so it sizes to its content
+                // instead of truncating; "Check Now" takes the
+                // rest. Colours unchanged.
                 HStack(spacing: 12) {
-                    Button(viewModel.isConnecting ? "Connecting…" : "Connect") {
+                    Button(viewModel.isConnecting ? "Connecting…" : (viewModel.connections.isEmpty ? "Connect" : "Add Another Email")) {
                         Task { await viewModel.connectTapped() }
                     }
                     .buttonStyle(PrimaryButtonStyle())
                     .lineLimit(1)
+                    .fixedSize(horizontal: !viewModel.connections.isEmpty && !viewModel.isConnecting, vertical: false)
                     .disabled(viewModel.isConnecting)
                     Button(viewModel.isChecking ? "Checking…" : "Check Now") {
                         Task { await viewModel.checkNow() }
