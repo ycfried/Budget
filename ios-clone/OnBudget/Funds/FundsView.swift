@@ -207,7 +207,12 @@ public enum FundSectionID: String, CaseIterable, Identifiable {
 }
 
 public struct FundsView: View {
-    @StateObject private var viewModel: FundsViewModel
+    /// Dec 1, 2026 — Funds 15s: the view model is owned by the
+    /// shell (AppShellView.ensureFundsViewModel) so it survives
+    /// tab switches — the old @StateObject here was destroyed
+    /// with the tab on every switch, so every Funds visit paid
+    /// the full reload from skeletons.
+    @ObservedObject var viewModel: FundsViewModel
     /// Shared shell state: card expansion, one-open-at-a-time
     /// across Home + Funds.
     @ObservedObject var appState: AppViewModel
@@ -278,9 +283,10 @@ public struct FundsView: View {
     /// 900pt column on the regular size class.
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    public init(context: FundsContext, appState: AppViewModel) {
+    public init(viewModel: FundsViewModel, appState: AppViewModel) {
         self.appState = appState
-        self._viewModel = StateObject(wrappedValue: FundsViewModel(context: context))
+        self.viewModel = viewModel
+        let context = viewModel.context
         // Loading mandate (owner, Nov 26, 2026): the stored order
         // loads HERE, synchronously, so the first paint already
         // shows the user's order — the old `.task { loadFundOrder() }`
@@ -570,7 +576,11 @@ public struct FundsView: View {
             // source as the views — synced here and on every rename
             // below.
             viewModel.fundNames = appState.fundNames
-            await viewModel.refresh()
+            // Dec 1, 2026 — Funds 15s: the guarded entry — a
+            // revisit within 60s of a good load shows the cached
+            // cards at once instead of paying the full reload.
+            // Pull-to-refresh below still calls the full refresh().
+            await viewModel.refreshIfNeeded()
         }
         .onAppear {
             // Owner, Nov 29, 2026 — refresh the event funds when

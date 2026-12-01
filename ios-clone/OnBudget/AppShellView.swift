@@ -110,6 +110,15 @@ public struct AppShellView: View {
     /// one live instance (build 30). It only ever loads review
     /// data (`refreshReview()`), never the fund loads.
     @State private var reviewViewModel: FundsViewModel?
+    /// The Funds tab's FundsViewModel, owned by the shell so it
+    /// survives tab switches (Dec 1, 2026 — Funds 15s: the tab
+    /// used to build its own view model inside `FundsView`, and
+    /// the plain view switch destroys it on every tab change —
+    /// so every Funds visit paid the full reload from skeletons.
+    /// Same household-change guard as the Transactions and Review
+    /// view models; the tab reads its cards through
+    /// `refreshIfNeeded()`'s 60s re-entry guard).
+    @State private var fundsViewModel: FundsViewModel?
     /// The Transactions tab's navigation path. Owned by the shell
     /// (not the tab) so it survives tab switches and the week-tap
     /// pop in `historyContext()` can reach it.
@@ -289,8 +298,8 @@ public struct AppShellView: View {
                 Task { await appState.homeViewModel?.refresh() }
             }
         }
-        .task { ensureTransactionsViewModel(); ensureReviewViewModel() }
-        .onChange(of: appState.householdId) { _, _ in ensureTransactionsViewModel(); ensureReviewViewModel() }
+        .task { ensureTransactionsViewModel(); ensureReviewViewModel(); ensureFundsViewModel() }
+        .onChange(of: appState.householdId) { _, _ in ensureTransactionsViewModel(); ensureReviewViewModel(); ensureFundsViewModel() }
         // Build 43 (owner, Nov 17, 2026 — item 16): the shell-owned
         // view models compose toasts/alerts with the funds' CURRENT
         // display names — a rename must reach them too, not just
@@ -298,6 +307,7 @@ public struct AppShellView: View {
         .onChange(of: appState.fundNames) { _, names in
             transactionsViewModel?.fundNames = names
             reviewViewModel?.fundNames = names
+            fundsViewModel?.fundNames = names
         }
         // Build 77 (owner, Nov 25, 2026): the transaction jump
         // lands with the row ALREADY open. Tapping a Home row
@@ -730,16 +740,9 @@ public struct AppShellView: View {
 
     @ViewBuilder
     private var fundsTab: some View {
-        if let householdId = appState.householdId,
-           let role = appState.role,
-           let userId = appState.client.currentSession?.user.id {
+        if let fundsViewModel = fundsViewModel {
             FundsView(
-                context: FundsContext(
-                    client: appState.client,
-                    householdId: householdId,
-                    role: role,
-                    userId: userId
-                ),
+                viewModel: fundsViewModel,
                 appState: appState
             )
         } else {
@@ -785,5 +788,26 @@ public struct AppShellView: View {
         ))
         review.fundNames = appState.fundNames
         reviewViewModel = review
+    }
+
+    /// Dec 1, 2026 — Funds 15s: the shell-owned FundsViewModel
+    /// behind the Funds tab. Same household-change guard as the
+    /// Review view model, and the same FundsContext the tab used
+    /// to build for itself — the only change is ownership: the
+    /// instance now survives tab switches instead of being
+    /// destroyed with the tab's view.
+    private func ensureFundsViewModel() {
+        guard let householdId = appState.householdId,
+              let role = appState.role,
+              let userId = appState.client.currentSession?.user.id else { return }
+        guard fundsViewModel?.context.householdId != householdId else { return }
+        let funds = FundsViewModel(context: FundsContext(
+            client: appState.client,
+            householdId: householdId,
+            role: role,
+            userId: userId
+        ))
+        funds.fundNames = appState.fundNames
+        fundsViewModel = funds
     }
 }

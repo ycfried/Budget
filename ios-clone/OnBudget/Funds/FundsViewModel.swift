@@ -487,7 +487,39 @@ public final class FundsViewModel: ObservableObject {
         // known — the Calculator and the tag picker can reveal
         // at once instead of filling in row by row.
         calculatorDataReady = true
+        // Re-entry guard stamp (Dec 1, 2026 — Funds 15s): a good
+        // transactions load arms `refreshIfNeeded()` below, so a
+        // revisit within 60s shows the cached cards at once. A
+        // failed transactions load never arms it, so a re-entry
+        // retries (same rule as `refreshReview()`).
+        if transactionsError == nil {
+            lastFundsRefreshAt = Date()
+        }
     }
+
+    /// Passive re-entry guard (Dec 1, 2026 — Funds 15s, same
+    /// pattern as `refreshReview()`'s 60s guard): the Funds tab
+    /// is rebuilt on every visit, so without this every visit
+    /// paid the full ~40-request reload from skeletons. Now the
+    /// shell owns the view model (it survives tab switches — see
+    /// `AppShellView.ensureFundsViewModel`) and a revisit within
+    /// 60s of a good load shows the cached cards at once.
+    /// Pull-to-refresh and every action still call the full
+    /// `refresh()`, so a resolve is never hidden by the guard —
+    /// and a failed load never arms it, so a re-entry retries.
+    /// The all-cards-ready gate is unchanged: on a real reload
+    /// the page still shows full skeletons until every card
+    /// loads (owner rule — no progressive reveal).
+    public func refreshIfNeeded() async {
+        if cardsReady, let last = lastFundsRefreshAt, Date().timeIntervalSince(last) < 60 {
+            return
+        }
+        await refresh()
+    }
+
+    /// When the Funds page was last fully refreshed with a good
+    /// transactions load — the re-entry guard in `refreshIfNeeded()`.
+    private var lastFundsRefreshAt: Date?
 
     /// Review-only refresh (build 30): the Review page lives on
     /// the Transactions tab now, on its own FundsViewModel instance
@@ -507,14 +539,19 @@ public final class FundsViewModel: ObservableObject {
     /// page instance on every push, so its `.task` re-ran the
     /// whole waterfall on every entry and the page flashed
     /// skeletons for ~2s even when the data was seconds old
-    /// (Abi's Nov 30 video). The resolve actions still call the
-    /// full `refresh()`, never this, so a resolve is never
-    /// hidden by the guard — and a failed transactions load
-    /// never arms it, so a re-entry retries.
-    public func refreshReview() async {
+    /// (Abi's Nov 30 video). The resolve actions call this with
+    /// `force: true`, never the full `refresh()` — the full
+    /// reload (~40 requests, compute-week included) ran behind
+    /// every resolve and froze the page after the toast (owner,
+    /// Dec 1, 2026 — Separate). A forced review refresh reloads
+    /// only what a resolve can have changed (transactions,
+    /// rules, the review queues, the suggestions), so a resolve
+    /// is never hidden by the guard — and a failed transactions
+    /// load never arms it, so a re-entry retries.
+    public func refreshReview(force: Bool = false) async {
         isLoading = true
         defer { isLoading = false }
-        if reviewLoaded, let last = lastReviewRefreshAt, Date().timeIntervalSince(last) < 60 {
+        if !force, reviewLoaded, let last = lastReviewRefreshAt, Date().timeIntervalSince(last) < 60 {
             return
         }
         async let transactionsLoad: Void = loadTransactions()
@@ -822,35 +859,31 @@ public final class FundsViewModel: ObservableObject {
     }
 
     private func loadCharity() async {
-        // The split parts first: the summary below folds the
-        // Tzedaka parts of split purchases into Given / Pending
-        // (owner, Dec 1, 2026). Best-effort — a failed read
-        // leaves the map empty and the parts read as $0.
-        await loadSplits()
+        // The six reads are independent — fetch them together
+        // (Dec 1, 2026 — Funds 15s: the old shape ran them as a
+        // five-deep waterfall — splits, then the trio, then cash
+        // gifts, then the income history — so the Tzedaka card
+        // waited on five sequential round trips after the
+        // transactions landed. The summary still assembles only
+        // once every read has landed, so the figures are
+        // identical; only the waiting is gone). The summary
+        // derives from the already-loaded transactions (refresh()
+        // loads those first). The split parts fold into Given /
+        // Pending below (owner, Dec 1, 2026); the splits read is
+        // best-effort — a failed read leaves the map empty and
+        // the parts read as $0.
+        async let splitsLoad: Void = loadSplits()
+        async let income = context.client.postgrest.activeCharityIncome(householdId: context.householdId)
+        async let settings = context.client.postgrest.charitySettings(householdId: context.householdId)
+        async let given = context.client.postgrest.verifiedCharityGiftAmounts(householdId: context.householdId)
+        async let cashGiftsLoad = loadCharityCashGifts()
+        async let historyLoad = loadCharityIncomeHistory()
         do {
-            // The four reads are independent — fetch them together
-            // (owner, Nov 16, 2026 — build 38). The summary derives
-            // from the already-loaded transactions (refresh() loads
-            // those first).
-            async let income = context.client.postgrest.activeCharityIncome(householdId: context.householdId)
-            async let settings = context.client.postgrest.charitySettings(householdId: context.householdId)
-            async let given = context.client.postgrest.verifiedCharityGiftAmounts(householdId: context.householdId)
+            await splitsLoad
             let incomeRows = try await income
             let settingsValue = try await settings
             let givenAmounts = try await given
-            // Cash gifts (build 40): fetched separately and
-            // fault-tolerant — if the charity_cash_gifts table does
-            // not exist yet (the SQL not applied), the fetch throws
-            // and the gifts read as empty rather than failing the
-            // whole charity summary (the old-server pattern: the
-            // card still loads, cash gifts just show as $0 until the
-            // migration lands).
-            let cashGiftRows: [CharityCashGift]
-            do {
-                cashGiftRows = try await context.client.postgrest.charityCashGifts(householdId: context.householdId)
-            } catch {
-                cashGiftRows = []
-            }
+            let cashGiftRows = await cashGiftsLoad
             let defaultRate = settingsValue?.defaultRateBp ?? 1000
             let charityRows = allTransactions.filter { $0.kind == .charity && !$0.excluded && $0.date >= MoneyFormat.dataFloor }
             // Split Tzedaka parts (owner, Dec 1, 2026): the
@@ -881,19 +914,47 @@ public final class FundsViewModel: ObservableObject {
             charityCashGifts = cashGiftRows
             charitySettings = settingsValue
             charityError = nil
+            let history = await historyLoad
+            charityIncome = history.rows
+            charityIncomeError = history.error
         } catch {
             charitySummary = nil
             charitySettings = nil
             charityCashGifts = []
             charityError = "Could not load charity. Try again."
+            // The history still lands (as before — the old shape
+            // fetched it after the catch too), so a failed summary
+            // never leaves a stale income list behind.
+            let history = await historyLoad
+            charityIncome = history.rows
+            charityIncomeError = history.error
         }
-        guard context.isAdmin else { charityIncome = []; charityIncomeError = nil; return }
+    }
+
+    /// Cash gifts (build 40): fault-tolerant — if the
+    /// charity_cash_gifts table does not exist yet (the SQL not
+    /// applied), the fetch throws and the gifts read as empty
+    /// rather than failing the whole charity summary (the
+    /// old-server pattern: the card still loads, cash gifts just
+    /// show as $0 until the migration lands).
+    private func loadCharityCashGifts() async -> [CharityCashGift] {
         do {
-            charityIncome = try await context.client.postgrest.charityIncomeHistory(householdId: context.householdId)
-            charityIncomeError = nil
+            return try await context.client.postgrest.charityCashGifts(householdId: context.householdId)
         } catch {
-            charityIncome = []
-            charityIncomeError = "Could not load income. Try again."
+            return []
+        }
+    }
+
+    /// Charity income history (admin only): the rows + the error
+    /// string, so the parallel load in `loadCharity()` can assign
+    /// both at once. Non-admins get an empty list and no error,
+    /// exactly as the old guarded fetch did.
+    private func loadCharityIncomeHistory() async -> (rows: [CharityIncome], error: String?) {
+        guard context.isAdmin else { return ([], nil) }
+        do {
+            return (try await context.client.postgrest.charityIncomeHistory(householdId: context.householdId), nil)
+        } catch {
+            return ([], "Could not load income. Try again.")
         }
     }
 
@@ -1088,7 +1149,7 @@ public final class FundsViewModel: ObservableObject {
                     pReviewItemId: item.id,
                     pDestination: destination
                 )
-                await refresh()
+                await refreshReview(force: true)
             } catch {
                 // Owner, Nov 30, 2026: a failed action answers with
                 // a RED toast, never a green success toast and never
@@ -1114,8 +1175,14 @@ public final class FundsViewModel: ObservableObject {
                 ($0.kind == .charge || $0.kind == .fundCharge) && !$0.excluded
                     && $0.state != .excluded && $0.state != .reversed
             }
-            let aliases = try await context.client.postgrest.merchantAliases(householdId: context.householdId)
-            let dismissals = (try? await context.client.postgrest.refundLinkDismissals(householdId: context.householdId)) ?? []
+            // The two reads are independent — fetch them together
+            // (Dec 1, 2026 — Funds 15s: the old shape awaited the
+            // dismissals AFTER the aliases, adding a round trip
+            // to the Review load after every resolve).
+            async let aliasesLoad = context.client.postgrest.merchantAliases(householdId: context.householdId)
+            async let dismissalsLoad = loadRefundLinkDismissals()
+            let aliases = try await aliasesLoad
+            let dismissals = await dismissalsLoad
             var linkedTotals: [UUID: Int] = [:]
             for row in allTransactions where row.kind == .refund {
                 if let purchaseId = row.originalPurchaseId, !row.excluded,
@@ -1134,9 +1201,24 @@ public final class FundsViewModel: ObservableObject {
         }
     }
 
+    /// Refund-link dismissals, fault-tolerant: a failed read is an
+    /// empty list (a dismissed pair may be suggested once more),
+    /// never a failed suggestions load.
+    private func loadRefundLinkDismissals() async -> [RefundLinkDismissal] {
+        (try? await context.client.postgrest.refundLinkDismissals(householdId: context.householdId)) ?? []
+    }
+
     private func loadAllowance() async {
+        // Large-purchase threshold (Nov 16, 2026): a separate read,
+        // so a missing column (migration not yet applied) fails only
+        // this read — nil means the $100 default. It runs alongside
+        // the allowance read (Dec 1, 2026 — Funds 15s: the old
+        // shape awaited it AFTER the allowance, adding a whole
+        // round trip to the Spending card's critical path).
+        async let allowanceLoad = context.client.postgrest.householdAllowance(householdId: context.householdId)
+        async let thresholdLoad = loadLargePurchaseThreshold()
         do {
-            let allowance = try await context.client.postgrest.householdAllowance(householdId: context.householdId)
+            let allowance = try await allowanceLoad
             baseAllowanceCents = allowance.baseAllowanceCents
             allowanceExplicitlySet = allowance.allowanceExplicitlySet
             allowanceError = nil
@@ -1145,10 +1227,14 @@ public final class FundsViewModel: ObservableObject {
             allowanceExplicitlySet = false
             allowanceError = "Could not load your current allowance. Try again."
         }
-        // Large-purchase threshold (Nov 16, 2026): a separate read,
-        // so a missing column (migration not yet applied) fails only
-        // this read — nil means the $100 default.
-        largePurchaseThresholdCents = try? await context.client.postgrest.householdLargePurchaseThreshold(householdId: context.householdId)
+        largePurchaseThresholdCents = await thresholdLoad
+    }
+
+    /// The household's large-purchase threshold, fault-tolerant:
+    /// a missing column (migration not yet applied) reads as nil,
+    /// the $100 default — never a failed allowance card.
+    private func loadLargePurchaseThreshold() async -> Int? {
+        try? await context.client.postgrest.householdLargePurchaseThreshold(householdId: context.householdId)
     }
 
     /// The current week's one-time "Top Up Budget" grants (build 43,
@@ -2643,7 +2729,7 @@ public final class FundsViewModel: ObservableObject {
             try await context.client.rpcs.resolveHeldRefund(
                 pHeldId: held.id, pAction: .release, pNote: ""
             )
-            await refresh()
+            await refreshReview(force: true)
         }
     }
 
@@ -2663,7 +2749,13 @@ public final class FundsViewModel: ObservableObject {
     /// brings the card back (at its old spot) with the error. The
     /// synchronous removal is the double-tap guard — a second tap
     /// finds the candidate already gone. Same path for Same
-    /// Purchase (merge) and Separate.
+    /// Purchase (merge) and Separate. Dec 1, 2026 — the
+    /// background refresh is the LIGHTWEIGHT
+    /// `refreshReview(force: true)`, not the full `refresh()`:
+    /// the full reload (~40 requests, compute-week included)
+    /// ran behind every resolve and froze the page after the
+    /// toast (owner, Separate); the review refresh reloads only
+    /// what a resolve can have changed.
     /// Owner, Nov 30, 2026: the "Remember as same merchant"
     /// toggle is gone from the duplicate cards — it was confusing
     /// and did nothing anyone could see — so no alias is ever
@@ -2688,7 +2780,7 @@ public final class FundsViewModel: ObservableObject {
                     pNote: "",
                     pRememberAlias: false
                 )
-                await refresh()
+                await refreshReview(force: true)
             } catch {
                 pendingDuplicates.insert(candidate, at: min(index, pendingDuplicates.count))
                 fail(title: "Could Not Resolve", error: error)
@@ -2699,7 +2791,7 @@ public final class FundsViewModel: ObservableObject {
     public func reopenDuplicate(_ candidate: DuplicateCandidate) async {
         await guarded("reopen-\(candidate.id.uuidString)", title: "Could Not Reopen") {
             try await context.client.rpcs.reopenDuplicateCandidate(pCandidateId: candidate.id)
-            await refresh()
+            await refreshReview(force: true)
         }
     }
 
@@ -2738,7 +2830,7 @@ public final class FundsViewModel: ObservableObject {
                     pItemId: item.id,
                     pMethod: method.ruleValue
                 )
-                await refresh()
+                await refreshReview(force: true)
             } catch {
                 // Owner, Nov 30, 2026: a failed action answers with
                 // a RED toast, never a green success toast and never
@@ -2805,7 +2897,7 @@ public final class FundsViewModel: ObservableObject {
                     pTransactionId: transaction.id,
                     pMethod: method.rowValue
                 )
-                await refresh()
+                await refreshReview(force: true)
             } catch {
                 if let current = resolvedP2PReview.firstIndex(where: { $0.id == item.id }) {
                     resolvedP2PReview[current] = item
@@ -2906,7 +2998,7 @@ public final class FundsViewModel: ObservableObject {
                         pFixedKind: nil
                     )
                 }
-                await refresh()
+                await refreshReview(force: true)
             } catch {
                 merchantPairCandidates.insert(candidate, at: min(index, merchantPairCandidates.count))
                 toast = Toast(message: userMessage(for: error), kind: .error)
@@ -2953,7 +3045,7 @@ public final class FundsViewModel: ObservableObject {
                 pPurchaseId: suggestion.purchase.id
             )
             succeed("Refund linked to its purchase.")
-            await refresh()
+            await refreshReview(force: true)
         }
     }
 
@@ -2966,7 +3058,7 @@ public final class FundsViewModel: ObservableObject {
                 pRefundId: suggestion.refund.id,
                 pPurchaseId: suggestion.purchase.id
             )
-            await refresh()
+            await refreshReview(force: true)
         }
     }
 
@@ -2980,7 +3072,7 @@ public final class FundsViewModel: ObservableObject {
         await guarded("restore-\(transaction.id.uuidString)", title: "Could Not Restore") {
             try await context.client.rpcs.restoreTransaction(txnId: transaction.id)
             succeed("Transaction restored.")
-            await refresh()
+            await refreshReview(force: true)
         }
     }
 
@@ -2995,7 +3087,7 @@ public final class FundsViewModel: ObservableObject {
         await guarded("restore-\(candidate.duplicateTransactionId.uuidString)", title: "Could Not Restore") {
             try await context.client.rpcs.restoreTransaction(txnId: candidate.duplicateTransactionId)
             succeed("Transaction restored.")
-            await refresh()
+            await refreshReview(force: true)
         }
     }
 
