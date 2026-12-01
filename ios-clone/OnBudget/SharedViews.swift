@@ -466,10 +466,16 @@ public struct SheetHeader: View {
             // Build 74 (B24): headlines are Title Case — the
             // header applies it, so a raw-title call site can
             // never slip a capital minor word through again.
+            // Dec 1, 2026 (Actions-sheet audit): the title
+            // shrinks instead of truncating — a very long custom
+            // fund name ("Mark as <charityName> Gift") clipped
+            // on the narrowest phones. Same 0.8 floor the action
+            // labels use.
             Text(TitleCase.apply(to: title))
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
             Spacer()
             Color.clear.frame(width: 44, height: 44)
         }
