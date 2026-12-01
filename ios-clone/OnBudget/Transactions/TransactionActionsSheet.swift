@@ -213,6 +213,33 @@ public struct TransactionActionsSheet: View {
     /// is instant, no animation (standing rule). Fresh per sheet
     /// open — a new sheet instance always starts collapsed.
     @State private var moreExpanded: Bool = false
+    /// Measured layout for the list flow (owner, Dec 1, 2026 —
+    /// the "More" row was cut off mid-row at the sheet's bottom
+    /// edge with no sign more options exist): the first detent is
+    /// measured from the real layout, not a fixed fraction — tall
+    /// enough to show the "More" header fully, plus a peek of
+    /// what follows. Same PreferenceKey measuring pattern as the
+    /// merchant editor's fitted sheet. All 0 until the first
+    /// layout pass, so the detent falls back to .fraction(0.8)
+    /// until then.
+    @State private var listHeaderHeight: CGFloat = 0
+    @State private var listContentHeight: CGFloat = 0
+    /// The "More" header row's bottom edge, within the scroll
+    /// content — 0 when this sheet has no More group (member
+    /// view, charity rows), so the measured detent never
+    /// applies there.
+    @State private var moreBottomY: CGFloat = 0
+    /// The scroll content's bottom edge in the ScrollView's own
+    /// space, and the ScrollView's height — the bottom fade shows
+    /// exactly while the content extends past the viewport (more
+    /// below), and vanishes at the bottom.
+    @State private var contentBottomY: CGFloat = 0
+    @State private var scrollViewportHeight: CGFloat = 0
+    /// The sheet's bottom safe-area inset (home-indicator zone):
+    /// the root VStack's bottom padding sits inside the safe
+    /// area, so the detent must include it or the last visible
+    /// row is short by exactly this much.
+    @State private var bottomSafeInset: CGFloat = 0
     /// The unified merchant editor (owner, Nov 30, 2026 —
     /// Merchants redesign): "Edit Merchant" opens it over this
     /// sheet, pre-filled for this row.
@@ -626,6 +653,12 @@ public struct TransactionActionsSheet: View {
                     Text(label)
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(DesignTokens.ink)
+                        // Owner, Dec 1, 2026 (button hard rule):
+                        // the fund name must stay on one line —
+                        // shrinks a little instead of wrapping or
+                        // clipping.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text(subline)
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
@@ -649,6 +682,12 @@ public struct TransactionActionsSheet: View {
                         Text(label)
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(DesignTokens.ink)
+                            // Owner, Dec 1, 2026 (button hard
+                            // rule): one line, shrinking a little
+                            // for a long fund name — never wrapping
+                            // or clipping (see above).
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                         Text(subline)
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
@@ -810,12 +849,78 @@ public struct TransactionActionsSheet: View {
             // iPhone 14, so the More row is fully visible on open
             // without going full-screen .large — .large stays the
             // second detent for the expanded More group.
+            // Owner, Dec 1, 2026: that fixed fraction stopped
+            // working — Split added a row and the event-fund
+            // section grew, so "More" was cut off mid-row again.
+            // The first detent is now MEASURED (see
+            // `listFirstDetent`); .fraction(0.8) is only the
+            // fallback until the first layout pass measures it.
+            if let first = listFirstDetent {
+                return [first, .large]
+            }
             return [.fraction(0.8), .large]
         case .linkCandidates:
             return [.medium, .large]
         default:
             return [.fraction(0.45), .medium]
         }
+    }
+
+    /// The list flow's first detent, measured from the real
+    /// layout (owner, Dec 1, 2026 — "More" cut off mid-row):
+    /// - the whole list fits → the sheet sizes to its content
+    ///   (no overflow, so no fade either);
+    /// - it overflows → tall enough to show the "More" header
+    ///   fully, plus a peek of what follows, so the bottom fade
+    ///   reads as "more below" instead of "the sheet ends here".
+    /// Expanding More grows the detent the same way (the fitted
+    /// height now includes the expanded rows), capped at 92% of
+    /// the screen — the same cap as the merchant editor — so the
+    /// sheet never runs off-screen. Nil until every part is
+    /// measured, or while More is expanded past the cap (the
+    /// caller then falls back to the fixed fractions). On the
+    /// smallest phones the through-More height can exceed the
+    /// cap, so "More" is as visible as it can be there and the
+    /// fade is the signal — it cannot be fully visible on open
+    /// on a 667pt screen when the rows above it already fill
+    /// one.
+    private var listFirstDetent: PresentationDetent? {
+        guard flow == .list,
+              listHeaderHeight > 0, listContentHeight > 0 else { return nil }
+        let screenHeight = UIScreen.main.bounds.height
+        guard screenHeight > 0 else { return nil }
+        // Root chrome: 16pt padding top + header + 16pt spacing
+        // + 16pt padding bottom + the bottom safe-area inset
+        // (the root's bottom padding sits inside the safe area).
+        let chrome = listHeaderHeight + 48 + bottomSafeInset
+        let fitted = chrome + listContentHeight
+        let cap = screenHeight * 0.92
+        if fitted <= cap { return .height(fitted) }
+        // Overflowing, collapsed: through the "More" header plus
+        // a peek of the next section. No More group (member /
+        // charity) → the cap; those sheets are short in practice
+        // and the cap only bites on the smallest screens.
+        guard !moreExpanded, moreBottomY > 0 else { return .height(cap) }
+        return .height(min(chrome + moreBottomY + Self.morePeek, cap))
+    }
+
+    /// How much of the section below "More" the collapsed sheet
+    /// shows: more than the fade is tall, so the "More" header
+    /// itself is never dimmed by it.
+    private static let morePeek: CGFloat = 56
+    /// The bottom fade's height: tall enough to read as a scroll
+    /// signal, short enough to leave the peek visible above it.
+    private static let moreFadeHeight: CGFloat = 48
+
+    /// Whether there is more list content below the fold — the
+    /// bottom fade shows exactly then, and vanishes at the
+    /// bottom. A static gradient, not an animated fade: the
+    /// no-fade rule is about motion (expand/collapse, toasts);
+    /// this is a scroll affordance that appears and disappears
+    /// instantly with the scroll position, like the More toggle.
+    private var hasMoreBelow: Bool {
+        guard flow == .list else { return false }
+        return contentBottomY > scrollViewportHeight + 1
     }
 
     /// Build 74 (B12): the short confirm flows size to their
@@ -854,6 +959,11 @@ public struct TransactionActionsSheet: View {
                 // old stretched "AMAZON … $5.30" row and the
                 // "Actions" title are gone.
                 listHeader
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: ActionsListHeaderHeightKey.self, value: proxy.size.height)
+                        }
+                    )
             } else {
                 SheetHeader(
                     title: flowTitle,
@@ -882,8 +992,38 @@ public struct TransactionActionsSheet: View {
                 case .split: splitContent
                 }
             }
+            .coordinateSpace(name: "actionsScroll")
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: ActionsViewportHeightKey.self, value: proxy.size.height)
+                }
+            )
+            .overlay(alignment: .bottom) {
+                // Owner, Dec 1, 2026 — the "More" row was cut off
+                // mid-row with nothing signalling more options
+                // below it. While content extends past the
+                // viewport, a subtle gradient at the bottom edge
+                // reads as "there's more below" instead of "the
+                // sheet ends here". It never intercepts taps, and
+                // it is gone when everything fits or the user
+                // reaches the bottom.
+                if hasMoreBelow {
+                    LinearGradient(
+                        colors: [DesignTokens.surface.opacity(0), DesignTokens.surface],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: Self.moreFadeHeight)
+                    .allowsHitTesting(false)
+                }
+            }
         }
         .padding()
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: ActionsBottomSafeInsetKey.self, value: proxy.safeAreaInsets.bottom)
+            }
+        )
         // iPad width (owner, Nov 12, 2026): 600pt in the regular
         // size class, full-width on iPhone — same treatment as the
         // Weekly Budget sheet. Short confirms sit at the top of
@@ -905,6 +1045,16 @@ public struct TransactionActionsSheet: View {
         // sheet scrim (no public API to lighten it).
         .presentationBackground(DesignTokens.surface)
         .presentationDragIndicator(.visible)
+        // Measured layout (owner, Dec 1, 2026 — "More" cut off):
+        // the first detent and the bottom fade are driven by
+        // these; the fallback detent covers the first frames
+        // before they land.
+        .onPreferenceChange(ActionsListHeaderHeightKey.self) { listHeaderHeight = $0 }
+        .onPreferenceChange(ActionsListContentHeightKey.self) { listContentHeight = $0 }
+        .onPreferenceChange(ActionsMoreBottomKey.self) { moreBottomY = $0 }
+        .onPreferenceChange(ActionsContentBottomKey.self) { contentBottomY = $0 }
+        .onPreferenceChange(ActionsViewportHeightKey.self) { scrollViewportHeight = $0 }
+        .onPreferenceChange(ActionsBottomSafeInsetKey.self) { bottomSafeInset = $0 }
         // Owner, Nov 30, 2026 (Merchants redesign): Edit Merchant
         // opens the SAME unified editor the Merchants page uses,
         // as a sheet over this sheet — the editor dismisses itself
@@ -991,6 +1141,11 @@ public struct TransactionActionsSheet: View {
                             }
                             .padding(.vertical, 12)
                             .contentShape(Rectangle())
+                            .background(
+                                GeometryReader { proxy in
+                                    Color.clear.preference(key: ActionsMoreBottomKey.self, value: proxy.frame(in: .named("actionsListContent")).maxY)
+                                }
+                            )
                         }
                         .buttonStyle(.plain)
                         if moreExpanded {
@@ -1054,6 +1209,14 @@ public struct TransactionActionsSheet: View {
             // and it sits next to the other math-driving actions.
             eventFundSection
         }
+        .coordinateSpace(name: "actionsListContent")
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .preference(key: ActionsListContentHeightKey.self, value: proxy.size.height)
+                    .preference(key: ActionsContentBottomKey.self, value: proxy.frame(in: .named("actionsScroll")).maxY)
+            }
+        )
     }
 
     /// One action row (build 54): a tappable Button, or — when
@@ -1088,6 +1251,12 @@ public struct TransactionActionsSheet: View {
                 Text(action.label)
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(Self.actionColor(action.colorHex))
+                    // Owner, Dec 1, 2026 (button hard rule): the
+                    // label carries the fund name, so it must stay
+                    // on one line — it shrinks a little for a long
+                    // name instead of wrapping or clipping.
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Text(action.subline)
                     .font(.system(size: 14))
                     .foregroundStyle(DesignTokens.muted)
@@ -1131,6 +1300,12 @@ public struct TransactionActionsSheet: View {
                         Text(action.label)
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(Self.actionColor(action.colorHex))
+                            // Owner, Dec 1, 2026 (button hard
+                            // rule): one line, shrinking a little
+                            // for a long fund name — never wrapping
+                            // or clipping (see currentRow above).
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                         Text(action.subline)
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
@@ -1304,11 +1479,19 @@ public struct TransactionActionsSheet: View {
             // renders it, once, at the top of the main page.
             // The action runs in the background; a failure still
             // surfaces as the error toast on the main page.
-            Button("Mark as \(charityName)") {
+            Button {
                 onDismiss()
                 Task {
                     await viewModel.markAsCharity(transaction)
                 }
+            } label: {
+                // Owner, Dec 1, 2026 (button hard rule): the label
+                // carries the fund name, so it must stay on one
+                // line — it shrinks a little for a long name
+                // instead of wrapping or clipping.
+                Text("Mark as \(charityName)")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .buttonStyle(PrimaryButtonStyle())
         }
@@ -1360,7 +1543,7 @@ public struct TransactionActionsSheet: View {
             // Build 64 (F-29): same rename as the confirm
             // title above — the button must read "Add to …",
             // not the old "Designate as …".
-            Button("Add to \(extraFundName)") {
+            Button {
                 Task {
                     isWorking = true
                     guard let fundsViewModel = makeFundsViewModel() else {
@@ -1380,6 +1563,14 @@ public struct TransactionActionsSheet: View {
                         )
                     }
                 }
+            } label: {
+                // Owner, Dec 1, 2026 (button hard rule): the label
+                // carries the fund name, so it must stay on one
+                // line — it shrinks a little for a long name
+                // instead of wrapping or clipping.
+                Text("Add to \(extraFundName)")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(isWorking)
@@ -1939,6 +2130,54 @@ public struct TransactionActionsSheet: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Measured list sizing (owner, Dec 1, 2026 — "More" cut off)
+//
+// Same PreferenceKey measuring pattern as the merchant editor's
+// fitted sheet: the list flow's first detent and the bottom fade
+// are driven by the real layout, not a fixed fraction.
+
+private struct ActionsListHeaderHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+private struct ActionsListContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+private struct ActionsMoreBottomKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+private struct ActionsContentBottomKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+private struct ActionsViewportHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+private struct ActionsBottomSafeInsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
 
