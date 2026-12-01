@@ -15,6 +15,11 @@ on:
     paths:
       - 'ios-clone/**'
       - '.github/workflows/ios-clone-compile.yml'
+  # TEMPORARY (branch-only, never merge): lets a feature branch
+  # compile-check itself via `gh workflow run --ref <branch>`.
+  # Drop this commit at merge — the testflight branch must keep
+  # push-only triggers.
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
