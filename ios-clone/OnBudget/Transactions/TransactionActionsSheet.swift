@@ -13,7 +13,7 @@ import OnBudgetKit
 ///   category first (marked with a checkmark, not a Button — it is
 ///   the current state, not an action), then the actions that drive
 ///   the math, in the brief's order — Purchase, Income, Tzedaka,
-///   Rename Merchant (build 64, F-41 — out of "More", at the end
+///   Edit Merchant (build 64, F-41 — out of "More", at the end
 ///   of this group). Build 64 (F-33) splits the old seven-row
 ///   Group 1: the two fund actions live in their own "Savings"
 ///   section below it (Cover with Savings, Add to Savings),
@@ -68,13 +68,13 @@ import OnBudgetKit
 /// from TOP to "More" for every kind):
 ///
 /// | kind | Admin — Group 1 ("How It Counts" + "Savings" + rest) | Admin — Group 2 (More) | Member |
-/// | charge | Purchase (current), Income, Tzedaka, Rename Merchant; Savings: Cover with Savings, Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment, Cashback | Purchase (current); Savings: Cover with Savings |
-/// | refund | Refund (current), Link to Purchase, Purchase, Income, Rename Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Fund Charge, Payment, Cashback | — (no actions) |
-/// | transfer, payment, fund_charge | current kind, Purchase, Income, Rename Merchant; Savings: Add to Savings where offered; Exclude, Delete | the other kinds | — |
-/// | cashback | Cashback (current), Purchase, Income, Rename Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment | — |
-/// | charity | Tzedaka (current), Purchase, Income, Rename Merchant, Exclude, Delete | — (no More group) | — |
-/// | income | Income (current), Purchase, Rename Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment, Cashback | — |
-/// | other | Other (current), Purchase, Income, Rename Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment, Cashback | — |
+/// | charge | Purchase (current), Income, Tzedaka, Edit Merchant; Savings: Cover with Savings, Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment, Cashback | Purchase (current); Savings: Cover with Savings |
+/// | refund | Refund (current), Link to Purchase, Purchase, Income, Edit Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Fund Charge, Payment, Cashback | — (no actions) |
+/// | transfer, payment, fund_charge | current kind, Purchase, Income, Edit Merchant; Savings: Add to Savings where offered; Exclude, Delete | the other kinds | — |
+/// | cashback | Cashback (current), Purchase, Income, Edit Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment | — |
+/// | charity | Tzedaka (current), Purchase, Income, Edit Merchant, Exclude, Delete | — (no More group) | — |
+/// | income | Income (current), Purchase, Edit Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment, Cashback | — |
+/// | other | Other (current), Purchase, Income, Edit Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment, Cashback | — |
 ///
 /// "Add to Savings" only appears when `canDesignateAsSavings`
 /// (admin, non-zero, live row, charge/income/refund/cashback).
@@ -114,9 +114,6 @@ public struct TransactionActionsSheet: View {
         /// Delete → Trash (`exclude_transaction`, restorable),
         /// but labelled for its intent.
         case excludeConfirm
-        /// Build 30: teachable merchant rename (name + fixed kind, when set,
-        /// fixed kind, remembered for all matching rows).
-        case rename
         /// Build 42 (owner, Nov 17, 2026): designate this row as a
         /// Savings transaction — money-in adds to Savings Available,
         /// a charge subtracts from it (Available → Pending →
@@ -142,19 +139,6 @@ public struct TransactionActionsSheet: View {
         case delete
         case rename
     }
-
-    /// Fixed-kind options for the rename flow: the server's kind
-    /// values with plain labels. "No Fixed Kind" (nil) is name-only.
-    private static let fixedKindOptions: [(raw: String, label: String)] = [
-        ("charge", "Charge"),
-        ("refund", "Refund"),
-        ("fund_charge", "Fund Charge"),
-        ("payment", "Payment"),
-        ("cashback", "Cash Back"),
-        ("charity", "Charity"),
-        ("transfer", "Transfer"),
-        ("income", "Income"),
-    ]
 
     struct SheetAction: Identifiable {
         let id: ActionKind
@@ -209,27 +193,6 @@ public struct TransactionActionsSheet: View {
     @State private var deleteReasonError: String?
     @State private var excludeReason: String = ""
     @State private var excludeReasonError: String?
-    @State private var renameName: String = ""
-    @State private var renameFixedKind: String?
-    @State private var renameError: String?
-    /// Build 47 (owner, Nov 19, 2026): the rename popup shows
-    /// HOW the rule matches — "exact" (the current behaviour,
-    /// normalised for case/punctuation) or "includes" (any future
-    /// bank name containing the match words — build 74, editable
-    /// in the sheet). Pre-filled from the existing rule when
-    /// there is one, else Exact.
-    @State private var renameMatchType: String = "exact"
-    /// Build 47: the bank name as the bank sends it — the rule's
-    /// stored source merchant when there is one, else this row's
-    /// raw merchant. Shown raw, never Title-Cased.
-    @State private var renameBankName: String = ""
-    /// Build 74 (owner, Nov 25, 2026): the words an 'includes'
-    /// rule matches on — editable in the sheet, separate from
-    /// "Show as" (the display name) and from "From the Bank"
-    /// (the raw bank name). Defaults to the bank name; pre-filled
-    /// from the existing rule's pattern when there is one. Only
-    /// sent to the server when the match type is "includes".
-    @State private var renameMatchWords: String = ""
     @State private var linkCandidates: [Transaction]?
     @State private var linkedSummary: (merchant: String, amountCents: Int, date: String)?
     /// Build 99 (loading audit): true once the linked-purchase
@@ -238,19 +201,17 @@ public struct TransactionActionsSheet: View {
     /// fallback to the specific merchant line after the sheet is
     /// already showing.
     @State private var linkedSummaryLoaded = false
-    /// Build 99 (loading audit): true once the existing-rule
-    /// lookup for the Rename flow has resolved — the form's
-    /// fields (Show as / Match / Words to Match) are pre-filled
-    /// from it when one exists, so the form must not render with
-    /// the defaults first and then flip. True until a Rename
-    /// flow starts; reset to false on entry (see `select`).
-    @State private var renameRuleLoaded = true
     @State private var isWorking: Bool = false
     /// Build 54: whether the "More" group is expanded. The sheet
     /// opens collapsed (Group 1 + the More row only); the toggle
     /// is instant, no animation (standing rule). Fresh per sheet
     /// open — a new sheet instance always starts collapsed.
     @State private var moreExpanded: Bool = false
+    /// The unified merchant editor (owner, Nov 30, 2026 —
+    /// Merchants redesign): "Edit Merchant" opens it over this
+    /// sheet, pre-filled for this row.
+    @State private var merchantEditorViewModel: MerchantEditorViewModel?
+    @State private var showMerchantEditor = false
 
     public init(
         transaction: Transaction,
@@ -389,7 +350,7 @@ public struct TransactionActionsSheet: View {
     /// changes. A group with a label renders a small section
     /// header above its rows (see `listContent`); the counting
     /// group keeps the flat build-63 look with no header.
-    /// Rename Merchant (F-41) arrives here already appended to
+    /// Edit Merchant (F-41) arrives here already appended to
     /// `group1` — it moved out of "More" into Group 1, at the end
     /// of the counting rows, because it is the most-used typing
     /// action and was the hardest to reach.
@@ -421,7 +382,7 @@ public struct TransactionActionsSheet: View {
         // with Savings and Add to Savings were muted/slate before;
         // Tzedaka was primary blue; Link to Purchase was deep
         // blue — all ink now.)
-        let rename = SheetAction(id: .rename, label: "Rename Merchant", subline: "Rename this merchant everywhere", colorHex: DesignTokens.inkHex, icon: "pencil")
+        let rename = SheetAction(id: .rename, label: "Edit Merchant", subline: "Name, icon, and payment method", colorHex: DesignTokens.inkHex, icon: "pencil")
         let delete = SheetAction(id: .delete, label: "Delete", subline: deleteSubline, colorHex: DesignTokens.errorTextHex, icon: "trash")
         let exclude = SheetAction(id: .exclude, label: "Exclude", subline: "Takes it out of the spending math", colorHex: DesignTokens.inkHex, icon: "eye.slash")
         // Build 54 (owner, Nov 21, 2026): the owner renamed "Pay
@@ -697,107 +658,6 @@ public struct TransactionActionsSheet: View {
         }
     }
 
-    /// Payment Method (owner, Nov 30, 2026 — P2P review queue,
-    /// layer 2): Mark-as — the row's method, taught as a merchant
-    /// rule so future payments from this merchant stamp
-    /// automatically. Admin only, live rows only (not reversed /
-    /// trashed), any kind. Its own small muted header, like the
-    /// event-fund section — it reads as its own group instead of
-    /// a continuation of the counting rows.
-    private var showPaymentMethodSection: Bool {
-        guard isAdmin, transaction.state != .reversed, !transaction.isInTrash else { return false }
-        return true
-    }
-
-    @ViewBuilder
-    private var paymentMethodSection: some View {
-        if showPaymentMethodSection {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Payment Method")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(DesignTokens.muted)
-                VStack(spacing: 0) {
-                    let choices = P2PMethodChoice.allCases
-                    ForEach(choices) { choice in
-                        paymentMethodRow(choice: choice, isCurrent: P2PMethodChoice.current(for: transaction) == choice)
-                        if choice != choices.last {
-                            Divider()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// One Payment Method row: the method's brand icon (the marker
-    /// alone resolves it) or a neutral chip for Not P2P, the label,
-    /// and what tapping it does. The current method is a non-Button
-    /// checkmark row, like the current event fund — a tap on it
-    /// would re-apply the same value, and the standing rule is no
-    /// greyed-out buttons, only buttons that work.
-    @ViewBuilder
-    private func paymentMethodRow(choice: P2PMethodChoice, isCurrent: Bool) -> some View {
-        let chip = Group {
-            if choice == .notP2P {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(DesignTokens.ink.opacity(0.12))
-                        .frame(width: 30, height: 30)
-                    Image(systemName: "nosign")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DesignTokens.ink)
-                }
-            } else {
-                TransactionIconView(merchant: "", p2pMethod: choice.ruleValue, size: 30)
-            }
-        }
-        if isCurrent {
-            HStack(spacing: 12) {
-                chip
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(choice.label)
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(DesignTokens.ink)
-                    Text(choice.subline)
-                        .font(.system(size: 14))
-                        .foregroundStyle(DesignTokens.muted)
-                }
-                Spacer()
-                Image(systemName: "checkmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DesignTokens.primary)
-            }
-            .padding(.vertical, 12)
-        } else {
-            Button {
-                Task {
-                    let ok = await viewModel.markAsP2PMethod(transaction, method: choice)
-                    if ok { onDismiss() }
-                }
-            } label: {
-                HStack(spacing: 12) {
-                    chip
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(choice.label)
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(DesignTokens.ink)
-                        Text(choice.subline)
-                            .font(.system(size: 14))
-                            .foregroundStyle(DesignTokens.muted)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DesignTokens.muted)
-                }
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Mark as \(choice.label)")
-        }
-    }
-
     // MARK: - Body
 
     /// Build 75 (owner, Nov 25, 2026 — Actions sheet header):
@@ -895,7 +755,7 @@ public struct TransactionActionsSheet: View {
             // without going full-screen .large — .large stays the
             // second detent for the expanded More group.
             return [.fraction(0.8), .large]
-        case .rename, .linkCandidates:
+        case .linkCandidates:
             return [.medium, .large]
         default:
             return [.fraction(0.45), .medium]
@@ -904,11 +764,11 @@ public struct TransactionActionsSheet: View {
 
     /// Build 74 (B12): the short confirm flows size to their
     /// content (.presentationSizing(.fitted)) instead of opening
-    /// in a half-empty 0.45 sheet; the long flows (list, rename,
-    /// link candidates) keep their detents.
+    /// in a half-empty 0.45 sheet; the long flows (list, link
+    /// candidates) keep their detents.
     private var isConfirmFlow: Bool {
         switch flow {
-        case .list, .rename, .linkCandidates:
+        case .list, .linkCandidates:
             return false
         default:
             return true
@@ -962,7 +822,6 @@ public struct TransactionActionsSheet: View {
                 case .reclassifyReason(let kind): reclassifyReasonContent(kind: kind)
                 case .deleteConfirm: deleteConfirmContent
                 case .excludeConfirm: excludeConfirmContent
-                case .rename: renameContent
                 case .savingsConfirm: savingsConfirmContent
                 }
             }
@@ -989,6 +848,15 @@ public struct TransactionActionsSheet: View {
         // sheet scrim (no public API to lighten it).
         .presentationBackground(DesignTokens.surface)
         .presentationDragIndicator(.visible)
+        // Owner, Nov 30, 2026 (Merchants redesign): Edit Merchant
+        // opens the SAME unified editor the Merchants page uses,
+        // as a sheet over this sheet — the editor dismisses itself
+        // on save, and onSaved/onRemoved close this sheet too.
+        .sheet(isPresented: $showMerchantEditor) {
+            if let merchantEditorViewModel {
+                MerchantEditorView(viewModel: merchantEditorViewModel)
+            }
+        }
         // T-P2-1: the failure alert lives on this sheet, not on the
         // Transactions parent — an alert attached behind a presented
         // sheet never surfaces, so failures from markAsCharity,
@@ -1024,7 +892,6 @@ public struct TransactionActionsSheet: View {
             // so its title says so.
             return kind == .expense ? "Tag as Expense" : "Reclassify Transaction"
         case .excludeConfirm: return "Exclude Transaction"
-        case .rename: return "Rename Merchant"
         // Build 64 (F-29): was "Designate as …" — the old name;
         // the action is "Add to …", so the confirm title matches it.
         case .savingsConfirm: return "Add to \(extraFundName)"
@@ -1126,10 +993,6 @@ public struct TransactionActionsSheet: View {
             // section — tagging a purchase is a counting choice,
             // and it sits next to the other math-driving actions.
             eventFundSection
-            // Payment Method (owner, Nov 30, 2026 — P2P review
-            // queue, layer 2): the Mark-as rows live below the
-            // fund picker, in their own section.
-            paymentMethodSection
         }
     }
 
@@ -1234,42 +1097,39 @@ public struct TransactionActionsSheet: View {
         case .exclude:
             flow = .excludeConfirm
         case .rename:
-            renameName = TitleCase.apply(to: transaction.merchant.lowercased())
-            renameFixedKind = nil
-            renameMatchType = "exact"
-            renameBankName = transaction.merchant
-            renameMatchWords = transaction.merchant
-            renameError = nil
-            // Build 99 (loading audit): the form must not render
-            // until the existing-rule lookup below has resolved —
-            // it pre-fills the fields, and rendering the defaults
-            // first would flip them (and grow the form by the
-            // Words to Match block) after the sheet is showing.
-            renameRuleLoaded = false
-            flow = .rename
-            // Build 47: when a rule already matches this bank name,
-            // pre-fill from it — the stored display name, match
-            // type and bank name — so editing a rule shows what it
-            // already says instead of the defaults. Only what the
-            // owner has not already edited while the rule loaded
-            // gets overwritten.
-            Task {
-                defer { renameRuleLoaded = true }
-                let initialName = renameName
-                let initialKind = renameFixedKind
-                let initialMatch = renameMatchType
-                let initialWords = renameMatchWords
-                if let rule = await viewModel.existingMerchantRule(for: transaction),
-                   renameName == initialName, renameFixedKind == initialKind, renameMatchType == initialMatch, renameMatchWords == initialWords {
-                    renameName = rule.displayName
-                    renameFixedKind = rule.fixedKind
-                    renameMatchType = rule.matchType
-                    renameMatchWords = rule.patternText
-                    if let source = rule.sourceMerchant, !source.isEmpty {
-                        renameBankName = source
-                    }
+            // Owner, Nov 30, 2026 (Merchants redesign): "Rename
+            // Merchant" is "Edit Merchant" now, and it opens the
+            // SAME unified editor the Merchants page uses —
+            // pre-filled for this row — instead of the old rename
+            // form. The old form is gone: it showed a green
+            // "Renamed 0 transactions" toast when nothing matched
+            // (Abi's report), and it taught the rule on the
+            // display name, so re-renaming spawned a second rule.
+            // The editor carries the rename fix (0 rows → red
+            // toast, form stays open), the Includes validation,
+            // and the rule reuse. The standalone Payment Method
+            // section is gone too — the method lives in the
+            // editor now, one place to change how a payment is
+            // tagged, not two. On save/remove the list reloads
+            // (same-content reload keeps the rows visible) and
+            // this sheet closes — the renamed row is behind it.
+            merchantEditorViewModel = MerchantEditorViewModel(
+                client: viewModel.client,
+                householdId: viewModel.householdId,
+                bankName: transaction.merchant,
+                transaction: transaction,
+                fromTransaction: true,
+                showToast: { message, kind in viewModel.showConfirmation(message, kind: kind) },
+                onSaved: {
+                    Task { await viewModel.load() }
+                    onDismiss()
+                },
+                onRemoved: {
+                    Task { await viewModel.load() }
+                    onDismiss()
                 }
-            }
+            )
+            showMerchantEditor = true
         case .delete:
             flow = .deleteConfirm
         }
@@ -1488,116 +1348,6 @@ public struct TransactionActionsSheet: View {
     }
 
     @ViewBuilder
-    private var renameContent: some View {
-        // Build 99 (loading audit): the form renders only once
-        // the existing-rule lookup has resolved — see
-        // `renameRuleLoaded` in `select(.rename)`.
-        if !renameRuleLoaded {
-            renameSkeleton
-        } else {
-        VStack(alignment: .leading, spacing: 16) {
-            summaryHeader
-            VStack(alignment: .leading, spacing: 6) {
-                Text("From the Bank")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(DesignTokens.ink)
-                Text(renameBankName)
-                    .font(.system(size: 15))
-                    .foregroundStyle(DesignTokens.ink)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Show as")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(DesignTokens.ink)
-                TextField("", text: $renameName)
-                    .foregroundColor(DesignTokens.ink)
-                    // Build 68 (item 7/13): 48pt field, 14pt
-                    // horizontal padding, 12pt radius — same height
-                    // as every other field in this sheet.
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 48, alignment: .leading)
-                    .background(DesignTokens.fieldBackground)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Match")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(DesignTokens.ink)
-                // Build 74 (B4): the Funds slider (SquarishPicker),
-                // not a segmented pill — 48pt tall, like the
-                // segmented control it replaces.
-                SquarishPicker([("exact", "Exact Name Only"), ("includes", "Any Name Containing This")], selection: $renameMatchType, minHeight: 48)
-                    .accessibilityIdentifier("rename.matchTypePicker")
-            }
-            // Build 74 (owner, Nov 25, 2026): the words the rule
-            // matches on, editable — only for "Any Name Containing
-            // This". Separate from "Show as" (the display name)
-            // and from "From the Bank" (the raw bank name): what
-            // the owner types here is what the rule matches on.
-            if renameMatchType == "includes" {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Words to Match")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DesignTokens.ink)
-                    TextField("", text: $renameMatchWords)
-                        .foregroundColor(DesignTokens.ink)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 48, alignment: .leading)
-                        .background(DesignTokens.fieldBackground)
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .accessibilityIdentifier("rename.matchWords")
-                    // One short plain line, muted hint style — it
-                    // explains the match; the behaviour itself lives
-                    // server-side.
-                    MutedLine(text: "Any future bank name containing these words gets this name.")
-                }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Always Count as")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(DesignTokens.ink)
-                Picker("", selection: $renameFixedKind) {
-                    Text("No Fixed Kind").tag(nil as String?)
-                    ForEach(Self.fixedKindOptions, id: \.0) { option in
-                        Text(option.label).tag(option.raw as String?)
-                    }
-                }
-                .pickerStyle(.menu)
-            }
-            if let renameError {
-                SoftErrorBox(renameError)
-            }
-            // Build 70, item 5 (owner, Nov 24, 2026): the Cancel
-            // button is gone — the header back chevron + swipe-
-            // right return to the list, so Cancel duplicated them.
-            Button("Save Name") {
-                Task {
-                    let name = renameName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !name.isEmpty else {
-                        renameError = "Enter a name."
-                        return
-                    }
-                    // Build 74: the match words must not be blank
-                    // when the rule matches by containing them.
-                    let words = renameMatchWords.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if renameMatchType == "includes" && words.isEmpty {
-                        renameError = "Enter the words to match."
-                        return
-                    }
-                    isWorking = true
-                    let ok = await viewModel.renameMerchant(transaction, to: name, fixedKind: renameFixedKind, matchType: renameMatchType, pattern: renameMatchType == "includes" ? words : nil)
-                    isWorking = false
-                    if ok { onDismiss() }
-                }
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(isWorking)
-        }
-        }
-    }
-
     // MARK: - Link / unlink refund
 
     private var linkCandidatesContent: some View {

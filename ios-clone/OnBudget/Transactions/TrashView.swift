@@ -191,7 +191,11 @@ public struct TrashView: View {
             .mainContentWidth(horizontalSizeClass: horizontalSizeClass)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    BackButton(action: onBack)
+                    // Build 129: 44pt here, not the 60pt default
+                    // — a 60pt frame inside a toolbar item would
+                    // distort the navigation bar, and this page
+                    // was verified fine.
+                    BackButton(action: onBack, hitSize: 44)
                 }
                 // Build 68 (item 14): the Trash explainer lives
                 // behind this blue ⓘ, not as an inline line at the
@@ -201,8 +205,7 @@ public struct TrashView: View {
                         Image(systemName: "info.circle")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
+                            .hitArea44()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("About Trash")

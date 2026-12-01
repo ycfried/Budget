@@ -169,6 +169,7 @@ public struct ExpensesListView: View {
                             Image(systemName: "info.circle")
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(DesignTokens.primary)
+                                .hitArea44()
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("About recurring expenses")

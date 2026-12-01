@@ -1263,6 +1263,33 @@ extension RPCClient {
         ])
     }
 
+    /// `record_merchant_separation(p_household_id, p_name_a,
+    /// p_name_b)` (owner, Nov 30, 2026 — Possibly Same Merchant):
+    /// admin-only. Records that two spellings are different
+    /// merchants, so the Review section never suggests the pair
+    /// again. Idempotent — recording the same pair twice is one
+    /// row.
+    public func recordMerchantSeparation(pHouseholdId: UUID, pNameA: String, pNameB: String) async throws {
+        try await callVoid(name: "record_merchant_separation", params: [
+            "p_household_id": pHouseholdId.uuidString,
+            "p_name_a": pNameA,
+            "p_name_b": pNameB,
+        ])
+    }
+
+    /// `delete_merchant_alias(p_household_id, p_name_a, p_name_b)`
+    /// (owner, Nov 30, 2026 — Included spellings): admin-only.
+    /// Removes one recorded alias pair, so future rows with that
+    /// spelling stop being treated as the same merchant.
+    /// Already-renamed rows keep their current name.
+    public func deleteMerchantAlias(pHouseholdId: UUID, pNameA: String, pNameB: String) async throws {
+        try await callVoid(name: "delete_merchant_alias", params: [
+            "p_household_id": pHouseholdId.uuidString,
+            "p_name_a": pNameA,
+            "p_name_b": pNameB,
+        ])
+    }
+
     /// `rename_transaction_and_apply_rule(p_transaction_id,
     /// p_display_name, p_fixed_kind, p_match_type, p_pattern)` —
     /// teaches the rule from this transaction's spelling and applies

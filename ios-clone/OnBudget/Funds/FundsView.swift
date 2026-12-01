@@ -307,7 +307,6 @@ public struct FundsView: View {
                 // (AppShellView) now — one control for all tabs,
                 // so Funds no longer renders its own.
                 if let form = openForm {
-                    backButton
                     // The balance the open form acts on stays visible
                     // above it (F-P2-12); the sections below the cards
                     // stay hidden while a form is open.
@@ -327,7 +326,13 @@ public struct FundsView: View {
                         DebtManagementSheet(viewModel: viewModel, initialMode: mode, onClose: { openForm = nil })
                     }
                 } else {
-                    rearrangeRow
+                    // While reordering, the bar lives in the pinned
+                    // safeAreaInset below (Done is the only way out
+                    // of the mode) — the in-content row is hidden so
+                    // it never appears twice.
+                    if !isRearranging {
+                        rearrangeRow
+                    }
                     // Four fund sections (owner, Nov 15, 2026): each
                     // fund is ONE container — its card heads the
                     // block and its rules, info and transactions sit
@@ -365,6 +370,52 @@ public struct FundsView: View {
             // with the 16pt padding above this is 76pt of clearance
             // below the last card.
             .padding(.bottom, 60)
+        }
+        // Owner, Nov 30, 2026 (whole-app audit — the Filters
+        // rule): dragging the page dismisses the keyboard too —
+        // the inline money forms' amount fields are decimal pads
+        // with no return key, so Done + drag are the two ways out.
+        .scrollDismissesKeyboard(.interactively)
+        // Pinned back button (owner, Nov 30, 2026 — Abi reported
+        // some screens hide the back button): when a fund form is
+        // open it replaces the whole page, and the back row was
+        // the first row INSIDE the ScrollView — scrolling the form
+        // scrolled the only way back off-screen. The safeAreaInset
+        // pins it above the ScrollView; it never scrolls. The
+        // inset's own background keeps scrolled content from
+        // showing through it. (The Funds page itself has no back
+        // button — it is a tab root — so the inset only exists
+        // while a form is open.)
+        .safeAreaInset(edge: .top) {
+            if openForm != nil {
+                // Pinned page header (owner, Nov 30, 2026 —
+                // whole-app audit): the shared PinnedPageHeader
+                // above the ScrollView — never as its first row.
+                PinnedPageHeader(onBack: { openForm = nil })
+            }
+        }
+        // Pinned reorder bar (owner, Nov 30, 2026 — whole-app
+        // audit): Done is the only way out of reorder mode, and
+        // the bar was inside the ScrollView — scrolling down
+        // while reordering hid it. While reordering it pins above
+        // the ScrollView (with a "Reordering" indicator); the
+        // in-content row is hidden at the same time, so the bar
+        // never appears twice. Gated on no open form — a form
+        // replaces the page, and the form's own pinned header
+        // owns the top then.
+        .safeAreaInset(edge: .top) {
+            if isRearranging && openForm == nil {
+                HStack(spacing: 12) {
+                    Text("Reordering")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                    Spacer()
+                    FundsSmallPrimaryButton("Done") { isRearranging = false }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(DesignTokens.background)
+            }
         }
         // Build 74 (tour): scroll the current step's target into
         // view on step change — the rate editor and the fund
@@ -608,8 +659,7 @@ public struct FundsView: View {
                         Image(systemName: "info.circle")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
-                            .padding(6)
-                            .contentShape(Rectangle())
+                            .hitArea44()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("About Spending Funds")
@@ -661,12 +711,6 @@ public struct FundsView: View {
 
     private func saveFundOrder() {
         UserDefaults.standard.set(fundOrder.map(\.rawValue), forKey: fundOrderKey)
-    }
-
-    private var backButton: some View {
-        BackButton(action: { openForm = nil })
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel("Back to Funds")
     }
 
     /// The balance the open form acts on, kept visible above the
@@ -777,20 +821,21 @@ public struct FundsView: View {
 
     /// The spending-funds block below the four built-in fund
     /// cards: one small card per active fund (own allowance,
-    /// spent, left — exactly like the Spending card). No active
-    /// funds yet: just the "Spending Funds" heading, no paragraph
-    /// (owner, Nov 30, 2026 — item 7: the explainer paragraph is
-    /// gone from the page; it lives behind the ⓘ by the top-right
-    /// + button). Adding a fund lives in the top-right "+"
-    /// beside Reorder (owner, Nov 29, 2026) — the old full-width
-    /// "Add New Fund" button below the cards is gone.
+    /// spent, left — exactly like the Spending card), in the SAME
+    /// list as the other funds, same card treatment — no separate
+    /// section, no header (owner, Nov 30, 2026: the "Spending
+    /// Funds" label above the cards goes; the earlier decision
+    /// only ever renamed the section from "Event Funds" and
+    /// matched the card, the header itself stayed until now).
+    /// No active funds yet: nothing renders (the explainer lives
+    /// behind the ⓘ by the top-right + button). Adding a fund
+    /// lives in the top-right "+" beside Reorder (owner, Nov 29,
+    /// 2026) — the old full-width "Add New Fund" button below
+    /// the cards is gone.
     /// While the funds are still loading, skeletons shaped like
     /// the cards (no "Loading…" text).
     private var eventFundsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Spending Funds")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(DesignTokens.ink)
             // Owner, Nov 29, 2026 — the section rendered fully
             // while the four built-in fund cards above were still
             // loading skeletons. The whole page reveals on
@@ -837,8 +882,10 @@ public struct FundsView: View {
             } else if viewModel.activeEventFunds.isEmpty {
                 // Owner, Nov 30, 2026 (item 7): no paragraph here
                 // any more — the explainer lives behind the ⓘ by
-                // the top-right + button (see rearrangeRow). Just
-                // the heading stands.
+                // the top-right + button (see rearrangeRow) — and
+                // no heading either (owner, Nov 30, 2026: the
+                // section header goes; the cards sit inline with
+                // the rest). Nothing renders until a fund exists.
                 EmptyView()
             } else {
                 VStack(spacing: 16) {
@@ -939,7 +986,15 @@ public struct FundsView: View {
                         FundsBreakdownRow("Allowance", value: MoneyFormat.formatCents(fund.amountCents))
                         FundsBreakdownRow("Spent", value: MoneyFormat.formatCents(spent))
                         FundsBreakdownRow("Left", value: MoneyFormat.formatCents(left))
-                        FundsBreakdownRow("Duration", value: fund.durationLabel)
+                        // Clock (owner, Nov 30, 2026 — the spending
+                        // fund is temporary): a small clock on the
+                        // Duration row, before the word, where the
+                        // time limit is already stated. Same muted
+                        // colour as the card's other row glyphs, no
+                        // new text, no new line. The COLLAPSED card
+                        // is untouched — name + amount only, same
+                        // height and layout as the other funds.
+                        FundsBreakdownRow("Duration", value: fund.durationLabel, icon: "clock")
                     }
                     if isAdmin {
                         Divider()
@@ -947,17 +1002,19 @@ public struct FundsView: View {
                             FundsPrimaryButton("Edit Fund") { eventFundForm = .edit(fund) }
                             HStack(spacing: 12) {
                                 FundsInkOutlineButton("End Fund") { endingEventFund = fund }
-                                // Delete is the standard destructive
-                                // RED TEXT, no fill
-                                // (FundsEditorDangerButton — the
-                                // "Remove Override" / "Remove"
-                                // treatment) — never the soft-red
-                                // fill, which read as a second pale
-                                // button beside End Fund. The
-                                // maxWidth frame centres it in its
-                                // half, so the row keeps the two
-                                // equal halves.
-                                FundsEditorDangerButton("Delete") { deletingEventFund = fund }
+                                // Delete is a red OUTLINE button
+                                // (owner, Nov 30, 2026 — the bare
+                                // red text did not read as a button
+                                // beside Edit Fund and End Fund):
+                                // same outline shape as End Fund,
+                                // in the standard destructive red.
+                                // Never the soft-red fill, which
+                                // read as a second pale button
+                                // beside End Fund. The maxWidth
+                                // frame centres it in its half, so
+                                // the row keeps the two equal
+                                // halves.
+                                FundsDangerOutlineButton("Delete") { deletingEventFund = fund }
                                     .frame(maxWidth: .infinity)
                             }
                         }
@@ -2047,8 +2104,7 @@ public struct RemoveFromSavingsSheet: View {
                         Image(systemName: "info.circle")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
-                            .padding(6)
-                            .contentShape(Rectangle())
+                            .hitArea44()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("How the amount is taken")
@@ -3517,8 +3573,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
-                        .padding(6)
-                        .contentShape(Rectangle())
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("How the suggestion is worked out")
@@ -3604,8 +3659,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
-                        .padding(6)
-                        .contentShape(Rectangle())
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("About recurring expenses")
@@ -3851,8 +3905,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                         Image(systemName: "info.circle")
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
-                            .padding(6)
-                            .contentShape(Rectangle())
+                            .hitArea44()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("About \(title.lowercased())")
@@ -4138,8 +4191,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
-                        .padding(6)
-                        .contentShape(Rectangle())
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("About lifestyle")
@@ -4304,6 +4356,12 @@ struct EventFundFormSheet: View {
     @State private var startsOn: Date = Date()
     @State private var endsOn: Date = Date()
     @State private var fieldError: String?
+    /// Which field holds the keyboard (owner, Nov 30, 2026 —
+    /// whole-app audit): the amount field is a decimal pad with
+    /// no return key, so the keyboard toolbar's Done button is
+    /// the way out. One Bool covers every field in this form —
+    /// Done resigns whichever holds it.
+    @FocusState private var keyboardFocused: Bool
 
     private var amountCents: Int? { MoneyFormat.parseDollarsStrict(amountText) }
     private var isEdit: Bool { target.fund != nil }
@@ -4336,9 +4394,9 @@ struct EventFundFormSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
                         FieldLabel("Name", required: true)
-                        FundsTextField("Anniversary", text: $name)
+                        FundsTextField("Anniversary", text: $name, focus: $keyboardFocused)
                     }
-                    FundsMoneyField("Amount", text: $amountText)
+                    FundsMoneyField("Amount", text: $amountText, focus: $keyboardFocused)
                     VStack(alignment: .leading, spacing: 4) {
                         FieldLabel("Duration", required: true)
                         Picker("Duration", selection: $durationType) {
@@ -4365,6 +4423,17 @@ struct EventFundFormSheet: View {
                     if let fieldError {
                         FundsErrorBox(fieldError)
                     }
+                }
+            }
+            // Owner, Nov 30, 2026 (whole-app audit — the Filters
+            // pattern): Create / Save Changes + Cancel are pinned
+            // below the scrolling fields via safeAreaInset, so
+            // they can never sit behind the keyboard — they used
+            // to sit at the bottom of this ScrollView, past the
+            // fields.
+            .safeAreaInset(edge: .bottom) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Divider()
                     // Owner, Nov 30, 2026 (item 8b): just "Create"
                     // — the title already says "New Spending Fund",
                     // so the button must not repeat it (standing
@@ -4374,6 +4443,23 @@ struct EventFundFormSheet: View {
                         save()
                     }
                     FundsTertiaryButton("Cancel") { onClose() }
+                }
+                .background(DesignTokens.surface)
+            }
+            // Dragging the form dismisses the keyboard too — the
+            // decimal pad has no return key, so Done + drag are
+            // the two ways out (owner, Nov 13, 2026 — the Filters
+            // rule).
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                // Keyboard Done (owner, Nov 13, 2026): the decimal
+                // pad has no return key and no other way to dismiss
+                // it — this button resigns whichever field holds it.
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { keyboardFocused = false }
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
                 }
             }
         }

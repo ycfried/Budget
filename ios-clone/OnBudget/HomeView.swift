@@ -1918,8 +1918,7 @@ private struct HomeCardSkeletonBody: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(showEmptyWeekHint ? "Hide explanation" : "Why is the full allowance still available?")
@@ -2252,8 +2251,7 @@ private struct HomeCardSkeletonBody: View {
                         Image(systemName: "eye.slash")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(DesignTokens.muted)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
+                            .hitArea44()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Hide \(name) from Home")
@@ -2725,8 +2723,7 @@ private struct HomeCardSkeletonBody: View {
                         Image(systemName: "eye.slash")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(DesignTokens.muted)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
+                            .hitArea44()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Hide \(name) from Home")

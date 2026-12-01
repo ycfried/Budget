@@ -317,7 +317,22 @@ public struct DimOnPressButtonStyle: ButtonStyle {
 /// symbol.
 public struct BackButton: View {
     public let action: () -> Void
-    public init(action: @escaping () -> Void) { self.action = action }
+    /// The tap-target size (owner, Nov 30, 2026 — the visible
+    /// chevron is ~9x15pt and the tap target felt like the
+    /// chevron, not the button): 60pt around the chevron on the
+    /// pinned pages, so the whole top-left corner region is
+    /// tappable. The chevron itself is unchanged — same glyph,
+    /// same size, same colour — the frame grows symmetrically
+    /// around it, and the pinned rows cut their padding by the
+    /// same 8pt so the chevron lands exactly where it was (see
+    /// the pinned back rows). Toolbar pages pass 44: a 60pt
+    /// frame inside a toolbar item would distort the navigation
+    /// bar, and those pages were verified fine.
+    public let hitSize: CGFloat
+    public init(action: @escaping () -> Void, hitSize: CGFloat = 60) {
+        self.action = action
+        self.hitSize = hitSize
+    }
     public var body: some View {
         Button(action: action) {
             Image(systemName: "chevron.left")
@@ -329,12 +344,72 @@ public struct BackButton: View {
                 // the hit area grows to 44x44 (the SheetHeader
                 // chevron already had this; the shared button
                 // never did, so every call site inherited the
-                // tiny target).
-                .frame(width: 44, height: 44)
+                // tiny target). Build 129 (owner, Nov 30, 2026):
+                // 44pt still felt like the chevron, not the
+                // button — the target is 60pt now (see hitSize).
+                .frame(width: hitSize, height: hitSize)
                 .contentShape(Rectangle())
         }
         .buttonStyle(BackButtonStyle())
         .accessibilityLabel("Back")
+    }
+}
+
+/// One pinned page header (owner, Nov 30, 2026 — whole-app
+/// audit): the shared back chevron (the 60pt-hit-area
+/// BackButton) + an optional title, rendered ABOVE the
+/// ScrollView via `safeAreaInset` — never as the first row of
+/// scroll content. Rule going forward: no `BackButton(` inside
+/// a `ScrollView {` block. The header owns the padding
+/// compensation: the BackButton's 60pt hit area grows
+/// symmetrically around the chevron, so the header's padding is
+/// 8pt by default (8 + 30 = 38 — the chevron lands exactly
+/// where the old 44pt button + 16pt padding put it). Pages whose
+/// historic padding differs pass their own values (the auth
+/// name step / panel: 12 horizontal, 4 top — 12 + 30 = 42,
+/// 4 + 30 = 34, as before). The background keeps scrolled
+/// content from showing through the header.
+public struct PinnedPageHeader: View {
+    public let title: String?
+    public let horizontalPadding: CGFloat
+    public let topPadding: CGFloat
+    public let onBack: () -> Void
+
+    public init(title: String? = nil, horizontalPadding: CGFloat = 8, topPadding: CGFloat = 8, onBack: @escaping () -> Void) {
+        self.title = title
+        self.horizontalPadding = horizontalPadding
+        self.topPadding = topPadding
+        self.onBack = onBack
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            BackButton(action: onBack)
+            if let title {
+                Text(title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, horizontalPadding)
+        .padding(.top, topPadding)
+        .background(DesignTokens.background)
+    }
+}
+
+public extension View {
+    /// One minimum hit-area rule (owner, Nov 30, 2026 —
+    /// whole-app audit): every glyph button (ⓘ, pencil, X,
+    /// chevron) gets a 44×44 hit area — the HIG minimum. The
+    /// glyph itself is unchanged; the frame grows around it
+    /// (centred) and the whole frame is tappable. Apply to the
+    /// glyph inside the Button, replacing any 28pt frame — the
+    /// 28pt treatment is retired. (BackButton carries its own
+    /// 60pt frame; this is for every other glyph button.)
+    func hitArea44() -> some View {
+        frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 }
 
@@ -431,12 +506,19 @@ public struct DollarTextField: View {
     /// registered. Setting focus is idempotent, so a tap that
     /// also lands on the field itself is harmless.
     @FocusState private var isFocused: Bool
+    /// Optional external focus (owner, Nov 30, 2026 — whole-app
+    /// audit): when a form passes one, its keyboard toolbar's
+    /// Done button resigns it — the decimal pad has no return
+    /// key, so Done is the only way out. Nil keeps the internal
+    /// focus — the field works exactly as before.
+    private var externalFocus: FocusState<Bool>.Binding?
 
-    public init(text: Binding<String>, placeholder: String = "0.00", maxWidth: CGFloat? = 220, minHeight: CGFloat = 48) {
+    public init(text: Binding<String>, placeholder: String = "0.00", maxWidth: CGFloat? = 220, minHeight: CGFloat = 48, focus: FocusState<Bool>.Binding? = nil) {
         self._text = text
         self.placeholder = placeholder
         self.maxWidth = maxWidth
         self.minHeight = minHeight
+        self.externalFocus = focus
     }
 
     public var body: some View {
@@ -456,7 +538,7 @@ public struct DollarTextField: View {
                 // adapt as a pair.
                 .foregroundColor(DesignTokens.ink)
                 .keyboardType(.decimalPad)
-                .focused($isFocused)
+                .focused(externalFocus ?? $isFocused)
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: maxWidth, minHeight: minHeight, alignment: .leading)
@@ -467,7 +549,7 @@ public struct DollarTextField: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
-        .onTapGesture { isFocused = true }
+        .onTapGesture { (externalFocus ?? $isFocused).wrappedValue = true }
     }
 }
 
@@ -983,6 +1065,70 @@ public extension View {
     func popSwipeBack() -> some View {
         background(PopSwipeBackEnabler())
     }
+
+    /// Left-edge swipe-right-to-go-back for a custom subpage
+    /// (owner, Nov 30, 2026 — Abi: swipe-back does nothing on
+    /// Review). These pages are NOT real navigation-stack pages:
+    /// they are custom subpages inside the app shell with the
+    /// system navigation bar hidden, so the system's swipe-back
+    /// has nothing to drive, and the `.popSwipeBack()` UIKit
+    /// fallback is unreliable here (its own comments say the
+    /// system gesture "did nothing") — and a swipe started over
+    /// the ScrollView gets swallowed by the list's drag. This
+    /// modifier does not rely on either: a simultaneous drag on
+    /// the page root that pops when the drag starts within 24pt
+    /// of the left edge and travels 60pt right, mostly
+    /// horizontally. Simultaneous, not high-priority, on purpose:
+    /// a high-priority drag would claim every touch and break
+    /// vertical scrolling; this one runs ALONGSIDE the
+    /// ScrollView's drag (which cannot scroll horizontally in a
+    /// vertical list anyway) and only acts on a rightward edge
+    /// swipe. A tap is never a swipe (minimumDistance 10), a
+    /// vertical scroll from the edge never pops (the horizontal
+    /// bar), and a drag started mid-page never pops (the edge
+    /// bar). Fires once the threshold is crossed, like the
+    /// system gesture's commit — the page goes back every time.
+    func edgeSwipeBack(onPop: @escaping () -> Void) -> some View {
+        modifier(EdgeSwipeBackModifier(onPop: onPop))
+    }
+}
+
+/// The modifier behind `.edgeSwipeBack()` (owner, Nov 30, 2026;
+/// see the modifier comment for why it is a simultaneous drag
+/// and not the system gesture or a high-priority one).
+private struct EdgeSwipeBackModifier: ViewModifier {
+    let onPop: () -> Void
+    /// Fired already for this drag — the page pops once per
+    /// swipe, and the guard resets when the drag ends.
+    @State private var didPop = false
+
+    /// The left-edge zone (the system's edge zone is ~20pt; 24pt
+    /// gives a little slack for a finger starting just inside).
+    private static let edgeZone: CGFloat = 24
+    /// The "a real swipe" bar — the same 60pt the
+    /// `.popSwipeBack()` fallback required before release.
+    private static let commitDistance: CGFloat = 60
+    /// Mostly horizontal: a vertical scroll from the edge must
+    /// never pop.
+    private static let maxVerticalDrift: CGFloat = 100
+
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10)
+                    .onChanged { value in
+                        guard !didPop else { return }
+                        guard value.startLocation.x <= Self.edgeZone else { return }
+                        guard value.translation.width >= Self.commitDistance else { return }
+                        guard abs(value.translation.height) < Self.maxVerticalDrift else { return }
+                        didPop = true
+                        onPop()
+                    }
+                    .onEnded { _ in
+                        didPop = false
+                    }
+            )
+    }
 }
 
 // MARK: - Swipe-right-to-dismiss for sheets and full-screen covers
@@ -1275,7 +1421,12 @@ public struct ToastBanner: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(bannerText.opacity(0.7))
-                    .padding(6)
+                    // Owner, Nov 30, 2026 (whole-app audit): the
+                    // banner's own X gets the same 44×44 hit area
+                    // as every other glyph button — the 12pt glyph
+                    // + 6pt padding was a ~24pt tap target. The
+                    // glyph itself is unchanged.
+                    .hitArea44()
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss")
@@ -1340,10 +1491,32 @@ public struct ToastOverlayModifier: ViewModifier {
                         }
                     }
             )
-            .overlay {
+            .overlay(alignment: .top) {
             if enabled, let toast {
                 GeometryReader { proxy in
                     ZStack(alignment: .top) {
+                        // Greedy full-screen layer (owner, Nov 30,
+                        // 2026 — the toast rendered MID-PAGE,
+                        // build 128, covering a card instead of
+                        // sitting at the top): it forces the
+                        // overlay to fill the parent's whole
+                        // frame, so the banner pins to the screen
+                        // top. It is NOT a tap catcher —
+                        // allowsHitTesting(false) — the build 127
+                        // freeze fix stands: taps pass straight
+                        // through to the page, and
+                        // tap-elsewhere-dismiss stays on the
+                        // simultaneous gesture above. (The build
+                        // 127 rewrite removed the old greedy clear
+                        // layer along with the catcher, and the
+                        // overlay could then size to the banner
+                        // and centre it mid-screen; the
+                        // alignment: .top above is the second
+                        // guard — even a banner-sized overlay
+                        // sits at the parent's top edge, never
+                        // centred.)
+                        Color.clear
+                            .allowsHitTesting(false)
                         ToastBanner(toast: toast) { self.toast = nil }
                             .padding(.top, proxy.safeAreaInsets.top + 8)
                     }

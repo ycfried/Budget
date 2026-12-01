@@ -118,9 +118,42 @@ public struct HouseholdView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(20)
-                    .frame(minHeight: geometry.size.height)
+                    // Pinned back button (owner, Nov 30, 2026 —
+                    // Abi reported some screens hide the back
+                    // button): the name panel's back button was
+                    // the first row inside this ScrollView, so
+                    // with the keyboard up the card could scroll
+                    // it off-screen. It now sits in the
+                    // safeAreaInset above and never scrolls. The
+                    // inset is 56pt tall (44pt button + 12pt top
+                    // padding), so the content's minimum height
+                    // shrinks by the same 64 while the name panel
+                    // shows — otherwise the page would scroll by
+                    // the header's height even when the form fits.
+                    // (Build 129: the inset is 64pt tall now — 4pt
+                    // top padding + the 60pt back-button hit area.)
+                    .frame(minHeight: showNamePanel ? geometry.size.height - 64 : geometry.size.height)
                     .frame(width: horizontalSizeClass == .regular ? 600 : nil)
                     Spacer(minLength: 0)
+                }
+            }
+            .safeAreaInset(edge: .top) {
+                if showNamePanel {
+                    // Pinned page header (owner, Nov 30, 2026 —
+                    // whole-app audit): the shared PinnedPageHeader
+                    // above the ScrollView — never as its first row.
+                    // 12/4 padding keeps the chevron exactly where
+                    // the old 20/12 inset put it (12 + 30 = 42,
+                    // 4 + 30 = 34). On iPad the chevron now sits at
+                    // the screen's top-left, like every other
+                    // pinned header, instead of aligned with the
+                    // 600pt content column — the old inset centred
+                    // the back row with the content; the shared
+                    // header does not.
+                    PinnedPageHeader(horizontalPadding: 12, topPadding: 4) {
+                        showNamePanel = false
+                        message = nil
+                    }
                 }
             }
             .background(DesignTokens.background)
@@ -302,7 +335,6 @@ public struct HouseholdView: View {
 
     private var namePanel: some View {
         HouseholdNamePanel(
-            onBack: { showNamePanel = false; message = nil },
             onCreated: { id in
                 // New sign-up (owner Nov 28, 2026): the video
                 // tutorial is pending — Home shows it once on
@@ -394,25 +426,20 @@ public struct HouseholdNamePanel: View {
     @State private var localError: String?
     @State private var busy = false
 
-    let onBack: () -> Void
     let onCreated: (UUID) -> Void
     let onError: (String) -> Void
 
-    public init(onBack: @escaping () -> Void, onCreated: @escaping (UUID) -> Void, onError: @escaping (String) -> Void) {
-        self.onBack = onBack
+    public init(onCreated: @escaping (UUID) -> Void, onError: @escaping (String) -> Void) {
         self.onCreated = onCreated
         self.onError = onError
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Back goes top-left, same place on every screen (owner,
-            // Nov 11, 2026) — never squeezed next to the primary
-            // button at the bottom.
-            HStack {
-                BackButton(action: onBack)
-                Spacer()
-            }
+            // The back button lives in the household screen's
+            // pinned safeAreaInset above this card (owner, Nov 30,
+            // 2026 — it scrolled off-screen with the keyboard up
+            // when it was the first row here).
             Text("Name Your Household")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)

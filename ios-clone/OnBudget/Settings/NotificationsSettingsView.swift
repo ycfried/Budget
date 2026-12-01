@@ -215,8 +215,7 @@ struct NotificationsSettingsView: View {
                         Image(systemName: "info.circle")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
+                            .hitArea44()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("About Notifications")

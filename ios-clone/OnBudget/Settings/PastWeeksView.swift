@@ -221,10 +221,6 @@ struct PastWeeksView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    BackButton(action: onBack)
-                    Spacer()
-                }
                 HStack(spacing: 6) {
                     Text("Past Weeks")
                         .font(.largeTitle)
@@ -236,8 +232,7 @@ struct PastWeeksView: View {
                         Image(systemName: "info.circle")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
+                            .hitArea44()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("About Past Weeks")
@@ -315,7 +310,16 @@ struct PastWeeksView: View {
                     }
                 }
             }
-            .padding()
+            .padding([.horizontal, .bottom])
+            .padding(.top, 16)
+        }
+        // Pinned page header (owner, Nov 30, 2026 — whole-app
+        // audit): the shared PinnedPageHeader above the
+        // ScrollView via safeAreaInset — never as its first row.
+        // Same fix covers the Home full-screen cover — this is
+        // the shared view.
+        .safeAreaInset(edge: .top) {
+            PinnedPageHeader(onBack: onBack)
         }
         .task { await viewModel.load() }
         // Build 70, item 2 (owner, Nov 24, 2026): swipe-right
@@ -326,15 +330,18 @@ struct PastWeeksView: View {
         // gesture attaches to nothing and the stack's own
         // enableSwipeBack owns the swipe.
         .sheetSwipeBack()
-        // Build 111 (owner, Nov 27, 2026): explicit
-        // swipe-right-to-pop fallback for the pushed case — the
-        // system pop gesture did nothing on the Settings stack
-        // despite `.enableSwipeBack()`, so this page does not
-        // rely on it alone either. Fires only when the system
-        // gesture is disabled; never double-pops. (On the Home
-        // cover there is no nav stack to pop, so it no-ops and
-        // the sheet swipe above owns the edge.)
-        .popSwipeBack()
+        // Build 129 (owner, Nov 30, 2026 — Abi: swipe-back does
+        // nothing on Past Weeks): the system pop gesture has
+        // nothing to drive on this custom subpage (hidden nav
+        // bar), and the `.popSwipeBack()` UIKit fallback is
+        // unreliable here — so the page carries its own edge
+        // swipe instead (see `.edgeSwipeBack()`): a rightward
+        // drag from the left edge pops, every time, even over the
+        // ScrollView. (On the Home cover there is no nav stack to
+        // pop, so onBack dismisses the cover and the sheet swipe
+        // above owns the edge there too — dismissing twice is a
+        // no-op.)
+        .edgeSwipeBack(onPop: onBack)
     }
 
     /// One skeleton metric row shaped like `metricRow` below: a

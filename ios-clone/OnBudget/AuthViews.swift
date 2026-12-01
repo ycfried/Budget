@@ -186,7 +186,35 @@ public struct AuthView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(20)
-                .frame(minHeight: geometry.size.height)
+                // Pinned back button (owner, Nov 30, 2026 — Abi
+                // reported some screens hide the back button):
+                // the name step's back button was the first row
+                // inside this ScrollView, so with the keyboard up
+                // the form could scroll it off-screen. It now
+                // sits in the safeAreaInset above and never
+                // scrolls. The inset is 56pt tall (44pt button +
+                // 12pt top padding), so the content's minimum
+                // height shrinks by the same 56 while the name
+                // step shows — otherwise the page would scroll by
+                // the header's height even when the form fits.
+                // Build 129: the inset is 64pt tall now (4pt top
+                // padding + the 60pt back-button hit area), so the
+                // content shrinks by 64.
+                .frame(minHeight: showNameStep ? geometry.size.height - 64 : geometry.size.height)
+            }
+            .safeAreaInset(edge: .top) {
+                if showNameStep {
+                    // Pinned page header (owner, Nov 30, 2026 —
+                    // whole-app audit): the shared PinnedPageHeader
+                    // above the ScrollView — never as its first row.
+                    // 12/4 padding keeps the chevron exactly where
+                    // the old 20/12 inset put it (12 + 30 = 42,
+                    // 4 + 30 = 34).
+                    PinnedPageHeader(horizontalPadding: 12, topPadding: 4) {
+                        showNameStep = false
+                        message = nil
+                    }
+                }
             }
             .background(DesignTokens.background)
         }
@@ -505,7 +533,6 @@ public struct AuthView: View {
         NameStepView(
             email: email,
             password: password,
-            onBack: { showNameStep = false; message = nil },
             onCreated: {
                 // Account created and signed in: remember the email
                 // exactly as a password sign-in would (owner, Nov 12,
@@ -654,7 +681,6 @@ public struct AuthView: View {
 public struct NameStepView: View {
     let email: String
     let password: String
-    let onBack: () -> Void
     let onCreated: () -> Void
 
     @EnvironmentObject private var appState: AppViewModel
@@ -663,22 +689,18 @@ public struct NameStepView: View {
     @State private var message: String?
     @State private var busy = false
 
-    public init(email: String, password: String, onBack: @escaping () -> Void, onCreated: @escaping () -> Void) {
+    public init(email: String, password: String, onCreated: @escaping () -> Void) {
         self.email = email
         self.password = password
-        self.onBack = onBack
         self.onCreated = onCreated
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Back goes top-left, same place on every screen (owner,
-            // Nov 11, 2026) — never squeezed next to the primary
-            // button at the bottom.
-            HStack {
-                BackButton(action: onBack)
-                Spacer()
-            }
+            // The back button lives in the auth screen's pinned
+            // safeAreaInset above this form (owner, Nov 30, 2026
+            // — it scrolled off-screen with the keyboard up when
+            // it was the first row here).
             Text("Choose Your Name")
                     .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
@@ -974,22 +996,6 @@ public struct ResetPasswordView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Spacer(minLength: 0)
                     AuthBrandHeader()
-                    HStack {
-                        BackButton {
-                            appState.pendingResetCode = nil
-                            appState.resetLinkError = nil
-                            // Audit A-P1-1: re-validate the stored
-                            // session instead of forcing `.auth` — a
-                            // signed-in user who opened a stale link
-                            // goes back into the app; only a dead
-                            // session lands on Auth. (The post-save
-                            // path still returns to sign-in: the
-                            // password just changed.)
-                            Task { await appState.boot() }
-                        }
-                        .disabled(busy)
-                        Spacer()
-                    }
                     Text("Choose a New Password")
                         .font(.system(size: 22, weight: .bold))
                     Text("Step 3 of the reset: you asked for a link, checked your inbox, and opened it here. Now choose a new password, then return to sign-in with it. If this link has expired, go back to sign-in and use Forgot password? again for a fresh link.")
@@ -1043,7 +1049,36 @@ public struct ResetPasswordView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(20)
-                .frame(minHeight: geometry.size.height)
+                // Build 129: the pinned header above takes 68pt
+                // (8pt top padding + the 60pt back-button hit
+                // area), so the content centres in the remaining
+                // height — otherwise the page would scroll by the
+                // header's height even when the form fits.
+                .frame(minHeight: geometry.size.height - 68)
+            }
+            // Pinned page header (owner, Nov 30, 2026 — whole-app
+            // audit): the BackButton was the first row INSIDE the
+            // ScrollView's VStack — with the keyboard up (two
+            // password fields) it scrolled off-screen, the same
+            // defect as the auth name step. The shared
+            // PinnedPageHeader sits above the ScrollView and never
+            // scrolls. And it is NEVER disabled: a greyed-out back
+            // button breaks the no-greyed-out-buttons rule — while
+            // the save is busy the tap is simply ignored.
+            .safeAreaInset(edge: .top) {
+                PinnedPageHeader {
+                    guard !busy else { return }
+                    appState.pendingResetCode = nil
+                    appState.resetLinkError = nil
+                    // Audit A-P1-1: re-validate the stored
+                    // session instead of forcing `.auth` — a
+                    // signed-in user who opened a stale link
+                    // goes back into the app; only a dead
+                    // session lands on Auth. (The post-save
+                    // path still returns to sign-in: the
+                    // password just changed.)
+                    Task { await appState.boot() }
+                }
             }
             .background(DesignTokens.background)
         }

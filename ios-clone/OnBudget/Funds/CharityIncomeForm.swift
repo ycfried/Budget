@@ -59,6 +59,12 @@ public struct CharityIncomeForm: View {
     /// note is prefilled (correcting an entry that has one) or
     /// the owner opened it.
     @State private var showNoteField = false
+    /// Which field holds the keyboard (owner, Nov 30, 2026 —
+    /// whole-app audit): the amount field is a decimal pad with
+    /// no return key, so the keyboard toolbar's Done button is
+    /// the way out. One Bool covers every field in this form —
+    /// Done resigns whichever holds it.
+    @FocusState private var keyboardFocused: Bool
 
     public init(viewModel: FundsViewModel, fundName: String, correcting: Binding<CharityIncome?>, onClose: @escaping () -> Void = {}, onSaved: (() -> Void)? = nil) {
         self.viewModel = viewModel
@@ -123,6 +129,7 @@ public struct CharityIncomeForm: View {
                         Image(systemName: "info.circle")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
+                            .hitArea44()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("About the default rate")
@@ -145,6 +152,7 @@ public struct CharityIncomeForm: View {
                             Image(systemName: "info.circle")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(DesignTokens.primary)
+                                .hitArea44()
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("About correcting an entry")
@@ -152,19 +160,19 @@ public struct CharityIncomeForm: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     FieldLabel("Source", required: true)
-                    FundsTextField("", text: $sourceText)
+                    FundsTextField("", text: $sourceText, focus: $keyboardFocused)
                         .onChange(of: sourceText) { _, newValue in
                             if newValue.count > 80 { sourceText = String(newValue.prefix(80)) }
                         }
                 }
-                FundsMoneyField("Amount", text: $amountText)
+                FundsMoneyField("Amount", text: $amountText, focus: $keyboardFocused)
                 VStack(alignment: .leading, spacing: 4) {
                     FieldLabel("Date")
                     DateField(date: $incomeDate)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     FieldLabel("Rate % (blank = default)")
-                    FundsTextField("", text: $rateOverrideText)
+                    FundsTextField("", text: $rateOverrideText, focus: $keyboardFocused)
                         .keyboardType(.decimalPad)
                         .frame(maxWidth: 120)
                 }
@@ -178,7 +186,7 @@ public struct CharityIncomeForm: View {
                 if showNoteField {
                     VStack(alignment: .leading, spacing: 4) {
                         FieldLabel("Note")
-                        FundsTextField("", text: $note)
+                        FundsTextField("", text: $note, focus: $keyboardFocused)
                     }
                 } else {
                     FundsQuietButton("Add a Note") {
@@ -249,6 +257,7 @@ public struct CharityIncomeForm: View {
                                     Image(systemName: "info.circle")
                                         .font(.system(size: 14, weight: .semibold))
                                         .foregroundStyle(DesignTokens.primary)
+                                        .hitArea44()
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("About reversing this income")
@@ -308,6 +317,19 @@ public struct CharityIncomeForm: View {
             Button("OK") {}
         } message: {
             Text("Saving reverses it and adds a replacement. The old entry stays, marked reversed.")
+        }
+        .toolbar {
+            // Keyboard Done (owner, Nov 13, 2026 — the Filters
+            // rule): the amount and rate fields are decimal pads
+            // with no return key — this button resigns whichever
+            // field holds the keyboard, so Save Income is never
+            // stuck behind it with no way out.
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { keyboardFocused = false }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
+            }
         }
     }
 
@@ -453,6 +475,12 @@ public struct TzedakaActionSheet: View {
     @State private var actionError: String?
     @State private var showModeInfo = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// Which field holds the keyboard (owner, Nov 30, 2026 —
+    /// whole-app audit): the amount field is a decimal pad with
+    /// no return key, so the keyboard toolbar's Done button is
+    /// the way out. One Bool covers both fields — Done resigns
+    /// whichever holds it.
+    @FocusState private var keyboardFocused: Bool
 
     public init(viewModel: FundsViewModel, fundName: String, initialMode: Mode = .add, onClose: @escaping () -> Void = {}) {
         self.viewModel = viewModel
@@ -499,8 +527,7 @@ public struct TzedakaActionSheet: View {
                     Image(systemName: "info.circle")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
-                        .padding(6)
-                        .contentShape(Rectangle())
+                        .hitArea44()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("About this mode")
@@ -524,13 +551,13 @@ public struct TzedakaActionSheet: View {
                 // over-available check is skipped then, as before).
                 SkeletonBlock(width: 220, height: 20)
             }
-            DollarTextField(text: $amountText, maxWidth: .infinity, minHeight: 52)
+            DollarTextField(text: $amountText, maxWidth: .infinity, minHeight: 52, focus: $keyboardFocused)
             // Build 78 (owner, Nov 25, 2026): the Note field
             // shows in BOTH modes — Add Money and Record a
             // Donation look identical. The note typed in Add
             // mode is saved (save() passes it through
             // addToCharity's note parameter).
-            FundsTextField("Note", text: $noteText)
+            FundsTextField("Note", text: $noteText, focus: $keyboardFocused)
                 .autocorrectionDisabled()
             if let actionError {
                 FundsErrorBox(actionError)
@@ -557,6 +584,21 @@ public struct TzedakaActionSheet: View {
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)
+        .toolbar {
+            // Keyboard Done (owner, Nov 13, 2026 — the Filters
+            // rule): the amount field is a decimal pad with no
+            // return key — this button resigns whichever field
+            // holds it, so the Save button is never stuck behind
+            // the keyboard with no way out. (A fitted sheet has
+            // no ScrollView to pin the button in — Done + the
+            // sheet's own keyboard avoidance are the way out.)
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { keyboardFocused = false }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
+            }
+        }
         .alert(mode == .add ? "Add Money" : "Record a Donation", isPresented: $showModeInfo) {
             Button("OK") {}
         } message: {
@@ -988,6 +1030,7 @@ public struct CharityIncomeHistory: View {
                                     Image(systemName: "info.circle")
                                         .font(.system(size: 14, weight: .semibold))
                                         .foregroundStyle(DesignTokens.primary)
+                                        .hitArea44()
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("About removing this donation")

@@ -25,6 +25,26 @@ struct VideoTutorialView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             VStack(spacing: 0) {
+                // Pinned close (owner, Nov 30, 2026 — Abi reported
+                // some screens hide the back button): this
+                // full-screen cover had NO back control at all —
+                // only Skip/Done below the video and swipe-right.
+                // A top-left X dismisses at any time, like the
+                // other full-screen covers.
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close tutorial")
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 8)
                 if let player {
                     VideoPlayer(player: player)
                         .aspectRatio(contentMode: .fit)

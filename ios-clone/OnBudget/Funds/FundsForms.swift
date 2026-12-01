@@ -29,6 +29,12 @@ public struct AddMoneyForm: View {
     @State private var confirmed = false
     @State private var fieldError: String?
     @State private var showConfirm = false
+    /// Which field holds the keyboard (owner, Nov 30, 2026 —
+    /// whole-app audit): the amount field is a decimal pad with
+    /// no return key, so the keyboard toolbar's Done button is
+    /// the way out. One Bool covers every field in this form —
+    /// Done resigns whichever holds it.
+    @FocusState private var keyboardFocused: Bool
 
     public init(viewModel: FundsViewModel, fundName: String? = nil, onClose: @escaping () -> Void = {}) {
         self.viewModel = viewModel
@@ -69,11 +75,11 @@ public struct AddMoneyForm: View {
                 // wide. Same "$" prefix, same parsing/validation.
                 VStack(alignment: .leading, spacing: 4) {
                     FieldLabel("Amount", required: true)
-                    DollarTextField(text: $amountText, maxWidth: .infinity, minHeight: 48)
+                    DollarTextField(text: $amountText, maxWidth: .infinity, minHeight: 48, focus: $keyboardFocused)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     FieldLabel("Note")
-                    FundsTextField("", text: $note)
+                    FundsTextField("", text: $note, focus: $keyboardFocused)
                         .onChange(of: note) { _, newValue in
                             if newValue.count > 120 { note = String(newValue.prefix(120)) }
                         }
@@ -127,6 +133,19 @@ public struct AddMoneyForm: View {
         } message: {
             Text(previewText)
         }
+        .toolbar {
+            // Keyboard Done (owner, Nov 13, 2026 — the Filters
+            // rule): the amount field is a decimal pad with no
+            // return key — this button resigns whichever field
+            // holds it, so Save Top-Up is never stuck behind the
+            // keyboard with no way out.
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { keyboardFocused = false }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
+            }
+        }
     }
 
     private func saveTapped() {
@@ -168,6 +187,12 @@ public struct PayDebtForm: View {
     @State private var showOverride = false
     @State private var overrideReason = ""
     @State private var pendingCents: Int?
+    /// Which field holds the keyboard (owner, Nov 30, 2026 —
+    /// whole-app audit): the amount field is a decimal pad with
+    /// no return key, so the keyboard toolbar's Done button is
+    /// the way out. One Bool covers every field in this form —
+    /// Done resigns whichever holds it.
+    @FocusState private var keyboardFocused: Bool
 
     public init(viewModel: FundsViewModel, fundName: String, debtName: String, onClose: @escaping () -> Void = {}) {
         self.viewModel = viewModel
@@ -192,10 +217,10 @@ public struct PayDebtForm: View {
             VStack(alignment: .leading, spacing: 12) {
                 FundsHeading("Pay \(debtName) from \(fundName)")
                 FundsMuted("Lowers the \(debtName) and the \(fundName) balance.")
-                FundsMoneyField("Amount", text: $amountText)
+                FundsMoneyField("Amount", text: $amountText, focus: $keyboardFocused)
                 VStack(alignment: .leading, spacing: 4) {
                     FieldLabel("Note")
-                    FundsTextField("", text: $note)
+                    FundsTextField("", text: $note, focus: $keyboardFocused)
                 }
                 if let previewText {
                     FundsMuted(previewText)
@@ -249,6 +274,19 @@ public struct PayDebtForm: View {
         } message: {
             if let pendingCents {
                 Text("The fund does not cover \(MoneyFormat.formatCents(pendingCents)). Pay it anyway with a typed reason — it will be logged.")
+            }
+        }
+        .toolbar {
+            // Keyboard Done (owner, Nov 13, 2026 — the Filters
+            // rule): the amount field is a decimal pad with no
+            // return key — this button resigns whichever field
+            // holds it, so the pay button is never stuck behind
+            // the keyboard with no way out.
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { keyboardFocused = false }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
             }
         }
     }
@@ -555,6 +593,12 @@ public struct AskFundForm: View {
     @State private var amountText = ""
     @State private var note = ""
     @State private var fieldError: String?
+    /// Which field holds the keyboard (owner, Nov 30, 2026 —
+    /// whole-app audit): the amount field is a decimal pad with
+    /// no return key, so the keyboard toolbar's Done button is
+    /// the way out. One Bool covers every field in this form —
+    /// Done resigns whichever holds it.
+    @FocusState private var keyboardFocused: Bool
 
     public init(viewModel: FundsViewModel, onClose: @escaping () -> Void = {}) {
         self.viewModel = viewModel
@@ -569,10 +613,10 @@ public struct AskFundForm: View {
                 VStack(alignment: .leading, spacing: 12) {
                     FundsHeading("Ask for Fund Money")
                     FundsMuted("The admin approves or declines each request.")
-                    FundsMoneyField("Amount", text: $amountText)
+                    FundsMoneyField("Amount", text: $amountText, focus: $keyboardFocused)
                     VStack(alignment: .leading, spacing: 4) {
                         FieldLabel("Note")
-                        FundsTextField("", text: $note)
+                        FundsTextField("", text: $note, focus: $keyboardFocused)
                     }
                     if let fieldError {
                         FundsErrorBox(fieldError)
@@ -604,6 +648,19 @@ public struct AskFundForm: View {
                 }
             }
             FundRequestQueue(viewModel: viewModel)
+        }
+        .toolbar {
+            // Keyboard Done (owner, Nov 13, 2026 — the Filters
+            // rule): the amount field is a decimal pad with no
+            // return key — this button resigns whichever field
+            // holds it, so Send Request is never stuck behind the
+            // keyboard with no way out.
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { keyboardFocused = false }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
+            }
         }
     }
 }
