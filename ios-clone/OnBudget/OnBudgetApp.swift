@@ -144,10 +144,10 @@ struct OnBudgetApp: App {
                 }
                 // Universal Link (owner, Nov 29, 2026 — password
                 // reset should open the app, not the site): a
-                // https://getstag.us/reset.html link opens the
-                // app when the associated-domains entitlement +
-                // the site's apple-app-site-association file are
-                // in place. It carries the same recovery code
+                // https://getstag.us/reset.html (or reset-app.html,
+                // Dec 1, 2026) link opens the app when the
+                // associated-domains entitlement + the site's
+                // apple-app-site-association file are in place. It carries the same recovery code
                 // (?code= PKCE or #access_token hash) as the
                 // onbudget:// link, so it reuses the exact same
                 // recovery handling — no duplicated logic. If the

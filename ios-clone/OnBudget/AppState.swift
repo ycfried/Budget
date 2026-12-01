@@ -935,8 +935,13 @@ public final class AppViewModel: ObservableObject {
     /// the query/fragment parsing below is scheme-agnostic, so
     /// the same handling covers both. Anything else is ignored.
     public func handleResetDeepLink(_ url: URL) async {
+        // Dec 1, 2026: the reset page moved to /reset-app.html
+        // (a path no AASA ever claimed, so no phone intercepts
+        // it) — the app must recognise it exactly like /reset.html,
+        // or a link handed to the app on that path is silently
+        // dropped and the user lands on sign-in with no error.
         let isResetLink = (url.scheme == "onbudget" && url.host == "reset-password")
-            || (url.scheme == "https" && url.host == "getstag.us" && url.path == "/reset.html")
+            || (url.scheme == "https" && url.host == "getstag.us" && (url.path == "/reset.html" || url.path == "/reset-app.html"))
         guard isResetLink else { return }
         if let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "code" })?.value {
