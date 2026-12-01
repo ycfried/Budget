@@ -1153,7 +1153,7 @@ public final class FundsViewModel: ObservableObject {
             )
             topupClientKey = nil
             if result.status == "pending" {
-                succeed("Top-up saved as pending: \(MoneyFormat.formatCents(result.amountCents)) will count once you confirm it in checking.")
+                succeed("Top-up saved as pending: \(MoneyFormat.formatCents(result.amountCents)).")
             } else {
                 succeed("Top-up saved: \(MoneyFormat.formatCents(result.shortfallCoveredCents)) covered owed back, \(MoneyFormat.formatCents(result.fundAddedCents)) added to fund.")
             }
@@ -1571,7 +1571,7 @@ public final class FundsViewModel: ObservableObject {
             try await context.client.rpcs.setCharityDefaultRate(
                 pHouseholdId: context.householdId, pRateBp: basisPoints
             )
-            succeed("Default charity rate saved: \(MoneyFormat.formatRateBp(basisPoints))% for future incomes.")
+            succeed("Default charity rate saved: \(MoneyFormat.formatRateBp(basisPoints))%.")
             await refresh()
         }
     }
@@ -1601,7 +1601,7 @@ public final class FundsViewModel: ObservableObject {
                     pRateBp: rateBp,
                     pNote: note
                 )
-                succeed("Income corrected — now commits \(MoneyFormat.formatCents(result.committedCents)). The old entry stays, marked reversed.")
+                succeed("Income corrected — now commits \(MoneyFormat.formatCents(result.committedCents)).")
             } else {
                 result = try await context.client.rpcs.recordCharityIncome(
                     pHouseholdId: context.householdId,
@@ -1687,7 +1687,7 @@ public final class FundsViewModel: ObservableObject {
             // figure when the summary failed to load.
             let leftCents = charitySummary?.remainingCents ?? result.remainingCents
             if !silent {
-                succeed("Recorded a \(MoneyFormat.formatCents(amountCents)) donation. \(MoneyFormat.formatCents(leftCents)) left to give.")
+                succeed("Recorded a \(MoneyFormat.formatCents(amountCents)) donation.")
             }
             succeeded = true
         }
@@ -2236,7 +2236,7 @@ public final class FundsViewModel: ObservableObject {
                 "week_start": MoneyFormat.currentSundayNY(),
             ])
             succeeded = true
-            succeed("Added \(MoneyFormat.formatCents(amountCents)). This week's allowance is now \(MoneyFormat.formatCents(newTotalCents)).")
+            succeed("Added \(MoneyFormat.formatCents(amountCents)).")
             // Build 43, item 21: refresh() reloads the week's
             // top-ups (`loadWeeklyBudgetTopups`), so the Spending
             // breakdown's "Top Ups" line updates without a manual

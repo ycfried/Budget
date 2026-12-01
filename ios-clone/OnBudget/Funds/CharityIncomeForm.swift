@@ -650,7 +650,7 @@ public struct TzedakaActionSheet: View {
         if mode == .add {
             viewModel.toast = Toast(message: "Added \(MoneyFormat.formatCents(amount)) to \(fundName).", kind: .success)
         } else if let leftAfterGift {
-            viewModel.toast = Toast(message: "Recorded a \(MoneyFormat.formatCents(amount)) donation. \(MoneyFormat.formatCents(leftAfterGift)) left to give.", kind: .success)
+            viewModel.toast = Toast(message: "Recorded a \(MoneyFormat.formatCents(amount)) donation.", kind: .success)
         } else {
             viewModel.toast = Toast(message: "Recorded a \(MoneyFormat.formatCents(amount)) donation.", kind: .success)
         }
