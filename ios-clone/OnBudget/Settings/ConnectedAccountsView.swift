@@ -765,7 +765,11 @@ struct ConnectedAccountsView: View {
                 SkeletonBlock(width: 120, height: 12)
             }
             Spacer()
-            SkeletonBlock(width: 92, height: 32, cornerRadius: 10)
+            // Owner, Dec 1, 2026: the one-line Disconnect is
+            // ~100pt wide ("Disconnect", subheadline semibold +
+            // 12pt padding each side) — the old 92pt block was
+            // narrower than the real button.
+            SkeletonBlock(width: 100, height: 32, cornerRadius: 10)
         }
     }
 
@@ -776,21 +780,25 @@ struct ConnectedAccountsView: View {
                 Text(row.displayName)
                     .font(.subheadline)
                     .fontWeight(.bold)
+                    .lineLimit(1)
                 if !row.metaLine.isEmpty {
                     Text(row.metaLine)
                         .font(.subheadline)
                         .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                 } else if row.account == nil {
                     MutedLine(text: "Account details unavailable.")
                 }
                 Text(row.connectedLine)
                     .font(.subheadline)
                     .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
                 if row.syncFailed {
                     Text("Sync failed")
                         .font(.subheadline)
                         .fontWeight(.semibold)
                         .foregroundStyle(DesignTokens.errorText)
+                        .lineLimit(1)
                 }
                 if viewModel.isAdmin, row.account != nil {
                     Button(row.nickname == nil ? "Add Nickname" : "Edit Nickname") {
@@ -805,6 +813,14 @@ struct ConnectedAccountsView: View {
                     viewModel.confirmDisconnect(row)
                 }
                 .buttonStyle(SmallDangerButtonStyle())
+                // Owner, Dec 1, 2026: one line, never wrapped —
+                // the label squeezed to "Discon- / nect" on
+                // iPhone. lineLimit(1) stops the wrap and
+                // fixedSize keeps the button at its content
+                // width, so the squeeze lands on the text
+                // column (which truncates) instead of the label.
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .accessibilityLabel("Disconnect \(row.displayName)")
             }
         }
