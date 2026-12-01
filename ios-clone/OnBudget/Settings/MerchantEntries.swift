@@ -21,9 +21,16 @@ import OnBudgetKit
 /// One merchant entry: one display name, every rule that maps to
 /// it, and every recorded alias spelling that touches it.
 struct MerchantEntry: Identifiable {
-    /// The display name, normalized UPPER — the entry's identity.
+    /// The display name, normalized UPPER — the entry's identity,
+    /// plus its scope (owner, Dec 1, 2026): two rules with the
+    /// same display name but different accounts are two entries,
+    /// never one — a scoped "INTEREST DEPOSIT ··1005" and a
+    /// scoped "INTEREST DEPOSIT ··1636" must never look like
+    /// duplicates.
     let displayName: String
-    var id: String { MerchantDisplayName.key(displayName) }
+    var id: String {
+        MerchantEntries.groupKey(displayName: displayName, scopeSuffixes: scopeSuffixes)
+    }
     /// The bank name rows wear for this merchant (the transaction
     /// merchant string when rows exist, else the backing rule's
     /// source or pattern). The display name is a label on it.
@@ -80,6 +87,19 @@ struct MerchantEntry: Identifiable {
     /// no rule teaches a method.
     var p2pMethod: String? {
         backingRule?.p2pMethod ?? rules.compactMap(\.p2pMethod).first
+    }
+
+    /// The card suffixes the entry's rule applies to, if it is
+    /// scoped (owner, Dec 1, 2026 — merchant-editor rethink): nil
+    /// means all accounts (today's behaviour).
+    var scopeSuffixes: [String]? { backingRule?.scopeSuffixes }
+
+    /// The list row's account tag for a scoped entry ("··1005",
+    /// "··1005, ··1636") — nil when the rule applies to all
+    /// accounts, so unscoped rows read exactly as before.
+    var scopeLabel: String? {
+        guard let suffixes = scopeSuffixes, !suffixes.isEmpty else { return nil }
+        return suffixes.sorted().map { "··\($0)" }.joined(separator: ", ")
     }
 
     /// The fixed kind the entry counts as, if the backing rule
@@ -225,37 +245,45 @@ enum MerchantEntries {
     /// exists for every merchant that ever appeared (with or
     /// without a rule) and for every rule display name with no
     /// rows (a rule taught from a spelling whose rows are gone).
-    /// Sorted by display name.
+    /// Sorted by display name. One entry per (display name,
+    /// scope) — two rules with the same display name but different
+    /// accounts are two entries (owner, Dec 1, 2026), and a
+    /// merchant whose display already has a rule gets no extra
+    /// "No rule yet" entry for the same name: its entry is the
+    /// rule's, and the editor's scope picker is where coverage is
+    /// fixed.
     static func build(
         merchants: [String],
         rules: [MerchantRule],
         aliases: [MerchantAlias]
     ) -> [MerchantEntry] {
-        // Group rules by display name (normalized UPPER).
-        var rulesByDisplay: [String: [MerchantRule]] = [:]
+        // Group rules by (display name, scope).
+        var rulesByGroup: [String: [MerchantRule]] = [:]
         for rule in rules {
-            rulesByDisplay[MerchantDisplayName.key(rule.displayName), default: []].append(rule)
+            rulesByGroup[groupKey(displayName: rule.displayName, scopeSuffixes: rule.scopeSuffixes), default: []].append(rule)
         }
-        // Every display name that needs an entry: the merchants
-        // rows wear, resolved through the rules to their display
-        // name, plus every rule display name.
-        var displayNames: [String: String] = [:] // key -> display
+        // Every group that needs an entry: one per rule group,
+        // plus one unscoped entry per merchant whose display has
+        // no rule group at all.
+        var groupDisplays: [String: String] = [:] // group key -> display
+        let ruledDisplayKeys = Set(rules.map { MerchantDisplayName.key($0.displayName) })
         for merchant in merchants {
             let display = MerchantDisplayName.displayName(for: merchant, rules: rules)
-            displayNames[MerchantDisplayName.key(display)] = display
+            guard !ruledDisplayKeys.contains(MerchantDisplayName.key(display)) else { continue }
+            groupDisplays[groupKey(displayName: display, scopeSuffixes: nil)] = display
         }
         for rule in rules {
-            displayNames[MerchantDisplayName.key(rule.displayName)] = rule.displayName
+            groupDisplays[groupKey(displayName: rule.displayName, scopeSuffixes: rule.scopeSuffixes)] = rule.displayName
         }
-        return displayNames.keys.sorted().compactMap { key in
-            guard let display = displayNames[key] else { return nil }
-            let groupRules = rulesByDisplay[key] ?? []
+        return groupDisplays.keys.sorted().compactMap { key in
+            guard let display = groupDisplays[key] else { return nil }
+            let groupRules = rulesByGroup[key] ?? []
             // The bank name: the merchant string whose display is
             // this entry, preferring the one rows actually wear
             // (a transaction merchant resolving to this display);
             // else the backing rule's source or pattern.
             let bankName = merchants.first {
-                MerchantDisplayName.key(MerchantDisplayName.displayName(for: $0, rules: rules)) == key
+                MerchantDisplayName.key(MerchantDisplayName.displayName(for: $0, rules: rules)) == MerchantDisplayName.key(display)
             } ?? groupRules.first?.sourceMerchant ?? groupRules.first?.patternText ?? display
             let original = groupRules.first(where: {
                 MerchantDisplayName.key($0.patternText) == MerchantDisplayName.key(bankName)
@@ -266,7 +294,7 @@ enum MerchantEntries {
                 let a = MerchantDisplayName.key(alias.nameA)
                 let b = MerchantDisplayName.key(alias.nameB)
                 return a == MerchantDisplayName.key(bankName) || b == MerchantDisplayName.key(bankName)
-                    || a == key || b == key
+                    || a == MerchantDisplayName.key(display) || b == MerchantDisplayName.key(display)
             }
             return MerchantEntry(
                 displayName: display,
@@ -276,6 +304,18 @@ enum MerchantEntries {
                 aliases: entryAliases
             )
         }
+    }
+
+    /// The group key for a rule or an entry: its display name
+    /// plus its scope (sorted suffixes, empty for all accounts).
+    /// Unscoped entries keep the empty scope key, so today's
+    /// grouping is unchanged for them.
+    static func scopeKey(for suffixes: [String]?) -> String {
+        (suffixes ?? []).sorted().joined(separator: ",")
+    }
+
+    static func groupKey(displayName: String, scopeSuffixes: [String]?) -> String {
+        "\(MerchantDisplayName.key(displayName))|\(scopeKey(for: scopeSuffixes))"
     }
 
     /// Possibly Same Merchant candidates: pairs of entries that
@@ -402,42 +442,4 @@ enum MerchantEntries {
         }
         return index == short.count
     }
-
-    /// Whether a merchant name looks like a person's name — the
-    /// app's inference for where the Payment Method chips belong
-    /// (owner, Nov 30, 2026): the chips appear only where the
-    /// merchant could be a P2P payment. 2–3 capitalized words,
-    /// letters/apostrophe/hyphen only, no digits, no business
-    /// word, not a charity name. Mirrors the server's person-like
-    /// gate (canonical.ts) closely enough for the editor — the
-    /// Review queue is the authoritative flagger, and the quiet
-    /// "This is a payment to a person" link covers a miss.
-    static func isPersonLike(_ name: String) -> Bool {
-        let key = MerchantDisplayName.key(name)
-        let words = key.split(separator: " ").map(String.init)
-        guard words.count >= 2, words.count <= 3 else { return false }
-        guard !key.contains(where: { $0.isNumber || $0 == "#" }) else { return false }
-        let squash = MerchantDisplayName.squash(name)
-        if squash.contains("TOIREMORG") { return false }
-        if key.hasSuffix("CHARITY") { return false }
-        for word in words {
-            guard word.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "-" }) else { return false }
-            if businessWords.contains(word) { return false }
-        }
-        return true
-    }
-
-    /// Words that mark a name as a business, not a person.
-    private static let businessWords: Set<String> = [
-        "MARKET", "STORE", "SHOP", "BANK", "CAFE", "COFFEE", "RESTAURANT",
-        "PIZZA", "FOOD", "FOODS", "GROCERY", "PHARMACY", "DRUG", "GAS",
-        "FUEL", "AUTO", "MOTORS", "HOTEL", "AIRLINES", "AIRLINE", "COM",
-        "ONLINE", "SERVICES", "SERVICE", "GROUP", "INC", "LLC", "CORP",
-        "COMPANY", "CO", "CHURCH", "SCHOOL", "UNIVERSITY", "HOSPITAL",
-        "CLINIC", "SALON", "BARBER", "FITNESS", "GYM", "LIQUOR", "LIQUORS",
-        "BAKERY", "DELI", "GRILL", "SUSHI", "DONUTS", "DONUT", "MEAT",
-        "SEAFOOD", "FARMS", "FARM", "SUPPLY", "SUPPLIES", "HARDWARE",
-        "ELECTRIC", "PLUMBING", "CLEANING", "LAUNDRY", "STORAGE", "RENTAL",
-        "TRAVEL", "INSURANCE", "MORTGAGE", "CREDIT", "FEDERAL", "DEPARTMENT",
-    ]
 }

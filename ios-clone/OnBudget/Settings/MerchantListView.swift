@@ -58,11 +58,13 @@ final class MerchantListViewModel: ObservableObject {
             case .noIcon:
                 guard !entry.hasIcon else { return false }
             case .p2p:
-                // Could be a P2P payment: has a method set, or its
-                // payments come through as transfers under a
-                // person's name (the same test the editor uses for
-                // showing the chips).
-                guard entry.p2pMethod != nil || MerchantEntries.isPersonLike(entry.bankName) else { return false }
+                // Could be a P2P payment: has a method set. The
+                // old person-name guess (`isPersonLike`) is gone
+                // (owner, Dec 1, 2026 — it called "INTEREST
+                // DEPOSIT" a person); a merchant with no method
+                // taught is not P2P, however person-like its name
+                // reads.
+                guard entry.p2pMethod != nil else { return false }
             }
             guard !query.isEmpty else { return true }
             let squashQuery = MerchantDisplayName.squash(query)
@@ -88,13 +90,17 @@ final class MerchantListViewModel: ObservableObject {
         }
     }
 
-    func editorViewModel(for bankName: String) -> MerchantEditorViewModel {
+    func editorViewModel(for entry: MerchantEntry) -> MerchantEditorViewModel {
         MerchantEditorViewModel(
             client: context.client,
             householdId: context.householdId,
-            bankName: bankName,
+            bankName: entry.bankName,
             transaction: nil,
             fromTransaction: false,
+            // Two entries can share a bank name (same display
+            // name, different accounts — owner, Dec 1, 2026), so
+            // the editor opens the one whose rule this row is.
+            targetRuleId: entry.backingRule?.id,
             showToast: showToast,
             onSaved: { [weak self] in
                 guard let self else { return }
@@ -255,7 +261,7 @@ struct MerchantListView: View {
     /// opens the unified editor pre-filled for that merchant.
     private func merchantRow(_ entry: MerchantEntry) -> some View {
         Button {
-            editorViewModel = viewModel.editorViewModel(for: entry.bankName)
+            editorViewModel = viewModel.editorViewModel(for: entry)
             editorOpen = true
         } label: {
             HStack(spacing: 12) {
@@ -265,7 +271,12 @@ struct MerchantListView: View {
                     size: 40
                 )
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(TransactionFormatting.displayMerchant(entry.displayName))
+                    // A scoped entry wears its account on the name
+                    // line ("INTEREST DEPOSIT ··1005" vs "··1636",
+                    // owner, Dec 1, 2026) — two entries with the
+                    // same name are distinguishable and never look
+                    // like duplicates.
+                    Text("\(TransactionFormatting.displayMerchant(entry.displayName))\(entry.scopeLabel.map { " \($0)" } ?? "")")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
                     Text(entry.detailLine)
@@ -282,7 +293,7 @@ struct MerchantListView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(TransactionFormatting.displayMerchant(entry.displayName)), \(entry.detailLine)")
+        .accessibilityLabel("\(TransactionFormatting.displayMerchant(entry.displayName))\(entry.scopeLabel.map { " \($0)" } ?? ""), \(entry.detailLine)")
     }
 
     /// Skeleton mirroring the list while it loads (the standing
