@@ -1156,14 +1156,20 @@ public struct ResetPasswordView: View {
         busy = true
         do {
             try await appState.client.changePassword(newPassword)
-            message = "Password saved. You can now sign in with it. Taking you back to sign in…"
-            messageIsError = false
             appState.pendingResetCode = nil
-            try? await Task.sleep(for: .seconds(2))
+            // Speed (Dec 1, 2026): the save used to sit on this
+            // screen for 2s after saving so the confirmation
+            // message could be read, then navigated — a dead wait
+            // after a tap. It now navigates at once and the
+            // confirmation rides as a top toast on the sign-in
+            // screen (the toast overlay renders in the .auth
+            // phase — ContentView enables it whenever the phase
+            // is not .app). Busy stays on until the phase change
+            // (audit F-P2-2): clearing it earlier left Save
+            // tappable again mid-save. The view unmounts on the
+            // phase change.
+            appState.showToast("Password saved. You can now sign in with it.", kind: .success)
             appState.phase = .auth
-            // Busy stays on until the phase change (audit F-P2-2):
-            // clearing it before the sleep left Save tappable again
-            // mid-save. The view unmounts on the phase change.
             busy = false
         } catch {
             message = "Could not save the new password. The link may have expired — request a new one from the sign-in screen."

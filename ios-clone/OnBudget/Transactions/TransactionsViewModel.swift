@@ -124,7 +124,16 @@ public final class TransactionsViewModel {
     /// loads 50 per page). Filters apply client-side to everything
     /// loaded, so a filter/search/sort change needs no refetch and
     /// no reset — the list re-filters from the rows already here.
-    public private(set) var loadedPage: [Transaction] = []
+    /// Memoized (speed, Dec 1, 2026 — the search-typing lag):
+    /// `shownTransactions` used to re-run the whole filter +
+    /// sort + dedupe pipeline on every access, so every keystroke
+    /// (and every toast, sync tick, or logo arrival that
+    /// re-rendered the page) paid for a full pass over the loaded
+    /// page, several times per frame. The cache is dropped by
+    /// the `didSet` on `filters` / `loadedPage` below — the only
+    /// two inputs — so it can never go stale.
+    public private(set) var loadedPage: [Transaction] = [] { didSet { shownCache = nil } }
+    private var shownCache: [Transaction]? = nil
     public private(set) var loadState: LoadState<[Transaction]> = .idle
     /// Per-page fetch size: 50 (was 25 — raised Nov 25, 2026, so
     /// going back 2 weeks is ~1 tap instead of 3–4; was 100 before
@@ -181,7 +190,13 @@ public final class TransactionsViewModel {
     /// before. Every mapping below is EXACT except P2P, which is a
     /// deliberate SUPERSET (marker set OR name-keyword match — the
     /// caller re-filters with `filters.apply(to:)`, so over-matching
-    /// is safe and under-matching would silently drop rows).
+    /// is safe and under-matching would silently drop rows), and
+    /// Spending, which is a superset in the same way: the server
+    /// fetches all charges and the client drops the fund-tagged
+    /// ones (owner, Dec 1, 2026 — a fund charge counts against
+    /// its fund, not weekly spending, so it must not appear
+    /// under the Spending filter even though the fetch brings
+    /// it back).
     private func serverFilters(for f: TransactionFilters) -> [PostgrestFilter] {
         guard f.sort == .dateDesc else { return [] }
         var out: [PostgrestFilter] = []
@@ -221,14 +236,18 @@ public final class TransactionsViewModel {
 
     /// Refetch page 1 when the server-side part of the filters moved
     /// since the loaded rows were fetched. The old rows are the WRONG
-    /// data for the new filter, so the list blanks to the skeleton
-    /// first (same rule as applyWeekFilter / applyTzedakaFilter /
-    /// applyTransactionJump). No-op when only the client-side part
-    /// changed (search text, or a sort the server cannot serve).
+    /// data for the new filter — but the list does NOT blank to the
+    /// skeleton (speed, Dec 1, 2026): `filters` has already changed,
+    /// so `shownTransactions` immediately re-filters the loaded rows
+    /// client-side to the new filter (instant feedback, possibly a
+    /// shorter list for a beat), and the refetch swaps in the full
+    /// set when it lands. `load()` itself blanks only when nothing
+    /// is loaded yet (first load / after a failure). No-op when only
+    /// the client-side part changed (search text, or a sort the
+    /// server cannot serve).
     private func refetchIfServerFilterChanged() {
         guard serverFilters(for: filters) != loadedServerFilters else { return }
         guard serverRefetchTask == nil else { return }
-        loadState = .loading
         serverRefetchTask = Task { [weak self] in
             self?.serverRefetchTask = nil
             await self?.load()
@@ -283,7 +302,7 @@ public final class TransactionsViewModel {
     /// back to the merchant icon.
     public private(set) var institutionBySuffix: [String: String] = [:]
 
-    public var filters = TransactionFilters()
+    public var filters = TransactionFilters() { didSet { shownCache = nil } }
     /// Bumped whenever the search box must clear with the filters
     /// (T-P1-1): the box is local @State in TransactionsView, so the
     /// view watches this and clears it — the box and the list can
@@ -473,7 +492,10 @@ public final class TransactionsViewModel {
     /// as two rows. The count line and the list total use these
     /// rows, so a duplicate cannot double-count on screen either.
     public var shownTransactions: [Transaction] {
-        TransactionDedupe.byHash(filters.apply(to: loadedPage))
+        if let cached = shownCache { return cached }
+        let result = TransactionDedupe.byHash(filters.apply(to: loadedPage))
+        shownCache = result
+        return result
     }
 
     /// Trashed rows, from the same load as Transactions (live.js §11).

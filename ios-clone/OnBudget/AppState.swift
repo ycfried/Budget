@@ -565,12 +565,25 @@ public final class AppViewModel: ObservableObject {
             }
             householdId = membership.householdId
             role = membership.role
-            householdName = try? await client.postgrest.householdName(householdId: membership.householdId)
-            fundNames = (try? await client.postgrest.householdFundNames(householdId: membership.householdId)) ?? [:]
-            fundIcons = (try? await client.postgrest.householdFundIcons(householdId: membership.householdId)) ?? [:]
-            fundProminence = (try? await client.postgrest.householdFundProminence(householdId: membership.householdId)) ?? [:]
-            fundHidden = (try? await client.postgrest.householdFundHidden(householdId: membership.householdId)) ?? [:]
-            ownerId = try? await client.postgrest.householdOwnerId(householdId: membership.householdId)
+            // Speed (Dec 1, 2026): the six household reads are
+            // independent — they used to run one after another,
+            // so first paint waited on the slowest of six round
+            // trips in series. They now run in parallel; the
+            // 1.5s preload hold below is unchanged (owner, Nov 15,
+            // 2026 — build 34: 1.5s, breaking early once Home is
+            // loaded).
+            async let nameTask = client.postgrest.householdName(householdId: membership.householdId)
+            async let namesTask = client.postgrest.householdFundNames(householdId: membership.householdId)
+            async let iconsTask = client.postgrest.householdFundIcons(householdId: membership.householdId)
+            async let prominenceTask = client.postgrest.householdFundProminence(householdId: membership.householdId)
+            async let hiddenTask = client.postgrest.householdFundHidden(householdId: membership.householdId)
+            async let ownerTask = client.postgrest.householdOwnerId(householdId: membership.householdId)
+            householdName = try? await nameTask
+            fundNames = (try? await namesTask) ?? [:]
+            fundIcons = (try? await iconsTask) ?? [:]
+            fundProminence = (try? await prominenceTask) ?? [:]
+            fundHidden = (try? await hiddenTask) ?? [:]
+            ownerId = try? await ownerTask
             // Preload the dashboard behind the loading screen
             // (owner, Nov 15, 2026): start the Home load now and
             // hold the branded loading screen until it is ready or
