@@ -43,7 +43,8 @@ public enum TransactionFormatting {
     // Owner, Nov 17, 2026 (build 42): the KIND, not the direction,
     // decides how a transaction amount renders — every screen routes
     // its row amounts through `amountDisplay(for:)`, never through
-    // its own colour logic. FOUR colours only, brand palette:
+    // its own colour logic. FIVE colours, brand palette (the fifth
+    // is the Dec 1, 2026 event-fund gold):
     // - Money in (kind income / refund / cashback): DEEP BLUE
     //   (`DesignTokens.deep`, #1d4ed8) with a "+" prefix
     //   ("+$75.00"). The stored Plaid negative is flipped to "+"
@@ -64,6 +65,14 @@ public enum TransactionFormatting {
     // - Spending (kind charge / fund charge) and anything else:
     //   INK (`DesignTokens.ink`, #0f172a), stored sign kept
     //   ("$X" / "-$X").
+    // - Event-fund charges (owner, Dec 1, 2026): a charge tagged
+    //   to an event fund reads GOLD (`DesignTokens.fundDeep`,
+    //   #b45309) — the one colour not already meaning something,
+    //   matching the gold fund figures on the Home cards. The
+    //   "· Fund" label names the fund; the gold amount is what
+    //   marks the row at a glance. A trashed / transfer / payment
+    //   row stays grey even when tagged, and a fund-tagged refund
+    //   keeps its money-in blue — gold is charges only.
     // - Zero is "$0.00" in ink for every kind.
     // This RETIRES the Nov 12 money-in green (`DesignTokens.success`)
     // and the Nov 15 transfer muted red (`DesignTokens.heroOverBudget`,
@@ -78,7 +87,7 @@ public enum TransactionFormatting {
     // inflows that are not transaction rows (charity income rows,
     // fund top-ups, surplus releases), not a row amount. Build 64
     // (maturity pass, F-20): it returns the money-in DEEP BLUE now
-    // — the four-colour rule has no green anywhere; direction is
+    // — the colour rule has no green anywhere; direction is
     // shown by the "+" prefix only.
     // Display only: the model cents, the week math, and the totals
     // are untouched — only the text and colour of a rendered row
@@ -106,6 +115,15 @@ public enum TransactionFormatting {
                 text = formatCents(transaction.amountCents)
             }
             return (text, DesignTokens.muted)
+        }
+        // Event-fund charge (owner, Dec 1, 2026): gold, not ink —
+        // a charge tagged to an event fund is not regular
+        // spending, so its amount reads in the fund gold
+        // (`DesignTokens.fundDeep`), matching the gold fund
+        // figures on the Home cards. Charges only, and only when
+        // the row is not already grey above.
+        if transaction.eventFundId != nil && (transaction.kind == .charge || transaction.kind == .fundCharge) {
+            return (formatCents(transaction.amountCents), DesignTokens.fundDeep)
         }
         // Money in (income / refund / cashback): deep blue with "+".
         if transaction.isInflow {

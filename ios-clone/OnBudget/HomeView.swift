@@ -132,6 +132,12 @@ public final class HomeViewModel: ObservableObject {
     /// (EventFund.spentCents) — the same figures as the Funds card.
     @Published public var activeEventFunds: [EventFund] = []
     @Published public var eventFundSpentCents: [UUID: Int] = [:]
+    /// Every event fund's name by id (active or ended) — the
+    /// recent rows' "· Fund" labels resolve through this (owner,
+    /// Dec 1, 2026): a row tagged to an ended fund still names
+    /// its fund. Best-effort like the active list: a failed fetch
+    /// leaves the previous names.
+    @Published public var eventFundNamesById: [UUID: String] = [:]
     /// True once the active-funds fetch has settled (success or
     /// failure) — the loading skeleton gives way to the real cards
     /// (or to nothing) only then, so a fund never pops in after
@@ -175,6 +181,17 @@ public final class HomeViewModel: ObservableObject {
     }
 
     public var isAdmin: Bool { appState.isAdmin }
+
+    /// The name of the event fund a row is tagged to, when it is —
+    /// the same lookup the Transactions list uses (its view model
+    /// reads its own fund list; Home reads the names map above).
+    /// The row's amount colour comes from the same tag, via the
+    /// shared `amountDisplay` rule — gold for a fund-tagged
+    /// charge (owner, Dec 1, 2026).
+    public func eventFundName(for transaction: Transaction) -> String? {
+        guard let id = transaction.eventFundId else { return nil }
+        return eventFundNamesById[id]
+    }
 
     /// Hide a fund from Home (build 48, owner Nov 19, 2026 — the
     /// extra funds must be removable from Home right on the card,
@@ -358,18 +375,18 @@ public final class HomeViewModel: ObservableObject {
         // not tagged, so spent needs both (EventFund.spentCents).
         // One small fetch when no fund is active; best-effort like
         // the Plaid map (a failed fetch leaves the previous list).
-        let eventFundsTask = Task<[(fund: EventFund, spentCents: Int)], Error> {
+        let eventFundsTask = Task<(pairs: [(fund: EventFund, spentCents: Int)], allFunds: [EventFund]), Error> {
             let funds = try await client.postgrest.eventFunds(householdId: householdId)
             let today = TransactionFormatting.nyTodayString()
             let active = funds.filter { $0.isActive(asOf: today) }
-            guard !active.isEmpty else { return [] }
+            guard !active.isEmpty else { return (pairs: [], allFunds: funds) }
             let refunds = try await client.postgrest.refundRows(householdId: householdId)
             var result: [(fund: EventFund, spentCents: Int)] = []
             for fund in active {
                 let tagged = try await client.postgrest.eventFundTransactions(fundId: fund.id)
                 result.append((fund, EventFund.spentCents(transactions: tagged + refunds, fundId: fund.id)))
             }
-            return result
+            return (pairs: result, allFunds: funds)
         }
 
         // Collect every result FIRST, then assign all sections
@@ -564,10 +581,14 @@ public final class HomeViewModel: ObservableObject {
         // Active event funds (owner, Nov 29, 2026): best-effort —
         // a failed fetch leaves the previous list, never fails
         // Home. A fund that ended (or passed its end date) drops
-        // out of the list here, so its Home row disappears with it.
-        if let pairs = try? await eventFundsTask.value {
-            activeEventFunds = pairs.map(\.fund)
-            eventFundSpentCents = Dictionary(uniqueKeysWithValues: pairs.map { ($0.fund.id, $0.spentCents) })
+        // out of the list here, so its Home row disappears with
+        // it. The names map keeps ALL funds, so a recent row
+        // tagged to an ended fund still names its fund (owner,
+        // Dec 1, 2026).
+        if let loaded = try? await eventFundsTask.value {
+            activeEventFunds = loaded.pairs.map(\.fund)
+            eventFundSpentCents = Dictionary(uniqueKeysWithValues: loaded.pairs.map { ($0.fund.id, $0.spentCents) })
+            eventFundNamesById = Dictionary(uniqueKeysWithValues: loaded.allFunds.map { ($0.id, $0.name) })
             // Remember how many active funds there are, so the
             // Home loading skeleton can show one card skeleton per
             // fund (owner, Nov 29, 2026 — the skeleton must mirror
@@ -3538,8 +3559,12 @@ private struct HomeCardSkeletonBody: View {
 
     private func recentRow(_ row: Transaction) -> some View {
         // The amount uses the one shared kind rule
-        // (TransactionFormatting.amountDisplay): money in green
-        // with "+", charity blue, regular kinds ink — never red.
+        // (TransactionFormatting.amountDisplay): money in deep blue
+        // with "+", charity blue, transfers / payments / trashed
+        // rows grey, spending ink, event-fund charges gold — never
+        // red. The "· Fund" label names the fund a row is tagged
+        // to, the same label the Transactions list shows (owner,
+        // Dec 1, 2026).
         let display = TransactionFormatting.amountDisplay(for: row)
         return Button {
             // Tapping a row jumps to Transactions and expands that
@@ -3568,6 +3593,18 @@ private struct HomeCardSkeletonBody: View {
                         .foregroundStyle(DesignTokens.ink)
                     HStack(spacing: 6) {
                         StatePill(row)
+                        // Event funds (owner, Dec 1, 2026): the
+                        // small label for which fund the row is on
+                        // — the same "· Fund" wording, size, and
+                        // grey as the Transactions list. Plain grey
+                        // text like the other badges — no pill
+                        // (owner, Nov 17, 2026 — Version A).
+                        if let eventFundName = viewModel.eventFundName(for: row) {
+                            Text("· \(eventFundName)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(DesignTokens.muted)
+                                .lineLimit(1)
+                        }
                         Text("\(AppDates.relativeDay(row.date)) · \(cardLabel(row))")
                             .font(.system(size: 13))
                             .foregroundStyle(DesignTokens.muted)

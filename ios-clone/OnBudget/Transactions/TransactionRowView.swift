@@ -94,8 +94,9 @@ public struct TransactionRowView: View {
     /// The row's amount under the one shared kind rule
     /// (TransactionFormatting.amountDisplay): money in deep blue
     /// with "+", charity primary blue, transfers / payments /
-    /// trashed rows grey, spending ink — never green or red
-    /// (owner, Nov 17, 2026 — build 42).
+    /// trashed rows grey, spending ink, event-fund charges gold —
+    /// never green or red (owner, Nov 17, 2026 — build 42; gold
+    /// added owner, Dec 1, 2026).
     private var amount: (text: String, color: Color) {
         TransactionFormatting.amountDisplay(for: transaction)
     }
