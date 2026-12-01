@@ -1209,6 +1209,26 @@ extension RPCClient {
         ])
     }
 
+    /// `create_merchant_rule` 7-arg overload (owner, Dec 1, 2026 —
+    /// merchant-editor rethink): same as the 6-arg overload plus
+    /// `p_scope_suffixes` — the card suffixes this rule applies
+    /// to, or null for all accounts (the column default). Written
+    /// against the rule-scope contract; the server half lands in
+    /// parallel — until it does this overload fails server-side
+    /// and the caller reports the server side as pending, never
+    /// as a different column or RPC name.
+    public func createMerchantRule(pHouseholdId: UUID, pPattern: String, pMatchType: String, pDisplayName: String, pFixedKind: String?, pP2PMethod: String?, pScopeSuffixes: [String]?) async throws -> UUID {
+        try await callScalar(name: "create_merchant_rule", params: [
+            "p_household_id": pHouseholdId.uuidString,
+            "p_pattern": pPattern,
+            "p_match_type": pMatchType,
+            "p_display_name": pDisplayName,
+            "p_fixed_kind": pFixedKind ?? NSNull(),
+            "p_p2p_method": pP2PMethod ?? NSNull(),
+            "p_scope_suffixes": pScopeSuffixes ?? NSNull(),
+        ])
+    }
+
     /// `resolve_p2p_review_item(p_item_id, p_method)` (owner, Nov
     /// 30, 2026 — P2P review queue, layer 2): admin-only. The
     /// answer becomes a merchant rule (so the merchant is never
@@ -1253,6 +1273,26 @@ extension RPCClient {
             "p_match_type": pMatchType,
             "p_pattern": pPattern ?? NSNull(),
             "p_p2p_method": pP2PMethod,
+        ])
+    }
+
+    /// `update_merchant_rule` 7-arg overload (owner, Dec 1, 2026 —
+    /// merchant-editor rethink): same as the 6-arg overload plus
+    /// `p_scope_suffixes` — null clears the scope (all accounts),
+    /// an array scopes the rule to those card suffixes.
+    /// `p_p2p_method` keeps the 6-arg overload's rule: null
+    /// CLEARS the method, so callers must always pass the current
+    /// method — never null when one is set. Written against the
+    /// rule-scope contract; the server half lands in parallel.
+    public func updateMerchantRule(pRuleId: UUID, pDisplayName: String, pFixedKind: String?, pMatchType: String, pPattern: String?, pP2PMethod: String?, pScopeSuffixes: [String]?) async throws {
+        try await callVoid(name: "update_merchant_rule", params: [
+            "p_rule_id": pRuleId.uuidString,
+            "p_display_name": pDisplayName,
+            "p_fixed_kind": pFixedKind ?? NSNull(),
+            "p_match_type": pMatchType,
+            "p_pattern": pPattern ?? NSNull(),
+            "p_p2p_method": pP2PMethod ?? NSNull(),
+            "p_scope_suffixes": pScopeSuffixes ?? NSNull(),
         ])
     }
 

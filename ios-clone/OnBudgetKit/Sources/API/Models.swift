@@ -1684,6 +1684,12 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
     /// app never read the column, so the Review chips and the
     /// Merchants editor could not agree.
     public let p2pMethod: String?
+    /// The card suffixes this rule applies to
+    /// (`merchant_rules.scope_suffixes`, owner, Dec 1, 2026 —
+    /// merchant-editor rethink): nil means all accounts (today's
+    /// behaviour); a non-null array scopes the rule to
+    /// transactions whose card suffix is in the list.
+    public let scopeSuffixes: [String]?
     public let createdAt: String?
     public let sourceMerchant: String?
 
@@ -1695,6 +1701,7 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
         case displayName = "display_name"
         case fixedKind = "fixed_kind"
         case p2pMethod = "p2p_method"
+        case scopeSuffixes = "scope_suffixes"
         case createdAt = "created_at"
         case sourceMerchant = "source_merchant"
     }
@@ -1709,6 +1716,7 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
         displayName = try container.decode(String.self, forKey: .displayName)
         fixedKind = try container.decodeIfPresent(String.self, forKey: .fixedKind)
         p2pMethod = try container.decodeIfPresent(String.self, forKey: .p2pMethod)
+        scopeSuffixes = try container.decodeIfPresent([String].self, forKey: .scopeSuffixes)
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
         sourceMerchant = try container.decodeIfPresent(String.self, forKey: .sourceMerchant)
     }

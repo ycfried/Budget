@@ -1334,14 +1334,55 @@ public struct PostgrestClient {
     /// household's rules. `p2p_method` is selected since the
     /// Merchants redesign (owner, Nov 30, 2026) — the editor and
     /// the Review chips read and write the same field, so both
-    /// places must see it.
+    /// places must see it. `scope_suffixes` is selected since the
+    /// merchant-editor rethink (owner, Dec 1, 2026) — the scope
+    /// the rule applies to, nil for all accounts. The column lands
+    /// with the server half of that rethink; until it does,
+    /// selecting it fails the whole fetch, so the read retries
+    /// once without it and treats scopes as nil (all accounts).
+    /// A real failure fails twice and throws the second error.
     public func merchantRules(householdId: UUID) async throws -> [MerchantRule] {
-        try await fetch(PostgrestQuery(
-            table: "merchant_rules",
-            columns: "id,household_id,pattern_text,match_type,display_name,fixed_kind,p2p_method,created_at,source_merchant",
-            filters: [.householdId(householdId)],
-            orders: [PostgrestOrder("display_name", ascending: true)]
+        do {
+            return try await fetch(PostgrestQuery(
+                table: "merchant_rules",
+                columns: "id,household_id,pattern_text,match_type,display_name,fixed_kind,p2p_method,scope_suffixes,created_at,source_merchant",
+                filters: [.householdId(householdId)],
+                orders: [PostgrestOrder("display_name", ascending: true)]
+            ))
+        } catch {
+            return try await fetch(PostgrestQuery(
+                table: "merchant_rules",
+                columns: "id,household_id,pattern_text,match_type,display_name,fixed_kind,p2p_method,created_at,source_merchant",
+                filters: [.householdId(householdId)],
+                orders: [PostgrestOrder("display_name", ascending: true)]
+            ))
+        }
+    }
+
+    /// The card suffixes that carry this merchant's charge (owner,
+    /// Dec 1, 2026 — merchant-editor rethink): the distinct
+    /// `card_suffix` values on the household's rows wearing any of
+    /// these merchant names, Nov 1 onward — the same row universe
+    /// `distinctMerchants` reads. The scope picker lists exactly
+    /// these accounts; a suffix no row ever wore is never offered.
+    /// Best-effort in the caller: a failed read hides the picker,
+    /// never the editor.
+    public func cardSuffixesForMerchant(householdId: UUID, merchantNames: [String]) async throws -> [String] {
+        struct SuffixRow: Decodable {
+            let cardSuffix: String
+            enum CodingKeys: String, CodingKey { case cardSuffix = "card_suffix" }
+        }
+        let names = merchantNames
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !names.isEmpty else { return [] }
+        let rows: [SuffixRow] = try await fetchAllPages(PostgrestQuery(
+            table: "transactions",
+            columns: "card_suffix",
+            filters: [.householdId(householdId), .onOrAfterNov1(), .or(names.map { .equal("merchant", $0) })],
+            orders: [PostgrestOrder("card_suffix", ascending: true)]
         ))
+        return Array(Set(rows.map(\.cardSuffix))).sorted()
     }
 
     /// Recurring expenses (build 67, `recurring_expenses`), ordered
