@@ -152,6 +152,11 @@ public struct TransactionRowView: View {
                             isBankRow: transaction.kind == .transfer || transaction.kind == .payment,
                             p2pMethod: transaction.p2pMethod,
                             plaidLogoURL: transaction.plaidLogoURL,
+                            // Owner, Dec 1, 2026 (merchant icons):
+                            // the card suffix lets a scoped rule's
+                            // icon apply only to rows on a picked
+                            // account.
+                            cardSuffix: transaction.cardSuffix,
                             size: iconSize
                         )
                         // Owner, Nov 26, 2026 (Needs Review): the

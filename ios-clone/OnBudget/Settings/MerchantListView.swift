@@ -83,6 +83,11 @@ final class MerchantListViewModel: ObservableObject {
             let rules = try await rulesLoad
             let aliases = try await aliasesLoad
             let merchants = try await merchantsLoad
+            // The icon resolver reads the rules synchronously
+            // (the rule's icon survives a rename — owner, Dec 1,
+            // 2026, merchant icons), so hand them over as soon
+            // as they land.
+            TransactionIconLookup.setRuleIconRules(rules)
             entries = MerchantEntries.build(merchants: merchants, rules: rules, aliases: aliases)
             loadError = nil
         } catch {

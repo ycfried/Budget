@@ -768,6 +768,7 @@ public final class TransactionsViewModel {
                     await self.loadInstitutionMap()
                     await self.loadEventFunds()
                     await self.loadSplits()
+                    await self.refreshRuleIcons()
                 }
             } catch let error as OnBudgetError {
                 guard !Task.isCancelled else { return }
@@ -1185,6 +1186,36 @@ public final class TransactionsViewModel {
             institutionBySuffix = map
         } catch {
             // Best-effort only: no error state.
+        }
+    }
+
+    /// Refresh the icon resolver's server lists and look up icons
+    /// for merchants on the loaded page that have none (owner,
+    /// Dec 1, 2026 — merchant icons). Best-effort and detached
+    /// (see the extras Task in load()): the list never waits on
+    /// it, and a failure here never touches the list. The rules
+    /// feed the rule-icon step (the icon is part of the rule, so
+    /// it survives a rename); the server lists feed the curated
+    /// and lookup steps. At most 10 lookups per load — the rest
+    /// wait for the next load — and the server answers repeats
+    /// from its cache, so a merchant is searched once, ever. A
+    /// found domain bumps the shared icon-refresh observable, so
+    /// the row re-renders with the icon when it lands; until
+    /// then the row shows the monogram, never a delay.
+    private func refreshRuleIcons() async {
+        if let rules = try? await client.postgrest.merchantRules(householdId: householdId) {
+            TransactionIconLookup.setRuleIconRules(rules)
+        }
+        await TransactionIconLookup.refreshServerIconLists(client: client)
+        var seen: Set<String> = []
+        var lookups = 0
+        for row in loadedPage {
+            guard lookups < 10 else { break }
+            let key = MerchantDisplayName.squash(row.merchant)
+            guard !key.isEmpty, seen.insert(key).inserted else { continue }
+            guard TransactionIconLookup.iconURL(for: row.merchant, marker: row.p2pMethod, logoURL: row.plaidLogoURL, cardSuffix: row.cardSuffix) == nil else { continue }
+            lookups += 1
+            _ = await TransactionIconLookup.lookupDomain(for: row.merchant, client: client)
         }
     }
 

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import OnBudgetKit
 
@@ -320,8 +321,8 @@ public enum TransactionIconLookup {
     /// `customIconDomains`) is consulted when the curated map has
     /// no entry, so a merchant the owner gave an icon to resolves
     /// even without a curated domain.
-    public static func merchantDomain(for merchant: String) -> String? {
-        guard let domain = rawMerchantDomain(for: merchant) else { return nil }
+    public static func merchantDomain(for merchant: String, cardSuffix: String? = nil) -> String? {
+        guard let domain = rawMerchantDomain(for: merchant, cardSuffix: cardSuffix) else { return nil }
         return removedIconDomains().contains(domain) ? nil : domain
     }
 
@@ -329,15 +330,28 @@ public enum TransactionIconLookup {
     /// owner's PICKED icon first (see `pickedIconDomain`: a pick
     /// wins over the curated map, otherwise choosing could never
     /// change a merchant that already has a curated icon), then
-    /// the curated keyword map, then a custom icon key recorded
+    /// the rule's icon (see `ruleIconDomain`: saved with the
+    /// rule, so it survives a rename), then the server-curated
+    /// list, then the built-in curated keyword map, then a
+    /// resolved internet lookup, then a custom icon key recorded
     /// by an Upload. `merchantDomain` above is the public entry
     /// point; `iconURL` uses this one so a removed domain can
     /// suppress even a curated override (HomeGoods).
-    private static func rawMerchantDomain(for merchant: String) -> String? {
+    private static func rawMerchantDomain(for merchant: String, cardSuffix: String? = nil) -> String? {
         if let picked = pickedIconDomain(for: merchant) {
             return picked
         }
+        if let rule = ruleIconDomain(for: merchant, cardSuffix: cardSuffix) {
+            return rule
+        }
+        if let domain = MerchantKeywordMatch.bestMatch(in: merchant, from: serverCuratedDomains.map { (keyword: $0.keyword, value: $0.domain) }) {
+            return domain
+        }
         if let domain = MerchantKeywordMatch.bestMatch(in: merchant, from: merchantDomains.map { (keyword: $0.keyword, value: $0.domain) }) {
+            return domain
+        }
+        let squashKey = MerchantDisplayName.squash(merchant)
+        if !squashKey.isEmpty, let domain = lookupFoundDomains[squashKey] {
             return domain
         }
         let key = customIconKey(for: merchant)
@@ -458,13 +472,13 @@ public enum TransactionIconLookup {
     /// Nov 30, 2026), otherwise the merchant-name icon as before.
     /// An owner-removed domain suppresses the marker icon too,
     /// exactly like a removed curated domain (build 99).
-    public static func iconURL(for merchant: String, marker: String?) -> URL? {
+    public static func iconURL(for merchant: String, marker: String?, cardSuffix: String? = nil) -> URL? {
         if let method = normalizedP2PMethod(marker),
            let domain = p2pMethodDomains.first(where: { $0.method == method })?.domain {
             guard !removedIconDomains().contains(domain) else { return nil }
             return faviconURL(forDomain: domain)
         }
-        return iconURL(for: merchant)
+        return iconURL(for: merchant, cardSuffix: cardSuffix)
     }
 
     /// The icon URL for a row that carries a Plaid logo
@@ -483,7 +497,11 @@ public enum TransactionIconLookup {
     ///      used so the Storage layer serves the uploaded bytes
     ///      (the custom slug resolves through `resolvedDomain`);
     ///      returning the Plaid URL here would let the disk
-    ///      cache (keyed by that URL) shadow the upload;
+    ///      cache (keyed by that URL) shadow the upload. A
+    ///      PICKED icon (Choose) wins here too (owner, Dec 1,
+    ///      2026 — the picked icon is a user custom icon, and
+    ///      the precedence puts user custom icons before the
+    ///      Plaid logo);
     ///   4. the Plaid logo itself;
     ///   5. the curated domain favicon (or higher-resolution
     ///      override), then the monogram fallback when nothing
@@ -492,32 +510,33 @@ public enum TransactionIconLookup {
     /// the view checks `isBundledZelle` / `isBundledCashApp`
     /// before this, so a Zelle or Cash App row never reaches the
     /// Plaid logo even when Plaid also sent one.
-    public static func iconURL(for merchant: String, marker: String?, logoURL: URL?) -> URL? {
+    public static func iconURL(for merchant: String, marker: String?, logoURL: URL?, cardSuffix: String? = nil) -> URL? {
         if let method = normalizedP2PMethod(marker),
            let domain = p2pMethodDomains.first(where: { $0.method == method })?.domain {
             guard !removedIconDomains().contains(domain) else { return nil }
             return faviconURL(forDomain: domain)
         }
-        if let raw = rawMerchantDomain(for: merchant),
+        if let raw = rawMerchantDomain(for: merchant, cardSuffix: cardSuffix),
            removedIconDomains().contains(raw) {
             return nil
         }
-        if customIconDomains()[customIconKey(for: merchant)] != nil {
-            return iconURL(for: merchant)
+        if customIconDomains()[customIconKey(for: merchant)] != nil
+            || pickedIconDomain(for: merchant) != nil {
+            return iconURL(for: merchant, cardSuffix: cardSuffix)
         }
         if let logoURL { return logoURL }
-        return iconURL(for: merchant)
+        return iconURL(for: merchant, cardSuffix: cardSuffix)
     }
 
     /// The curated domain for a row, marker first: the Storage
     /// key (`<domain>.png`) the logo layer uses. Mirrors iconURL
     /// above — a removed domain returns nil here too.
-    public static func resolvedDomain(for merchant: String, marker: String?) -> String? {
+    public static func resolvedDomain(for merchant: String, marker: String?, cardSuffix: String? = nil) -> String? {
         if let method = normalizedP2PMethod(marker),
            let domain = p2pMethodDomains.first(where: { $0.method == method })?.domain {
             return removedIconDomains().contains(domain) ? nil : domain
         }
-        return resolvedDomain(for: merchant)
+        return resolvedDomain(for: merchant, cardSuffix: cardSuffix)
     }
 
     /// The brand colour for a row, marker first (the monogram
@@ -565,15 +584,15 @@ public enum TransactionIconLookup {
     /// curated override (HomeGoods has both a domain and an
     /// override URL) — the override check runs only after the
     /// removed-domain check.
-    public static func iconURL(for merchant: String) -> URL? {
-        if let raw = rawMerchantDomain(for: merchant),
+    public static func iconURL(for merchant: String, cardSuffix: String? = nil) -> URL? {
+        if let raw = rawMerchantDomain(for: merchant, cardSuffix: cardSuffix),
            removedIconDomains().contains(raw) {
             return nil
         }
         if let override = MerchantKeywordMatch.bestMatch(in: merchant, from: merchantIconOverrides.map { (keyword: $0.keyword, value: $0.url) }) {
             return URL(string: override)
         }
-        guard let domain = resolvedDomain(for: merchant) else { return nil }
+        guard let domain = resolvedDomain(for: merchant, cardSuffix: cardSuffix) else { return nil }
         return faviconURL(forDomain: domain)
     }
 
@@ -599,8 +618,8 @@ public enum TransactionIconLookup {
     /// map is the only source of merchant domains now; a merchant
     /// that needs a logo gets a curated entry in a later build
     /// (the catch-up list below is how it is found).
-    public static func resolvedDomain(for merchant: String) -> String? {
-        merchantDomain(for: merchant)
+    public static func resolvedDomain(for merchant: String, cardSuffix: String? = nil) -> String? {
+        merchantDomain(for: merchant, cardSuffix: cardSuffix)
     }
 
     /// One-time cleanup (build 57): remove the retired guessed-
@@ -616,6 +635,171 @@ public enum TransactionIconLookup {
     public static func clearStaleGuessedIconData() {
         UserDefaults.standard.removeObject(forKey: "hb-merchant-guessed-domains")
         UserDefaults.standard.removeObject(forKey: "hb-merchant-rejected-guesses")
+    }
+
+    // MARK: - Server icon lists (owner, Dec 1, 2026 — merchant icons)
+
+    /// A shared bump counter the icon views observe: when a
+    /// lookup or a list refresh resolves a new icon, the rows
+    /// re-render with it — the row shows the monogram until the
+    /// lookup lands, never a delay, and the icon appears without
+    /// a reload.
+    public final class IconRefresh: ObservableObject {
+        @Published public var version = 0
+    }
+
+    public static let iconRefresh = IconRefresh()
+
+    private static func bumpIconRefresh() {
+        Task { @MainActor in iconRefresh.version += 1 }
+    }
+
+    /// The household's merchant rules, for the rule-icon step:
+    /// the icon is part of the rule, so it survives a rename
+    /// (the row wears the display name; the old per-device pick,
+    /// keyed by the bank name, stopped matching once the row
+    /// wore the new name). The view models fill this from
+    /// `merchant_rules` on load (the list load and the editor
+    /// load both do); the resolver reads it synchronously.
+    public static var ruleIconRules: [MerchantRule] = []
+
+    public static func setRuleIconRules(_ rules: [MerchantRule]) {
+        ruleIconRules = rules
+    }
+
+    /// The server-curated list (global), fetched once a day and
+    /// cached on-device so the resolver works offline and before
+    /// the first fetch of the session. Keywords match the
+    /// hardcoded map's way (word-boundary, longest-first).
+    private static let serverCuratedDomainsKey = "hb-server-curated-domains"
+    private static let serverCuratedFetchedAtKey = "hb-server-curated-domains-fetched-at"
+    private static let serverIconListsTTL: TimeInterval = 24 * 60 * 60
+
+    public static var serverCuratedDomains: [(keyword: String, domain: String)] = []
+
+    /// The internet lookup's FOUND rows (global), same caching
+    /// as the curated list. Keyed by the squashed merchant name.
+    private static let lookupFoundDomainsKey = "hb-lookup-found-domains"
+    private static let lookupFoundFetchedAtKey = "hb-lookup-found-domains-fetched-at"
+
+    public static var lookupFoundDomains: [String: String] = [:]
+
+    /// Merchants the lookup was already attempted for this
+    /// session (found or not) — the server cache answers
+    /// repeats, and this keeps the app from calling at all.
+    public static var lookedUpThisSession: Set<String> = []
+
+    /// Warm the in-memory server lists from the on-device cache
+    /// (no network). Called once at launch, so the resolver has
+    /// them before the first fetch completes.
+    public static func warmServerIconLists() {
+        if let data = UserDefaults.standard.data(forKey: serverCuratedDomainsKey),
+           let rows = try? JSONDecoder().decode([CuratedMerchantDomain].self, from: data) {
+            serverCuratedDomains = rows.map { (keyword: $0.keyword, domain: $0.domain) }
+        }
+        if let data = UserDefaults.standard.data(forKey: lookupFoundDomainsKey),
+           let rows = try? JSONDecoder().decode([String: String].self, from: data) {
+            lookupFoundDomains = rows
+        }
+    }
+
+    /// Fetch the global server icon lists (curated + found
+    /// lookups), once a day — a second call inside the day is a
+    /// no-op. Best-effort: a failed fetch leaves the cached
+    /// lists in place, never the resolver.
+    public static func refreshServerIconLists(client: SupabaseClient) async {
+        let now = Date().timeIntervalSince1970
+        let curatedAt = UserDefaults.standard.double(forKey: serverCuratedFetchedAtKey)
+        if serverCuratedDomains.isEmpty || now - curatedAt > serverIconListsTTL {
+            if let rows = try? await client.postgrest.curatedMerchantDomains() {
+                let fresh = rows.map { (keyword: $0.keyword, domain: $0.domain) }
+                if fresh.map(\.keyword) != serverCuratedDomains.map(\.keyword)
+                    || fresh.map(\.domain) != serverCuratedDomains.map(\.domain) {
+                    serverCuratedDomains = fresh
+                    bumpIconRefresh()
+                }
+                if let data = try? JSONEncoder().encode(rows) {
+                    UserDefaults.standard.set(data, forKey: serverCuratedDomainsKey)
+                }
+                UserDefaults.standard.set(now, forKey: serverCuratedFetchedAtKey)
+            }
+        }
+        let lookupAt = UserDefaults.standard.double(forKey: lookupFoundFetchedAtKey)
+        if lookupFoundDomains.isEmpty || now - lookupAt > serverIconListsTTL {
+            if let rows = try? await client.postgrest.foundMerchantDomainLookups() {
+                var fresh: [String: String] = [:]
+                for row in rows { fresh[row.merchantKey] = row.domain }
+                if fresh != lookupFoundDomains {
+                    lookupFoundDomains = fresh
+                    bumpIconRefresh()
+                }
+                if let data = try? JSONEncoder().encode(lookupFoundDomains) {
+                    UserDefaults.standard.set(data, forKey: lookupFoundDomainsKey)
+                }
+                UserDefaults.standard.set(now, forKey: lookupFoundFetchedAtKey)
+            }
+        }
+    }
+
+    /// The icon domain saved on the rule that governs this row
+    /// (owner, Dec 1, 2026 — merchant icons). Matched by display
+    /// name or pattern, inside the rule's scope — a scoped rule's
+    /// icon applies only to rows on a picked account, and a nil
+    /// suffix (the caller doesn't know the account) matches
+    /// all-accounts rules only. An exact name match beats an
+    /// Includes match; a scoped rule beats an unscoped one.
+    /// Nil when no rule with an icon governs the row.
+    public static func ruleIconDomain(for merchant: String, cardSuffix: String?) -> String? {
+        let merchantSquash = MerchantDisplayName.squash(merchant)
+        guard !merchantSquash.isEmpty else { return nil }
+        var best: MerchantRule?
+        var bestScore = 0
+        for rule in ruleIconRules {
+            guard let domain = rule.iconDomain, !domain.isEmpty else { continue }
+            if let scope = rule.scopeSuffixes {
+                guard let suffix = cardSuffix, scope.contains(suffix) else { continue }
+            }
+            var score = 0
+            if MerchantDisplayName.squash(rule.displayName) == merchantSquash { score += 4 }
+            if MerchantDisplayName.squash(rule.patternText) == merchantSquash { score += 4 }
+            if rule.matchType == "includes" {
+                let words = MerchantDisplayName.squash(rule.patternText)
+                if !words.isEmpty, merchantSquash.contains(words) { score += 2 }
+            }
+            if rule.scopeSuffixes != nil { score += 1 }
+            if score > bestScore {
+                bestScore = score
+                best = rule
+            }
+        }
+        return best?.iconDomain
+    }
+
+    /// Look a merchant up on the internet, once per session: the
+    /// server searches, gates on confidence, fetches the favicon,
+    /// and caches the result (negatives too). Returns the found
+    /// domain, or nil — never a guess, so nil means the monogram
+    /// stays. Called by the view models for merchants with no
+    /// icon from any other source, never by the row renderer.
+    public static func lookupDomain(for merchant: String, client: SupabaseClient) async -> String? {
+        let key = MerchantDisplayName.squash(merchant)
+        guard !key.isEmpty else { return nil }
+        if let found = lookupFoundDomains[key] { return found }
+        guard !lookedUpThisSession.contains(key) else { return nil }
+        lookedUpThisSession.insert(key)
+        struct ResolveResult: Decodable {
+            let domain: String?
+            let status: String
+        }
+        guard let result: ResolveResult = try? await client.functions.invoke(name: "resolve-merchant-domain", body: ["merchant": merchant]),
+              result.status == "found",
+              let domain = result.domain, !domain.isEmpty else { return nil }
+        lookupFoundDomains[key] = domain
+        if let data = try? JSONEncoder().encode(lookupFoundDomains) {
+            UserDefaults.standard.set(data, forKey: lookupFoundDomainsKey)
+        }
+        bumpIconRefresh()
+        return domain
     }
 
     /// Merchant → icon-domain map the owner PICKED from the known
@@ -826,8 +1010,8 @@ public enum TransactionIconLookup {
     /// to the front even when already listed). The stored display
     /// drops the store number ("WALMART #1234" → "WALMART"), so
     /// variants collapse to one row instead of one per store.
-    public static func recordNeedsIcon(_ merchant: String) {
-        guard merchantDomain(for: merchant) == nil else { return }
+    public static func recordNeedsIcon(_ merchant: String, cardSuffix: String? = nil) {
+        guard merchantDomain(for: merchant, cardSuffix: cardSuffix) == nil else { return }
         let display = stripStoreNumber(merchant.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !display.isEmpty else { return }
         var stored = UserDefaults.standard.stringArray(forKey: needsIconKey) ?? []
@@ -843,18 +1027,18 @@ public enum TransactionIconLookup {
     /// Zelle row ("CHONI MARASOW") is not a merchant missing a
     /// logo. Rows without a resolving marker keep the old
     /// behaviour exactly.
-    public static func recordNeedsIcon(_ merchant: String, marker: String?) {
-        guard iconURL(for: merchant, marker: marker) == nil else { return }
-        recordNeedsIcon(merchant)
+    public static func recordNeedsIcon(_ merchant: String, marker: String?, cardSuffix: String? = nil) {
+        guard iconURL(for: merchant, marker: marker, cardSuffix: cardSuffix) == nil else { return }
+        recordNeedsIcon(merchant, cardSuffix: cardSuffix)
     }
 
     /// Marker- and logo-aware catch-up recording: a row whose
     /// Plaid logo resolves already HAS an icon, so it is never
     /// added to the Merchants Without an Icon list — same rule
     /// as the marker variant above.
-    public static func recordNeedsIcon(_ merchant: String, marker: String?, logoURL: URL?) {
-        guard iconURL(for: merchant, marker: marker, logoURL: logoURL) == nil else { return }
-        recordNeedsIcon(merchant)
+    public static func recordNeedsIcon(_ merchant: String, marker: String?, logoURL: URL?, cardSuffix: String? = nil) {
+        guard iconURL(for: merchant, marker: marker, logoURL: logoURL, cardSuffix: cardSuffix) == nil else { return }
+        recordNeedsIcon(merchant, cardSuffix: cardSuffix)
     }
 
     /// Merchants that still have no icon — the catch-up list for
