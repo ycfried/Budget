@@ -177,12 +177,14 @@ struct MerchantSpelling: Identifiable {
 
 /// One suggested pair for the Possibly Same Merchant Review
 /// section. `survivingName` is the spelling that survives a
-/// merge; `mergedName` is the one that folds into it.
-struct MerchantPairCandidate: Identifiable, Equatable {
-    let survivingName: String
-    let mergedName: String
-    let reason: String
-    var id: String {
+/// merge; `mergedName` is the one that folds into it. Public
+/// because FundsViewModel's public Review API publishes these
+/// candidates (and ReviewView's pair card takes one).
+public struct MerchantPairCandidate: Identifiable, Equatable {
+    public let survivingName: String
+    public let mergedName: String
+    public let reason: String
+    public var id: String {
         "\(MerchantDisplayName.key(survivingName))|\(MerchantDisplayName.key(mergedName))"
     }
 }
