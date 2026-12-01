@@ -397,12 +397,12 @@ public struct TransactionActionsSheet: View {
         case .charge: return "Count it as a purchase"
         case .refund: return "Count it as a refund"
         case .fundCharge: return "Count it as a fund charge"
-        case .transfer: return "Move money between accounts, not spending"
+        case .transfer: return "Between accounts, not spending"
         case .payment: return "Count it as a card payment"
         case .cashback: return "Count it as cash back"
         case .income: return "Count it as money in"
         case .charity: return "Count it as a charity gift"
-        case .expense: return "Count it as a recurring living cost"
+        case .expense: return "A recurring living cost"
         case .other: return "Count it as something else"
         }
     }
@@ -440,10 +440,10 @@ public struct TransactionActionsSheet: View {
     private var actionGroups: [ActionGroup] {
         let isVerified = transaction.state == .verified
         let charitySubline = isVerified
-            ? "Counts it as a charity gift, out of weekly spending"
+            ? "Counts as a gift, out of spending"
             : "Counts as a charity gift"
         let deleteSubline = transaction.source == .manual
-            ? "Permanently deletes this hand-entered row"
+            ? "Permanently deletes this row"
             : "Moves this row to the Trash"
         // Build 69 (owner, Nov 24, 2026): every Actions sheet
         // option is one neutral ink — only Delete stands out, in
@@ -496,7 +496,7 @@ public struct TransactionActionsSheet: View {
                 // marking it current. Every other kind stays a
                 // plain "Current category" indicator.
                 let subline = transaction.kind == .expense
-                    ? "Tap to edit name, amount, and how often"
+                    ? "Tap to edit this expense"
                     : "Current category"
                 return SheetAction(id: .reclassifyTo(transaction.kind), label: Self.kindLabel(transaction.kind, charityName: charityName), subline: subline, colorHex: style.colorHex, icon: style.icon, isCurrent: true)
             }
@@ -545,8 +545,8 @@ public struct TransactionActionsSheet: View {
         case .refund:
             guard isAdmin else { return [] }
             let linkSubline = transaction.originalPurchaseId != nil
-                ? "Change or remove the purchase this refund is linked to"
-                : "Link this refund to the purchase it came from"
+                ? "Change or remove the link"
+                : "Link it to its purchase"
             let link = SheetAction(id: .linkRefund, label: "Link to Purchase", subline: linkSubline, colorHex: DesignTokens.inkHex, icon: "link")
             var group1 = [current(), link]
             group1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
@@ -636,8 +636,8 @@ public struct TransactionActionsSheet: View {
     private func eventFundRow(fund: EventFund?, isCurrent: Bool) -> some View {
         let label = fund?.name ?? "Regular Spending"
         let subline = fund == nil
-            ? "Counts as a purchase against weekly spending"
-            : "Counts against the fund, not weekly spending"
+            ? "Counts against weekly spending"
+            : "Against the fund, not spending"
         let chip = ZStack {
             RoundedRectangle(cornerRadius: 7)
                 .fill(DesignTokens.ink.opacity(0.12))
@@ -662,6 +662,11 @@ public struct TransactionActionsSheet: View {
                     Text(subline)
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
+                        // Owner, Dec 1, 2026 (one-line rule): the
+                        // wording is shortened to fit; this keeps
+                        // it on one line even for a long fund name.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 Spacer()
                 Image(systemName: "checkmark")
@@ -691,6 +696,11 @@ public struct TransactionActionsSheet: View {
                         Text(subline)
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
+                            // Owner, Dec 1, 2026 (one-line rule):
+                            // shortened to fit; stays on one line
+                            // even for a long fund name.
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -785,6 +795,9 @@ public struct TransactionActionsSheet: View {
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
+                    // Owner, Dec 1, 2026 (one-line rule): a long
+                    // name shrinks a little instead of clipping.
+                    .minimumScaleFactor(0.7)
                 Text(amount.text)
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(amount.color)
@@ -817,6 +830,9 @@ public struct TransactionActionsSheet: View {
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
+                    // Owner, Dec 1, 2026 (one-line rule): a long
+                    // name shrinks a little instead of clipping.
+                    .minimumScaleFactor(0.7)
                 Text(amount.text)
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(amount.color)
@@ -1199,7 +1215,7 @@ public struct TransactionActionsSheet: View {
                 }
             }
             if showsNonCountingNote {
-                Text("This row does not count toward weekly spending.")
+                Text("Doesn't count toward weekly spending.")
                     .font(.system(size: 14))
                     .foregroundStyle(DesignTokens.muted)
             }
@@ -1260,6 +1276,11 @@ public struct TransactionActionsSheet: View {
                 Text(action.subline)
                     .font(.system(size: 14))
                     .foregroundStyle(DesignTokens.muted)
+                    // Owner, Dec 1, 2026 (one-line rule): the
+                    // wording is shortened to fit; this keeps it
+                    // on one line even for a long fund name.
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             Spacer()
             Image(systemName: "checkmark")
@@ -1309,6 +1330,11 @@ public struct TransactionActionsSheet: View {
                         Text(action.subline)
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
+                            // Owner, Dec 1, 2026 (one-line rule):
+                            // shortened to fit; stays on one line
+                            // even for a long fund name.
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -1844,6 +1870,11 @@ public struct TransactionActionsSheet: View {
                                         Text(TransactionFormatting.displayMerchant(purchase.merchant))
                                             .font(.system(size: 16, weight: .bold))
                                             .foregroundStyle(DesignTokens.ink)
+                                            // Owner, Dec 1, 2026 (one-line
+                                            // rule): a long name shrinks a
+                                            // little instead of wrapping.
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
                                         Text("\(TransactionFormatting.formatCents(purchase.amountCents)) · \(TransactionFormatting.displayDay(purchase.date))")
                                             .font(.system(size: 14))
                                             .foregroundStyle(DesignTokens.muted)
