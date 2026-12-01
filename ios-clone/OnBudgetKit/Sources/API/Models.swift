@@ -236,7 +236,28 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
     /// Optional decode so rows fetched before the column existed
     /// still decode (a missing key decodes as nil).
     public let p2pMethod: String?
+    /// The merchant logo Plaid sent with this row (`logo_url`,
+    /// stored at sync — the raw Plaid logo URL, never downloaded
+    /// or re-hosted by the server). Nil when Plaid sent no logo
+    /// for the merchant, or the row was ingested before the
+    /// column existed — the icon falls back to the curated
+    /// favicon / monogram exactly as before. Optional decode so
+    /// rows fetched before the column existed still decode (a
+    /// missing key decodes as nil).
+    public let logoUrl: String?
     public let createdAt: String
+
+    /// The stored Plaid logo as a URL, or nil when there is none
+    /// or it is not a usable link. Only https links count — a
+    /// stored value with any other scheme (or an unparseable
+    /// string) is treated as no logo, never fetched.
+    public var plaidLogoURL: URL? {
+        guard let raw = logoUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let url = URL(string: raw),
+              url.scheme?.lowercased() == "https" else { return nil }
+        return url
+    }
 
     public var isInTrash: Bool { excluded || state == .excluded }
     /// A pending (provisional) refund restores nothing and is excluded
@@ -261,7 +282,7 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
         originalPurchaseId: UUID?, eventFundId: UUID? = nil,
         preExclusionState: String?, plaidPendingTransactionId: String?,
         plaidTransactionId: String?, createdAt: String,
-        p2pMethod: String? = nil
+        p2pMethod: String? = nil, logoUrl: String? = nil
     ) {
         self.id = id
         self.householdId = householdId
@@ -285,6 +306,7 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
         self.plaidTransactionId = plaidTransactionId
         self.createdAt = createdAt
         self.p2pMethod = p2pMethod
+        self.logoUrl = logoUrl
     }
 
     /// A copy of this row with a different kind — the optimistic
@@ -304,7 +326,7 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
             preExclusionState: preExclusionState,
             plaidPendingTransactionId: plaidPendingTransactionId,
             plaidTransactionId: plaidTransactionId, createdAt: createdAt,
-            p2pMethod: p2pMethod)
+            p2pMethod: p2pMethod, logoUrl: logoUrl)
     }
 
     /// A copy of this row with a different P2P method — the
@@ -326,7 +348,7 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
             preExclusionState: preExclusionState,
             plaidPendingTransactionId: plaidPendingTransactionId,
             plaidTransactionId: plaidTransactionId, createdAt: createdAt,
-            p2pMethod: method)
+            p2pMethod: method, logoUrl: logoUrl)
     }
 
     /// A copy of this row tagged to (or untagged from) an event
@@ -344,7 +366,7 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
             preExclusionState: preExclusionState,
             plaidPendingTransactionId: plaidPendingTransactionId,
             plaidTransactionId: plaidTransactionId, createdAt: createdAt,
-            p2pMethod: p2pMethod)
+            p2pMethod: p2pMethod, logoUrl: logoUrl)
     }
 
     /// Money-in row (owner, Nov 12, 2026): kind income / refund /
@@ -389,6 +411,7 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
         case plaidPendingTransactionId = "plaid_pending_transaction_id"
         case plaidTransactionId = "plaid_transaction_id"
         case p2pMethod = "p2p_method"
+        case logoUrl = "logo_url"
         case createdAt = "created_at"
     }
 }

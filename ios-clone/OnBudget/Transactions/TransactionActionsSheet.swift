@@ -693,6 +693,7 @@ public struct TransactionActionsSheet: View {
                     merchant: transaction.merchant,
                     isBankRow: transaction.kind == .transfer || transaction.kind == .payment,
                     p2pMethod: transaction.p2pMethod,
+                    plaidLogoURL: transaction.plaidLogoURL,
                     size: 34
                 )
                 Text(TransactionFormatting.displayMerchant(transaction.merchant))
@@ -724,6 +725,7 @@ public struct TransactionActionsSheet: View {
                     merchant: transaction.merchant,
                     isBankRow: transaction.kind == .transfer || transaction.kind == .payment,
                     p2pMethod: transaction.p2pMethod,
+                    plaidLogoURL: transaction.plaidLogoURL,
                     size: 34
                 )
                 Text(TransactionFormatting.displayMerchant(transaction.merchant))

@@ -3460,7 +3460,7 @@ private struct HomeCardSkeletonBody: View {
                     // logo — an unmapped merchant gets the monogram,
                     // never the bank logo.
                     isBankRow: row.kind == .transfer || row.kind == .payment,
-                    p2pMethod: row.p2pMethod)
+                    p2pMethod: row.p2pMethod, plaidLogoURL: row.plaidLogoURL)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(TransactionFormatting.displayMerchant(row.merchant))
                         .font(.system(size: 15, weight: .bold))

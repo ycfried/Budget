@@ -909,7 +909,7 @@ public struct ExpenseTagPickerSheet: View {
                                     // isBankRow is false and the
                                     // institution is nil; the
                                     // monogram fallback comes free.
-                                    TransactionIconView(merchant: tx.merchant, p2pMethod: tx.p2pMethod, size: 40)
+                                    TransactionIconView(merchant: tx.merchant, p2pMethod: tx.p2pMethod, plaidLogoURL: tx.plaidLogoURL, size: 40)
                                     Text(tx.merchant.uppercased())
                                         .font(.system(size: 15, weight: .semibold))
                                         .foregroundStyle(DesignTokens.ink)

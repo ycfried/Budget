@@ -361,6 +361,14 @@ public struct TransactionIconView: View {
     /// Zelle row ("CHONI MARASOW") still wears the Zelle logo.
     /// Nil falls back to the name match exactly as before.
     let p2pMethod: String?
+    /// The merchant logo Plaid sent with this row
+    /// (`transactions.logo_url`, stored at sync — `Transaction.
+    /// plaidLogoURL`, nil when Plaid sent no logo). It sits after
+    /// the P2P marker and before the curated favicon in the
+    /// resolution order (see `TransactionIconLookup.iconURL(for:
+    /// marker:logoURL:)`): a user-set custom icon and a removed
+    /// icon both still win over it.
+    let plaidLogoURL: URL?
     let size: CGFloat
 
     /// The shared favicon loader (build 34): cached images render
@@ -373,11 +381,12 @@ public struct TransactionIconView: View {
     /// and made a merchant-only call ambiguous — both inits matched
     /// it — so it was removed (CI run 42721951443); the one
     /// institutionName-first call site was reordered instead.
-    public init(merchant: String, institutionName: String? = nil, isBankRow: Bool = false, p2pMethod: String? = nil, size: CGFloat = 40) {
+    public init(merchant: String, institutionName: String? = nil, isBankRow: Bool = false, p2pMethod: String? = nil, plaidLogoURL: URL? = nil, size: CGFloat = 40) {
         self.institutionName = institutionName
         self.merchant = merchant
         self.isBankRow = isBankRow
         self.p2pMethod = p2pMethod
+        self.plaidLogoURL = plaidLogoURL
         self.size = size
     }
 
@@ -471,7 +480,7 @@ public struct TransactionIconView: View {
         // curated domain. (Build 57 removed the auto-guess: no
         // guessed domain is ever fetched or remembered — an
         // unmapped merchant keeps the monogram.)
-        .task(id: merchant) { TransactionIconLookup.recordNeedsIcon(merchant, marker: p2pMethod) }
+        .task(id: merchant) { TransactionIconLookup.recordNeedsIcon(merchant, marker: p2pMethod, logoURL: plaidLogoURL) }
     }
 
     /// Merchant icon first — a curated higher-resolution
@@ -492,8 +501,14 @@ public struct TransactionIconView: View {
     /// the Zelle favicon even though no keyword matches its
     /// name. A nil marker falls back to the name match exactly
     /// as before.
+    /// Plaid logo (owner, Dec 1, 2026): a row that carries one
+    /// resolves to it after the marker and before the curated
+    /// favicon — an unmapped merchant Plaid knows wears its
+    /// real logo instead of the monogram. A user-set custom
+    /// icon and a removed icon both still win over it (see
+    /// `TransactionIconLookup.iconURL(for:marker:logoURL:)`).
     private var faviconURL: URL? {
-        if let url = TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod) {
+        if let url = TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod, logoURL: plaidLogoURL) {
             return url
         }
         guard isBankRow,
@@ -510,8 +525,19 @@ public struct TransactionIconView: View {
     /// curated override with no domain — the disk cache still works
     /// (it is keyed by the favicon URL), only the Storage layer is
     /// skipped.
+    /// Plaid logo (owner, Dec 1, 2026): the Storage key stays the
+    /// resolved domain (curated domain, or the custom slug for an
+    /// owner-uploaded icon) — never the Plaid URL itself. That is
+    /// what lets a user-set custom icon win over the Plaid logo:
+    /// the Storage layer serves the upload before the loader ever
+    /// fetches the Plaid URL. An unmapped merchant has no domain,
+    /// so its Plaid logo loads straight from the URL (disk cache
+    /// + direct fetch, no Storage layer). A mapped merchant whose
+    /// favicon was already seeded in Storage keeps rendering that
+    /// seeded copy — the same brand's logo, and the Plaid logo
+    /// only ever changes what an UNMAPPED merchant shows.
     private var logoDomain: String? {
-        if TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod) != nil {
+        if TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod, logoURL: plaidLogoURL) != nil {
             return TransactionIconLookup.resolvedDomain(for: merchant, marker: p2pMethod)
         }
         guard isBankRow else { return nil }
