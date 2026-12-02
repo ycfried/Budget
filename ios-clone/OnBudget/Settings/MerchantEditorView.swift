@@ -82,6 +82,13 @@ final class MerchantEditorViewModel: ObservableObject {
     @Published var matchType = "exact"
     @Published var matchWords = ""
     @Published var fixedKind: String?
+    /// The frequency an expense rule stamps on future matching
+    /// rows (owner, Dec 1, 2026 — Counts-as + expense ordering):
+    /// picked once, when "Counts as" is Expense, and saved with
+    /// the rule via the 9-arg RPCs. Nil when the kind is not
+    /// Expense (or no frequency has been picked yet — Save
+    /// refuses an expense rule without one).
+    @Published var expenseFrequency: ExpenseFrequency?
     @Published var selectedMethod: P2PMethodChoice?
     /// Whether the Payment Method chips are dropped down. NEVER
     /// auto-shown (owner, Dec 1, 2026): the row below is the only
@@ -157,6 +164,7 @@ final class MerchantEditorViewModel: ObservableObject {
     private var loadedMatch = "exact"
     private var loadedWords = ""
     private var loadedKind: String?
+    private var loadedFrequency: ExpenseFrequency?
     private var loadedMethod: String?
     private var loadedScope: [String]?
     private var loadedIconDomain: String?
@@ -362,6 +370,7 @@ final class MerchantEditorViewModel: ObservableObject {
         matchType = entry.matchType
         matchWords = entry.matchWords
         fixedKind = entry.fixedKind
+        expenseFrequency = entry.backingRule?.expenseFrequency
         selectedMethod = entry.p2pMethod.flatMap { P2PMethodChoice(rawValue: $0) }
         scopeSuffixes = entry.scopeSuffixes
         iconDomain = entry.iconDomain
@@ -374,6 +383,7 @@ final class MerchantEditorViewModel: ObservableObject {
         loadedMatch = entry.matchType
         loadedWords = entry.matchWords
         loadedKind = entry.fixedKind
+        loadedFrequency = entry.backingRule?.expenseFrequency
         loadedMethod = entry.p2pMethod
         loadedScope = entry.scopeSuffixes
         loadedIconDomain = entry.iconDomain
@@ -532,6 +542,16 @@ final class MerchantEditorViewModel: ObservableObject {
                 return false
             }
         }
+        // An expense rule needs its frequency, picked once here
+        // (owner, Dec 1, 2026 — expense-label rule): no silent
+        // default, so Save refuses until one is picked. Away from
+        // Expense nothing is saved — the frequency is nil there.
+        let frequencyValue = fixedKind == "expense" ? expenseFrequency?.rawValue : nil
+        if fixedKind == "expense", expenseFrequency == nil {
+            formError = "Pick how often — an expense rule needs a frequency."
+            return false
+        }
+        }
         // Nothing changed: a red toast, never a green success
         // toast, never silence (naming rule point 7 + the
         // owner, Nov 30, 2026 red-toast rule). The form stays open.
@@ -540,6 +560,7 @@ final class MerchantEditorViewModel: ObservableObject {
             && matchType == loadedMatch
             && (matchType == "includes" ? MerchantDisplayName.key(words) == MerchantDisplayName.key(loadedWords) : true)
             && fixedKind == loadedKind
+            && expenseFrequency == loadedFrequency
             && methodValue == loadedMethod
             && !scopeChanged
             && iconValue == loadedIconDomain {
@@ -564,16 +585,20 @@ final class MerchantEditorViewModel: ObservableObject {
                 // Re-renaming edits the SAME rule (match by
                 // pattern and by display name) — never spawns a
                 // second one. Saving re-applies the rule to
-                // matching rows server-side. The 8-arg overload
-                // carries the method, the scope and the icon
-                // together (the rule-scope contract, owner, Dec 1,
-                // 2026, extended to the icon); a nil method /
-                // scope / icon clears it — nil only ever means
-                // nothing was taught, so the clear is a no-op —
-                // and a nil scope clears it back to all accounts.
-                // The 8-arg form takes all 8 args (server PR
-                // #126: no default on p_icon_domain, or live
-                // calls go ambiguous).
+                // matching rows server-side. The 9-arg overload
+                // carries the method, the scope, the icon domain
+                // and the expense frequency together (the
+                // rule-scope contract, owner, Dec 1, 2026, plus
+                // the expense-frequency contract); a nil method
+                // clears it — nil only ever means no method was
+                // taught, so the clear is a no-op — and a nil
+                // scope clears it back to all accounts, a nil
+                // frequency back to no frequency (a rule changed
+                // away from Expense drops its frequency). The
+                // icon domain is the form's current icon
+                // (iconValue — a newly picked or pasted icon, or
+                // the loaded one) — the overload SETS it, so
+                // passing null would wipe a stored domain.
                 let pattern = matchType == "includes" ? words : bankName
                 try await client.rpcs.updateMerchantRule(
                     pRuleId: rule.id,
@@ -583,7 +608,8 @@ final class MerchantEditorViewModel: ObservableObject {
                     pPattern: pattern,
                     pP2PMethod: methodValue,
                     pScopeSuffixes: scopeSuffixes,
-                    pIconDomain: iconValue
+                    pIconDomain: iconValue,
+                    pExpenseFrequency: frequencyValue
                 )
                 // The success toast fires only when the re-read
                 // rule carries everything this save wrote — the
@@ -615,13 +641,14 @@ final class MerchantEditorViewModel: ObservableObject {
                     showToast("Nothing matched — check the words to match.", .error)
                     return false
                 }
-                // A chosen payment method, scope or icon rides a
-                // follow-up update on the rule the rename just
-                // taught (the rename RPC carries none of them). A
-                // failed follow-up keeps the form open on the saved
-                // rule, so the method / scope / icon can be
-                // retried — the name itself already saved.
-                if methodValue != nil || scopeSuffixes != nil || iconValue != nil {
+                // A chosen payment method, scope, icon or expense
+                // frequency rides a follow-up update on the rule
+                // the rename just taught (the rename RPC carries
+                // none of them). A failed follow-up keeps the form
+                // open on the saved rule, so the method / scope /
+                // icon / frequency can be retried — the name itself
+                // already saved.
+                if methodValue != nil || scopeSuffixes != nil || iconValue != nil || frequencyValue != nil {
                     await load()
                     if let rule = entry?.backingRule {
                         do {
@@ -633,10 +660,11 @@ final class MerchantEditorViewModel: ObservableObject {
                                 pPattern: rule.patternText,
                                 pP2PMethod: methodValue,
                                 pScopeSuffixes: scopeSuffixes,
-                                pIconDomain: iconValue
+                                pIconDomain: iconValue,
+                                pExpenseFrequency: frequencyValue
                             )
                         } catch {
-                            showToast("Name saved, but the payment method, scope or icon didn't stick. Try again.", .error)
+                            showToast("Name saved, but the payment method, scope, icon or frequency didn't stick. Try again.", .error)
                             return false
                         }
                     }
@@ -662,7 +690,8 @@ final class MerchantEditorViewModel: ObservableObject {
                     pFixedKind: fixedKind,
                     pP2PMethod: methodValue,
                     pScopeSuffixes: scopeSuffixes,
-                    pIconDomain: iconValue
+                    pIconDomain: iconValue,
+                    pExpenseFrequency: frequencyValue
                 )
                 guard await verifySaved(ruleId: createdId, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
                     showToast("Saved, but the icon didn't stick. Try again.", .error)
@@ -1035,6 +1064,7 @@ struct MerchantEditorView: View {
                         showAsSection
                         matchesSection
                         countsAsSection
+                        expenseFrequencySection
                         iconSection
                         paymentMethodSection
                         includedSpellingsSection
@@ -1394,19 +1424,89 @@ struct MerchantEditorView: View {
 
     /// "Counts as": one row with the picker only — the section
     /// header is the label, so the repeated "Counts as" row label
-    /// is gone (owner, Dec 1, 2026).
+    /// is gone (owner, Dec 1, 2026). Owner, Dec 1, 2026
+    /// (Counts-as + expense ordering): everyday kinds first —
+    /// Purchase, Expense, Income, Charity, Refund, Transfer —
+    /// then a "More kinds" section with Payment and Cash Back.
+    /// Fund Charge is gone (see MerchantEntries.fixedKindOptions).
     private var countsAsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionLabel("Counts as")
             Picker("", selection: $viewModel.fixedKind) {
                 Text("No Fixed Kind").tag(nil as String?)
-                ForEach(MerchantEntries.fixedKindOptions, id: \.raw) { option in
+                ForEach(MerchantEntries.countsAsOptions, id: \.raw) { option in
                     Text(option.label).tag(option.raw as String?)
+                }
+                Section("More kinds") {
+                    ForEach(MerchantEntries.countsAsMoreOptions, id: \.raw) { option in
+                        Text(option.label).tag(option.raw as String?)
+                    }
                 }
             }
             .pickerStyle(.menu)
             .labelsHidden()
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: viewModel.fixedKind) { _, new in
+                // Away from Expense the frequency picker hides
+                // and nothing is saved — a stale frequency must
+                // never ride along on a non-expense rule.
+                if new != "expense" {
+                    viewModel.expenseFrequency = nil
+                }
+            }
+        }
+    }
+
+    /// "How Often": the frequency an expense rule stamps on
+    /// future matching rows (owner, Dec 1, 2026 — Counts-as +
+    /// expense ordering). Shown only while "Counts as" is
+    /// Expense; the frequency is picked ONCE here, when the rule
+    /// is set, and future rows use it with no asking per row.
+    /// Required — Save refuses an expense rule without one, so
+    /// there is no silent default.
+    @ViewBuilder
+    private var expenseFrequencySection: some View {
+        if viewModel.fixedKind == "expense" {
+            VStack(alignment: .leading, spacing: 8) {
+                FieldLabel("How Often", required: true)
+                Text("Future expenses from this merchant repeat this often.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(DesignTokens.muted)
+                VStack(spacing: 0) {
+                    ForEach(ExpenseFrequency.allCases, id: \.self) { option in
+                        matchRadioRow(
+                            isSelected: viewModel.expenseFrequency == option,
+                            title: option.displayName,
+                            example: Self.frequencyExample(option)
+                        ) {
+                            viewModel.expenseFrequency = option
+                        }
+                        if option != ExpenseFrequency.allCases.last {
+                            Divider()
+                                .padding(.leading, 42)
+                        }
+                    }
+                }
+                .background(DesignTokens.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(DesignTokens.border, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+        }
+    }
+
+    /// The one-line meaning of a rule frequency (the picker has
+    /// no amount, so there is no monthly figure to show here —
+    /// the expense editor shows that per row instead).
+    private static func frequencyExample(_ frequency: ExpenseFrequency) -> String {
+        switch frequency {
+        case .weekly: return "Every week"
+        case .monthly: return "Every month"
+        case .quarterly: return "Every three months"
+        case .yearly: return "Every year"
+        case .oneTime: return "Just once — it does not repeat"
         }
     }
 

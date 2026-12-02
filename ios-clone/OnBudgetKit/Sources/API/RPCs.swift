@@ -1175,7 +1175,7 @@ extension RPCClient {
     // Teachable rename + saved list. All four RPCs are admin-only
     // server-side. `pFixedKind` is one of charge / refund /
     // fund_charge / payment / cashback / charity / transfer /
-    // income, or nil for name-only. The server stores display
+    // income / expense, or nil for name-only. The server stores display
     // names UPPER (like every `transactions.merchant` value).
 
     /// `create_merchant_rule(p_household_id, p_pattern,
@@ -1229,13 +1229,17 @@ extension RPCClient {
         ])
     }
 
-    /// `create_merchant_rule` 8-arg overload (owner, Dec 1, 2026 —
-    /// merchant icons): same as the 7-arg overload plus
-    /// `p_icon_domain` — the icon domain saved with the rule (a
-    /// real domain, or a Storage slug for an upload), or null
-    /// for no icon. Written against the server contract; the
-    /// server half lands in parallel.
-    public func createMerchantRule(pHouseholdId: UUID, pPattern: String, pMatchType: String, pDisplayName: String, pFixedKind: String?, pP2PMethod: String?, pScopeSuffixes: [String]?, pIconDomain: String?) async throws -> UUID {
+    /// `create_merchant_rule` 9-arg overload (owner, Dec 1, 2026 —
+    /// Counts-as + expense ordering): same as the 8-arg overload
+    /// plus `p_expense_frequency` as the 9th argument — the
+    /// frequency an expense rule stamps on future matching rows
+    /// ('weekly' | 'monthly' | 'quarterly' | 'yearly' |
+    /// 'one_time'), or null when the rule is not an expense rule.
+    /// The app passes the picked frequency when fixed_kind is
+    /// 'expense', else null. `p_icon_domain` (8th) is the rule's
+    /// server-side icon domain — the app carries the loaded value
+    /// through, nil for a new rule; the editor never sets it.
+    public func createMerchantRule(pHouseholdId: UUID, pPattern: String, pMatchType: String, pDisplayName: String, pFixedKind: String?, pP2PMethod: String?, pScopeSuffixes: [String]?, pIconDomain: String?, pExpenseFrequency: String?) async throws -> UUID {
         try await callScalar(name: "create_merchant_rule", params: [
             "p_household_id": pHouseholdId.uuidString,
             "p_pattern": pPattern,
@@ -1245,6 +1249,7 @@ extension RPCClient {
             "p_p2p_method": pP2PMethod ?? NSNull(),
             "p_scope_suffixes": pScopeSuffixes ?? NSNull(),
             "p_icon_domain": pIconDomain ?? NSNull(),
+            "p_expense_frequency": pExpenseFrequency ?? NSNull(),
         ])
     }
 
@@ -1356,15 +1361,17 @@ extension RPCClient {
         ])
     }
 
-    /// `update_merchant_rule` 8-arg overload (owner, Dec 1, 2026 —
-    /// merchant icons): same as the 7-arg overload plus
-    /// `p_icon_domain` — the icon domain saved with the rule (a
-    /// real domain, or a Storage slug for an upload). Null CLEARS
-    /// the icon domain, like null clears the method and the scope
-    /// above — callers must always pass the current domain, never
-    /// null when one is set. Written against the server contract;
-    /// the server half lands in parallel.
-    public func updateMerchantRule(pRuleId: UUID, pDisplayName: String, pFixedKind: String?, pMatchType: String, pPattern: String?, pP2PMethod: String?, pScopeSuffixes: [String]?, pIconDomain: String?) async throws {
+    /// `update_merchant_rule` 9-arg overload (owner, Dec 1, 2026 —
+    /// Counts-as + expense ordering): same as the 8-arg overload
+    /// plus `p_expense_frequency` as the 9th argument — the
+    /// frequency an expense rule stamps on future matching rows,
+    /// or null when the rule is not an expense rule (null clears
+    /// it, so a rule changed away from Expense drops its
+    /// frequency). `p_icon_domain` (8th) is carried through from
+    /// the loaded rule — the overload SETS it, so passing null
+    /// would wipe a stored icon domain the editor never shows.
+    /// The server half is live (verified Dec 1, 2026 via pg_proc).
+    public func updateMerchantRule(pRuleId: UUID, pDisplayName: String, pFixedKind: String?, pMatchType: String, pPattern: String?, pP2PMethod: String?, pScopeSuffixes: [String]?, pIconDomain: String?, pExpenseFrequency: String?) async throws {
         try await callVoid(name: "update_merchant_rule", params: [
             "p_rule_id": pRuleId.uuidString,
             "p_display_name": pDisplayName,
@@ -1374,6 +1381,7 @@ extension RPCClient {
             "p_p2p_method": pP2PMethod ?? NSNull(),
             "p_scope_suffixes": pScopeSuffixes ?? NSNull(),
             "p_icon_domain": pIconDomain ?? NSNull(),
+            "p_expense_frequency": pExpenseFrequency ?? NSNull(),
         ])
     }
 

@@ -1792,6 +1792,14 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
     /// app never read the column, so the Review chips and the
     /// Merchants editor could not agree.
     public let p2pMethod: String?
+    /// The frequency an expense rule stamps on future matching
+    /// rows (`merchant_rules.expense_frequency`, owner, Dec 1,
+    /// 2026 — Counts-as + expense ordering): weekly / monthly /
+    /// quarterly / yearly / one_time, or nil when the rule is not
+    /// an expense rule (or was taught before the column existed).
+    /// Decoded from the raw string so an unknown value degrades
+    /// to nil instead of failing the whole rule decode.
+    public let expenseFrequency: ExpenseFrequency?
     /// The card suffixes this rule applies to
     /// (`merchant_rules.scope_suffixes`, owner, Dec 1, 2026 —
     /// merchant-editor rethink): nil means all accounts (today's
@@ -1819,6 +1827,7 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
         case displayName = "display_name"
         case fixedKind = "fixed_kind"
         case p2pMethod = "p2p_method"
+        case expenseFrequency = "expense_frequency"
         case scopeSuffixes = "scope_suffixes"
         case iconDomain = "icon_domain"
         case createdAt = "created_at"
@@ -1835,6 +1844,11 @@ public struct MerchantRule: Equatable, Codable, Identifiable {
         displayName = try container.decode(String.self, forKey: .displayName)
         fixedKind = try container.decodeIfPresent(String.self, forKey: .fixedKind)
         p2pMethod = try container.decodeIfPresent(String.self, forKey: .p2pMethod)
+        if let rawFrequency = try container.decodeIfPresent(String.self, forKey: .expenseFrequency) {
+            expenseFrequency = ExpenseFrequency(rawValue: rawFrequency)
+        } else {
+            expenseFrequency = nil
+        }
         scopeSuffixes = try container.decodeIfPresent([String].self, forKey: .scopeSuffixes)
         iconDomain = try container.decodeIfPresent(String.self, forKey: .iconDomain)
         createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
@@ -1878,6 +1892,11 @@ public enum ExpenseFrequency: String, Codable, CaseIterable, Sendable {
     case monthly
     case quarterly
     case yearly
+    /// A one-off cost (owner, Dec 1, 2026 — expense-label rule):
+    /// it does not recur, so its monthly figure is $0.00
+    /// (monthlyFactor 0). Raw value "one_time" per the
+    /// server contract (merchant_rules.expense_frequency CHECK).
+    case oneTime = "one_time"
 
     public var displayName: String {
         switch self {
@@ -1885,6 +1904,7 @@ public enum ExpenseFrequency: String, Codable, CaseIterable, Sendable {
         case .monthly: return "Monthly"
         case .quarterly: return "Quarterly"
         case .yearly: return "Yearly"
+        case .oneTime: return "One-Time"
         }
     }
 
@@ -1895,6 +1915,7 @@ public enum ExpenseFrequency: String, Codable, CaseIterable, Sendable {
         case .monthly: return 1
         case .quarterly: return 1.0 / 3.0
         case .yearly: return 1.0 / 12.0
+        case .oneTime: return 0
         }
     }
 }
@@ -1904,8 +1925,8 @@ public enum ExpenseFrequency: String, Codable, CaseIterable, Sendable {
 /// recurring details the Expenses list and the Calculator read.
 /// One row per tagged transaction (unique on transaction_id); the
 /// name + amount are prefilled from the transaction at tag time
-/// and editable in the expense editor; the frequency defaults to
-/// monthly. The linked transaction's own amount is never touched
+/// and editable in the expense editor; the frequency is picked at
+/// label time (owner, Dec 1, 2026 — required, no default). The linked transaction's own amount is never touched
 /// — the expense amount is the recurring amount. Build 78 (owner,
 /// Nov 25, 2026): an expense created from scratch has NO linked
 /// transaction (transactionId nil) — the server stores NULL.

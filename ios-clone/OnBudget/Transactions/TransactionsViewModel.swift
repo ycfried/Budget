@@ -259,6 +259,19 @@ public final class TransactionsViewModel {
     /// it once the Actions sheet has dismissed. Nil otherwise;
     /// the editor clears it on dismiss.
     public var taggedExpense: RecurringExpense?
+    /// The expense draft for the Actions sheet's Expense row
+    /// (owner, Dec 1, 2026 — expense-label rule): the editor
+    /// opens FIRST, with this draft (name + amount prefilled
+    /// from the row, frequency unpicked), and Save tags the row
+    /// with the frequency the user picked there. Waiting for the
+    /// sheet to finish dismissing, like pendingTaggedExpense —
+    /// the editor opens from the Actions sheet's onDismiss, not
+    /// from a sleep. A plain close leaves it nil and tags nothing.
+    public var pendingExpenseDraft: RecurringExpense?
+    /// The draft the editor is showing now (the owning view moves
+    /// pendingExpenseDraft here once the Actions sheet has
+    /// dismissed); the editor clears it on dismiss.
+    public var expenseDraft: RecurringExpense?
     /// The expense tagged in the Actions sheet, waiting for the
     /// sheet to finish dismissing (owner, Nov 25, 2026 — same
     /// fix as build 78 item 9): the editor opens from the
@@ -1661,40 +1674,61 @@ public final class TransactionsViewModel {
 
     // MARK: - Recurring expenses (build 67, owner Nov 23, 2026)
 
-    /// Tag a money-out transaction as a recurring Expense (the
-    /// Actions sheet's Expense row, after the reclassify reason).
-    /// The RPC reclassifies to kind 'expense' (admin only, 35-day
-    /// lock, same guards as reclassify) and creates the expense
-    /// row at Monthly — name and amount prefilled from the
-    /// transaction, exactly what the server stored. Returns the
-    /// created expense so the caller can open the editor for it;
-    /// nil when the tag failed (the error is already shown).
-    /// The list reloads, so the week figures drop the expense
-    /// from spending at once (Home and Transactions read the
-    /// same total — the F-1 rule). No toast here: the editor
-    /// opening IS the confirmation.
-    public func tagExpense(_ transaction: Transaction, reason: String) async -> RecurringExpense? {
+    /// Tag a money-out transaction as a recurring Expense — the
+    /// Actions sheet's Expense row, AFTER the editor: the editor
+    /// opens first with a draft (name + amount prefilled, frequency
+    /// unpicked), and Save lands here with the name, amount and
+    /// frequency the user picked (owner, Dec 1, 2026 —
+    /// expense-label rule: the frequency is REQUIRED at label
+    /// time, no silent monthly default — the old tagExpense that
+    /// hardcoded .monthly is gone). The RPC reclassifies to kind
+    /// 'expense' (admin only, 35-day lock, same guards as
+    /// reclassify) and creates the expense row at the chosen
+    /// frequency; name / amount edits from the editor are then
+    /// applied the same way updateExpense applies them (the
+    /// merchant rename + the expense update). Returns true only
+    /// when the tag committed — the editor stays open on false
+    /// (a failed tag never dismisses the form). The list reloads,
+    /// so the week figures drop the expense from spending at once
+    /// (Home and Transactions read the same total — the F-1 rule).
+    public func tagExpenseWithDetails(_ transaction: Transaction, name: String, amountCents: Int, frequency: ExpenseFrequency) async -> Bool {
         guard isAdmin else {
             showAlert(title: "Admin Only", message: "Only the admin can tag transactions as expenses.")
-            return nil
+            return false
         }
         do {
             let expenseId = try await client.rpcs.tagTransactionExpense(
-                pTransactionId: transaction.id, pFrequency: .monthly, pReason: reason)
-            // Owner, Nov 25, 2026 — same fix as build 78 item 9:
-            // the reload runs in the background — the caller opens
-            // the editor from the returned expense at once, instead
-            // of waiting on the full re-fetch.
-            Task { await reloadAfterMutation() }
-            return RecurringExpense(
+                pTransactionId: transaction.id, pFrequency: frequency, pReason: "")
+            let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let expense = RecurringExpense(
                 id: expenseId, householdId: householdId, transactionId: transaction.id,
-                name: transaction.merchant, amountCents: transaction.amountCents, frequency: .monthly)
+                name: displayName, amountCents: amountCents, frequency: frequency)
+            // The editor's name / amount, applied like
+            // updateExpense: the name renames the merchant
+            // (display name, everywhere), the amount is the
+            // recurring amount — the linked transaction's own
+            // amount is never touched. Skipped when the editor
+            // kept the prefilled values, so the common path is
+            // one RPC, not two.
+            if MerchantDisplayName.key(displayName) != MerchantDisplayName.key(transaction.merchant)
+                || amountCents != transaction.amountCents {
+                if MerchantDisplayName.key(displayName) != MerchantDisplayName.key(transaction.merchant) {
+                    try await MerchantRename.applyMerchantDisplayName(
+                        client: client, householdId: householdId, bankName: transaction.merchant,
+                        transactionId: transaction.id, displayName: displayName)
+                }
+                try await client.rpcs.updateRecurringExpense(
+                    pExpenseId: expense.id, pName: displayName, pAmountCents: amountCents, pFrequency: frequency)
+            }
+            confirm("Expense tagged.", kind: .success)
+            await reloadAfterMutation()
+            return true
         } catch let error as OnBudgetError {
             fail(title: "Could Not Tag as Expense", message: error.displayMessage)
-            return nil
+            return false
         } catch {
             fail(title: "Could Not Tag as Expense", message: OnBudgetError.displayMessage(for: error))
-            return nil
+            return false
         }
     }
 

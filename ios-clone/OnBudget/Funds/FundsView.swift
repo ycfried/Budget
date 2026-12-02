@@ -3111,6 +3111,12 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// tag, then opens the editor for the new expense.
     @State private var showExpensePicker = false
     @State private var editorExpense: RecurringExpense?
+    /// Owner, Dec 1, 2026 (expense-label rule): whether the
+    /// open editor is a TAG DRAFT from the picker (not yet
+    /// tagged — Save tags it with the picked frequency) rather
+    /// than an existing expense. Set when the picker hands a
+    /// draft over, cleared when a list row is tapped instead.
+    @State private var editorExpenseIsDraft = false
     /// The blank expense being created from scratch (owner,
     /// Nov 26, 2026): the Calculator's manual "Create a New
     /// Expense" opens the same editor ExpensesListView uses.
@@ -3695,6 +3701,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                         // as the create/tag flows.
                         Button {
                             editorExpense = expense
+                            editorExpenseIsDraft = false
                         } label: {
                             HStack(spacing: 4) {
                                 Text(expense.name)
@@ -3815,16 +3822,17 @@ public struct WeeklyBudgetCalculatorContent: View {
             // from the picker's onDismiss — the picker is fully
             // gone by then, so there is no sheet-dismiss
             // collision and no 400ms sleep (see pendingExpense).
+            // Owner, Dec 1, 2026 (expense-label rule): the picker
+            // hands over a DRAFT, not a tagged expense — nothing
+            // is tagged until the editor's Save picks a frequency.
             if let pending = pendingExpense {
                 pendingExpense = nil
                 editorExpense = pending
+                editorExpenseIsDraft = true
             }
         }) {
             ExpenseTagPickerSheet(
                 viewModel: viewModel,
-                onTag: { transaction in
-                    await viewModel.tagExpense(transaction, reason: "")
-                },
                 onTagged: { expense in
                     pendingExpense = expense
                 },
@@ -3835,19 +3843,36 @@ public struct WeeklyBudgetCalculatorContent: View {
             ExpenseEditorSheet(
                 expense: expense,
                 onSave: { name, amountCents, frequency in
-                    await viewModel.updateExpense(expense, name: name, amountCents: amountCents, frequency: frequency)
+                    // Owner, Dec 1, 2026 (expense-label rule): a
+                    // DRAFT saves by tagging the row with the
+                    // picked frequency — nothing was tagged when
+                    // the picker handed it over. An existing
+                    // expense saves the usual way.
+                    if editorExpenseIsDraft {
+                        guard let transactionId = expense.transactionId,
+                              let transaction = viewModel.allTransactions.first(where: { $0.id == transactionId }) else {
+                            return false
+                        }
+                        return await viewModel.tagExpense(transaction, name: name, amountCents: amountCents, frequency: frequency)
+                    }
+                    return await viewModel.updateExpense(expense, name: name, amountCents: amountCents, frequency: frequency)
                 },
                 onRemove: {
-                    await viewModel.removeExpense(expense)
+                    guard !editorExpenseIsDraft else { return false }
+                    return await viewModel.removeExpense(expense)
                 },
-                onClose: { editorExpense = nil }
+                onClose: { editorExpense = nil },
+                isNew: editorExpenseIsDraft,
+                requireFrequencyChoice: editorExpenseIsDraft
             )
         }
         // Owner, Nov 26, 2026: create an expense from scratch —
-        // blank name, $0.00, monthly, NO Remove (nothing to remove
-        // yet). Save creates it via the view model's createExpense
-        // (the create_recurring_expense path) — the same blank
-        // editor ExpensesListView opens.
+        // blank name, $0.00, frequency unpicked, NO Remove
+        // (nothing to remove yet). Save creates it via the view
+        // model's createExpense (the create_recurring_expense
+        // path) — the same blank editor ExpensesListView opens.
+        // Owner, Dec 1, 2026 (expense-label rule): the frequency
+        // is required here too — no monthly default.
         .sheet(item: $newExpense) { expense in
             ExpenseEditorSheet(
                 expense: expense,
@@ -3856,7 +3881,8 @@ public struct WeeklyBudgetCalculatorContent: View {
                 },
                 onRemove: { false },
                 onClose: { newExpense = nil },
-                isNew: true
+                isNew: true,
+                requireFrequencyChoice: true
             )
         }
     }
