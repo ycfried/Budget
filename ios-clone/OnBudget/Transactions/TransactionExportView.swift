@@ -635,6 +635,12 @@ public struct TransactionExportView: View {
         }
         let scopeRows = rowsForScope
         let fundNames = viewModel.fundNames
+        // Display names (owner, Dec 2, 2026 — display follows
+        // aliases): hoisted with the fund names, because the
+        // detached task below cannot read the MainActor-isolated
+        // view model without await.
+        let merchantRules = viewModel.merchantRules
+        let merchantAliases = viewModel.merchantAliases
         let household = resolvedHouseholdName ?? "Household"
         let chosenFormat = format
         isGenerating = true
@@ -643,7 +649,7 @@ public struct TransactionExportView: View {
             let data: Data
             switch chosenFormat {
             case .csv:
-                data = Data(TransactionExport.csvString(transactions: scopeRows, fundNames: fundNames, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases).utf8)
+                data = Data(TransactionExport.csvString(transactions: scopeRows, fundNames: fundNames, rules: merchantRules, aliases: merchantAliases).utf8)
             case .pdf:
                 // Build 74: the filter rides into the statement
                 // as its subtitle (the "when" chip is left out —
@@ -656,8 +662,8 @@ public struct TransactionExportView: View {
                     transactions: scopeRows,
                     householdName: household,
                     filterLine: filterChips.isEmpty ? nil : filterChips.joined(separator: " · "),
-                    rules: viewModel.merchantRules,
-                    aliases: viewModel.merchantAliases
+                    rules: merchantRules,
+                    aliases: merchantAliases
                 )
                 data = TransactionExportPDFRenderer.data(statement: statement)
             }
