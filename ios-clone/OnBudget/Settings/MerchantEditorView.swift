@@ -1548,6 +1548,14 @@ struct MerchantEditorView: View {
     /// and Upload wear different treatments (outline blue vs
     /// grey tertiary) — no two adjacent buttons share a
     /// treatment. Icons stay per-device for this build.
+    ///
+    /// Owner, Dec 1, 2026 — "Buttons should all be the same
+    /// size": all three icon-row buttons share 15pt semibold +
+    /// 13pt vertical padding, so they are exactly the same
+    /// height, and each carries maxWidth .infinity, so the
+    /// HStack gives each exactly one third of the row (one half
+    /// when only two show). Only the treatments differ — blue
+    /// outline, grey tertiary, destructive red — never the size.
     private var iconSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionLabel("Icon")
@@ -1577,17 +1585,26 @@ struct MerchantEditorView: View {
                     viewModel.showingIconChooser = true
                 }
                 .buttonStyle(OutlineButtonStyle())
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
                 .disabled(viewModel.isUploadingIcon)
                 Button(viewModel.hasIcon ? "Change Icon" : "Upload Icon") {
                     viewModel.beginIconUpload()
                 }
                 .buttonStyle(TertiaryButtonStyle())
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
                 .disabled(viewModel.isUploadingIcon)
                 if viewModel.hasRemovableIcon {
                     Button("Remove Icon") {
                         Task { await viewModel.removeIcon() }
                     }
-                    .buttonStyle(DangerButtonStyle())
+                    .buttonStyle(IconRowDangerButtonStyle())
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.9)
                     .disabled(viewModel.isUploadingIcon)
                 }
             }
@@ -1623,6 +1640,31 @@ struct MerchantEditorView: View {
                     .foregroundStyle(DesignTokens.muted)
                     .lineLimit(1)
             }
+        }
+    }
+
+    /// Remove Icon button for the icon row only — mirrors
+    /// DangerButtonStyle's destructive red treatment (soft-red
+    /// bg, standard destructive red text) at the row's shared
+    /// metrics: 15pt semibold, 13pt vertical padding, 12pt
+    /// horizontal padding, maxWidth .infinity, radius 10.
+    /// 12pt horizontal (not the shared styles' 18pt) so
+    /// "Remove Icon" fits on one line in its third on the
+    /// narrowest iPhone; the call-site minimumScaleFactor(0.9)
+    /// is the backstop for the longest labels. Owner, Dec 1,
+    /// 2026 — "Buttons should all be the same size".
+    private struct IconRowDangerButtonStyle: ButtonStyle {
+        func makeBody(configuration: ButtonStyle.Configuration) -> some View {
+            configuration.label
+                .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(DesignTokens.errorText)
+                .padding(.vertical, 13)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity)
+                .background(DesignTokens.errorBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .opacity(configuration.isPressed ? 0.85 : 1.0)
         }
     }
 
