@@ -225,7 +225,7 @@ Deno.serve(async (req) => {
 
     const { data: household, error: hhErr } = await supabase
       .from('households')
-      .select('base_allowance_cents, created_at')
+      .select('base_allowance_cents, weekly_set_aside_cents, created_at')
       .eq('id', householdId)
       .single();
     if (hhErr || !household) return json({ error: 'household not found' }, 404);
@@ -285,6 +285,18 @@ Deno.serve(async (req) => {
     }
     const closeByWeek = new Map(closes.map((c: any) => [c.week_start, c]));
     const thisClose = closeByWeek.get(weekStart);
+
+    // Weekly set-aside (owner, Dec 2, 2026 — spec §3.9): the week's
+    // spendable Available is the base less this week's debt payment
+    // less the set-aside. A closed week is frozen by its snapshot —
+    // today's set-aside never rewrites it — so only open weeks are
+    // netted. NULL (column not yet migrated) reads as 0: the old
+    // figure. The engine itself is untouched: only the two response
+    // fields below are netted, so earnedSurplus / newDebt (which
+    // week-close reads from the engine directly) never see the
+    // set-aside here — week-close nets the surplus itself (PR #131),
+    // exactly once.
+    const setAsideCents = thisClose ? 0 : Math.max(0, household.weekly_set_aside_cents ?? 0);
 
     // Temporary increases for the requested week (server-side).
     const { data: temps, error: tempErr } = await supabase
@@ -581,12 +593,13 @@ Deno.serve(async (req) => {
     // is visible instead of silent.
     return json({
       week_start: weekStart,
-      base_available_cents: result.baseAvailable,
+      base_available_cents: result.baseAvailable - setAsideCents,
       temp_cents: result.T,
       carried_debt_cents: result.D,
       debt_payment_cents: result.debtPayment,
       charges_cents: result.C,
-      available_cents: result.available,
+      available_cents: result.available - setAsideCents,
+      weekly_set_aside_cents: setAsideCents,
       week_locked: weekLocked,
       pending_refund_excluded_cents: pendingExcluded,
       unlinked_excess_cents: unlinkedExcessCents,
