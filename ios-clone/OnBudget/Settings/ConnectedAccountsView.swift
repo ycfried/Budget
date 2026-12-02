@@ -914,10 +914,15 @@ struct ConnectedAccountsView: View {
                 // Build 68 (item 7/13): 48pt+ tall, 14pt horizontal
                 // / 14pt vertical padding, 12pt radius.
                 .font(.system(size: 17))
-                .padding(.horizontal, 14)
+                .padding(.leading, 14)
+                .padding(.trailing, 36)
                 .padding(.vertical, 14)
                 .background(Color(.systemGray6))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                // Audit, Dec 1, 2026: the clear ×, like the
+                // name fields — the trailing 36pt is permanently
+                // reserved for it.
+                .fieldClearButton(text: $viewModel.nicknameText, label: "Clear nickname")
             // Build 70, item 5 (owner, Nov 24, 2026): the Cancel
             // button is gone — the SheetHeader X + swipe-right
             // dismiss without saving, so Cancel was a third

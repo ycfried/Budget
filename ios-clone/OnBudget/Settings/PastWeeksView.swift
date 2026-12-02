@@ -301,7 +301,12 @@ struct PastWeeksView: View {
                             ? "No closed weeks in the selected period."
                             : "No closed weeks yet.")
                     } else {
-                        if viewModel.weekCapped && !viewModel.filter.isActive {
+                        // Audit, Dec 1, 2026: the cap notice shows
+                        // whenever the list was cut to 100 — under
+                        // a date filter too. The old
+                        // `!filter.isActive` hid it exactly when a
+                        // filtered view could also be truncated.
+                        if viewModel.weekCapped {
                             MutedLine(text: "Showing the latest 100 closed weeks.")
                         }
                         ForEach(viewModel.weeks) { week in

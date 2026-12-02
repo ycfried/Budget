@@ -71,6 +71,11 @@ final class ActivityViewModel: ObservableObject {
     /// present in the (date-filtered) log, in canonical order.
     @Published var selectedType: AuditFormatting.ActivityType?
     @Published var availableTypes: [AuditFormatting.ActivityType] = []
+    /// True when a date-filtered load hit the 1000-row fetch cap:
+    /// older matching entries exist but are not shown, and there
+    /// is no Load More under a filter (audit, Dec 1, 2026 — the
+    /// list was silently cut with no notice at all).
+    @Published var auditCapped = false
 
     /// The rows `load()` last fetched, kept so a type-chip tap can
     /// re-derive the shown list locally with no network (owner,
@@ -128,6 +133,11 @@ final class ActivityViewModel: ObservableObject {
             // and the closure was expected to return Int
             // (compile-fixes, Nov 9, 2026).
             hasMore = !filtered && (total.map { filteredRows.count < $0 } ?? (rows.count >= fetchLimit))
+            // Audit, Dec 1, 2026: a filtered load fetches at most
+            // 1000 rows and offers no Load More — when the fetch
+            // hit the cap, say so instead of silently cutting the
+            // period short.
+            auditCapped = filtered && rows.count >= fetchLimit
             var byDay: [String: [AuditDisplayEntry]] = [:]
             var dayOrder: [String] = []
             for row in filteredRows {
@@ -333,6 +343,9 @@ struct ActivityView: View {
                 } else if viewModel.groups.isEmpty {
                     MutedLine(text: viewModel.emptyText)
                 } else {
+                    if viewModel.auditCapped {
+                        MutedLine(text: "Showing the newest 1,000 entries in this period.")
+                    }
                     ForEach(viewModel.groups) { group in
                         daySection(group)
                     }

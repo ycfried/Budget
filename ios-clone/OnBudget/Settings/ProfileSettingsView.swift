@@ -196,7 +196,10 @@ final class ProfileSettingsViewModel: ObservableObject {
             return
         }
         if let current = context.email, trimmed == current {
-            toast.show("That is already your sign-in email.")
+            // Audit, Dec 1, 2026: saving the unchanged address
+            // does nothing — a no-op action shows a RED toast,
+            // never green/blue, never silence (standing rule).
+            toast.showError("That is already your sign-in email.")
             return
         }
         emailConfirm = trimmed

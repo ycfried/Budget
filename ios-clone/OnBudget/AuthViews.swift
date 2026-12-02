@@ -365,7 +365,7 @@ public struct AuthView: View {
                 .padding(.leading, 14)
                 .padding(.trailing, 36)
                 .frame(height: 48, alignment: .leading)
-                .background(DesignTokens.surface)
+                .background(DesignTokens.fieldBackground)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .clearButton(text: $email, label: "Clear email")
@@ -983,11 +983,17 @@ public struct ForgotPasswordSheet: View {
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("auth.forgotEmail")
                     .onChange(of: email) { message = nil }
-                    .padding(.horizontal, 14)
+                    // Audit, Dec 1, 2026: the clear ×, like the
+                    // sign-in email field — the trailing 36pt is
+                    // permanently reserved for it, so typed text
+                    // never runs underneath it.
+                    .padding(.leading, 14)
+                    .padding(.trailing, 36)
                     .padding(.vertical, 14)
-                    .background(DesignTokens.surface)
+                    .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .fieldClearButton(text: $email, label: "Clear email")
                 if let message { DismissableErrorBox(message) { self.message = nil } }
                 HStack(spacing: 12) {
                     Button(busy ? "Sending…" : "Send Reset Link") { Task { await send() } }
