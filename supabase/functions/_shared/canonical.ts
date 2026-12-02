@@ -95,7 +95,7 @@ function plaidCategoryIndicatesCardPayment(tx: Record<string, unknown>): boolean
   return false;
 }
 
-export type TxKind = 'charge' | 'refund' | 'payment' | 'cashback' | 'fund_charge' | 'transfer' | 'income' | 'charity';
+export type TxKind = 'charge' | 'refund' | 'payment' | 'cashback' | 'fund_charge' | 'transfer' | 'income' | 'charity' | 'expense';
 
 // Classification order matters: the internal-transfer check comes FIRST,
 // then payment and cashback are checked BEFORE the sign-based refund
@@ -364,6 +364,10 @@ export type MerchantRule = {
   // accounts (today's behaviour); otherwise only transactions
   // whose card suffix is in the list.
   scope_suffixes?: string[] | null;
+  // Expense frequency (Dec 1, 2026): the frequency a Counts-as ->
+  // Expense rule stamps on its RecurringExpense; null = monthly
+  // backstop. Only meaningful when fixed_kind is 'expense'.
+  expense_frequency?: string | null;
   created_at?: string;
 };
 
@@ -432,14 +436,19 @@ export function matchMerchantRule(
 // method: it means "never a P2P payment — stop flagging". It is
 // never stored on a transaction (their CHECK allows only the 4
 // slugs), so it maps to null here while p2pTaught stays true.
+// expenseFrequency (Dec 1, 2026): the rule's expense_frequency,
+// returned only when the kind override actually stamps 'expense'
+// (never on a sign-guard block); the ingest caller passes it to
+// ensure_rule_expense_for_transaction so the single
+// RecurringExpense for the merchant carries the picked frequency.
 export function applyMerchantRuleToMerchant(
   rules: MerchantRule[],
   merchant: string,
   amountCents: number,
   cardSuffix?: string | null,
-): { merchant: string; kindOverride: string | null; p2pMethod: string | null; p2pTaught: boolean } {
+): { merchant: string; kindOverride: string | null; p2pMethod: string | null; p2pTaught: boolean; expenseFrequency: string | null } {
   const rule = matchMerchantRule(rules, merchant, cardSuffix);
-  if (!rule) return { merchant: normalizeMerchant(merchant), kindOverride: null, p2pMethod: null, p2pTaught: false };
+  if (!rule) return { merchant: normalizeMerchant(merchant), kindOverride: null, p2pMethod: null, p2pTaught: false, expenseFrequency: null };
   const kindOverride = fixedKindApplies(rule.fixed_kind ?? null, amountCents)
     ? String(rule.fixed_kind)
     : null;
@@ -449,6 +458,7 @@ export function applyMerchantRuleToMerchant(
     kindOverride,
     p2pMethod: taughtMethod === 'not_p2p' ? null : taughtMethod,
     p2pTaught: taughtMethod !== null,
+    expenseFrequency: kindOverride === 'expense' ? (rule.expense_frequency ?? null) : null,
   };
 }
 
@@ -461,7 +471,7 @@ export async function loadMerchantRules(
 ): Promise<MerchantRule[]> {
   try {
     const { data, error } = await supabaseAdmin.from('merchant_rules')
-      .select('pattern_key, pattern_squash, match_type, display_name, fixed_kind, p2p_method, scope_suffixes, created_at')
+      .select('pattern_key, pattern_squash, match_type, display_name, fixed_kind, p2p_method, scope_suffixes, expense_frequency, created_at')
       .eq('household_id', householdId)
       .order('created_at', { ascending: true });
     if (error || !data) return [];

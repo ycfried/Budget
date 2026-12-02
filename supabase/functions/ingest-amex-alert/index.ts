@@ -338,6 +338,20 @@ Deno.serve(async (req) => {
       // forgotten when a multi-bank parser can emit income alerts.
       // Best-effort, never fails ingest.
       await accrueCharityForIncomeTx(supabase, householdId, inserted.id, kind, 'provisional');
+      // Expense rule (Dec 1, 2026): a row a rule stamped
+      // kind='expense' also owns the single RecurringExpense for the
+      // merchant (one per household + merchant name, frequency from
+      // the rule, monthly backstop). Best-effort: never fails ingest.
+      if (kind === 'expense') {
+        try {
+          const { error: expErr } = await supabase.rpc('ensure_rule_expense_for_transaction', {
+            p_household_id: householdId, p_transaction_id: inserted.id, p_expense_frequency: ruled.expenseFrequency ?? null,
+          });
+          if (expErr) console.error('ingest-amex-alert: ensure_rule_expense failed (best-effort):', expErr.message ?? expErr);
+        } catch (e) {
+          console.error('ingest-amex-alert: ensure_rule_expense failed (best-effort):', (e as Error)?.message ?? e);
+        }
+      }
     }
     // stored:true ONLY after a successful insert (or a proven
     // duplicate above). Never on 401/202/500.

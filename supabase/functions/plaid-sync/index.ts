@@ -1286,6 +1286,23 @@ async function upsertPlaidTx(
   } catch (e) {
     logLinkError(e);
   }
+  // Expense rule (Dec 1, 2026): a row a rule stamped kind='expense'
+  // also owns the single RecurringExpense for the merchant — one per
+  // (household, merchant name), frequency from the rule, monthly
+  // backstop. Best-effort: never fails the sync. Runs BEFORE the
+  // auto-merge below, so if this bank row folds an expense-tagged
+  // email row, the carry re-points that row's record onto this row
+  // (kept-row-wins) instead of duplicating it.
+  if (kind === 'expense') {
+    try {
+      const { error: expErr } = await supabaseAdmin.rpc('ensure_rule_expense_for_transaction', {
+        p_household_id: householdId, p_transaction_id: inserted.id, p_expense_frequency: ruled.expenseFrequency ?? null,
+      });
+      if (expErr) console.error('plaid-sync: ensure_rule_expense failed (best-effort):', expErr.message ?? expErr);
+    } catch (e) {
+      console.error('plaid-sync: ensure_rule_expense failed (best-effort):', (e as Error)?.message ?? e);
+    }
+  }
   // Build 30 auto-merge (task I): a new bank row may complete a
   // Bank+Email pair the exact-hash / suffix-0000 claims above did
   // not catch (different spellings, dates up to 2 days apart).
