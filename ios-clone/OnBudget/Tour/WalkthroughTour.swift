@@ -601,6 +601,17 @@ public final class TourState: ObservableObject {
             height: frame.height + 12
         )
         if frames[anchor] != padded {
+            // Dec 1, 2026 (Transactions scroll glitch): when no
+            // tour is running, the stored frames are only a
+            // pre-capture for the tour's first step — do not chase
+            // the scroll. The first row's frame in "tourSpace"
+            // changes on every scroll tick, and every write here
+            // publishes `frames`, re-rendering the shell on every
+            // tick while the user scrolls. The first write per
+            // anchor still lands (pre-capture), and once a tour
+            // starts every write lands, so the highlight keeps
+            // its live frame.
+            if !isActive, frames[anchor] != nil { return }
             frames[anchor] = padded
         }
     }
