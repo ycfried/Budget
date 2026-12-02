@@ -3997,7 +3997,17 @@ public struct WeeklyBudgetCalculatorContent: View {
             if liveExpenses.isEmpty {
                 FundsMuted("No expenses yet — create one below, or tag a transaction as an Expense.")
             } else {
-                ForEach(liveExpenses) { expense in
+                // Owner, Dec 2, 2026 — grouped by frequency like
+                // the Recurring Expenses list sheet (ExpensesViews):
+                // longest first (Yearly, Monthly, Quarterly, Weekly,
+                // One-Time), alphabetical inside each group, with a
+                // small header per group. Order only: the Monthly
+                // Total below sums all rows.
+                let groups = ExpenseFrequency.grouped(liveExpenses)
+                ForEach(groups.indices, id: \.self) { groupIndex in
+                    let group = groups[groupIndex]
+                    FrequencySectionHeader(group.frequency.displayName)
+                    ForEach(group.expenses) { expense in
                     HStack(spacing: 4) {
                         // Owner, Nov 26, 2026: tap a row to EDIT
                         // that expense — the "Recurring Expenses"
@@ -4070,6 +4080,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Remove \(expense.name)")
                         }
+                    }
                     }
                 }
             }
