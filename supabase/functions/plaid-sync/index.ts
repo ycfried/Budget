@@ -74,6 +74,15 @@
 //                         plaid_pending_transaction_id, which still
 //                         holds the old pending id after a
 //                         pending→posted link.
+//                         Dec 1, 2026 (Croustille): the replacement
+//                         / re-issue checks compare PURCHASE dates —
+//                         an arrival's authorized_date when Plaid
+//                         sends one, else its `date` — because a
+//                         posted arrival's `date` is its posting
+//                         date, days after the purchase; and the
+//                         recent-window search takes a replacement
+//                         dated up to 7 days after the removed row's
+//                         purchase date, not an exact-date match.
 //                         Removed rows are decided AFTER the whole
 //                         item's pages are read, so a replacement on a
 //                         later page still counts. See decideRemovedRow
@@ -101,7 +110,26 @@
 //      tx with no pending_transaction_id claims the EARLIEST matching
 //      provisional PLAID row by dedupe_hash — never a verified row,
 //      so two identical real purchases still coexist, else
+//   3d. Authorized-date hash claim (Dec 1, 2026 — Croustille): the
+//      hash carries the DATE, and a posted tx's `date` is its POSTING
+//      date — days after the purchase — so step 3c never matches a
+//      pending row stored with the purchase date. When Plaid sends
+//      `authorized_date` (the purchase date), the hash is recomputed
+//      with it and claims the earliest provisional Plaid row with
+//      that hash. Same guards as 3c, else
+//   3e. Pending→posted window claim (Dec 1, 2026 — Croustille):
+//      when Plaid sends neither a pending link nor an authorized
+//      date (Amex sent neither for either Croustille charge), the
+//      last resort is same merchant + amount + card suffix with the
+//      pending row dated no more than 7 days before the posted date
+//      (pickPlaidWindowClaim) — earliest provisional first, never a
+//      verified row, else
 //   4. insert a new row.
+//   When a hash/window claim posts a provisional row, the row's own
+//   external_id (the pending Plaid id) is stored as
+//   plaid_pending_transaction_id, so the link is auditable —
+//   buildBankClaimUpdate, canonical.ts. A posted tx that Plaid DID
+//   link via pending_transaction_id keeps that id (step 2).
 // Merged-audit A14/A15/B6: a re-delivery never overwrites a trashed
 // row's state/excluded, never overwrites an admin-set kind (kind is
 // set at insert only; posting changes state, not kind), a hash match
@@ -154,7 +182,7 @@
 // file; no new auth flow is invented.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { accrueCharityForIncomeTx, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, detectP2PMethod, EMAIL_SOURCES, flagLookalikes, flagP2PReviewItem, isPersonLikeMerchant, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, plaidCategoryIndicatesTransfer, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
+import { accrueCharityForIncomeTx, addDaysToDate, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, detectP2PMethod, EMAIL_SOURCES, flagLookalikes, flagP2PReviewItem, isPersonLikeMerchant, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, pickPlaidWindowClaim, plaidCategoryIndicatesTransfer, PLAID_PENDING_POST_WINDOW_DAYS, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -641,6 +669,7 @@ Deno.serve(async (req) => {
           // leaving two live rows for the same money.
           const arrivalSigned = Math.round(Number(tx.amount) * 100);
           const arrivalDate = String(tx.date ?? '').slice(0, 10);
+          const arrivalAuthDate = String(tx.authorized_date ?? '').slice(0, 10);
           if (Number.isFinite(arrivalSigned) && /^\d{4}-\d{2}-\d{2}$/.test(arrivalDate)) {
             const arrivalMerchant = normalizeMerchant(String(tx.merchant_name ?? tx.name ?? 'UNKNOWN')).slice(0, 80);
             syncArrivals.push({
@@ -652,6 +681,12 @@ Deno.serve(async (req) => {
               state: tx.pending ? 'provisional' : 'verified',
               rowId: upsert.id ?? null,
               pending_transaction_id: tx.pending_transaction_id ? String(tx.pending_transaction_id) : null,
+              // Purchase date for the removed[] matcher: a posted
+              // arrival's `date` is its posting date, days after
+              // the purchase — decideRemovedRow compares purchase
+              // dates, so it needs the authorized date when Plaid
+              // sends one (Dec 1, 2026 — Croustille).
+              authorized_date: /^\d{4}-\d{2}-\d{2}$/.test(arrivalAuthDate) ? arrivalAuthDate : null,
             });
           }
         }
@@ -782,8 +817,13 @@ Deno.serve(async (req) => {
       // Recent-window replacement search (fix 2): the replacement
       // may have landed in an EARLIER sync than the removed[] entry
       // (Plaid reports the removal a run later). Same merchant +
-      // amount + date + card_suffix, posted Plaid row, live,
-      // created in the last 90 days, not the removed row itself.
+      // amount + card_suffix, posted Plaid row, live, created in
+      // the last 90 days, not the removed row itself. The date is
+      // a WINDOW, not an equality (Dec 1, 2026 — Croustille): the
+      // replacement's stored date is its POSTING date when it
+      // landed as its own row, up to 7 days after the removed
+      // row's purchase date — an exact-date match misses it and
+      // the row would be excluded as a reversal instead of linked.
       // The money outcome matches excluding (one live row either
       // way); linking keeps the removed row's kind/history alive.
       const findRecentReplacement = async (row: { id: string; merchant: string; date: string; amount_cents: number; card_suffix?: string | null }): Promise<RemovedReplacement | null> => {
@@ -791,7 +831,8 @@ Deno.serve(async (req) => {
         const { data } = await supabaseAdmin.from('transactions')
           .select('id, external_id, plaid_transaction_id, plaid_pending_transaction_id')
           .eq('household_id', householdId)
-          .eq('merchant', row.merchant).eq('date', row.date)
+          .eq('merchant', row.merchant)
+          .gte('date', row.date).lte('date', addDaysToDate(row.date, PLAID_PENDING_POST_WINDOW_DAYS))
           .eq('amount_cents', row.amount_cents).eq('card_suffix', row.card_suffix ?? '0000')
           .eq('source', 'plaid').eq('state', 'verified').eq('excluded', false)
           .neq('id', row.id)
@@ -1063,6 +1104,12 @@ async function upsertPlaidTx(
     && plaidCategoryIndicatesTransfer(tx);
   const date = String(tx.date ?? '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { result: 'skipped', reason: 'invalid-date' };
+  // Plaid's authorization (purchase) date, when the institution
+  // provides it. A posted tx's `date` is its posting date; the
+  // authorized date is when the purchase was made — the date the
+  // pending row was stored with. Null when absent or malformed.
+  const authorizedDateRaw = String(tx.authorized_date ?? '').slice(0, 10);
+  const authorizedDate = /^\d{4}-\d{2}-\d{2}$/.test(authorizedDateRaw) ? authorizedDateRaw : null;
   const hash = await canonicalHash(displayMerchant, date, signed, suffix);
   const kind = ruled.kindOverride
     ? (ruled.kindOverride as ReturnType<typeof classifyKind>)
@@ -1086,15 +1133,15 @@ async function upsertPlaidTx(
   };
 
   // 1. external_id (this transaction's own id).
-  let existing: { id: string; state?: string | null; excluded?: boolean | null; source?: string | null; kind?: string | null; date?: string | null } | null = null;
+  let existing: { id: string; state?: string | null; excluded?: boolean | null; source?: string | null; kind?: string | null; date?: string | null; external_id?: string | null } | null = null;
   if (txId) {
-    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date')
+    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date,external_id')
       .eq('household_id', householdId).eq('external_id', txId).maybeSingle();
     existing = data;
   }
   // 2. pending_transaction_id linkage (pending -> posted transition).
   if (!existing && pendingTxId) {
-    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date')
+    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date,external_id')
       .eq('household_id', householdId)
       .or(`external_id.eq.${pendingTxId},plaid_pending_transaction_id.eq.${pendingTxId}`)
       .maybeSingle();
@@ -1107,7 +1154,7 @@ async function upsertPlaidTx(
   //    to link) may be claimed here. Two identical real purchases keep
   //    coexisting, and the earliest matching alert row is the claim.
   if (!existing) {
-    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date')
+    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date,external_id')
       .eq('household_id', householdId).eq('dedupe_hash', hash)
       .in('source', [...EMAIL_SOURCES])
       .order('created_at', { ascending: true }).limit(1).maybeSingle();
@@ -1136,7 +1183,7 @@ async function upsertPlaidTx(
   //     remaining gap is only for merchants nobody has taught yet,
   //     and those fall through to the auto-merge / review path below.
   if (!existing) {
-    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date')
+    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date,external_id')
       .eq('household_id', householdId)
       .eq('merchant', displayMerchant).eq('date', date).eq('amount_cents', signed)
       .in('source', [...EMAIL_SOURCES]).eq('card_suffix', '0000')
@@ -1156,11 +1203,50 @@ async function upsertPlaidTx(
   //     Gated on the incoming tx being posted: a pending tx must not
   //     consume a provisional predecessor.
   if (!existing && state === 'verified') {
-    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date')
+    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date,external_id')
       .eq('household_id', householdId).eq('dedupe_hash', hash)
       .eq('source', 'plaid').eq('state', 'provisional').eq('excluded', false)
       .order('created_at', { ascending: true }).limit(1).maybeSingle();
     existing = pickPlaidHashClaim(data ? [data] : []);
+  }
+
+  // 3d. Authorized-date hash claim (Dec 1, 2026 — Croustille):
+  //     step 3c hashes with the POSTED date, which is days after
+  //     the purchase, so it never matches the pending row (stored
+  //     with the purchase date). When Plaid sends authorized_date,
+  //     recompute the hash with it — same merchant + amount + card
+  //     + PURCHASE date — and claim the earliest provisional Plaid
+  //     row with that hash. Same guards as 3c (provisional only,
+  //     never a verified row, never excluded). Gated on the
+  //     incoming tx being posted, like 3c.
+  if (!existing && state === 'verified' && authorizedDate) {
+    const authorizedHash = await canonicalHash(displayMerchant, authorizedDate, signed, suffix);
+    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date,external_id')
+      .eq('household_id', householdId).eq('dedupe_hash', authorizedHash)
+      .eq('source', 'plaid').eq('state', 'provisional').eq('excluded', false)
+      .order('created_at', { ascending: true }).limit(1).maybeSingle();
+    existing = pickPlaidHashClaim(data ? [data] : []);
+  }
+
+  // 3e. Pending→posted window claim (Dec 1, 2026 — Croustille):
+  //     last resort, when Plaid sends neither a pending link nor
+  //     an authorized date (Amex sent neither for either Croustille
+  //     charge). Same merchant + amount + card suffix, provisional
+  //     Plaid row dated on or before the posted date and no more
+  //     than PLAID_PENDING_POST_WINDOW_DAYS earlier
+  //     (pickPlaidWindowClaim) — earliest first, never a verified
+  //     row, never excluded. A genuinely new charge with no
+  //     provisional predecessor in the window still inserts its
+  //     own row below. Gated on the incoming tx being posted: a
+  //     pending tx must not consume a provisional predecessor.
+  if (!existing && state === 'verified') {
+    const { data } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date,external_id')
+      .eq('household_id', householdId)
+      .eq('merchant', displayMerchant).eq('amount_cents', signed).eq('card_suffix', suffix)
+      .eq('source', 'plaid').eq('state', 'provisional').eq('excluded', false)
+      .gte('date', addDaysToDate(date, -PLAID_PENDING_POST_WINDOW_DAYS)).lte('date', date)
+      .order('created_at', { ascending: true }).limit(5);
+    existing = pickPlaidWindowClaim(data ?? [], date);
   }
 
   if (existing) {
@@ -1230,7 +1316,7 @@ async function upsertPlaidTx(
     // second insert with 23505. Re-select by external_id and update
     // the row that won instead of reporting insert-failed.
     if (error && txId && (error.code === '23505' || /duplicate key/i.test(error.message ?? ''))) {
-      const { data: raced } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date')
+      const { data: raced } = await supabaseAdmin.from('transactions').select('id,state,excluded,source,kind,date,external_id')
         .eq('household_id', householdId).eq('external_id', txId).maybeSingle();
       if (raced) {
         const racedTrashed = raced.excluded === true || raced.state === 'excluded';
