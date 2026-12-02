@@ -13,13 +13,26 @@ import OnBudgetKit
 /// confirmed alias pair. A dismissed (refund, purchase) pair never
 /// reappears.
 ///
+/// NO PARTIAL SUGGESTIONS (owner, Dec 2, 2026 — redirect after
+/// the Refund Links flood): a smaller refund against a bigger
+/// purchase is never suggested. Only exact-amount matches are
+/// suggested (same merchant, or a different merchant with its
+/// warning). A refund with no exact match gets a "Link to a
+/// purchase" picker instead: same-merchant charges the refund
+/// could belong to, newest first — tapping one links it, and a
+/// bigger purchase just counts as a partial (the server fit check
+/// is the guard).
+///
+/// Suggestions are GROUPED by refund — one card per refund, not one
+/// card per (refund, purchase) pair — so the Review count counts
+/// refunds with suggestions, not pairs.
+///
 /// NOTHING here links anything — Link calls the `link_refund` RPC,
 /// whose server-side fit check stays the guard.
 
 public enum RefundSuggestionReason: String, Equatable, CaseIterable {
     case onlyMatch = "only-match"
     case exactMulti = "exact-multi"
-    case partial
     case differentMerchant = "different-merchant"
 
     /// Exact reason strings from `REFUND_SUGGESTION_REASONS`
@@ -29,9 +42,7 @@ public enum RefundSuggestionReason: String, Equatable, CaseIterable {
         case .onlyMatch:
             return "Only one purchase matches — same amount, card, and place."
         case .exactMulti:
-            return "Same amount, card, and place — more than one purchase matches, pick the right one."
-        case .partial:
-            return "Partial refund — fits in what this purchase has left to refund."
+            return "Same amount, card, and place on more than one purchase — the app can't tell them apart."
         case .differentMerchant:
             return "Same amount and card, different place — check this is the right purchase before linking."
         }
@@ -49,6 +60,43 @@ public struct RefundSuggestion: Equatable, Identifiable {
         self.refund = refund
         self.purchase = purchase
         self.reason = reason
+    }
+}
+
+/// One unlinked refund and all of its candidate purchases, shown as
+/// a single card in Review. The section count and the Review badge
+/// count groups, not pairs.
+public struct RefundSuggestionGroup: Equatable, Identifiable {
+    public let refund: Transaction
+    /// Exact first, then different-merchant; newest purchase first
+    /// within each kind.
+    public let candidates: [RefundSuggestion]
+    /// "Link to a purchase" picker: same-merchant charges this refund
+    /// could belong to, newest first. Only filled when there is no
+    /// same-merchant exact match — a refund with an exact match has
+    /// nothing to pick from.
+    public let pickerCandidates: [Transaction]
+
+    public var id: UUID { refund.id }
+
+    public var exactMatches: [RefundSuggestion] {
+        candidates.filter { $0.reason == .onlyMatch || $0.reason == .exactMulti }
+    }
+
+    public var differentMerchantMatches: [RefundSuggestion] {
+        candidates.filter { $0.reason == .differentMerchant }
+    }
+
+    /// More than one exact purchase matches — the candidates are
+    /// identical in every way the app can see, so the card must say
+    /// so plainly and offer Leave Unlinked instead of presenting
+    /// "pick the right one" as if the answer were visible.
+    public var hasExactMulti: Bool { exactMatches.count > 1 }
+
+    public init(refund: Transaction, candidates: [RefundSuggestion], pickerCandidates: [Transaction] = []) {
+        self.refund = refund
+        self.candidates = candidates
+        self.pickerCandidates = pickerCandidates
     }
 }
 
@@ -108,30 +156,34 @@ public enum RefundSuggestions {
         return MoneyFormat.dateString(from: shifted)
     }
 
-    /// Compute suggestions for unlinked refunds.
+    /// Compute suggestion groups for unlinked refunds.
     /// - refunds: kind `refund`, `originalPurchaseId` nil, not
     ///   excluded/reversed (amount negative).
     /// - purchases: kind `charge` / `fund_charge`, not excluded/reversed.
     /// - linkedTotals: purchase id → sum of |amount| of live linked refunds.
-    /// Sorted by refund date (newest first), then exact before partial
-    /// before different-merchant, then purchase date (newest first).
+    /// Groups sorted by refund date (newest first); inside a group,
+    /// exact before different-merchant, then purchase date (newest
+    /// first). A refund with no candidates and no picker charges
+    /// produces no group. Only exact-amount matches are suggested —
+    /// a smaller refund against a bigger purchase is picker material
+    /// only, never a suggestion.
     public static func compute(
         refunds: [Transaction],
         purchases: [Transaction],
         aliases: [MerchantAlias],
         dismissals: [RefundLinkDismissal],
         linkedTotals: [UUID: Int]
-    ) -> [RefundSuggestion] {
+    ) -> [RefundSuggestionGroup] {
         let aliasSet = aliasSet(from: aliases)
         let dismissed = Set(dismissals.map { "\($0.refundId.uuidString)|\($0.purchaseId.uuidString)" })
-        var out: [RefundSuggestion] = []
+        var groups: [RefundSuggestionGroup] = []
         for refund in refunds {
             guard refund.amountCents < 0 else { continue }
             let refundAbs = abs(refund.amountCents)
             guard let since = daysBefore(refund.date, 90) else { continue }
             var exact: [Transaction] = []
-            var partial: [Transaction] = []
             var differentMerchant: [Transaction] = []
+            var picker: [Transaction] = []
             for purchase in purchases {
                 guard purchase.amountCents > 0 else { continue }
                 // Same card; a missing suffix on either side never matches
@@ -139,46 +191,53 @@ public enum RefundSuggestions {
                 guard !refund.cardSuffix.isEmpty, !purchase.cardSuffix.isEmpty,
                       refund.cardSuffix == purchase.cardSuffix else { continue }
                 guard purchase.date <= refund.date, purchase.date >= since else { continue }
+                guard !dismissed.contains("\(refund.id.uuidString)|\(purchase.id.uuidString)") else { continue }
                 let room = remainingRefundRoom(
                     purchaseAmountCents: purchase.amountCents,
                     linkedTotalCents: linkedTotals[purchase.id] ?? 0
                 )
-                guard room > 0, refundAbs <= room else { continue }
-                guard !dismissed.contains("\(refund.id.uuidString)|\(purchase.id.uuidString)") else { continue }
+                guard room > 0 else { continue }
                 let namesMatch = merchantMatches(refund.merchant, purchase.merchant, aliasSet: aliasSet)
                 if refundAbs == purchase.amountCents {
+                    // An exact match is only suggested when the refund
+                    // fits in what the purchase has left — a fully
+                    // refunded purchase is never suggested.
+                    guard refundAbs <= room else { continue }
                     if namesMatch { exact.append(purchase) } else { differentMerchant.append(purchase) }
-                } else if refundAbs < purchase.amountCents {
-                    // A partial refund whose merchant does not match is
-                    // NOT suggested: too weak to be useful.
-                    if namesMatch { partial.append(purchase) }
+                } else if namesMatch, purchase.amountCents >= refundAbs {
+                    // No partial suggestions: a smaller refund against
+                    // a bigger purchase is picker material only, never
+                    // a suggestion. The picker lists it; the server fit
+                    // check stays the guard when it is tapped.
+                    picker.append(purchase)
                 }
             }
+            let newestFirst: (Transaction, Transaction) -> Bool = {
+                if $0.date != $1.date { return $0.date > $1.date }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+            var candidates: [RefundSuggestion] = []
             if exact.count == 1 {
-                out.append(RefundSuggestion(refund: refund, purchase: exact[0], reason: .onlyMatch))
+                candidates.append(RefundSuggestion(refund: refund, purchase: exact[0], reason: .onlyMatch))
             } else {
-                for purchase in exact {
-                    out.append(RefundSuggestion(refund: refund, purchase: purchase, reason: .exactMulti))
+                for purchase in exact.sorted(by: newestFirst) {
+                    candidates.append(RefundSuggestion(refund: refund, purchase: purchase, reason: .exactMulti))
                 }
             }
-            for purchase in partial {
-                out.append(RefundSuggestion(refund: refund, purchase: purchase, reason: .partial))
+            for purchase in differentMerchant.sorted(by: newestFirst) {
+                candidates.append(RefundSuggestion(refund: refund, purchase: purchase, reason: .differentMerchant))
             }
-            for purchase in differentMerchant {
-                out.append(RefundSuggestion(refund: refund, purchase: purchase, reason: .differentMerchant))
-            }
+            // The picker only appears when there is no same-merchant
+            // exact match — including after every exact was dismissed.
+            // A refund with an exact match has nothing to pick from.
+            let pickerCandidates = exact.isEmpty ? picker.sorted(by: newestFirst) : []
+            guard !candidates.isEmpty || !pickerCandidates.isEmpty else { continue }
+            groups.append(RefundSuggestionGroup(refund: refund, candidates: candidates, pickerCandidates: pickerCandidates))
         }
-        let strengthRank: [RefundSuggestionReason: Int] = [
-            .onlyMatch: 0, .exactMulti: 0, .partial: 1, .differentMerchant: 2,
-        ]
-        out.sort { a, b in
-            if a.refund.date != b.refund.date { return a.refund.date > b.refund.date }
-            let ra = strengthRank[a.reason] ?? 9
-            let rb = strengthRank[b.reason] ?? 9
-            if ra != rb { return ra < rb }
-            if a.purchase.date != b.purchase.date { return a.purchase.date > b.purchase.date }
-            return false
+        groups.sort {
+            if $0.refund.date != $1.refund.date { return $0.refund.date > $1.refund.date }
+            return $0.refund.id.uuidString < $1.refund.id.uuidString
         }
-        return out
+        return groups
     }
 }
