@@ -1656,6 +1656,28 @@ public final class TransactionsViewModel {
             showAlert(title: "Admin Only", message: "Only the admin can move purchases to spending funds.")
             return false
         }
+        // Extra Spending tag guard (owner, Dec 1, 2026 — §3.4): a
+        // purchase can only be tagged to the fund when the remaining
+        // cap (ledger sum minus tagged charges net of linked refunds;
+        // pending top-ups do not count) covers its full amount.
+        // Otherwise refuse with a red toast and tag nothing — the
+        // sheet stays open (the caller dismisses only on true).
+        // The figures are read FRESH here, not the Funds page's
+        // cached summary: a money decision must not rest on a stale
+        // balance. If the fresh read fails, the tag proceeds and the
+        // server enforces the same guard — the RPC is the backstop.
+        // Chanuka and other event funds never check the cap.
+        if let fund, fund.isSavings {
+            do {
+                let remaining = try await savingsRemainingCentsFresh()
+                if transaction.amountCents > remaining {
+                    confirmError("Not enough in \(fund.name) — \(MoneyFormat.formatCents(remaining)) left")
+                    return false
+                }
+            } catch {
+                // Fresh read failed — let the server decide.
+            }
+        }
         let previousFundId = transaction.eventFundId
         applyLocalEventFund(fund?.id, to: transaction.id)
         if let fund {
@@ -1678,6 +1700,22 @@ public final class TransactionsViewModel {
             }
         }
         return true
+    }
+
+    /// The Extra Spending remaining cap, read fresh from the server:
+    /// the fund ledger sum (the cap — pending top-ups are not in the
+    /// ledger) minus tagged charges net of their linked refunds
+    /// (`EventFund.spentCents`, the same helper Home and Funds use).
+    /// Used by the tag guard above; the server re-checks in
+    /// `set_transaction_event_fund`.
+    private func savingsRemainingCentsFresh() async throws -> Int {
+        let ledger = try await client.postgrest.fundLedger(householdId: householdId)
+        let cap = ledger.reduce(0) { $0 + $1.amountCents }
+        guard let savings = savingsFund else { return cap }
+        let tagged = try await client.postgrest.eventFundTransactions(fundId: savings.id)
+        let refunds = try await client.postgrest.refundRows(householdId: householdId)
+        let spent = EventFund.spentCents(transactions: tagged + refunds, fundId: savings.id)
+        return cap - spent
     }
 
     /// Swap one loaded row's event-fund tag in place (optimistic

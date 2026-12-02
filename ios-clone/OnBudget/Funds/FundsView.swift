@@ -178,7 +178,7 @@ public enum FundSectionID: String, CaseIterable, Identifiable {
     public var fundDescription: String {
         switch self {
         case .spending: return "Money for this week's spending, from the weekly allowance."
-        case .fund: return "Money set aside in savings — add to it, or take from it when you spend."
+        case .fund: return "Money set aside for extra spending — add to it, or take from it when you spend."
         case .charity: return "Money set aside for charity, given away as you choose."
         case .debt: return "Money spent over past weekly allowances."
         }
@@ -2981,9 +2981,9 @@ public struct WeeklyBudgetCalculatorSheet: View {
     /// Nov 17, 2026 — item 16): the "Expected <fund>" section
     /// reads it, never a hardcoded "Charity".
     public let charityName: String
-    /// The Savings fund's CURRENT display name (owner, Dec 1,
-    /// 2026 — Savings is a spending fund): the "Save Each Week"
-    /// section reads it, never a hardcoded "Savings".
+    /// The Extra Spending fund's CURRENT display name (owner, Dec 1,
+    /// 2026 — the fund is a spending fund): the "Set aside for ..."
+    /// section reads it, never a hardcoded name.
     public let fundName: String
     /// The Funds view model (build 69 — the Calculator's "Add
     /// Recurring Expense" option and its shared income): the
@@ -3089,9 +3089,9 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// Nov 17, 2026 — item 16): the "Expected <fund>" section
     /// reads it, never a hardcoded "Charity".
     public let charityName: String
-    /// The Savings fund's CURRENT display name (owner, Dec 1,
-    /// 2026 — Savings is a spending fund): the "Save Each Week"
-    /// section reads it, never a hardcoded "Savings".
+    /// The Extra Spending fund's CURRENT display name (owner, Dec 1,
+    /// 2026 — the fund is a spending fund): the "Set aside for ..."
+    /// section reads it, never a hardcoded name.
     public let fundName: String
     /// The Funds view model (build 69): the Calculator reads its
     /// expenses AND its income LIVE from it — so an expense or
@@ -3154,11 +3154,21 @@ public struct WeeklyBudgetCalculatorContent: View {
         viewModel.calculatorIncome
     }
     @State private var charityText = ""
-    /// The Save Each Week $ field's text (owner, Dec 1, 2026 —
-    /// Savings is a spending fund): how much to set aside for
-    /// Savings each week. It comes off the suggested allowance
+    /// The set-aside $ field's text (owner, Dec 1, 2026 —
+    /// Extra Spending is a spending fund): how much to set aside
+    /// for the fund each week. It comes off the suggested allowance
     /// after the lifestyle holdback. Empty means $0.
     @State private var weeklySavingsText = ""
+    /// The last set-aside value written through to the server
+    /// (owner, Dec 1, 2026 — §3.9): `save()` writes the server
+    /// only when the cents changed, so typing does not spam the
+    /// RPC; a failed write leaves this unset, so the next save
+    /// retries. Nil until the first save.
+    @State private var lastSetAsideSyncedCents: Int? = nil
+    /// True once the user has typed in the set-aside field since
+    /// the sheet opened — a background server refresh never
+    /// clobbers a typed value (see `refreshSetAsideFromServer`).
+    @State private var setAsideEdited = false
     /// The Tzedaka Custom % field's text (owner, Nov 25, 2026):
     /// what the user typed while the % field is focused. When it
     /// is not focused the field shows the % the $ represents
@@ -3262,6 +3272,40 @@ public struct WeeklyBudgetCalculatorContent: View {
         defaults.set(lifestyle.rawValue, forKey: key("lifestyle"))
         defaults.set(customHoldbackText, forKey: key("custom-holdback"))
         defaults.set(householdSize, forKey: key("household-size"))
+        // Weekly set-aside (owner, Dec 1, 2026 — §3.9): unlike the
+        // other inputs, the set-aside MUST reach the server —
+        // week-close reads it there. Write through only when the
+        // cents changed (typing "5" then "50" writes twice; "5.0"
+        // then "5.00" writes nothing); a failed write leaves the
+        // last-synced value unset, so the next save retries.
+        if weeklySavingsCents != lastSetAsideSyncedCents {
+            let cents = weeklySavingsCents
+            Task {
+                if await viewModel.saveWeeklySetAside(cents) {
+                    lastSetAsideSyncedCents = cents
+                }
+            }
+        }
+    }
+
+    /// Refresh the set-aside from the server (owner, Dec 1, 2026 —
+    /// §3.9): the server value is the source of truth (week-close
+    /// reads it), so a value set on another device shows here. The
+    /// local UserDefaults value paints first (loading mandate);
+    /// this adopts the server value only when it differs AND the
+    /// user has not typed since the sheet opened — a typed value is
+    /// never clobbered by a background fetch. Best-effort: a failed
+    /// fetch leaves the local value in place.
+    private func refreshSetAsideFromServer() async {
+        guard !setAsideEdited else { return }
+        do {
+            let serverCents = try await viewModel.context.client.postgrest.householdWeeklySetAsideCents(householdId: householdId)
+            guard !setAsideEdited, serverCents != weeklySavingsCents else { return }
+            weeklySavingsText = String(format: "%.2f", Double(serverCents) / 100.0)
+            lastSetAsideSyncedCents = serverCents
+        } catch {
+            // Best-effort: keep the local value.
+        }
     }
 
     // MARK: - Formula
@@ -3487,16 +3531,20 @@ public struct WeeklyBudgetCalculatorContent: View {
             // and transactions ride along — the Calculator needs
             // all three before it reveals (see above).
             Task { await viewModel.ensureCalculatorDataLoaded() }
+            // Weekly set-aside (owner, Dec 1, 2026 — §3.9): the
+            // server value is the source of truth — adopt it when
+            // it differs and the user has not typed yet.
+            Task { await refreshSetAsideFromServer() }
         }
         .onChange(of: charityText) { _, _ in save() }
-        .onChange(of: weeklySavingsText) { _, _ in save() }
+        .onChange(of: weeklySavingsText) { _, _ in setAsideEdited = true; save() }
         .onChange(of: lifestyle) { _, _ in save() }
         .onChange(of: customHoldbackText) { _, _ in save() }
         .onChange(of: householdSize) { _, _ in save() }
         .alert(TitleCase.apply(to: "Weekly Allowance Calculator"), isPresented: $showFormulaInfo) {
             Button("OK") {}
         } message: {
-            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the lifestyle holdback is kept back, then the amount you save each week comes off. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
+            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the lifestyle holdback is kept back, then the amount you set aside for \(fundName) each week comes off. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
         }
     }
 
@@ -3529,7 +3577,7 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// no Divider between them — mirroring the loaded card),
     /// then Expected Income and Recurring Expenses each in their
     /// own card (mirroring the loaded cards, Calculator item 2),
-    /// then Expected Tzedaka, then Save Each Week — so the sheet
+    /// then Expected Tzedaka, then Set Aside — so the sheet
     /// holds its shape until the data lands and the whole
     /// Calculator reveals at once. The row
     /// counts vary once loaded (one household has no income rows,
@@ -4248,15 +4296,17 @@ public struct WeeklyBudgetCalculatorContent: View {
         }
     }
 
-    /// Save Each Week (owner, Dec 1, 2026 — Savings is a spending
-    /// fund): how much to set aside for Savings each week. It comes
-    /// off the suggested allowance AFTER the lifestyle holdback,
-    /// and feeds the Savings fund — the planned weekly set-aside.
-    /// Empty means $0 (no set-aside). It is a plan, not a move:
-    /// the money itself moves through top-ups and surplus releases.
+    /// Set aside for Extra Spending (owner, Dec 1, 2026 — the
+    /// fund is a spending fund, renamed from Savings): how much to
+    /// set aside for the fund each week. It comes off the suggested
+    /// allowance AFTER the lifestyle holdback, and feeds the fund —
+    /// the planned weekly set-aside. Empty means $0 (no set-aside).
+    /// It is a plan that week-close carries out: when the new week
+    /// opens, the set-aside is credited to the fund (ledger kind
+    /// 'set_aside'), so it is available to tag against that week.
     private var savingsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Save Each Week")
+            Text("Set aside for \(fundName)")
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)
             DollarTextField(text: $weeklySavingsText, placeholder: "0.00", maxWidth: .infinity, minHeight: 48)

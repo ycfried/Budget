@@ -647,8 +647,12 @@ public struct TransactionActionsSheet: View {
         } else {
             Button {
                 Task {
-                    _ = await viewModel.setTransactionEventFund(transaction, to: fund)
-                    onDismiss()
+                    // A refused tag (Extra Spending guard) returns
+                    // false and the sheet stays open; a tagged row
+                    // dismisses at once (the tag is optimistic).
+                    if await viewModel.setTransactionEventFund(transaction, to: fund) {
+                        onDismiss()
+                    }
                 }
             } label: {
                 HStack(spacing: 12) {

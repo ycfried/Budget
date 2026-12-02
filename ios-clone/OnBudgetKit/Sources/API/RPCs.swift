@@ -655,6 +655,20 @@ extension RPCClient {
         ])
     }
 
+    /// `set_weekly_set_aside(p_household_id, p_cents)`
+    /// (`weekly-set-aside.sql`). Admin only; non-negative. The
+    /// calculator's weekly set-aside for the Extra Spending fund:
+    /// week-close reads it from the household and credits it when
+    /// the new week opens (ledger kind 'set_aside'). Applies from
+    /// the next week open onward — a value set mid-week takes
+    /// effect at the next open, not retroactively.
+    public func setWeeklySetAside(pHouseholdId: UUID, pCents: Int) async throws {
+        try await callVoid(name: "set_weekly_set_aside", params: [
+            "p_household_id": pHouseholdId.uuidString,
+            "p_cents": pCents,
+        ])
+    }
+
     /// `set_weekly_allowance_override(p_household_id, p_week_start,
     /// p_allowance_cents)` (`weekly-allowance-override.sql:79-101`).
     /// Admin only; `p_week_start` must be a Sunday; the allowance

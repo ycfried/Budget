@@ -2004,6 +2004,27 @@ public final class FundsViewModel: ObservableObject {
         await loadCalculatorIncome()
     }
 
+    /// Save the Calculator's weekly set-aside to the server
+    /// (owner, Dec 1, 2026 — §3.9): unlike the other Calculator
+    /// inputs, which stay per device, the set-aside MUST reach the
+    /// household — week-close reads it there and credits it when
+    /// the new week opens. Admin only (the RPC enforces it); a
+    /// member's Calculator keeps the value local only, like the
+    /// other inputs — that returns true (nothing to sync). Silent
+    /// on success — this fires on keystroke changes; a failure
+    /// returns false and shows a red toast, and the caller's next
+    /// save retries.
+    public func saveWeeklySetAside(_ cents: Int) async -> Bool {
+        guard context.isAdmin else { return true }
+        do {
+            try await context.client.rpcs.setWeeklySetAside(pHouseholdId: context.householdId, pCents: cents)
+            return true
+        } catch {
+            toast = Toast(message: userMessage(for: error), kind: .error)
+            return false
+        }
+    }
+
     /// Make sure the Calculator (and the tag-a-charge picker) has
     /// everything it reads — transactions, recurring expenses and
     /// the shared income — before it reveals. The Funds page's

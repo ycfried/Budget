@@ -458,6 +458,21 @@ public struct PostgrestClient {
         return row?.fundHidden ?? [:]
     }
 
+    /// The household's weekly set-aside for the Extra Spending
+    /// fund (owner, Dec 1, 2026 — §3.9): `households
+    /// .weekly_set_aside_cents`, the amount week-close credits
+    /// when the new week opens. 0 when the column is missing (the
+    /// migration not applied yet) or unset — no set-aside.
+    public func householdWeeklySetAsideCents(householdId: UUID) async throws -> Int {
+        struct Row: Decodable { let weeklySetAsideCents: Int?; enum CodingKeys: String, CodingKey { case weeklySetAsideCents = "weekly_set_aside_cents" } }
+        let row: Row? = try await fetchOne(PostgrestQuery(
+            table: "households",
+            columns: "weekly_set_aside_cents",
+            filters: [.householdRow(householdId)]
+        ))
+        return row?.weeklySetAsideCents ?? 0
+    }
+
     /// Base allowance + whether it was ever explicitly set
     /// (live.js:566-583). `allowanceSetAt == nil` means the $375 is
     /// the schema default, not a choice.
