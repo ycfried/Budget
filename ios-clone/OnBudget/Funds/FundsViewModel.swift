@@ -3069,6 +3069,31 @@ public final class FundsViewModel: ObservableObject {
         }
     }
 
+    /// "Merge" (owner, Dec 2, 2026): the human picked one rule to
+    /// keep — the other rule's pattern becomes an extra spelling
+    /// of the kept rule (same mechanism as the Same Merchant
+    /// merge: the folded rule is re-pointed at the winner's
+    /// display name and fixed kind, so old rows re-apply and new
+    /// rows match under the winner; the rule row itself stays,
+    /// listed in the winner entry's Included spellings and
+    /// removable later). One atomic server call. Optimistic, like
+    /// Keep Both: the card leaves at once, a failure puts it back
+    /// and answers with a RED toast. A success refreshes Review,
+    /// so other pairs the folded rule was in re-flag or clear.
+    public func mergeRuleConflict(_ conflict: MerchantRuleConflict, winningRule: MerchantRule) async {
+        guard let index = ruleConflicts.firstIndex(where: { $0.id == conflict.id }) else { return }
+        ruleConflicts.remove(at: index)
+        do {
+            try await context.client.rpcs.mergeMerchantRuleConflict(
+                pConflictId: conflict.id, pWinnerRuleId: winningRule.id)
+            succeed("Merged — \(TransactionFormatting.displayMerchant(winningRule.displayName)) now covers both rules.")
+            await refreshReview(force: true)
+        } catch {
+            ruleConflicts.insert(conflict, at: index)
+            toast = Toast(message: "Could not merge these rules. Try again.", kind: .error)
+        }
+    }
+
     /// Merge one pair into ONE entry (owner, Nov 30, 2026 — Same
     /// Merchant): the merged spelling's rule is re-pointed at the
     /// surviving display name — same pattern, match, kind, and
