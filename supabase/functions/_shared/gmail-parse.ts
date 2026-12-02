@@ -15,14 +15,18 @@
 //   * parseAmexAlertText mirrors integrations/gmail-apps-script.gs
 //     parseAmexAlert: first $ amount in body else subject+body, merchant
 //     via "at NAME" else the subject tail, card suffix via "ending in /
-//     bullet / xx / *" else '0000'. Amounts must be positive: the email
-//     path ingests Large Purchase alerts (charges) only. Refunds,
-//     cash-back credits, and card payments arriving by email are OUT OF
-//     SCOPE here — Plaid is authoritative for those (spec FINAL: email
-//     is PROVISIONAL only, cash-back is NOT a refund, payments are NOT
-//     refunds). An alert that does not parse returns null and the
-//     caller quarantines it (disposition 'unparseable'); nothing is
-//     guessed into a transaction.
+//     bullet / xx / *" else '0000'. Purchase alerts carry positive
+//     amounts. Merchant credit/refund emails (subject "Merchant
+//     credit/refund was issued to your account", Dec 2, 2026) are now
+//     IN SCOPE: the credit is a negative amount (a minus before the
+//     $) and parses as kind='refund' with a negative amount_cents —
+//     Plaid had not delivered those credits, and the email is the
+//     only source. Cash-back credits and card payments arriving by
+//     email are still OUT OF SCOPE (spec FINAL: email is PROVISIONAL
+//     only, cash-back is NOT a refund, payments are NOT refunds). An
+//     alert that does not parse returns null and the caller
+//     quarantines it (disposition 'unparseable'); nothing is guessed
+//     into a transaction.
 //
 // Multi-bank parsing (Nov 26, 2026) lives below parseAmexAlertText:
 // parseBankAlertText + identifyBankAlert + classifyBankAlert, built
@@ -63,7 +67,13 @@ export function authResultsPassFor(source: string, authResults: string): boolean
 //     matches were statements, correctly left unparsed). Real
 //     charge alerts carry "Large Purchase" in the subject ("Large
 //     Purchase Approved" on the real Nov 2 alert); statements'
-//     subjects don't.
+//     subjects don't. The Dec 2, 2026 credit/refund clause is the
+//     same shape: real merchant credits carry "Merchant
+//     credit/refund was issued to your account" in the subject
+//     (three Amazon credits, Dec 1, 2026), and the parser only
+//     accepts a negative amount as a refund — a statement or
+//     anything else matching the subject without a "-$X.XX"
+//     credit parses to null and is left unparsed, never stored.
 //   * The other nine banks have no reliable subject line (most are
 //     undocumented), so their clause is sender-domain only and the
 //     parser + Authentication-Results gate decide what counts —
@@ -76,7 +86,7 @@ export function authResultsPassFor(source: string, authResults: string): boolean
 //     in the query — they stay in the parser allowlist, but listing
 //     them would poll payment-due / fraud mail on every poll.
 export function buildAlertQuery(): string {
-  return '{(from:(americanexpress.com) subject:"Large Purchase") from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}';
+  return '{(from:(americanexpress.com) subject:"Large Purchase") (from:(americanexpress.com) subject:"Merchant credit/refund") from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}';
 }
 
 export type GmailHeader = { name: string; value: string };
@@ -192,6 +202,13 @@ export type ParsedAlert = {
   merchant: string;
   cardSuffix: string;
   date: string;
+  // Parser-declared kind, when the email itself says what it is.
+  // Only the Amex credit/refund path sets 'refund' (a merchant
+  // credit is a refund, never a charge); the bank parser sets
+  // 'purchase' on ParsedBankAlert. The poller trusts 'refund' before
+  // any merchant rule or classifier, so a rule can never re-stamp a
+  // refund as income or a charge. Absent for purchase alerts.
+  kind?: 'refund' | 'purchase';
 };
 
 // Mirror of the Apps Script parser. `date` must already be YYYY-MM-DD
@@ -225,6 +242,15 @@ export function parseAmexAlertText(input: {
   const text = String(input?.body ?? '');
   const date = String(input?.date ?? '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  // Merchant credit/refund email (Dec 2, 2026): subject "Merchant
+  // credit/refund was issued to your account". It takes the refund
+  // branch below and never reaches the purchase logic — a credit
+  // must never be read as a positive charge. The purchase path is
+  // untouched: it only runs when the subject does not say
+  // credit/refund.
+  if (/credit|refund/i.test(subject)) {
+    return parseAmexCreditText({ subject, body: text, date });
+  }
   const combined = subject + '\n' + text;
   let hay = text;
   let matches = [...hay.matchAll(/\$([\d,]+\.\d{2})/g)];
@@ -264,6 +290,69 @@ export function parseAmexAlertText(input: {
   const suffixMatch = combined.match(/(?:ending(?: in)?\s*:?\s?|•|xx|\*)\s?(\d{4,6})/i);
   const cardSuffix = suffixMatch ? suffixMatch[1].slice(-4) : '0000';
   return { amountCents, merchant, cardSuffix, date };
+}
+
+// Amex merchant credit/refund email (Dec 2, 2026): "Merchant
+// credit/refund was issued to your account". Real format (three
+// Amazon credits, Dec 1, 2026, card ending 01005): the body shows
+// the merchant as a bare uppercase line, then the credit as a
+// negative amount, then the credit date:
+//   "AMAZON MARKETPLACE NA PA -$38.24 Dec 01, 2026"
+//   "Account Ending: 01005"
+// One credit per email. The credit date printed in the body is the
+// transaction date (the email itself arrives a day later); the email
+// date is the fallback when no body date follows the amount. A
+// credit with no negative amount returns null — the caller records
+// it unparseable, never guessed into a transaction.
+function parseAmexCreditText(input: {
+  subject: string;
+  body: string;
+  date: string;
+}): ParsedAlert | null {
+  const subject = String(input?.subject ?? '');
+  const text = String(input?.body ?? '');
+  const date = String(input?.date ?? '');
+  const combined = subject + '\n' + text;
+  // Negative amounts only: a minus directly before the $. The
+  // largest wins, same rule as the purchase path (prose may quote
+  // smaller figures).
+  const matches = [...text.matchAll(/-\$([\d,]+\.\d{2})/g)];
+  if (!matches.length) return null;
+  let amountCents = 0;
+  let maxPos = 0;
+  for (const m of matches) {
+    const cents = Math.round(parseFloat(m[1].replace(/,/g, '')) * 100);
+    if (cents >= amountCents) {
+      amountCents = cents;
+      maxPos = m.index ?? 0;
+    }
+  }
+  if (!amountCents || amountCents <= 0) return null;
+  // Merchant: the uppercase run immediately before the amount —
+  // the same cell strategy as the purchase path. (A run that looks
+  // like a domain is not a merchant; fall through.)
+  let merchant: string | null = null;
+  const before = text.slice(0, maxPos).trimEnd();
+  const cellMatch = before.match(/([A-Z][A-Z0-9 .&'\-]{1,60})$/);
+  if (cellMatch) {
+    const cell = cellMatch[1].trim().replace(/\s+/g, ' ');
+    if (!/\.(com|net|org|edu|gov|io|co)\b/i.test(cell)) merchant = cell;
+  }
+  if (!merchant) {
+    const atMatch = combined.match(/\bat\s+([A-Za-z0-9][A-Za-z0-9 .&'\-]{1,60})/i);
+    if (atMatch) merchant = atMatch[1].trim().replace(/\s+/g, ' ');
+  }
+  if (!merchant) return null;
+  const suffixMatch = combined.match(/(?:ending(?: in)?\s*:?\s?|•|xx|\*)\s?(\d{4,6})/i);
+  const cardSuffix = suffixMatch ? suffixMatch[1].slice(-4) : '0000';
+  // Credit date: the date printed right after the credit amount
+  // ("Dec 01, 2026"); the email date is the fallback. The search
+  // window is the ~80 characters after the amount, so a footer date
+  // elsewhere in the mail cannot win. bankAlertBodyDate is the one
+  // body-date parser (bank section below); it is a plain function
+  // declaration, so calling it from here is safe.
+  const creditDate = bankAlertBodyDate(text.slice(maxPos, maxPos + 80)) ?? date;
+  return { amountCents: -amountCents, merchant, cardSuffix, date: creditDate, kind: 'refund' };
 }
 
 // --- Multi-bank alert parsing (Nov 26, 2026) ---

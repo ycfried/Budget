@@ -26,7 +26,8 @@
 //        the admin reconnects. Transient failures leave the status
 //        alone and only record last_error.
 //     2. List messages matching buildAlertQuery() (Amex Large
-//        Purchase clause + nine bank sender clauses, Nov 26, 2026),
+//        Purchase + Amex merchant credit/refund clauses, nine bank
+//        sender clauses, Nov 26, 2026),
 //        paginated with pageToken (50 per page, up to 20 pages —
 //        P2-C1, Nov 8, 2026) so a burst of alerts is processed, not
 //        just the first page.
@@ -51,12 +52,14 @@
 //     5. A parsed alert inserts ONE provisional transaction, exactly
 //        like ingest-amex-alert: source per bank ('amex_alert',
 //        'chase_alert', … — see BANK_ALERT_SOURCE), state
-//        'provisional', kind from classifyMerchantOnly, external_id =
-//        the Gmail message id, dedupe_hash = canonical hash (so a
-//        later Plaid sync can MATCH this row instead of double
-//        counting). Nothing here touches week math directly; pending
-//        alerts restore nothing (spec FINAL: email is provisional,
-//        Plaid is authoritative).
+//        'provisional', kind from the parser ('refund' for an Amex
+//        merchant credit, Dec 2, 2026) or from classifyMerchantOnly,
+//        external_id = the Gmail message id, dedupe_hash = canonical
+//        hash (so a later Plaid sync can MATCH this row instead of
+//        double counting). A refund row goes through auto_link_refund
+//        (same as a Plaid refund). Nothing here touches week math
+//        directly; pending alerts restore nothing (spec FINAL: email
+//        is provisional, Plaid is authoritative).
 //   Response: aggregate counts { connections, checked, stored,
 //     duplicates, quarantined, unparseable } plus errors[] with
 //     connection ids and generic messages. No tokens, no addresses,
@@ -326,7 +329,7 @@ Deno.serve(async (req) => {
             // its own domain + dkim + spf gate and parseBankAlertText;
             // anything else quarantines, never stores.
             const fromAmex = /americanexpress\.com/i.test(from) || /americanexpress\.com/i.test(authResults);
-            let parsed: { amountCents: number; merchant: string; cardSuffix: string; date: string } | null = null;
+            let parsed: { amountCents: number; merchant: string; cardSuffix: string; date: string; kind?: 'refund' | 'purchase' } | null = null;
             let source = 'amex_alert';
             if (fromAmex) {
               if (!authResultsPass(authResults)) {
@@ -424,7 +427,18 @@ Deno.serve(async (req) => {
               merchantRules, normalizeMerchant(parsed.merchant).slice(0, 80), parsed.amountCents, parsed.cardSuffix);
             const merchant = ruled.merchant;
             const dedupeHash = await canonicalHash(merchant, parsed.date, parsed.amountCents, parsed.cardSuffix);
-            const kind = ruled.kindOverride ?? classifyMerchantOnly(parsed.merchant, parsed.amountCents);
+            // A parser-declared refund wins before any rule or
+            // classifier (Dec 2, 2026): the Amex credit email says
+            // refund, so it stays a refund. A rule's fixed_kind
+            // (e.g. 'income') applies to negative amounts and would
+            // otherwise re-stamp the credit — and the sign-based
+            // classifier alone is not the guarantee. Bank alerts
+            // never carry kind 'refund' (their parser kind is
+            // 'purchase', ignored here), so the bank path is
+            // untouched.
+            const kind = source === 'amex_alert' && parsed.kind === 'refund'
+              ? 'refund'
+              : (ruled.kindOverride ?? classifyMerchantOnly(parsed.merchant, parsed.amountCents));
             // Bank-first guard (Nov 12, 2026 — provisional-merge
             // miss, owner-reported doubles; widened build 30): when
             // the Plaid row arrived BEFORE the alert, inserting here
