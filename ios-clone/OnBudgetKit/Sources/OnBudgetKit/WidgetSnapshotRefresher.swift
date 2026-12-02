@@ -101,7 +101,39 @@ public enum WidgetSnapshotRefresher {
                 cashGiftRows = []
             }
             let committed = incomeRows.filter { $0.status == "active" }.reduce(0) { $0 + $1.committedCents }
-            let givenTotal = givenAmounts.reduce(0, +) + cashGiftRows.reduce(0) { $0 + $1.amountCents }
+            // Split Tzedaka parts (audit, home, Dec 1, 2026): the
+            // server queries above only see kind='charity' rows —
+            // the Tzedaka part of a split purchase lives on a charge
+            // row, so without this the widget's Given / Available
+            // disagree with Home whenever a split has a Tzedaka
+            // part. Same derivation as HomeViewModel (verified →
+            // given, provisional → pending). Best-effort like the
+            // cash gifts: a failed read adds $0 rather than failing
+            // the sync.
+            let splitCharity: (givenCents: Int, pendingCents: Int)
+            do {
+                let splits = try await client.postgrest.splitAllocations(householdId: householdId)
+                if splits.isEmpty {
+                    splitCharity = (0, 0)
+                } else {
+                    let ids = Array(Set(splits.map(\.transactionId)))
+                    let parents: [Transaction] = try await client.postgrest.fetch(
+                        PostgrestQuery(
+                            table: "transactions",
+                            columns: "*",
+                            filters: [.in("id", ids.map { $0.uuidString })]
+                        )
+                    )
+                    var map: [UUID: [SplitAllocation]] = [:]
+                    for row in splits {
+                        map[row.transactionId, default: []].append(row)
+                    }
+                    splitCharity = SplitMath.charityTotals(transactions: parents, splits: map)
+                }
+            } catch {
+                splitCharity = (0, 0)
+            }
+            let givenTotal = givenAmounts.reduce(0, +) + cashGiftRows.reduce(0) { $0 + $1.amountCents } + splitCharity.givenCents
             // Pending gifts come off Available immediately (owner,
             // Nov 22, 2026 — build 60), exactly as the app's
             // CharitySummary.remainingCents does — the widget must
@@ -110,9 +142,9 @@ public enum WidgetSnapshotRefresher {
             // reads as $0 pending rather than failing the sync.
             let pendingTotal: Int
             do {
-                pendingTotal = try await client.postgrest.provisionalCharityGiftAmounts(householdId: householdId).reduce(0, +)
+                pendingTotal = try await client.postgrest.provisionalCharityGiftAmounts(householdId: householdId).reduce(0, +) + splitCharity.pendingCents
             } catch {
-                pendingTotal = 0
+                pendingTotal = splitCharity.pendingCents
             }
             // The fund names ride along from the existing snapshot
             // (a rename pushes them there immediately, and a Home

@@ -165,7 +165,11 @@ export function buildCopy(type: string, input: CopyInput): { title: string; body
       };
     }
     case 'over_budget':
-      return { title: 'Over Budget', body: `You're over budget this week. ${formatMoney(input.overCents ?? 0)} over.` };
+      // Audit (home, Dec 1, 2026): user-facing text says "allowance",
+      // never "budget" (owner rule, Nov 26, 2026). The internal type
+      // name, toggle column and dedupe key stay `over_budget` — only
+      // the words the user reads change.
+      return { title: 'Over Allowance', body: `You're over your allowance this week. ${formatMoney(input.overCents ?? 0)} over.` };
     case 'new_purchase': {
       const count = input.count ?? 1;
       if (count === 1) {
@@ -240,9 +244,13 @@ export function buildCopy(type: string, input: CopyInput): { title: string; body
         body: 'Your bank connection needs attention. Reconnect it in Settings to keep purchases syncing.',
       };
     case 'budget_increased':
+      // Audit (home, Dec 1, 2026): user-facing text says "allowance",
+      // never "budget" (owner rule, Nov 26, 2026). The internal type
+      // name, toggle column and dedupe key stay `budget_increased` —
+      // only the words the user reads change.
       return {
-        title: 'Budget Increased',
-        body: `Budget increased by ${formatMoney(input.addedCents ?? 0)}. Weekly budget is now ${formatMoney(input.newAllowanceCents ?? 0)}.`,
+        title: 'Allowance Increased',
+        body: `Allowance increased by ${formatMoney(input.addedCents ?? 0)}. Weekly allowance is now ${formatMoney(input.newAllowanceCents ?? 0)}.`,
       };
     default:
       throw new Error(`apns: unknown notification type ${type}`);

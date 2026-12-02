@@ -2199,15 +2199,19 @@ private struct HomeCardSkeletonBody: View {
     }
 
     /// Progress circle, like the widget's donut (build 46, owner
-    /// Nov 18, 2026): the spent slice in brand blue, over budget
-    /// the muted red #991b1b (full ring), the remaining slice pale
-    /// light blue #dbeafe, the spent percentage in the centre. Same
-    /// colours as OnBudgetWidget.donut, so the card and the widget
-    /// can never drift apart. Build 64 (P-6): the ring is THIN
-    /// now — 5pt on iPhone and iPad (was 12/14pt) — a hairline
-    /// track, not a thick coloured band. In the simpler Home
-    /// the centre also carries "used" under the percentage, like
-    /// the mockup's ring (59% over "used").
+    /// Nov 18, 2026): the spent slice in Spending deep blue
+    /// #1d4ed8, over budget the muted red #991b1b (full ring), the
+    /// remaining slice pale light blue #dbeafe, the spent percentage
+    /// in the centre. Same colours as OnBudgetWidget.donut, so the
+    /// card and the widget can never drift apart — audit (home,
+    /// Dec 1, 2026): they HAD drifted, the card's spent slice was
+    /// primary #2f6bff (the Tzedaka blue) while the widget's is
+    /// deep #1d4ed8 (the Spending colour, matching the card's own
+    /// amount and name). Deep here, like the widget. Build 64
+    /// (P-6): the ring is THIN now — 5pt on iPhone and iPad (was
+    /// 12/14pt) — a hairline track, not a thick coloured band. In
+    /// the simpler Home the centre also carries "used" under the
+    /// percentage, like the mockup's ring (59% over "used").
     private func spendingDonut(fraction: Double, overBudget: Bool, size: CGFloat, showUsedLabel: Bool = false) -> some View {
         let lineWidth: CGFloat = 5
         let percent = Int((fraction * 100).rounded())
@@ -2217,7 +2221,7 @@ private struct HomeCardSkeletonBody: View {
             Circle()
                 .trim(from: 0, to: fraction)
                 .stroke(
-                    overBudget ? DesignTokens.heroOverBudget : DesignTokens.primary,
+                    overBudget ? DesignTokens.heroOverBudget : DesignTokens.deep,
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: fraction >= 1 ? .butt : .round)
                 )
                 .rotationEffect(.degrees(-90))

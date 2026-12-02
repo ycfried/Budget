@@ -74,7 +74,20 @@ struct VideoTutorialView: View {
         // dismiss, so it never shows again.
         .sheetSwipeBack(onBack: { dismiss() })
         .onAppear {
-            guard player == nil else { return }
+            // Audit (home, Dec 1, 2026): returning from the
+            // background (or from a cover over the video) used to
+            // leave the video paused — `onDisappear` pauses it,
+            // but this guard returned early whenever a player
+            // already existed, so nothing ever resumed it. The
+            // player controls let the user press play by hand, but
+            // a tutorial that silently stops mid-sentence reads as
+            // broken. Resume on every appear until it has played
+            // through; a finished video stays on its last frame
+            // with Done showing.
+            if let player {
+                if !finished { player.play() }
+                return
+            }
             guard let url = Bundle.main.url(forResource: "StageWalkthrough", withExtension: "mp4") else { return }
             let newPlayer = AVPlayer(url: url)
             player = newPlayer

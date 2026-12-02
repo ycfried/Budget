@@ -36,6 +36,10 @@ final class PushNotificationsTests: XCTestCase {
         ] as [AnyHashable: Any])
         XCTAssertEqual(payload?.screen, .purchases)
         XCTAssertEqual(payload?.householdId, householdId)
+        // Audit (home, Dec 1, 2026): the notify type rides along so
+        // the router can tell `needs_review` from `fund_request`
+        // (both map to the `.money` screen).
+        XCTAssertEqual(payload?.type, "new_purchase")
     }
 
     func testNotificationPayloadMissingScreenIsNil() {
