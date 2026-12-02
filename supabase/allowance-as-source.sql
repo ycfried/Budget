@@ -131,6 +131,16 @@ alter table public.fund_ledger drop constraint if exists fund_ledger_kind_check;
 alter table public.fund_ledger add constraint fund_ledger_kind_check
   check (kind in ('release', 'allocation', 'override_allocation', 'adjustment', 'reversal', 'restoration', 'set_aside', 'allowance_transfer'));
 
+-- §1b. debt_payments source 'allowance' (drop + re-add the check
+-- with the new value; existing sources are unchanged). WITHOUT
+-- this, pay_debt_from_allowance's INSERT fails on the CHECK —
+-- caught by the PH2 fixture on Dec 2, 2026, before any app tap:
+-- the original §1 only extended the fund_ledger CHECK and missed
+-- this one (debt-fund.sql:98).
+alter table public.debt_payments drop constraint if exists debt_payments_source_check;
+alter table public.debt_payments add constraint debt_payments_source_check
+  check (source in ('extra_fund', 'surplus', 'clear', 'allowance'));
+
 -- §2. Current debt balance D (supersedes debt-fund.sql §4 — that
 -- file's version must NOT be re-applied): the latest close's
 -- outgoing debt, minus restoration cuts and extra_fund / clear /
