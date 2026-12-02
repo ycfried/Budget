@@ -2757,10 +2757,21 @@ private struct HomeCardSkeletonBody: View {
     /// non-scrollable. While loading, one skeleton card per
     /// last-known active fund (same shape, same height) so
     /// nothing pops in or shifts when the cards land.
+    ///
+    /// Owner, Dec 1, 2026 (Savings respects Show on Home): the
+    /// Savings row is skipped here while `fundHidden["fund"]` is
+    /// true, exactly like the fixed fund card is skipped by
+    /// `isHiddenFromHome`. The view model already keeps Savings
+    /// out of `activeEventFunds` (it has its own card); this is
+    /// the guard at the render site, so a Savings row can never
+    /// leak onto Home while hidden. Chanuka and other event funds
+    /// are unaffected — only the Savings row consults the "fund"
+    /// key (only Savings and Overspent can be hidden).
     private var eventFundRows: some View {
-        if !viewModel.activeEventFunds.isEmpty {
+        let visible = viewModel.activeEventFunds.filter { !$0.isSavings || !isHiddenFromHome(.fund) }
+        if !visible.isEmpty {
             VStack(spacing: 16) {
-                ForEach(viewModel.activeEventFunds) { fund in
+                ForEach(visible) { fund in
                     eventFundCard(fund)
                 }
             }
