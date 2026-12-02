@@ -178,6 +178,15 @@ final class MerchantEditorViewModel: ObservableObject {
     private var loadedScope: [String]?
     private var loadedIconDomain: String?
 
+    /// The id of the rule this editor session's rename just
+    /// taught (owner, Dec 2, 2026 — the Elba/Zelle save: the
+    /// rename changes the row's name, so a later load() in the
+    /// same session can miss the rule and a second save would
+    /// rename again and spawn a backwards second rule. A save
+    /// that already has this id updates that rule instead of
+    /// renaming — never a second rule for the same merchant).
+    private var createdRuleId: UUID?
+
     /// The bank name this editor is for (the row's merchant, or
     /// the list entry's bank name).
     let bankName: String
@@ -596,27 +605,32 @@ final class MerchantEditorViewModel: ObservableObject {
         isSaving = true
         defer { isSaving = false }
         do {
-            if let rule = entry?.backingRule {
-                // Re-renaming edits the SAME rule (match by
-                // pattern and by display name) — never spawns a
-                // second one. Saving re-applies the rule to
-                // matching rows server-side. The 9-arg overload
-                // carries the method, the scope, the icon domain
-                // and the expense frequency together (the
-                // rule-scope contract, owner, Dec 1, 2026, plus
-                // the expense-frequency contract); a nil method
-                // clears it — nil only ever means no method was
-                // taught, so the clear is a no-op — and a nil
-                // scope clears it back to all accounts, a nil
-                // frequency back to no frequency (a rule changed
-                // away from Expense drops its frequency). The
-                // icon domain is the form's current icon
-                // (iconValue — a newly picked or pasted icon, or
-                // the loaded one) — the overload SETS it, so
-                // passing null would wipe a stored domain.
+            // A rule for this merchant already exists — either
+            // loaded at open, or taught by this session's rename
+            // (createdRuleId, Dec 2, 2026 — the Elba/Zelle save:
+            // the rename changes the row's name, so a later save
+            // in the same session must still find the rule).
+            // Re-renaming edits the SAME rule (match by
+            // pattern and by display name) — never spawns a
+            // second one. Saving re-applies the rule to
+            // matching rows server-side. The 9-arg overload
+            // carries the method, the scope, the icon domain
+            // and the expense frequency together (the
+            // rule-scope contract, owner, Dec 1, 2026, plus
+            // the expense-frequency contract); a nil method
+            // clears it — nil only ever means no method was
+            // taught, so the clear is a no-op — and a nil
+            // scope clears it back to all accounts, a nil
+            // frequency back to no frequency (a rule changed
+            // away from Expense drops its frequency). The
+            // icon domain is the form's current icon
+            // (iconValue — a newly picked or pasted icon, or
+            // the loaded one) — the overload SETS it, so
+            // passing null would wipe a stored domain.
+            if let ruleId = entry?.backingRule?.id ?? createdRuleId {
                 let pattern = matchType == "includes" ? words : bankName
                 try await client.rpcs.updateMerchantRule(
-                    pRuleId: rule.id,
+                    pRuleId: ruleId,
                     pDisplayName: display,
                     pFixedKind: fixedKind,
                     pMatchType: matchType,
@@ -631,8 +645,12 @@ final class MerchantEditorViewModel: ObservableObject {
                 // whole save, name + icon + scope, actually
                 // persisted (owner, Dec 1, 2026 — the missing
                 // save toast is why the icon bug went unnoticed).
-                guard await verifySaved(ruleId: rule.id, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
-                    showInSheetToast("Saved, but the icon didn't stick. Try again.", .error)
+                // The failure toast names the part that actually
+                // mismatched (owner, Dec 2, 2026 — the Elba save
+                // blamed the icon when the method was the part
+                // that didn't stick).
+                if let mismatch = await verifySaved(ruleId: ruleId, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) {
+                    showInSheetToast(mismatch.toast, .error)
                     return false
                 }
                 showSavedToast("Saved.")
@@ -641,27 +659,35 @@ final class MerchantEditorViewModel: ObservableObject {
                 // the rule from the row and rename every matching
                 // row. The RPC returns the renamed count — the
                 // count of rows whose merchant/kind actually
-                // changed. 0 means the rename matched nothing
-                // ONLY when the display name differs from the
-                // bank name; when the name is unchanged (an
-                // icon-only change — owner, Dec 1, 2026: "You
-                // should be able to change icon only.."), 0 is
-                // expected — the row already wears the name — and
-                // the save proceeds to the follow-up update below.
-                // (The rule itself was already created by the
-                // RPC's upsert, so the failure was purely the
-                // app's reading of the count.)
+                // changed — and the taught rule's id. 0 means the
+                // rename matched nothing ONLY when the display
+                // name differs from the bank name; when the name
+                // is unchanged (an icon-only change — owner,
+                // Dec 1, 2026: "You should be able to change
+                // icon only.."), 0 is expected — the row already
+                // wears the name — and the save proceeds to the
+                // follow-up update below. (The rule itself was
+                // already created by the RPC's upsert, so the
+                // failure was purely the app's reading of the
+                // count.)
                 guard let transactionId else {
                     showInSheetToast("Couldn't rename without the transaction. Try again.", .error)
                     return false
                 }
-                let renamed = try await client.rpcs.renameTransactionAndApplyRule(
+                let renameResult = try await client.rpcs.renameTransactionAndApplyRule(
                     pTransactionId: transactionId,
                     pDisplayName: display,
                     pFixedKind: fixedKind,
                     pMatchType: matchType,
                     pPattern: matchType == "includes" ? words : nil
                 )
+                let renamed = renameResult.renamedCount
+                // Remember the taught rule for this session: a
+                // later save updates it instead of renaming again
+                // (Dec 2, 2026 — the Elba save: the rename changed
+                // the row's name, so a re-find by name missed the
+                // rule and a second save spawned a backwards one).
+                createdRuleId = renameResult.ruleId
                 guard renamed > 0 || MerchantDisplayName.key(display) == MerchantDisplayName.key(bankName) else {
                     showInSheetToast("Nothing matched — check the words to match.", .error)
                     return false
@@ -669,33 +695,35 @@ final class MerchantEditorViewModel: ObservableObject {
                 // A chosen payment method, scope, icon or expense
                 // frequency rides a follow-up update on the rule
                 // the rename just taught (the rename RPC carries
-                // none of them). A failed follow-up keeps the form
-                // open on the saved rule, so the method / scope /
-                // icon / frequency can be retried — the name itself
+                // none of them). The update uses the rule id the
+                // rename returned — never a load() re-find: the
+                // rename changed the row's name, so re-finding by
+                // name can miss the rule and silently skip the
+                // method (Dec 2, 2026 — the Elba/Zelle save).
+                // A failed follow-up keeps the form open on the
+                // saved rule, so the method / scope / icon /
+                // frequency can be retried — the name itself
                 // already saved.
                 if methodValue != nil || scopeSuffixes != nil || iconValue != nil || frequencyValue != nil {
-                    await load()
-                    if let rule = entry?.backingRule {
-                        do {
-                            try await client.rpcs.updateMerchantRule(
-                                pRuleId: rule.id,
-                                pDisplayName: rule.displayName,
-                                pFixedKind: rule.fixedKind,
-                                pMatchType: rule.matchType,
-                                pPattern: rule.patternText,
-                                pP2PMethod: methodValue,
-                                pScopeSuffixes: scopeSuffixes,
-                                pIconDomain: iconValue,
-                                pExpenseFrequency: frequencyValue
-                            )
-                        } catch {
-                            showInSheetToast("Name saved, but the payment method, scope, icon or frequency didn't stick. Try again.", .error)
-                            return false
-                        }
+                    do {
+                        try await client.rpcs.updateMerchantRule(
+                            pRuleId: renameResult.ruleId,
+                            pDisplayName: display,
+                            pFixedKind: fixedKind,
+                            pMatchType: matchType,
+                            pPattern: matchType == "includes" ? words : bankName,
+                            pP2PMethod: methodValue,
+                            pScopeSuffixes: scopeSuffixes,
+                            pIconDomain: iconValue,
+                            pExpenseFrequency: frequencyValue
+                        )
+                    } catch {
+                        showInSheetToast("Name saved, but the payment method, scope, icon or frequency didn't stick. Try again.", .error)
+                        return false
                     }
                 }
-                guard await verifySaved(ruleId: nil, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
-                    showInSheetToast("Saved, but the icon didn't stick. Try again.", .error)
+                if let mismatch = await verifySaved(ruleId: renameResult.ruleId, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) {
+                    showInSheetToast(mismatch.toast, .error)
                     return false
                 }
                 showSavedToast(
@@ -718,8 +746,8 @@ final class MerchantEditorViewModel: ObservableObject {
                     pIconDomain: iconValue,
                     pExpenseFrequency: frequencyValue
                 )
-                guard await verifySaved(ruleId: createdId, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
-                    showInSheetToast("Saved, but the icon didn't stick. Try again.", .error)
+                if let mismatch = await verifySaved(ruleId: createdId, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) {
+                    showInSheetToast(mismatch.toast, .error)
                     return false
                 }
                 showSavedToast("Saved.")
@@ -732,17 +760,34 @@ final class MerchantEditorViewModel: ObservableObject {
         }
     }
 
+    /// The part of a save the re-read found missing, for the
+    /// failure toast (owner, Dec 2, 2026 — the Elba save blamed
+    /// the icon when the payment method was the part that didn't
+    /// stick; the toast names the actual mismatch).
+    private enum SaveMismatch {
+        case name, method, scope, icon
+        var toast: String {
+            switch self {
+            case .name: return "Saved, but the name didn't stick. Try again."
+            case .method: return "Saved, but the payment method didn't stick. Try again."
+            case .scope: return "Saved, but the accounts didn't stick. Try again."
+            case .icon: return "Saved, but the icon didn't stick. Try again."
+            }
+        }
+    }
+
     /// Re-read the rule this save wrote and confirm the name,
     /// method, scope and icon all landed (owner, Dec 1, 2026 —
     /// the save toast must only fire when the WHOLE save actually
     /// persisted; the icon silently not saving is the live bug).
-    /// True when the re-read matches — or when the re-read itself
-    /// fails: a failed re-read must not report a failure the RPCs
-    /// say succeeded, it only means the check couldn't run.
-    /// Nil ruleId (rename path) matches by display name + scope
-    /// instead of by id.
-    private func verifySaved(ruleId: UUID?, display: String, method: String?, scope: [String]?, icon: String?) async -> Bool {
-        guard let rules = try? await client.postgrest.merchantRules(householdId: householdId) else { return true }
+    /// Returns nil when the re-read matches — or when the re-read
+    /// itself fails: a failed re-read must not report a failure
+    /// the RPCs say succeeded, it only means the check couldn't
+    /// run. Otherwise returns the first part that mismatched, so
+    /// the toast names it. Nil ruleId matches by display name +
+    /// scope instead of by id.
+    private func verifySaved(ruleId: UUID?, display: String, method: String?, scope: [String]?, icon: String?) async -> SaveMismatch? {
+        guard let rules = try? await client.postgrest.merchantRules(householdId: householdId) else { return nil }
         let rule: MerchantRule?
         if let ruleId {
             rule = rules.first { $0.id == ruleId }
@@ -752,11 +797,12 @@ final class MerchantEditorViewModel: ObservableObject {
                 && ($0.scopeSuffixes ?? []).sorted() == (scope ?? []).sorted()
             }
         }
-        guard let rule else { return false }
-        return MerchantDisplayName.key(rule.displayName) == MerchantDisplayName.key(display)
-            && rule.p2pMethod == method
-            && (rule.scopeSuffixes ?? []).sorted() == (scope ?? []).sorted()
-            && rule.iconDomain == icon
+        guard let rule else { return .name }
+        if MerchantDisplayName.key(rule.displayName) != MerchantDisplayName.key(display) { return .name }
+        if rule.p2pMethod != method { return .method }
+        if (rule.scopeSuffixes ?? []).sorted() != (scope ?? []).sorted() { return .scope }
+        if rule.iconDomain != icon { return .icon }
+        return nil
     }
 
     /// The editor is only ever opened from a transaction with an

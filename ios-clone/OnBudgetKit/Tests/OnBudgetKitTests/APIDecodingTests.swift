@@ -415,4 +415,22 @@ final class APIDecodingTests: XCTestCase {
         XCTAssertEqual(session.user.displayName, "Shuki Friedman")
         XCTAssertFalse(session.isExpired)
     }
+
+    func testRenameTransactionResultDecodesCountAndRuleId() throws {
+        // rename_transaction_and_apply_rule returns jsonb
+        // {renamed_count, rule_id} (owner, Dec 2, 2026 — the
+        // editor's follow-up update needs the rule id directly).
+        let result: RPCs.RenameTransactionResult = try decode("""
+        {"renamed_count": 3,
+         "rule_id": "66666666-6666-6666-6666-666666666666"}
+        """)
+        XCTAssertEqual(result.renamedCount, 3)
+        XCTAssertEqual(result.ruleId.uuidString, "66666666-6666-6666-6666-666666666666")
+
+        let zero: RPCs.RenameTransactionResult = try decode("""
+        {"renamed_count": 0,
+         "rule_id": "66666666-6666-6666-6666-666666666666"}
+        """)
+        XCTAssertEqual(zero.renamedCount, 0)
+    }
 }

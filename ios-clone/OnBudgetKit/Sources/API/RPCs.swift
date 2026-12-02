@@ -1458,14 +1458,29 @@ extension RPCClient {
         ])
     }
 
+    /// Result of `rename_transaction_and_apply_rule`: the count of
+    /// rows renamed plus the id of the rule the rename taught (or
+    /// reused). The editor's follow-up update uses the id directly
+    /// (owner, Dec 2, 2026 — the Elba/Zelle save: after the rename
+    /// changed the row's name, re-finding the rule by name could
+    /// miss it and silently skip the payment method).
+    public struct RenameTransactionResult: Decodable, Sendable {
+        public let renamedCount: Int
+        public let ruleId: UUID
+        enum CodingKeys: String, CodingKey {
+            case renamedCount = "renamed_count"
+            case ruleId = "rule_id"
+        }
+    }
+
     /// `rename_transaction_and_apply_rule(p_transaction_id,
     /// p_display_name, p_fixed_kind, p_match_type, p_pattern)` —
     /// teaches the rule from this transaction's spelling and applies
-    /// it to all matching old rows. Returns the count of renamed
-    /// rows. `p_pattern` (build 74): the words an 'includes' rule
+    /// it to all matching old rows. Returns the renamed-row count
+    /// and the taught (or reused) rule's id. `p_pattern` (build 74): the words an 'includes' rule
     /// matches on, editable in the Rename Merchant sheet — nil
     /// keeps the transaction's own bank name. Ignored for 'exact'.
-    public func renameTransactionAndApplyRule(pTransactionId: UUID, pDisplayName: String, pFixedKind: String?, pMatchType: String = "exact", pPattern: String? = nil) async throws -> Int {
+    public func renameTransactionAndApplyRule(pTransactionId: UUID, pDisplayName: String, pFixedKind: String?, pMatchType: String = "exact", pPattern: String? = nil) async throws -> RenameTransactionResult {
         try await callScalar(name: "rename_transaction_and_apply_rule", params: [
             "p_transaction_id": pTransactionId.uuidString,
             "p_display_name": pDisplayName,
