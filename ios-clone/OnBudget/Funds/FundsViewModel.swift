@@ -564,6 +564,14 @@ public final class FundsViewModel: ObservableObject {
         async let pairsLoad: Void = loadMerchantPairs()
         async let splitRefundLoad: Void = loadSplitRefundReview()
         async let decidedSplitRefundLoad: Void = loadDecidedSplitRefundReview()
+        // Split parts (audit, Dec 1, 2026): the Split Refunds cards
+        // read `splitParts` for their "split $X Tzedaka · $Y
+        // Spending" line, and this refresh is the Review page's
+        // only load — `loadSplits()` used to run only inside
+        // `loadCharity()` (full refresh), so opening Review
+        // straight from Transactions left the map empty and every
+        // split card printed "$0.00 Tzedaka · $0.00 Spending".
+        async let splitsLoad: Void = loadSplits()
         await restorationsLoad
         await heldLoad
         await pendingDuplicatesLoad
@@ -573,6 +581,7 @@ public final class FundsViewModel: ObservableObject {
         await pairsLoad
         await splitRefundLoad
         await decidedSplitRefundLoad
+        await splitsLoad
     }
 
     /// The review queues plus their suggestions, for the full
@@ -869,6 +878,42 @@ public final class FundsViewModel: ObservableObject {
             let splitTotals = SplitMath.charityTotals(
                 transactions: allTransactions.filter { $0.kind == .charge },
                 splits: splitParts)
+            // Decided Tzedaka refunds (audit, Dec 1, 2026): a refund
+            // on a split purchase decided to come off Tzedaka
+            // reduces what the split gave — the Tzedaka part counts
+            // as given/pending above, so the decided refund comes
+            // back off it, capped at the purchase's Tzedaka part
+            // (the decide RPC does not validate the fit). Verified
+            // splits come off Given, provisional splits off
+            // Pending; a pending (undecided) refund changes nothing
+            // yet. Fetched here, best-effort like the cash gifts:
+            // this load runs concurrently with the review load, so
+            // reading `decidedSplitRefundReview` here would race it.
+            // A failed fetch leaves the subtraction at 0 rather
+            // than failing the charity summary.
+            var decidedTzedakaGivenCents = 0
+            var decidedTzedakaPendingCents = 0
+            do {
+                let decided = try await context.client.postgrest.decidedSplitRefundReviewItems(householdId: context.householdId)
+                let byId = Dictionary(uniqueKeysWithValues: allTransactions.map { ($0.id, $0) })
+                for item in decided where item.decidedDestination == .tzedaka {
+                    guard let purchase = byId[item.splitTransactionId],
+                          !purchase.isInTrash, purchase.state != .reversed,
+                          purchase.date >= SplitMath.dataFloorDate else { continue }
+                    let tzedakaPart = (splitParts[item.splitTransactionId] ?? [])
+                        .filter { $0.destination == .tzedaka }
+                        .reduce(0) { $0 + $1.amountCents }
+                    let reduction = min(item.amountCents, tzedakaPart)
+                    if purchase.state == .verified {
+                        decidedTzedakaGivenCents += reduction
+                    } else if purchase.state == .provisional {
+                        decidedTzedakaPendingCents += reduction
+                    }
+                }
+            } catch {
+                decidedTzedakaGivenCents = 0
+                decidedTzedakaPendingCents = 0
+            }
             // Given counts only verified gifts; pending gifts count once
             // they post (live.js:3814-3820) — but they come off
             // Available immediately (owner, Nov 22, 2026 — build 60):
@@ -878,8 +923,8 @@ public final class FundsViewModel: ObservableObject {
             // here.
             charitySummary = CharitySummary(
                 committedCents: incomeRows.filter { $0.status == "active" }.reduce(0) { $0 + $1.committedCents },
-                givenCents: givenAmounts.reduce(0, +) + cashGiftRows.reduce(0) { $0 + $1.amountCents } + splitTotals.givenCents,
-                pendingGiftCents: charityRows.filter { $0.state == .provisional }.reduce(0) { $0 + $1.amountCents } + splitTotals.pendingCents,
+                givenCents: givenAmounts.reduce(0, +) + cashGiftRows.reduce(0) { $0 + $1.amountCents } + splitTotals.givenCents - decidedTzedakaGivenCents,
+                pendingGiftCents: charityRows.filter { $0.state == .provisional }.reduce(0) { $0 + $1.amountCents } + splitTotals.pendingCents - decidedTzedakaPendingCents,
                 defaultRateBp: defaultRate,
                 cashGiftCents: cashGiftRows.reduce(0) { $0 + $1.amountCents }
             )
@@ -2695,8 +2740,19 @@ public final class FundsViewModel: ObservableObject {
                 )
                 await refresh()
             } catch {
+                // Audit, Dec 1, 2026: the old path called `fail()`
+                // here, which raised an alert — while the green
+                // "Marked as the same purchase." / "Kept as separate
+                // purchases." toast from `succeed()` above stayed on
+                // screen. Success toast + failure alert at once is a
+                // contradiction, and it breaks the owner's rule that
+                // a failed action answers with a RED toast, never a
+                // green success toast. Match the sibling optimistic
+                // resolvers (P2P, split refund, merchant pair):
+                // the red error toast replaces the green one, the
+                // card comes back at its old spot, no alert.
                 pendingDuplicates.insert(candidate, at: min(index, pendingDuplicates.count))
-                fail(title: "Could Not Resolve", error: error)
+                toast = Toast(message: userMessage(for: error), kind: .error)
             }
         }
     }
@@ -2773,7 +2829,16 @@ public final class FundsViewModel: ObservableObject {
     /// always passed, never null.
     public func changeP2PDecision(_ item: P2PReviewItem, method: P2PMethodChoice) async {
         guard let index = resolvedP2PReview.firstIndex(where: { $0.id == item.id }) else { return }
-        guard let transaction = resolvedP2PReviewTransactions[item.transactionId] else { return }
+        // Audit, Dec 1, 2026: the old path returned silently when
+        // the decided payment's transaction row had not loaded
+        // (deleted row, or a fetch that returned fewer rows) — the
+        // Decided row still offers Change, so a tap did nothing:
+        // no toast, no error, no change. A tap that does nothing
+        // must answer with a RED toast, never silence.
+        guard let transaction = resolvedP2PReviewTransactions[item.transactionId] else {
+            toast = Toast(message: "Couldn't load that payment. Try again.", kind: .error)
+            return
+        }
         let merchantName = TransactionFormatting.displayMerchant(transaction.merchant)
         let updated = item.resolved(with: method.ruleValue)
         resolvedP2PReview[index] = updated
@@ -2956,27 +3021,58 @@ public final class FundsViewModel: ObservableObject {
 
     // MARK: - Review: refund links
 
+    /// Link one refund to its purchase (audit, Dec 1, 2026):
+    /// optimistic, like resolveDuplicate — the old `guarded()`
+    /// path held the Link button greyed (0.6 opacity, disabled)
+    /// through the RPC plus a full `refresh()`, the same lag the
+    /// Nov 29 duplicate fix removed. Now the suggestion leaves
+    /// at once and the success toast shows at once; the RPC runs
+    /// in the background and the refresh follows it. Only a
+    /// failure brings the suggestion back (at its old spot) with
+    /// a RED toast. The synchronous removal is the double-tap
+    /// guard — a second tap finds the suggestion already gone.
     public func linkRefund(_ suggestion: RefundSuggestion) async {
-        await guarded("link-\(suggestion.id)", title: "Could Not Link") {
-            _ = try await context.client.rpcs.linkRefund(
-                pRefundId: suggestion.refund.id,
-                pPurchaseId: suggestion.purchase.id
-            )
-            succeed("Refund linked to its purchase.")
-            await refresh()
+        guard let index = refundSuggestions.firstIndex(where: { $0.id == suggestion.id }) else { return }
+        refundSuggestions.remove(at: index)
+        succeed("Refund linked to its purchase.")
+        Task {
+            do {
+                _ = try await context.client.rpcs.linkRefund(
+                    pRefundId: suggestion.refund.id,
+                    pPurchaseId: suggestion.purchase.id
+                )
+                await refresh()
+            } catch {
+                refundSuggestions.insert(suggestion, at: min(index, refundSuggestions.count))
+                toast = Toast(message: userMessage(for: error), kind: .error)
+            }
         }
     }
 
     /// Dismissals stick — a dismissed pair is never suggested again.
     /// There is NO undismiss: a wrongly dismissed pair can still be
-    /// hand-linked from Actions → Link to Purchase.
+    /// hand-linked from Actions → Link to Purchase. Optimistic,
+    /// like linkRefund above (audit, Dec 1, 2026): the old
+    /// `guarded()` path greyed the Dismiss button through the RPC
+    /// plus a full `refresh()` and answered a successful dismiss
+    /// with silence — the card just vanished. Now the suggestion
+    /// leaves at once with a success toast; a failure brings it
+    /// back with a RED toast.
     public func dismissSuggestion(_ suggestion: RefundSuggestion) async {
-        await guarded("dismiss-\(suggestion.id)", title: "Could Not Dismiss") {
-            try await context.client.rpcs.dismissRefundLinkSuggestion(
-                pRefundId: suggestion.refund.id,
-                pPurchaseId: suggestion.purchase.id
-            )
-            await refresh()
+        guard let index = refundSuggestions.firstIndex(where: { $0.id == suggestion.id }) else { return }
+        refundSuggestions.remove(at: index)
+        succeed("Suggestion dismissed.")
+        Task {
+            do {
+                try await context.client.rpcs.dismissRefundLinkSuggestion(
+                    pRefundId: suggestion.refund.id,
+                    pPurchaseId: suggestion.purchase.id
+                )
+                await refresh()
+            } catch {
+                refundSuggestions.insert(suggestion, at: min(index, refundSuggestions.count))
+                toast = Toast(message: userMessage(for: error), kind: .error)
+            }
         }
     }
 
