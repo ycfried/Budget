@@ -161,10 +161,15 @@ Deno.serve(async (req) => {
 
     const { data: household, error: hhErr } = await supabase
       .from('households')
-      .select('base_allowance_cents, fund_shortfall_cents, created_at')
+      .select('base_allowance_cents, fund_shortfall_cents, weekly_set_aside_cents, created_at')
       .eq('id', householdId)
       .single();
     if (hhErr || !household) return json({ error: 'household not found' }, 404);
+    // Weekly set-aside (owner, Dec 1, 2026 — §3.9): a fixed weekly
+    // amount carved from the allowance and credited to the Extra
+    // Spending fund when the new week opens. Zero means no
+    // set-aside — the walk below is then exactly the old walk.
+    const setAsideCents = Math.max(0, household.weekly_set_aside_cents ?? 0);
     // Plaid historical backfill (owner, Nov 29, 2026): the
     // week-math floor is the HOUSEHOLD's start, not the global
     // Nov 1, 2026 — same rule as compute-week (see there). A
@@ -751,6 +756,21 @@ Deno.serve(async (req) => {
       const P = debtRuleMissing ? Dws : debtRulePayment(debtRule, B);
       const result = computeWeek({ B, T, D: Dws, C: Math.max(0, Cnet), P });
 
+      // Weekly set-aside (owner, Dec 1, 2026 — §3.9): the set-aside
+      // is the first slice of the week's budget, so the week's
+      // surplus is computed from the allowance NET of it — the same
+      // dollar is never credited twice. Only the week whose close
+      // opens the CURRENT week is netted: older weeks in a catch-up
+      // run are history (their surpluses were already released),
+      // and the set-aside is forward-only — a value set mid-week
+      // takes effect at the next week open. When the week overspent,
+      // earnedSurplus is already 0, so the netting changes nothing
+      // and the set-aside credit below still stands (see there).
+      const opensCurrentWeek = addDays(ws, 7) === currentWeekStart;
+      const earnedAfterSetAside = opensCurrentWeek
+        ? Math.max(0, result.earnedSurplus - setAsideCents)
+        : result.earnedSurplus;
+
       // Surplus pays the debt down FIRST (same shortfall-first
       // logic as the Extra Fund top-up rule, Nov 3, 2026): only the
       // remainder becomes surplus for the fund. The close stores
@@ -759,9 +779,9 @@ Deno.serve(async (req) => {
       // so the payment is never counted twice: a 'surplus'
       // debt_payments row is not subtracted again from D (see
       // engine.mjs debtPaymentsAfterClose).
-      const surplusToDebt = debtRuleMissing ? 0 : Math.min(result.earnedSurplus, result.outgoingDebt);
+      const surplusToDebt = debtRuleMissing ? 0 : Math.min(earnedAfterSetAside, result.outgoingDebt);
       const outgoingStored = result.outgoingDebt - surplusToDebt;
-      const fundBoundSurplus = result.earnedSurplus - surplusToDebt;
+      const fundBoundSurplus = earnedAfterSetAside - surplusToDebt;
 
       await upsertClose({
         household_id: householdId, week_start: ws,
@@ -823,6 +843,33 @@ Deno.serve(async (req) => {
           check(await supabaseAdmin.from('debt_payments').delete()
             .eq('household_id', householdId).eq('week_start', ws).eq('source', 'surplus'),
             'debt_payments surplus delete');
+        }
+      }
+      // Weekly set-aside credit (owner, Dec 1, 2026 — §3.9): when
+      // this close opens the current week, credit the set-aside to
+      // the fund so it is available to tag against during the new
+      // week. Idempotent: the row is keyed by (household, kind
+      // 'set_aside', week_start) — a re-run finds it and skips, so
+      // the same week is never credited twice. The credit stands
+      // even when the week overspent (surplus $0 above): it was the
+      // week's budget allocation, and the surplus was already net
+      // of it, so the same dollar is never credited twice.
+      if (opensCurrentWeek && setAsideCents > 0) {
+        const existingSetAside = await supabaseAdmin.from('fund_ledger')
+          .select('id').eq('household_id', householdId)
+          .eq('kind', 'set_aside').eq('week_start', currentWeekStart)
+          .maybeSingle();
+        check(existingSetAside, 'fund_ledger set-aside read');
+        if (!existingSetAside.data) {
+          check(await supabaseAdmin.from('fund_ledger').insert({
+            household_id: householdId, kind: 'set_aside', amount_cents: setAsideCents,
+            week_start: currentWeekStart, note: `Weekly set-aside for week ${currentWeekStart}`, created_by: user.id,
+          }), 'fund_ledger set-aside insert');
+          check(await supabaseAdmin.from('audit_log').insert({
+            household_id: householdId, actor: user.id, actor_name: 'admin',
+            action: 'Weekly set-aside credited',
+            detail: `Weekly set-aside ${setAsideCents} cents credited to the Extra Spending fund for week ${currentWeekStart}.`,
+          }), 'audit_log insert');
         }
       }
       weeksClosed += 1;
