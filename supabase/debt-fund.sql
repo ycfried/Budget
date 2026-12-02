@@ -8,16 +8,20 @@
 -- The model, in one paragraph:
 -- - A household-level repayment RULE (debt_settings): each week a
 --   portion of the BASE allowance pays the debt down — a percent of
---   the base (default 25%), a fixed dollar amount, or off. The rule
+--   the base (default 25%), a fixed dollar amount, off, or ALL
+--   (owner, Dec 2, 2026: the whole remaining debt). The rule
 --   applies to the base only; temporary increases never feed it.
 -- - The weekly payment P is computed by compute-week / week-close
 --   from the rule (engine.mjs debtRulePayment) and capped at the
---   debt and at the base: P = min(D, rule, B). The engine's
---   baseAvailable is then B - P (not B - D), so the week keeps the
---   rest of the base. P defaults to D when no rule row exists AND
---   the table is missing — the pre-migration behaviour — so the
---   functions below and the edge functions keep working if they
---   deploy before this SQL is applied.
+--   debt and at the base: P = min(D, rule, B) — EXCEPT ALL, whose
+--   payment is the whole debt even above the base (P = D; the
+--   week's Available goes negative and the excess returns as new
+--   debt at the close). The engine's baseAvailable is then B - P
+--   (not B - D), so the week keeps the rest of the base. P
+--   defaults to D when no rule row exists AND the table is missing
+--   — the pre-migration behaviour — so the functions below and the
+--   edge functions keep working if they deploy before this SQL is
+--   applied.
 -- - DEBT PAYMENTS (debt_payments) reduce the balance: 'extra_fund'
 --   (Pay from Extra Fund, via allocate_fund — same balance check
 --   and typed-override rule as Spend from Fund), 'clear' (erase the
@@ -58,11 +62,16 @@
 -- only (admin-only, SECURITY DEFINER); members read their household.
 create table if not exists public.debt_settings (
   household_id uuid primary key references public.households(id) on delete cascade,
-  mode text not null default 'percent' check (mode in ('percent', 'fixed', 'off')),
+  mode text not null default 'percent' check (mode in ('percent', 'fixed', 'off', 'all')),
   percent_bp integer not null default 2500 check (percent_bp between 0 and 10000),
   fixed_cents integer not null default 0 check (fixed_cents >= 0),
   updated_at timestamptz not null default now()
 );
+-- ALL mode (owner, Dec 2, 2026): the CREATE TABLE above only
+-- constrains fresh installs — widen the live constraint too.
+-- (Verified live: the constraint is debt_settings_mode_check.)
+alter table public.debt_settings drop constraint if exists debt_settings_mode_check;
+alter table public.debt_settings add constraint debt_settings_mode_check check (mode in ('percent', 'fixed', 'off', 'all'));
 alter table public.debt_settings enable row level security;
 drop policy if exists "members read own debt settings" on public.debt_settings;
 create policy "members read own debt settings"
@@ -161,8 +170,8 @@ declare
   v_fixed integer;
 begin
   if auth.uid() is null then raise exception 'not authenticated'; end if;
-  if p_mode is null or p_mode not in ('percent', 'fixed', 'off') then
-    raise exception 'mode must be percent, fixed, or off';
+  if p_mode is null or p_mode not in ('percent', 'fixed', 'off', 'all') then
+    raise exception 'mode must be percent, fixed, off, or all';
   end if;
   if p_mode = 'percent' then
     if p_percent_bp is null or p_percent_bp < 0 or p_percent_bp > 10000 then
@@ -175,6 +184,7 @@ begin
     end if;
     v_bp := 0; v_fixed := p_fixed_cents;
   else
+    -- 'off' and 'all' both store 0 / 0: the mode alone carries it.
     v_bp := 0; v_fixed := 0;
   end if;
   if not exists (select 1 from public.household_members
@@ -193,6 +203,7 @@ begin
           case p_mode
             when 'percent' then v_bp::text || ' basis points of the base allowance'
             when 'fixed' then v_fixed::text || ' cents per week'
+            when 'all' then 'all of the remaining debt'
             else 'off'
           end || ' (applies to the current open week and future weeks; closed weeks keep their stored payment).');
 end;

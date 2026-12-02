@@ -580,12 +580,19 @@ Deno.serve(async (req) => {
     // (the debt_settings table not migrated) means the old
     // behaviour: P = D, the base absorbs the whole debt.
     const storedP = thisClose?.debt_payment_cents;
+    // ALL (owner, Dec 2, 2026): the payment is the whole remaining
+    // debt, even above the base — so the B cap in computeWeek is
+    // skipped for this mode only. A stored payment above the base
+    // can only have come from an ALL close, so it is trusted
+    // verbatim too (never re-capped to B on read).
+    const allRule = !debtRuleMissing && debtRule?.mode === 'all';
     const P = storedP != null
       ? storedP
       : debtRuleMissing
       ? D
-      : debtRulePayment(debtRule, B);
-    const result = computeWeek({ B, T, D, C, P });
+      : debtRulePayment(debtRule, B, D);
+    const uncapped = storedP != null ? storedP > B : allRule;
+    const result = computeWeek({ B, T, D, C, P, ...(uncapped ? { uncappedDebtPayment: true } : {}) });
 
     // Response shape: the fields above plus unlinked_excess_cents
     // (Nov 5, 2026) — the part of unlinked refunds that exceeded the
