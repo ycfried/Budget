@@ -106,6 +106,25 @@ final class APIDecodingTests: XCTestCase {
         """)
         XCTAssertEqual(week.tempCents, 5000)
         XCTAssertEqual(week.carriedDebtCents, 1000)
+        // An old-server payload carries no `weekly_set_aside_cents`
+        // key — it still decodes, with no set-aside in effect.
+        XCTAssertEqual(week.weeklySetAsideCents, 0)
+    }
+
+    func testWeekResultDecodesWeeklySetAsideCents() throws {
+        // Weekly set-aside (owner, Dec 2, 2026 — spec §3.9): a new
+        // server reports it, and the sheet shows it as its own
+        // deduction row after the Base Allowance row.
+        let week: WeekResult = try decode("""
+        {"result": {"week_start": "2026-11-08", "base_available_cents": 32500,
+         "temp_cents": 0, "carried_debt_cents": 0, "debt_payment_cents": 0,
+         "charges_cents": 2000, "available_cents": 30500,
+         "weekly_set_aside_cents": 5000, "week_locked": false,
+         "pending_refund_excluded_cents": 0, "unlinked_excess_cents": 0}}
+        """)
+        XCTAssertEqual(week.weeklySetAsideCents, 5000)
+        XCTAssertEqual(week.sheetRows(baseAllowanceCents: 37500).map(\.label),
+                       ["Allowance", "Base Allowance", "Set Aside for Extra Spending", "Spent", "Balance"])
     }
 
     // MARK: - Weekly sheet reconciliation (phone feedback, Nov 11, 2026;

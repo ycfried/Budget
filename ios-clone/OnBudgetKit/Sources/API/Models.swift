@@ -833,7 +833,12 @@ private struct WeekResultFlat: Decodable {
     let debtPaymentCents: Int?
     let chargesCents: Int
     let availableCents: Int
-    let weeklySetAsideCents: Int
+    // Default 0: the synthesized decoder then tolerates an old
+    // server payload that omits this key (the wrapped path decodes
+    // WeekResultFlat directly — `fromEnvelope` below already did
+    // decodeIfPresent, but the synthesized init did not, and the
+    // wrapped-fixture test caught it).
+    let weeklySetAsideCents: Int = 0
     let weekLocked: Bool
     let pendingRefundExcludedCents: Int
     let unlinkedExcessCents: Int
