@@ -1617,7 +1617,10 @@ public final class FundsViewModel: ObservableObject {
 
     /// New income via `record_charity_income`, or a correction via
     /// `correct_charity_income` (append-only reversal + replacement;
-    /// the old entry stays, marked reversed).
+    /// the old entry stays, marked reversed). New income also creates
+    /// its transactions row (p_create_transaction, Dec 2, 2026), so
+    /// it shows in Transactions and Home; a correction updates the
+    /// linked row server-side.
     /// Returns true only when the save committed, so the caller
     /// clears the typed input on success only (F-P1-4).
     public func saveIncome(
@@ -1648,7 +1651,8 @@ public final class FundsViewModel: ObservableObject {
                     pIncomeDate: date,
                     pSourceLabel: sourceLabel,
                     pRateBp: rateBp,
-                    pNote: note
+                    pNote: note,
+                    pCreateTransaction: true
                 )
                 succeed("Income saved — commits \(MoneyFormat.formatCents(result.committedCents)) to charity.")
             }
