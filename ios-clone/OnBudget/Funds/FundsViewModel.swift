@@ -224,7 +224,10 @@ public final class FundsViewModel: ObservableObject {
     /// rule in the editor. Never auto-merges, never auto-deletes.
     @Published public var ruleConflicts: [MerchantRuleConflict] = []
     @Published public var ruleConflictsError: String?
-    @Published public var refundSuggestions: [RefundSuggestion] = []
+    /// Grouped by refund (RefundSuggestions.compute) — one entry per
+    /// unlinked refund with suggestions, so the section count and
+    /// `reviewCount` count refunds, not (refund, purchase) pairs.
+    @Published public var refundSuggestions: [RefundSuggestionGroup] = []
     @Published public var hasUnlinkedRefunds = false
     @Published public var refundLinksError: String?
 
@@ -429,8 +432,9 @@ public final class FundsViewModel: ObservableObject {
 
     /// Review badge count: pending held refunds + pending duplicate
     /// pairs + pending P2P review items + possible-same-merchant
-    /// pairs + refund-link suggestions + pending split-refund
-    /// reviews (spec §9.2).
+    /// pairs + refunds with link suggestions (one per refund, not
+    /// one per candidate pair) + pending split-refund reviews
+    /// (spec §9.2).
     public var reviewCount: Int {
         pendingHeldRefunds.count + pendingDuplicates.count + pendingP2PReview.count + merchantPairCandidates.count + refundSuggestions.count + pendingSplitRefundReview.count
     }
@@ -3052,6 +3056,22 @@ public final class FundsViewModel: ObservableObject {
         }
     }
 
+    /// Link from the "Link to a purchase" picker: the same
+    /// `link_refund` RPC, no new server logic. A bigger purchase
+    /// counts as a partial refund — the server fit check is the
+    /// guard, and a refused link surfaces as the Could Not Link
+    /// error, never a success toast.
+    public func linkRefundToPurchase(refund: Transaction, purchase: Transaction) async {
+        await guarded("link-\(refund.id.uuidString)|\(purchase.id.uuidString)", title: "Could Not Link") {
+            _ = try await context.client.rpcs.linkRefund(
+                pRefundId: refund.id,
+                pPurchaseId: purchase.id
+            )
+            succeed("Refund linked to its purchase.")
+            await refreshReview(force: true)
+        }
+    }
+
     /// Dismissals stick — a dismissed pair is never suggested again.
     /// There is NO undismiss: a wrongly dismissed pair can still be
     /// hand-linked from Actions → Link to Purchase.
@@ -3061,6 +3081,26 @@ public final class FundsViewModel: ObservableObject {
                 pRefundId: suggestion.refund.id,
                 pPurchaseId: suggestion.purchase.id
             )
+            await refreshReview(force: true)
+        }
+    }
+
+    /// Leave a refund unlinked on purpose: dismiss every candidate
+    /// pair for it, so it stops being suggested. The refund itself
+    /// is untouched — it still nets against the week it is dated in,
+    /// so leaving it unlinked loses nothing. The safe choice when
+    /// several identical purchases match and the app cannot tell
+    /// them apart. A wrongly left-unlinked refund can still be
+    /// hand-linked from Actions → Link to Purchase.
+    public func leaveRefundUnlinked(_ group: RefundSuggestionGroup) async {
+        await guarded("leave-unlinked-\(group.refund.id.uuidString)", title: "Could Not Leave Unlinked") {
+            for suggestion in group.candidates {
+                try await context.client.rpcs.dismissRefundLinkSuggestion(
+                    pRefundId: suggestion.refund.id,
+                    pPurchaseId: suggestion.purchase.id
+                )
+            }
+            succeed("Left unlinked.")
             await refreshReview(force: true)
         }
     }
