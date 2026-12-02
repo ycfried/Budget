@@ -981,6 +981,12 @@ public final class TransactionsViewModel {
     /// the first page (same date-desc order as `transactionsPage`)
     /// and restoring `hasMore` — no refetch.
     public func clearSearchAndFilters() {
+        // Audit (Dec 1, 2026 — stale-search race): a debounced
+        // search still in flight (applySearch's 250ms sleep)
+        // would land AFTER this clear and silently re-apply the
+        // old query — the box was cleared but the list filtered
+        // by it again. Cancel it here, so a clear is final.
+        searchTask?.cancel()
         let wasWeekMode = isWeekMode
         let wasTzedakaMode = isTzedakaMode
         isWeekMode = false
@@ -1024,6 +1030,11 @@ public final class TransactionsViewModel {
     /// `clearSearchAndFilters`) so leaving week mode does not
     /// fight entering it.
     public func applyWeekFilter(weekStart: String) async {
+        // Audit (Dec 1, 2026 — stale-search race, see
+        // clearSearchAndFilters): a debounced search still in
+        // flight would land after this reset and re-apply the
+        // old query on top of the week list.
+        searchTask?.cancel()
         filters = TransactionFilters()
         persistFilters()
         searchResetNonce += 1
@@ -1050,6 +1061,11 @@ public final class TransactionsViewModel {
     /// filter is a clean list of all of his donations. The shell
     /// clears `pendingTzedakaFilter` once consumed.
     public func applyTzedakaFilter() async {
+        // Audit (Dec 1, 2026 — stale-search race, see
+        // clearSearchAndFilters): a debounced search still in
+        // flight would land after this reset and re-apply the
+        // old query on top of the gifts list.
+        searchTask?.cancel()
         filters = TransactionFilters()
         persistFilters()
         searchResetNonce += 1

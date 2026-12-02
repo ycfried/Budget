@@ -94,9 +94,9 @@ public struct TrashView: View {
                                 } label: {
                                     // The amount uses the one shared
                                     // kind rule (amountDisplay):
-                                    // money in green with "+",
-                                    // charity blue, regular kinds
-                                    // ink — never red.
+                                    // money in deep blue with "+",
+                                    // charity primary blue, regular
+                                    // kinds ink — never green or red.
                                     let display = TransactionFormatting.amountDisplay(for: transaction)
                                     HStack(spacing: 10) {
                                         TransactionIconView(

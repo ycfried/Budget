@@ -16,9 +16,11 @@ import OnBudgetKit
 /// - Title Case on every button label (minor words lower unless
 ///   first; exceptions "Sign In", "Mark as Charity").
 /// - Errors: soft red (bg #fef2f2, text #dc2626, border #fecaca).
-/// - Toasts: bottom only, clear of the tab bar, auto-dismiss 4s,
-///   tap dismisses sooner; info brand blue, success GREEN (owner
-///   rule, Nov 11 2026 — native only), errors soft red.
+/// - Toasts: top only (owner, Nov 20, 2026 — build 50; the
+///   centered popup was "horrendous"), clear of the tab bar,
+///   auto-dismiss 4s, tap dismisses sooner; info brand blue,
+///   success GREEN (owner rule, Nov 11 2026 — native only),
+///   errors soft red. One line only (owner, Dec 1, 2026).
 ///
 /// Button styles + toast banner live in SharedViews.swift
 /// (integration, Nov 9, 2026): this file used to define its own
