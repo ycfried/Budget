@@ -26,8 +26,8 @@ import OnBudgetKit
 ///   the look.
 ///   Purchase IS in the list now (it was not, even though the
 ///   charge IS a purchase). For a kind that lives in Group 2
-///   (Transfer, Refund, Fund Charge, Payment, Cashback), the
-///   current category is prepended to Group 1 marked — the current
+///   (Transfer, Refund, Payment, Cashback), the current
+///   category is prepended to Group 1 marked — the current
 ///   category is always visible, never hidden in "More".
 ///
 /// Build 62 (owner, Nov 22, 2026 — the Actions options "all look
@@ -39,9 +39,11 @@ import OnBudgetKit
 /// pair. The label names the category; the subline says what it
 /// does (owner: "The word should just name the category").
 /// - Group 2, "More", collapsed by default behind a "More"
-///   disclosure row that expands inline: Transfer, Refund, Fund
-///   Charge, Payment, Cashback. The sheet opens showing only
-///   Group 1 + the More row.
+///   disclosure row that expands inline: Transfer, Refund,
+///   Payment, Cashback. Fund Charge is gone (owner, Dec 1, 2026 —
+///   Counts-as + expense ordering: live has zero fund_charge
+///   rows, and the fund tag does that job now). The sheet opens
+///   showing only Group 1 + the More row.
 /// - Build 64 (C-4, owner Nov 23, 2026): fitted detents, not a
 ///   full-screen cover (reverses the Nov 17 full-screen rule) —
 ///   .medium for the list, small for the confirms — with the
@@ -68,13 +70,22 @@ import OnBudgetKit
 /// from TOP to "More" for every kind):
 ///
 /// | kind | Admin — Group 1 ("How It Counts" + "Savings" + rest) | Admin — Group 2 (More) | Member |
-/// | charge | Purchase (current), Income, Tzedaka, Edit Merchant; Savings: Cover with Savings, Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment, Cashback | Purchase (current); Savings: Cover with Savings |
-/// | refund | Refund (current), Link to Purchase, Purchase, Income, Edit Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Fund Charge, Payment, Cashback | — (no actions) |
-/// | transfer, payment, fund_charge | current kind, Purchase, Income, Edit Merchant; Savings: Add to Savings where offered; Exclude, Delete | the other kinds | — |
-/// | cashback | Cashback (current), Purchase, Income, Edit Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment | — |
+/// | charge | Purchase (current), Income, Tzedaka, Expense, Split, Edit Merchant; Exclude, Delete; Savings: Cover with Savings, Add to Savings | Transfer, Refund, Payment, Cashback | Purchase (current); Savings: Cover with Savings |
+/// | refund | Refund (current), Link to Purchase, Purchase, Income, Edit Merchant; Exclude, Delete; Savings: Add to Savings | Transfer, Payment, Cashback | — (no actions) |
+/// | transfer, payment | current kind, Purchase, Income, Expense, Edit Merchant; Exclude, Delete; Savings: Add to Savings where offered | the other kinds | — |
+/// | cashback | Cashback (current), Purchase, Income, Expense, Edit Merchant; Exclude, Delete; Savings: Add to Savings | Transfer, Refund, Payment | — |
+/// | fund_charge (stale rows only) | Fund Charge (current), Purchase, Income, Expense, Edit Merchant; Exclude, Delete; Savings: Add to Savings where offered | Transfer, Refund, Payment, Cashback | — |
 /// | charity | Tzedaka (current), Purchase, Income, Edit Merchant, Exclude, Delete | — (no More group) | — |
-/// | income | Income (current), Purchase, Edit Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment, Cashback | — |
-/// | other | Other (current), Purchase, Income, Edit Merchant; Savings: Add to Savings; Exclude, Delete | Transfer, Refund, Fund Charge, Payment, Cashback | — |
+/// | income | Income (current), Purchase, Edit Merchant; Exclude, Delete; Savings: Add to Savings | Transfer, Refund, Payment, Cashback | — |
+/// | other | Other (current), Purchase, Income, Expense, Edit Merchant; Exclude, Delete; Savings: Add to Savings | Transfer, Refund, Payment, Cashback | — |
+///
+/// Owner, Dec 1, 2026 (Counts-as + expense ordering): the order
+/// is the owner's principle — everyday reclassifications first,
+/// then the basic actions (Split, Edit Merchant, Exclude,
+/// Delete), then everything extra (the Savings actions, the
+/// "More" kinds, event-fund tagging). `grouped()` renders the
+/// sections in that order; Delete stays last in its own Remove
+/// block.
 ///
 /// "Add to Savings" only appears when `canDesignateAsSavings`
 /// (admin, non-zero, live row, charge/income/refund/cashback).
@@ -396,6 +407,14 @@ public struct TransactionActionsSheet: View {
     /// `group1` — it moved out of "More" into Group 1, at the end
     /// of the counting rows, because it is the most-used typing
     /// action and was the hardest to reach.
+    /// Owner, Dec 1, 2026 (Counts-as + expense ordering): the
+    /// sections render in the owner's order — everyday
+    /// reclassifications first, then the basic actions (Split,
+    /// Edit Merchant, Exclude, Delete), then everything extra
+    /// (the Savings actions, the "More" kinds, event-fund
+    /// tagging). The Savings section sits AFTER Remove now:
+    /// it is an extra, not a basic action — and Delete still
+    /// sits last in its own Remove block, below its own rule.
     private func grouped(_ group1: [SheetAction], more: [SheetAction]) -> [ActionGroup] {
         let savingsIds: Set<ActionKind> = [.extraFund, .designateSavings]
         let restIds: Set<ActionKind> = [.exclude, .delete]
@@ -404,8 +423,8 @@ public struct TransactionActionsSheet: View {
         let rest = group1.filter { restIds.contains($0.id) }
         var groups: [ActionGroup] = []
         if !counting.isEmpty { groups.append(ActionGroup(label: nil, actions: counting)) }
-        if !savings.isEmpty { groups.append(ActionGroup(label: "Savings", actions: savings)) }
         if !rest.isEmpty { groups.append(ActionGroup(label: "Remove", actions: rest)) }
+        if !savings.isEmpty { groups.append(ActionGroup(label: "Savings", actions: savings)) }
         if !more.isEmpty { groups.append(ActionGroup(label: nil, actions: more, isMore: true)) }
         return groups
     }
@@ -454,9 +473,9 @@ public struct TransactionActionsSheet: View {
         /// the current state, not an action. Purchase is in the
         /// list now (it was not, even though the charge IS a
         /// purchase). For a kind that lives in Group 2 (Transfer,
-        /// Refund, Fund Charge, Payment, Cashback), the current
-        /// category is prepended to Group 1 marked — the current
-        /// category is always visible, never hidden in "More".
+        /// Refund, Payment, Cashback), the current category is
+        /// prepended to Group 1 marked — the current category is
+        /// always visible, never hidden in "More".
         func current() -> SheetAction {
             let style = Self.kindStyle(transaction.kind)
             switch transaction.kind {
@@ -494,7 +513,7 @@ public struct TransactionActionsSheet: View {
                 if canDesignateAsSavings { group1.append(designate) }
                 group1.append(exclude)
                 group1.append(delete)
-                let group2 = [reclassify(.transfer), reclassify(.refund), reclassify(.fundCharge), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
+                let group2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
                 return grouped(group1 + [rename], more: group2)
             }
             // Owner rule (Nov 13, 2026): no disabled rows — a
@@ -526,17 +545,31 @@ public struct TransactionActionsSheet: View {
             if canDesignateAsSavings { group1.append(designate) }
             group1.append(exclude)
             group1.append(delete)
-            let group2 = [reclassify(.transfer), reclassify(.fundCharge), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
+            let group2 = [reclassify(.transfer), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(group1 + [rename], more: group2)
-        case .transfer, .payment, .cashback, .fundCharge:
+        case .transfer, .payment, .cashback:
             guard isAdmin else { return [] }
             var group1 = [current()]
             group1 += [reclassify(.charge), reclassify(.income), reclassify(.expense)].compactMap { $0 }
             if canDesignateAsSavings { group1.append(designate) }
             group1.append(exclude)
             group1.append(delete)
-            let group2 = [reclassify(.transfer), reclassify(.refund), reclassify(.fundCharge), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
+            let group2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(group1 + [rename], more: group2)
+        case .fundCharge:
+            // Stale rows only (owner, Dec 1, 2026 — Fund Charge is
+            // offered nowhere any more): a fund_charge row can
+            // still be corrected back to a Purchase, Income or
+            // Expense, or excluded / deleted — it just never offers
+            // Fund Charge as a destination again.
+            guard isAdmin else { return [] }
+            var fundChargeGroup1 = [current()]
+            fundChargeGroup1 += [reclassify(.charge), reclassify(.income), reclassify(.expense)].compactMap { $0 }
+            if canDesignateAsSavings { fundChargeGroup1.append(designate) }
+            fundChargeGroup1.append(exclude)
+            fundChargeGroup1.append(delete)
+            let fundChargeGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
+            return grouped(fundChargeGroup1 + [rename], more: fundChargeGroup2)
         case .charity:
             // Build 62 (owner, Nov 22, 2026 — "Why shouldn't you
             // be able to reclassify it?"): a charity row can be
@@ -562,7 +595,7 @@ public struct TransactionActionsSheet: View {
             if canDesignateAsSavings { incomeGroup1.append(designate) }
             incomeGroup1.append(exclude)
             incomeGroup1.append(delete)
-            let incomeGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.fundCharge), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
+            let incomeGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(incomeGroup1 + [rename], more: incomeGroup2)
         case .other:
             guard isAdmin else { return [] }
@@ -574,7 +607,7 @@ public struct TransactionActionsSheet: View {
             if canDesignateAsSavings { otherGroup1.append(designate) }
             otherGroup1.append(exclude)
             otherGroup1.append(delete)
-            let otherGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.fundCharge), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
+            let otherGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(otherGroup1 + [rename], more: otherGroup2)
         }
     }
@@ -1171,30 +1204,36 @@ public struct TransactionActionsSheet: View {
                 flow = .charityConfirm
             } else if kind == .expense {
                 // Owner, Dec 1, 2026 — the Expense row IS the
-                // editor: tapping it tags the transaction (no
-                // reason screen — the reason only ever fed the
-                // audit log) and opens the full expense editor
-                // straight away; tapping it again when it is
-                // already the current category opens the same
-                // editor for the existing expense. No new row on
-                // the Actions page. The tag waits in
-                // `pendingTaggedExpense` and the editor opens
-                // once this sheet has dismissed, same as the old
-                // reason-screen flow did.
+                // editor, and the frequency is REQUIRED at label
+                // time (no silent monthly default): tapping it
+                // opens the expense editor FIRST with a draft —
+                // name + amount prefilled from the row, frequency
+                // unpicked — and Save stays disabled until a
+                // frequency is picked; only then is
+                // tag_transaction_expense called, with the chosen
+                // frequency. Tapping it again when it is already
+                // the current category opens the same editor for
+                // the existing expense. No new row on the Actions
+                // page. The draft waits in `pendingExpenseDraft`
+                // and the editor opens once this sheet has
+                // dismissed, same as the old reason-screen flow did.
                 guard !isWorking else { return }
                 if transaction.kind == .expense {
                     Task { await openExistingExpenseEditor() }
                 } else {
-                    isWorking = true
-                    Task {
-                        if let expense = await viewModel.tagExpense(transaction, reason: "") {
-                            isWorking = false
-                            viewModel.pendingTaggedExpense = expense
-                            onDismiss()
-                        } else {
-                            isWorking = false
-                        }
-                    }
+                    // The draft's frequency is a placeholder the
+                    // editor ignores — with requireFrequencyChoice
+                    // it starts unpicked, so nothing is ever
+                    // tagged at monthly by default.
+                    viewModel.pendingExpenseDraft = RecurringExpense(
+                        id: UUID(),
+                        householdId: viewModel.householdId,
+                        transactionId: transaction.id,
+                        name: transaction.merchant,
+                        amountCents: transaction.amountCents,
+                        frequency: .monthly
+                    )
+                    onDismiss()
                 }
             } else {
                 flow = .reclassifyReason(kind)

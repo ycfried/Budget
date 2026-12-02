@@ -65,6 +65,18 @@ final class RecurringExpenseTests: XCTestCase {
         XCTAssertEqual(expense(amount: 48000, frequency: .quarterly).monthlyCents, 16000)
         // $1,920.00 a year is $160.00 a month.
         XCTAssertEqual(expense(amount: 192000, frequency: .yearly).monthlyCents, 16000)
+        // One-Time does not recur: $160.00 once is $0.00 a month
+        // (owner, Dec 1, 2026 — expense-label rule), so the
+        // Calculator never counts it as a monthly cost.
+        XCTAssertEqual(expense(amount: 16000, frequency: .oneTime).monthlyCents, 0)
+        XCTAssertEqual(expense(amount: 16000, frequency: .oneTime).weeklyCents, 0)
+    }
+
+    func testOneTimeFrequencyRawValueAndLabel() {
+        // The server contract: raw value "one_time".
+        XCTAssertEqual(ExpenseFrequency.oneTime.rawValue, "one_time")
+        XCTAssertEqual(ExpenseFrequency(rawValue: "one_time"), .oneTime)
+        XCTAssertEqual(ExpenseFrequency.oneTime.displayName, "One-Time")
     }
 
     func testWeeklyCentsSpreadsMonthlyOver52Weeks() {

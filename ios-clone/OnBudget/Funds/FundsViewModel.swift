@@ -1967,35 +1967,54 @@ public final class FundsViewModel: ObservableObject {
     /// uses (admin only, 35-day lock, money-out only), so the new
     /// expense is the SAME row the Recurring Expenses list and the
     /// Calculator read — never a second, disconnected store.
-    /// Returns the created expense (monthly by default, name and
-    /// amount prefilled from the transaction) so the caller can
-    /// open the editor for it at once. Build 78 (owner, Nov 25,
-    /// 2026 — "tapping an expense goes really slowly"): the
-    /// editor opens as soon as the tag RPC returns — the full
-    /// refresh runs in the BACKGROUND. The refresh re-fetches
-    /// everything (loadTransactions + the 12 parallel loads) and
-    /// was the main wait alongside the RPC itself; the 400ms
-    /// sleep was the smallest part. The list, the Weekly sheet
-    /// row and the Calculator all read the new expense once the
-    /// refresh lands.
-    public func tagExpense(_ transaction: Transaction, reason: String) async -> RecurringExpense? {
-        var created: RecurringExpense?
+    /// Owner, Dec 1, 2026 (expense-label rule): the editor opens
+    /// FIRST with a draft and Save lands here with the name,
+    /// amount and frequency the user picked — the frequency is
+    /// REQUIRED at label time, no silent monthly default (the old
+    /// tagExpense that hardcoded .monthly is gone). The RPC
+    /// reclassifies to kind 'expense' and creates the expense row
+    /// at the chosen frequency; the editor's name / amount are
+    /// then applied the same way updateExpense applies them (the
+    /// merchant rename + the expense update). Returns true only
+    /// when the tag committed. Build 78 (owner, Nov 25, 2026 —
+    /// "tapping an expense goes really slowly"): the refresh runs
+    /// in the BACKGROUND — the caller closes the editor at once,
+    /// instead of waiting on the full re-fetch.
+    public func tagExpense(_ transaction: Transaction, name: String, amountCents: Int, frequency: ExpenseFrequency) async -> Bool {
+        var succeeded = false
         await guarded("tag-expense", title: "Could Not Tag as Expense") {
             guard context.isAdmin else {
                 throw OnBudgetError.forbidden("Only the admin can tag transactions as expenses.")
             }
             let expenseId = try await context.client.rpcs.tagTransactionExpense(
-                pTransactionId: transaction.id, pFrequency: .monthly, pReason: reason)
-            created = RecurringExpense(
-                id: expenseId, householdId: transaction.householdId, transactionId: transaction.id,
-                name: transaction.merchant, amountCents: transaction.amountCents, frequency: .monthly)
+                pTransactionId: transaction.id, pFrequency: frequency, pReason: "")
+            let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            // The editor's name / amount, applied like
+            // updateExpense: the name renames the merchant
+            // (display name, everywhere), the amount is the
+            // recurring amount — the linked transaction's own
+            // amount is never touched. Skipped when the editor
+            // kept the prefilled values, so the common path is
+            // one RPC, not two.
+            if MerchantDisplayName.key(displayName) != MerchantDisplayName.key(transaction.merchant) {
+                let bankName = allTransactions.first(where: { $0.id == transaction.id })?.merchant
+                try await MerchantRename.applyMerchantDisplayName(
+                    client: context.client, householdId: context.householdId, bankName: bankName,
+                    transactionId: transaction.id, displayName: displayName)
+            }
+            if MerchantDisplayName.key(displayName) != MerchantDisplayName.key(transaction.merchant)
+                || amountCents != transaction.amountCents {
+                try await context.client.rpcs.updateRecurringExpense(
+                    pExpenseId: expenseId, pName: displayName, pAmountCents: amountCents, pFrequency: frequency)
+            }
             succeed("Expense tagged.")
+            succeeded = true
             // Build 78: the refresh runs in the background — the
-            // caller opens the editor from the returned expense
-            // at once, instead of waiting on the full re-fetch.
+            // caller closes the editor at once, instead of waiting
+            // on the full re-fetch.
             Task { await refresh() }
         }
-        return created
+        return succeeded
     }
 
     /// Create a recurring expense from scratch (build 78, owner

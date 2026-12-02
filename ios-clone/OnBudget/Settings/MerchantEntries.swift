@@ -214,24 +214,52 @@ enum MerchantEntries {
     /// and the unified editor (same list as the transaction
     /// Actions sheet). "Purchase" is the user-facing word for a
     /// charge — the app says "allowance", never "budget", and a
-    /// charge is a purchase.
+    /// charge is a purchase. Owner, Dec 1, 2026 (Counts-as +
+    /// expense ordering): everyday kinds first — Purchase,
+    /// Expense, Income, Charity, Refund, Transfer — with Payment
+    /// and Cash Back under "More kinds" (`countsAsMoreOptions`);
+    /// Fund Charge is gone (live has zero fund_charge rows and
+    /// zero fund_charge rules — it is a leftover the fund tag
+    /// does now, so it is offered nowhere). The enum case itself
+    /// stays (decoding safety for any stale value).
     static let fixedKindOptions: [(raw: String, label: String)] = [
         ("charge", "Purchase"),
+        ("expense", "Expense"),
+        ("income", "Income"),
+        ("charity", "Charity"),
         ("refund", "Refund"),
-        ("fund_charge", "Fund Charge"),
+        ("transfer", "Transfer"),
         ("payment", "Payment"),
         ("cashback", "Cash Back"),
-        ("charity", "Charity"),
-        ("transfer", "Transfer"),
+    ]
+
+    /// The everyday kinds in the "Counts as" picker, in order
+    /// (see fixedKindOptions).
+    static let countsAsOptions: [(raw: String, label: String)] = [
+        ("charge", "Purchase"),
+        ("expense", "Expense"),
         ("income", "Income"),
+        ("charity", "Charity"),
+        ("refund", "Refund"),
+        ("transfer", "Transfer"),
+    ]
+
+    /// The extra kinds in the "Counts as" picker, under the
+    /// "More kinds" section (see fixedKindOptions).
+    static let countsAsMoreOptions: [(raw: String, label: String)] = [
+        ("payment", "Payment"),
+        ("cashback", "Cash Back"),
     ]
 
     /// The kind part of a list row's second line: "Purchase" for
     /// no fixed kind (or a plain charge), "Always Charity" /
-    /// "Always Income" / … for a fixed kind.
+    /// "Always Income" / … for a fixed kind. A stale fund_charge
+    /// rule (offered nowhere any more, owner Dec 1, 2026) still
+    /// reads as what it is rather than as a Purchase.
     static func kindLabel(for fixedKind: String?) -> String {
         guard let fixedKind,
               let label = fixedKindOptions.first(where: { $0.raw == fixedKind })?.label else {
+            if fixedKind == "fund_charge" { return "Always Fund Charge" }
             return "Purchase"
         }
         if fixedKind == "charge" { return "Purchase" }

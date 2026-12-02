@@ -3,6 +3,9 @@ import OnBudgetKit
 
 /// Compact frequency suffix after an amount (build 68):
 /// $7,000/mo, $500/wk — replaces "· Monthly" and "a month".
+/// One-Time has no suffix: it does not recur, so there is no
+/// per-period figure — its monthly figure reads $0.00/mo
+/// (monthlyFactor 0) on the row below instead.
 public extension ExpenseFrequency {
     var shortSuffix: String {
         switch self {
@@ -10,6 +13,7 @@ public extension ExpenseFrequency {
         case .monthly: return "/mo"
         case .quarterly: return "/qtr"
         case .yearly: return "/yr"
+        case .oneTime: return ""
         }
     }
 }
@@ -80,15 +84,18 @@ public struct ExpensesListView: View {
     /// `liveExpenses` below and shows skeletons until
     /// `expensesReady`.
     @ObservedObject public var viewModel: FundsViewModel
-    /// Tag a charge as a new expense (build 77): the Funds view
-    /// model's tagExpense, so the new row is the SAME row the
-    /// list and the Calculator read.
-    public let onTag: (Transaction) async -> RecurringExpense?
     /// Create an expense from scratch (build 78, owner
     /// Nov 25, 2026): the Funds view model's createExpense.
     /// Returns true only when the save committed.
     public let onCreate: (String, Int, ExpenseFrequency) async -> Bool
     @State private var selectedExpense: RecurringExpense?
+    /// Owner, Dec 1, 2026 (expense-label rule): whether the
+    /// open editor is a TAG DRAFT (a charge picked in the
+    /// picker, not yet tagged — the editor opens first and Save
+    /// tags it with the picked frequency) rather than an
+    /// existing expense. Set when the picker hands a draft over,
+    /// cleared when a list row is tapped instead.
+    @State private var selectedExpenseIsDraft = false
     /// The ⓘ beside "About These Expenses" (build 68, item 14):
     /// the explainer used to sit inline under the list.
     @State private var showAboutInfo = false
@@ -99,12 +106,15 @@ public struct ExpensesListView: View {
     /// blank expense, built once on tap so the editor's typed
     /// input survives re-renders.
     @State private var newExpense: RecurringExpense?
-    /// The expense tagged in the picker, waiting for the picker
+    /// The expense picked in the picker, waiting for the picker
     /// to finish dismissing (build 78): the editor opens from
     /// the picker's onDismiss, not from a sleep — presenting a
     /// sheet while another is still dismissing collides, so the
     /// editor waits until the picker is fully gone. A plain
-    /// close (no tag) leaves this nil and opens nothing.
+    /// close (no pick) leaves this nil and opens nothing.
+    /// Owner, Dec 1, 2026 (expense-label rule): this is a DRAFT
+    /// now, not a tagged expense — the picker tags nothing, the
+    /// editor opens first and Save tags it.
     @State private var pendingExpense: RecurringExpense?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -115,7 +125,6 @@ public struct ExpensesListView: View {
         onRemove: @escaping (RecurringExpense) async -> Bool,
         onClose: @escaping () -> Void,
         viewModel: FundsViewModel,
-        onTag: @escaping (Transaction) async -> RecurringExpense?,
         onCreate: @escaping (String, Int, ExpenseFrequency) async -> Bool
     ) {
         self.expenses = expenses
@@ -124,7 +133,6 @@ public struct ExpensesListView: View {
         self.onRemove = onRemove
         self.onClose = onClose
         self._viewModel = ObservedObject(wrappedValue: viewModel)
-        self.onTag = onTag
         self.onCreate = onCreate
     }
 
@@ -285,32 +293,48 @@ public struct ExpensesListView: View {
             ExpenseEditorSheet(
                 expense: expense,
                 onSave: { name, amountCents, frequency in
-                    await onSave(expense, name, amountCents, frequency)
+                    // Owner, Dec 1, 2026 (expense-label rule): a
+                    // DRAFT saves by tagging the row with the
+                    // picked frequency — nothing was tagged when
+                    // the picker handed it over. An existing
+                    // expense saves the usual way.
+                    if selectedExpenseIsDraft {
+                        guard let transactionId = expense.transactionId,
+                              let transaction = viewModel.allTransactions.first(where: { $0.id == transactionId }) else {
+                            return false
+                        }
+                        return await viewModel.tagExpense(transaction, name: name, amountCents: amountCents, frequency: frequency)
+                    }
+                    return await onSave(expense, name, amountCents, frequency)
                 },
                 onRemove: {
-                    await onRemove(expense)
+                    guard !selectedExpenseIsDraft else { return false }
+                    return await onRemove(expense)
                 },
-                onClose: { selectedExpense = nil }
+                onClose: { selectedExpense = nil },
+                isNew: selectedExpenseIsDraft,
+                requireFrequencyChoice: selectedExpenseIsDraft
             )
         }
         // Build 78 (owner, Nov 25, 2026): the picker reads the
         // Funds view model live (see the viewModel property) —
         // it opens instantly and fills when the fetch lands.
         // The editor opens from the picker's onDismiss (see
-        // pendingExpense) as soon as the tag RPC returns — the
-        // build-67 400ms sleep is gone, and the editor no longer
-        // waits on the full refresh (see tagExpense).
+        // pendingExpense) — the build-67 400ms sleep is gone,
+        // and the editor no longer waits on the full refresh
+        // (see tagExpense). Owner, Dec 1, 2026 (expense-label
+        // rule): the picker hands over a DRAFT, not a tagged
+        // expense — nothing is tagged until the editor's Save
+        // picks a frequency.
         .sheet(isPresented: $showExpensePicker, onDismiss: {
             if let pending = pendingExpense {
                 pendingExpense = nil
                 selectedExpense = pending
+                selectedExpenseIsDraft = true
             }
         }) {
             ExpenseTagPickerSheet(
                 viewModel: viewModel,
-                onTag: { transaction in
-                    await onTag(transaction)
-                },
                 onTagged: { expense in
                     pendingExpense = expense
                 },
@@ -318,8 +342,10 @@ public struct ExpensesListView: View {
             )
         }
         // Build 78 (owner, Nov 25, 2026): create an expense
-        // from scratch — blank name, $0.00, monthly, NO Remove
-        // (nothing to remove yet). Save creates it via onCreate.
+        // from scratch — blank name, $0.00, frequency unpicked,
+        // NO Remove (nothing to remove yet). Save creates it via
+        // onCreate. Owner, Dec 1, 2026 (expense-label rule):
+        // the frequency is required here too — no monthly default.
         .sheet(item: $newExpense) { expense in
             ExpenseEditorSheet(
                 expense: expense,
@@ -328,7 +354,8 @@ public struct ExpensesListView: View {
                 },
                 onRemove: { false },
                 onClose: { newExpense = nil },
-                isNew: true
+                isNew: true,
+                requireFrequencyChoice: true
             )
         }
     }
@@ -418,6 +445,7 @@ public struct ExpensesListView: View {
         Button {
             guard isAdmin else { return }
             selectedExpense = expense
+            selectedExpenseIsDraft = false
         } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -469,13 +497,22 @@ public struct ExpenseEditorSheet: View {
     public let onRemove: () async -> Bool
     public let onClose: () -> Void
     /// New from scratch (build 78, owner Nov 25, 2026): the
-    /// editor opens blank (name "", $0.00, monthly) and has NO
-    /// Remove button — there is nothing to remove yet. Save
-    /// creates the expense instead of updating it.
+    /// editor opens blank (name "", $0.00, frequency unpicked —
+    /// see requireFrequencyChoice) and has NO Remove button —
+    /// there is nothing to remove yet. Save creates the expense
+    /// instead of updating it.
     public let isNew: Bool
+    /// Require a frequency pick (owner, Dec 1, 2026 —
+    /// expense-label rule): the frequency starts UNPICKED (nil)
+    /// and Save stays disabled until one is picked — no silent
+    /// default. True for a from-scratch create and for a tag
+    /// draft (the editor opens first, before any tag RPC); false
+    /// for editing an existing expense, whose frequency was
+    /// already chosen once and stays preselected.
+    public let requireFrequencyChoice: Bool
     @State private var name: String
     @State private var amountText: String
-    @State private var frequency: ExpenseFrequency
+    @State private var frequency: ExpenseFrequency?
     @State private var error: String?
     @State private var isWorking = false
     @State private var showRemoveConfirm = false
@@ -486,16 +523,18 @@ public struct ExpenseEditorSheet: View {
         onSave: @escaping (String, Int, ExpenseFrequency) async -> Bool,
         onRemove: @escaping () async -> Bool,
         onClose: @escaping () -> Void,
-        isNew: Bool = false
+        isNew: Bool = false,
+        requireFrequencyChoice: Bool = false
     ) {
         self.expense = expense
         self.onSave = onSave
         self.onRemove = onRemove
         self.onClose = onClose
         self.isNew = isNew
+        self.requireFrequencyChoice = requireFrequencyChoice
         self._name = State(initialValue: expense.name)
         self._amountText = State(initialValue: String(format: "%.2f", Double(expense.amountCents) / 100.0))
-        self._frequency = State(initialValue: expense.frequency)
+        self._frequency = State(initialValue: requireFrequencyChoice ? nil : expense.frequency)
     }
 
     /// The entered amount, in cents — nil when it does not parse.
@@ -519,7 +558,11 @@ public struct ExpenseEditorSheet: View {
             // detent (~383pt on iPhone) with no ScrollView — the
             // Save button was below even the .medium detent and
             // unreachable. The form now scrolls under a pinned
-            // header, at [.medium, .large] detents.
+            // header, at [.medium, .large] detents. Owner,
+            // Dec 1, 2026: the frequency list is 5 rows now
+            // (One-Time joined it) — ~590pt — and Save stays
+            // reachable the same way: the form scrolls under the
+            // pinned header, fitted to its content.
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -549,6 +592,17 @@ public struct ExpenseEditorSheet: View {
                         Text("How Often")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)
+                        // Owner, Dec 1, 2026 (expense-label rule):
+                        // the frequency is REQUIRED — while nothing
+                        // is picked the hint says so, and Save stays
+                        // disabled below. One-Time reads $0.00/mo:
+                        // it does not recur, so its monthly figure
+                        // is honestly $0.00.
+                        if frequency == nil {
+                            Text("Pick how often — required before saving.")
+                                .font(.system(size: 13))
+                                .foregroundStyle(DesignTokens.muted)
+                        }
                         VStack(spacing: 0) {
                             ForEach(ExpenseFrequency.allCases, id: \.self) { option in
                                 Button {
@@ -613,6 +667,11 @@ public struct ExpenseEditorSheet: View {
                         // Cancel button is gone — the SheetHeader X +
                         // swipe-right dismiss without saving, so Cancel
                         // was a third redundant way out.
+                        // Owner, Dec 1, 2026 (expense-label rule):
+                        // Save stays disabled until a frequency is
+                        // picked — a tap with nothing picked can
+                        // never tag at a silent default. The guard
+                        // below is the backstop, not the gate.
                         Button("Save") {
                             Task {
                                 let trimmed = name.trimmingCharacters(in: .whitespaces)
@@ -624,6 +683,10 @@ public struct ExpenseEditorSheet: View {
                                     error = "Enter an amount above $0.00."
                                     return
                                 }
+                                guard let frequency else {
+                                    error = "Pick how often this repeats."
+                                    return
+                                }
                                 error = nil
                                 isWorking = true
                                 let ok = await onSave(trimmed, cents, frequency)
@@ -632,7 +695,7 @@ public struct ExpenseEditorSheet: View {
                             }
                         }
                         .buttonStyle(PrimaryButtonStyle())
-                        .disabled(isWorking)
+                        .disabled(isWorking || frequency == nil)
                         // Below the Save button, not beside it — a
                         // red text button, so it never shares a colour or
                         // treatment with it. Hidden for a new expense
@@ -680,15 +743,17 @@ public struct ExpenseEditorSheet: View {
 /// merchant icon (TransactionIconView, as in the Transactions
 /// list); the list shows 30 rows with a one-tap Load More for the
 /// rest (Nov 26, 2026 — 15 up front took three taps to reach all
-/// 50) and a merchant search; and tapping a charge opens the editor
-/// as soon as the tag RPC returns (the editor no longer waits on the
-/// full refresh or the 400ms sleep — see onTagged / tagExpense).
+/// 50) and a merchant search; and tapping a charge opens the
+/// editor at once (the editor no longer waits on the full
+/// refresh or the 400ms sleep — see onTagged / tagExpense).
+/// Owner, Dec 1, 2026 (expense-label rule): tapping a charge
+/// hands the editor a DRAFT — no tag RPC here, so nothing is
+/// tagged at a silent default. Save tags it with the picked
+/// frequency.
 public struct ExpenseTagPickerSheet: View {
     @ObservedObject public var viewModel: FundsViewModel
-    public let onTag: (Transaction) async -> RecurringExpense?
     public let onTagged: (RecurringExpense) -> Void
     public let onClose: () -> Void
-    @State private var isWorking = false
     /// The merchant search (build 78): filters the full
     /// candidate list by name; the 30-row first page / Load More
     /// applies to the filtered results.
@@ -716,12 +781,10 @@ public struct ExpenseTagPickerSheet: View {
 
     public init(
         viewModel: FundsViewModel,
-        onTag: @escaping (Transaction) async -> RecurringExpense?,
         onTagged: @escaping (RecurringExpense) -> Void,
         onClose: @escaping () -> Void
     ) {
         self.viewModel = viewModel
-        self.onTag = onTag
         self.onTagged = onTagged
         self.onClose = onClose
     }
@@ -889,15 +952,26 @@ public struct ExpenseTagPickerSheet: View {
                     VStack(spacing: 0) {
                         ForEach(visibleCandidates) { tx in
                             Button {
-                                Task {
-                                    guard !isWorking else { return }
-                                    isWorking = true
-                                    let expense = await onTag(tx)
-                                    isWorking = false
-                                    guard let expense else { return }
-                                    onClose()
-                                    onTagged(expense)
-                                }
+                                // Owner, Dec 1, 2026 (expense-label
+                                // rule): no tag RPC here — the tap
+                                // hands the editor a DRAFT (name +
+                                // amount prefilled from the charge,
+                                // frequency unpicked) and Save tags
+                                // it with the picked frequency. The
+                                // draft's frequency is a placeholder
+                                // the editor ignores (it starts
+                                // unpicked), so nothing is ever
+                                // tagged at monthly by default.
+                                let draft = RecurringExpense(
+                                    id: UUID(),
+                                    householdId: viewModel.context.householdId,
+                                    transactionId: tx.id,
+                                    name: tx.merchant,
+                                    amountCents: tx.amountCents,
+                                    frequency: .monthly
+                                )
+                                onClose()
+                                onTagged(draft)
                             } label: {
                                 HStack(spacing: 10) {
                                     // Build 78: the merchant icon,
@@ -926,7 +1000,6 @@ public struct ExpenseTagPickerSheet: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .disabled(isWorking)
                             if tx.id != visibleCandidates.last?.id {
                                 SheetActionDivider()
                             }

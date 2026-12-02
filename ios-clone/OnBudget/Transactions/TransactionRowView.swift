@@ -237,6 +237,21 @@ public struct TransactionRowView: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(DesignTokens.muted)
                             }
+                            // Expense badge (owner, Dec 1, 2026 —
+                            // Counts-as + expense ordering): a row
+                            // tagged as an expense reads as one in
+                            // the collapsed list, not only in the
+                            // expanded detail's Type row ("Expense",
+                            // via typeLabel) — the same plain grey
+                            // badge the Transfer kind wears, no pill
+                            // (build 42, Version A). Without it a
+                            // merged expense row looked exactly like
+                            // a purchase until expanded.
+                            if transaction.kind == .expense {
+                                Text("Expense")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.muted)
+                            }
                             // Build 53 (owner, Nov 21, 2026): the
                             // status IS "Refunded" — it replaces
                             // "Pending"/"Posted", it does not sit

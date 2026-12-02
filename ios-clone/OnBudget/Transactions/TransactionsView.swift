@@ -185,7 +185,8 @@ public struct TransactionsView: View {
                 showingTrash: $showingTrash,
                 showingExport: $showingExport,
                 actionsTransaction: $actionsTransaction,
-                taggedExpense: $viewModel.taggedExpense
+                taggedExpense: $viewModel.taggedExpense,
+                draftExpense: $viewModel.expenseDraft
             ))
     }
 
@@ -335,6 +336,12 @@ public struct TransactionsView: View {
         /// this modifier holds the view model as a plain property,
         /// so `$viewModel.taggedExpense` does not exist here.
         @Binding var taggedExpense: RecurringExpense?
+        /// Owner, Dec 1, 2026 (expense-label rule): the expense
+        /// DRAFT from the Actions sheet's Expense row — the editor
+        /// opens first, frequency unpicked, and Save tags the row
+        /// with the picked frequency. Same binding pattern as
+        /// `taggedExpense`.
+        @Binding var draftExpense: RecurringExpense?
 
         func body(content: Content) -> some View {
             content
@@ -424,6 +431,14 @@ public struct TransactionsView: View {
                         viewModel.pendingTaggedExpense = nil
                         taggedExpense = pending
                     }
+                    // Owner, Dec 1, 2026 (expense-label rule): a
+                    // draft waits in pendingExpenseDraft the same
+                    // way — the editor opens first, and nothing is
+                    // tagged until its Save picks a frequency.
+                    if let draft = viewModel.pendingExpenseDraft {
+                        viewModel.pendingExpenseDraft = nil
+                        draftExpense = draft
+                    }
                 }) { transaction in
                     TransactionActionsSheet(
                         transaction: transaction,
@@ -472,6 +487,31 @@ public struct TransactionsView: View {
                     // not a full-screen cover, so the shell-root
                     // toast stays visible above it — a copy here
                     // rendered the same `$appState.toast` twice.
+                }
+                // Owner, Dec 1, 2026 (expense-label rule): the
+                // DRAFT editor — the Expense row opens the editor
+                // FIRST, with the draft (name + amount prefilled,
+                // frequency unpicked), and Save tags the row with
+                // the picked frequency. No Remove (nothing exists
+                // to remove yet); the draft sheet opens from
+                // `pendingExpenseDraft` once the Actions sheet has
+                // dismissed (see the onDismiss above).
+                .sheet(item: $draftExpense) { draft in
+                    ExpenseEditorSheet(
+                        expense: draft,
+                        onSave: { name, amountCents, frequency in
+                            guard let transactionId = draft.transactionId,
+                                  let transaction = viewModel.loadedPage.first(where: { $0.id == transactionId }) else {
+                                viewModel.showAlert(title: "Could Not Tag as Expense", message: "Couldn't find that transaction. Try again.")
+                                return false
+                            }
+                            return await viewModel.tagExpenseWithDetails(transaction, name: name, amountCents: amountCents, frequency: frequency)
+                        },
+                        onRemove: { false },
+                        onClose: { draftExpense = nil },
+                        isNew: true,
+                        requireFrequencyChoice: true
+                    )
                 }
         }
     }
