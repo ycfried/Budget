@@ -824,6 +824,11 @@ public struct FundRequestQueue: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
                         .multilineTextAlignment(.leading)
+                        // Audit (funds, Dec 1, 2026): the overview
+                        // row stays one line — a long note wrapped
+                        // it to two. The full note is in the
+                        // expanded detail below.
+                        .lineLimit(1)
                     Spacer()
                     // Build 74 (B11): SF Symbol chevron, not the
                     // "⌃"/"⌄" text glyphs.

@@ -713,44 +713,6 @@ public struct AddToCharitySheet: View {
 // The button and the popup title use the fund's CURRENT name (e.g.
 // "Record a Transaction to Tzedaka").
 
-public struct RecordCashGiftSection: View {
-    @ObservedObject public var viewModel: FundsViewModel
-    /// The fund's CURRENT display name (e.g. "Tzedaka" when renamed).
-    public let fundName: String
-    @State private var showPopup = false
-
-    public init(viewModel: FundsViewModel, fundName: String) {
-        self.viewModel = viewModel
-        self.fundName = fundName
-    }
-
-    public var body: some View {
-        // The Charity card now stacks THREE full-width buttons
-        // (Add to Charity / Record a Transaction / Record Income). The
-        // standing no-adjacent-same-color rule (Nov 4, 2026) puts
-        // pale #bfdbfe as the middle tier of a three-button row, so
-        // this middle button is PALE — blue, pale, grey, no two
-        // adjacent share a color — and isLarge so all three are the
-        // same size (17pt, full width).
-        FundsPaleButton("Record a Transaction", isLarge: true) {
-            showPopup = true
-        }
-        .accessibilityIdentifier("funds.recordCashGift")
-        // Build 67 (owner, Nov 23, 2026 — item 3): a fitted sheet,
-        // not a full-screen cover — the form is two fields and two
-        // buttons, and the full screen left a huge empty area
-        // below it. Same treatment as the Actions sheet's confirms
-        // (C-4 fitted detents).
-        .sheet(isPresented: $showPopup) {
-            RecordCashGiftSheet(
-                viewModel: viewModel,
-                fundName: fundName,
-                onClose: { showPopup = false }
-            )
-        }
-    }
-}
-
 /// The Record a Transaction popup (owner, Nov 16, 2026 — build 40).
 /// Build 68 (item 30): the popup itself is TzedakaActionSheet
 /// above (pre-set to Record a Donation) — see there for the

@@ -415,45 +415,56 @@ public struct ExpensesListView: View {
     }
 
     private func expenseRow(_ expense: RecurringExpense) -> some View {
-        Button {
-            guard isAdmin else { return }
-            selectedExpense = expense
-        } label: {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    // Merchant names are ALL CAPS, display-only
-                    // (build 65) — expense names come from the
-                    // merchant at tag time, so they read the same
-                    // way here as in the Transactions list.
-                    Text(TransactionFormatting.displayMerchant(expense.name))
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(DesignTokens.ink)
-                        .lineLimit(1)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(MoneyFormat.formatCents(expense.amountCents))\(expense.frequency.shortSuffix)")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(DesignTokens.ink)
-                    // The monthly figure, when the frequency is
-                    // not monthly — so a $480 quarterly row reads
-                    // as $160/mo at a glance.
-                    if expense.frequency != .monthly {
-                        Text("\(MoneyFormat.formatCents(expense.monthlyCents))/mo")
-                            .font(.system(size: 13))
-                            .foregroundStyle(DesignTokens.muted)
-                    }
-                }
-                if isAdmin {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
+        // Audit (funds, Dec 1, 2026): members are read-only, so a
+        // member row is plain content, not a Button — the old
+        // Button guarded `isAdmin else { return }`, so a member
+        // tap did nothing with no feedback at all.
+        if isAdmin {
+            Button {
+                selectedExpense = expense
+            } label: {
+                expenseRowContent(expense)
+            }
+            .buttonStyle(.plain)
+        } else {
+            expenseRowContent(expense)
+        }
+    }
+
+    private func expenseRowContent(_ expense: RecurringExpense) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                // Merchant names are ALL CAPS, display-only
+                // (build 65) — expense names come from the
+                // merchant at tag time, so they read the same
+                // way here as in the Transactions list.
+                Text(TransactionFormatting.displayMerchant(expense.name))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                    .lineLimit(1)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(MoneyFormat.formatCents(expense.amountCents))\(expense.frequency.shortSuffix)")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                // The monthly figure, when the frequency is
+                // not monthly — so a $480 quarterly row reads
+                // as $160/mo at a glance.
+                if expense.frequency != .monthly {
+                    Text("\(MoneyFormat.formatCents(expense.monthlyCents))/mo")
+                        .font(.system(size: 13))
                         .foregroundStyle(DesignTokens.muted)
                 }
             }
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
+            if isAdmin {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
     }
 }
 

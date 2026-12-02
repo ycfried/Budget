@@ -23,6 +23,12 @@ public struct TemporaryAllowanceView: View {
     @State private var weeks = 1
     @State private var fieldError: String?
     @State private var showConfirm = false
+    /// Audit (funds, Dec 1, 2026): removing the override used to
+    /// fire on one tap with no confirm — the same action in the
+    /// merged Adjust This Week's Allowance sheet confirms first.
+    /// The override covers up to 4 weeks, so the removal confirms
+    /// here too.
+    @State private var showRemoveConfirm = false
 
     public init(viewModel: FundsViewModel) {
         self.viewModel = viewModel
@@ -133,7 +139,7 @@ public struct TemporaryAllowanceView: View {
             // Build 68 (item 8): a remove action in the exact
             // remove red #dc2626 — never grey quiet text.
             FundsEditorDangerButton("Remove Override", isBusy: viewModel.busyAction == "remove-temp") {
-                Task { await viewModel.removeTemporaryAllowance() }
+                showRemoveConfirm = true
             }
         }
         // Build 67 (owner, Nov 23, 2026 — item 3): a fitted sheet
@@ -165,6 +171,18 @@ public struct TemporaryAllowanceView: View {
                         weeks = 1
                     }
                 }
+            }
+        )
+        // Audit (funds, Dec 1, 2026): the removal confirms first —
+        // the merged Adjust sheet confirms the same action, and a
+        // one-tap removal of a 1–4 week override is not undoable.
+        .appConfirmDialog(
+            isPresented: $showRemoveConfirm,
+            title: "Remove Override",
+            message: "The base allowance applies again from this week.",
+            primaryTitle: "Remove",
+            onPrimary: {
+                Task { await viewModel.removeTemporaryAllowance() }
             }
         )
     }
