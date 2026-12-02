@@ -551,7 +551,6 @@ final class MerchantEditorViewModel: ObservableObject {
             formError = "Pick how often — an expense rule needs a frequency."
             return false
         }
-        }
         // Nothing changed: a red toast, never a green success
         // toast, never silence (naming rule point 7 + the
         // owner, Nov 30, 2026 red-toast rule). The form stays open.
