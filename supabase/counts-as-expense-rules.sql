@@ -299,8 +299,15 @@ $function$;
 -- 3c. rename_transaction_and_apply_rule — live body + 'expense' only.
 -- (The merchant-editor teach path; takes no frequency — the frequency
 -- rides on the rule via the 9-arg update, or backstops monthly.)
-create or replace function public.rename_transaction_and_apply_rule(p_transaction_id uuid, p_display_name text, p_fixed_kind text, p_match_type text default 'exact'::text, p_pattern text default null::text)
- returns integer
+-- Returns jsonb {renamed_count, rule_id} (owner, Dec 2, 2026 —
+-- the editor's follow-up update needs the rule id directly: after
+-- the rename changes the row's name, re-finding the rule by name
+-- can miss it and silently skip the payment method. Returning the
+-- id here makes the follow-up exact). Changing the return type
+-- needs a DROP first — CREATE OR REPLACE cannot change it.
+drop function if exists public.rename_transaction_and_apply_rule(uuid, text, text, text, text);
+create function public.rename_transaction_and_apply_rule(p_transaction_id uuid, p_display_name text, p_fixed_kind text, p_match_type text default 'exact'::text, p_pattern text default null::text)
+ returns jsonb
  language plpgsql
  security definer
  set search_path to 'public'
@@ -357,9 +364,11 @@ begin
           || case when p_fixed_kind is null then '' else ' (kind ' || p_fixed_kind || ')' end
           || case when v_pattern <> v_txn.merchant then ' (matches "' || v_pattern || '")' else '' end
           || ' — ' || v_count::text || ' row(s) updated, rule applies to new rows too.');
-  return v_count;
+  return jsonb_build_object('renamed_count', v_count, 'rule_id', v_rule_id);
 end;
 $function$;
+revoke execute on function public.rename_transaction_and_apply_rule(uuid, text, text, text, text) from public;
+grant execute on function public.rename_transaction_and_apply_rule(uuid, text, text, text, text) to authenticated;
 
 -- §4. 9-ARG OVERLOADS (expense_frequency is the 9th arg) ------------------
 -- Same delegation pattern as the 6/7/8-arg overloads, same no-default
