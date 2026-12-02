@@ -194,6 +194,16 @@ final class MerchantEditorViewModel: ObservableObject {
     /// rule remembers one, else the name rows wear.
     var fromBankLine: String { entry?.originalBankName ?? bankName }
 
+    /// The card suffix the icon preview resolves with: the
+    /// row's own account when opened from a transaction, else
+    /// the first account of the rule's scope (nil = all
+    /// accounts). A scoped rule's icon applies only to rows on
+    /// a picked account, so resolving without the suffix shows
+    /// the wrong icon — the unscoped rule's, or the curated
+    /// one (audit, Dec 1, 2026: no call site passed a suffix
+    /// except the Transactions list row).
+    var iconCardSuffix: String? { transactionCardSuffix ?? scopeSuffixes?.first }
+
     /// The icon row's label: the brand logo when a P2P method is
     /// set, the resolved domain when a favicon/custom icon
     /// exists, "No icon yet" otherwise.
@@ -202,7 +212,7 @@ final class MerchantEditorViewModel: ObservableObject {
            method != .notP2P {
             return "\(method.label) logo"
         }
-        if let domain = TransactionIconLookup.merchantDomain(for: bankName) {
+        if let domain = TransactionIconLookup.merchantDomain(for: bankName, cardSuffix: iconCardSuffix) {
             return domain
         }
         return "No icon yet"
@@ -211,7 +221,7 @@ final class MerchantEditorViewModel: ObservableObject {
     var hasIcon: Bool {
         entry?.hasIcon == true
             || (selectedMethod != nil && selectedMethod != .notP2P)
-            || TransactionIconLookup.merchantDomain(for: bankName) != nil
+            || TransactionIconLookup.merchantDomain(for: bankName, cardSuffix: iconCardSuffix) != nil
     }
 
     /// Whether there is a removable icon: a custom upload, a
@@ -220,7 +230,7 @@ final class MerchantEditorViewModel: ObservableObject {
     /// with the method (tap "Not a P2P payment"), so Remove only
     /// shows when a domain icon exists.
     var hasRemovableIcon: Bool {
-        TransactionIconLookup.merchantDomain(for: bankName) != nil
+        TransactionIconLookup.merchantDomain(for: bankName, cardSuffix: iconCardSuffix) != nil
     }
 
     /// The Matches example (mockup): the exact card matches the
@@ -254,7 +264,18 @@ final class MerchantEditorViewModel: ObservableObject {
         scopeSuffixes = current.isEmpty ? nil : current.sorted()
     }
 
+    /// Whether a load has started (audit, Dec 1, 2026): the
+    /// Actions sheet prefetches this view model on open, so
+    /// the editor's own `.task` must not start a SECOND load
+    /// while the prefetch is still in flight — two concurrent
+    /// loads reset the form twice and can flash the skeleton
+    /// over content. `isLoading` cannot gate it (it starts
+    /// true), so this flag does. Retries call `load()`
+    /// directly and are unaffected.
+    private(set) var loadStarted = false
+
     func load() async {
+        loadStarted = true
         isLoading = true
         defer { isLoading = false }
         do {
@@ -356,7 +377,12 @@ final class MerchantEditorViewModel: ObservableObject {
         guard !value.isEmpty else { return nil }
         if !value.contains("://") { value = "https://" + value }
         guard let url = URL(string: value), let host = url.host, !host.isEmpty else { return nil }
-        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        var bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        // A trailing dot ("example.com.") is a valid FQDN root,
+        // but the saved domain must be the bare form — a dotted
+        // domain would never match the curated map or a later
+        // typed address (audit, Dec 1, 2026).
+        if bare.hasSuffix(".") { bare = String(bare.dropLast()) }
         guard bare.contains(".") else { return nil }
         return bare
     }
@@ -395,35 +421,42 @@ final class MerchantEditorViewModel: ObservableObject {
               let (data, response) = try? await session.data(from: pageURL),
               let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
               let html = String(data: data, encoding: .utf8) else { return false }
+        // Scan each <link …> tag for a declared icon, in EITHER
+        // attribute order (audit, Dec 1, 2026 — the old scan
+        // only found rel-before-href, so a site declaring
+        // <link href="…" rel="icon"> was refused even though
+        // the server's lookup accepts it; sephora.com and
+        // lidl.com keep their icons off the root path this way).
         let lower = html.lowercased()
-        var searchFrom = lower.startIndex
-        while let relRange = lower.range(of: "rel=", range: searchFrom..<lower.endIndex) {
-            let afterRel = lower[relRange.upperBound...]
-            let quote: Character = afterRel.first == "\"" ? "\"" : (afterRel.first == "'" ? "'" : "\0")
-            guard quote != "\0" else { searchFrom = lower.index(after: relRange.lowerBound); continue }
-            let valueStart = lower.index(after: relRange.upperBound)
-            guard let valueEnd = lower[valueStart...].firstIndex(of: quote) else { break }
-            let relValue = String(lower[valueStart..<valueEnd])
-            if relValue.contains("icon") {
-                let rest = lower[valueEnd...]
-                if let hrefRange = rest.range(of: "href=") {
-                    let afterHref = rest[hrefRange.upperBound...]
-                    let hrefQuote: Character = afterHref.first == "\"" ? "\"" : (afterHref.first == "'" ? "'" : "\0")
-                    if hrefQuote != "\0" {
-                        let hrefStart = rest.index(after: hrefRange.upperBound)
-                        if let hrefEnd = rest[hrefStart...].firstIndex(of: hrefQuote) {
-                            let href = String(rest[hrefStart..<hrefEnd])
-                            let target: String
-                            if href.hasPrefix("http") { target = href }
-                            else if href.hasPrefix("//") { target = "https:" + href }
-                            else if href.hasPrefix("/") { target = "https://\(domain)\(href)" }
-                            else { target = "https://\(domain)/\(href)" }
-                            if await ok(target) { return true }
-                        }
-                    }
-                }
-            }
-            searchFrom = lower.index(after: relRange.lowerBound)
+        var tagFrom = lower.startIndex
+        while let linkRange = lower.range(of: "<link", range: tagFrom..<lower.endIndex) {
+            guard let tagEnd = lower[linkRange.lowerBound...].firstIndex(of: ">") else { break }
+            let tag = String(lower[linkRange.lowerBound...tagEnd])
+            tagFrom = lower.index(after: tagEnd)
+            // The rel VALUE must name an icon — checking the
+            // whole tag for "icon" would also match a stylesheet
+            // whose href merely contains the word.
+            guard let relRange = tag.range(of: "rel=") else { continue }
+            let afterRel = tag[relRange.upperBound...]
+            let relQuote: Character = afterRel.first == "\"" ? "\"" : (afterRel.first == "'" ? "'" : "\0")
+            guard relQuote != "\0" else { continue }
+            let relStart = tag.index(after: relRange.upperBound)
+            guard let relEnd = tag[relStart...].firstIndex(of: relQuote) else { continue }
+            guard String(tag[relStart..<relEnd]).contains("icon") else { continue }
+            guard let hrefRange = tag.range(of: "href=") else { continue }
+            let afterHref = tag[hrefRange.upperBound...]
+            let hrefQuote: Character = afterHref.first == "\"" ? "\"" : (afterHref.first == "'" ? "'" : "\0")
+            guard hrefQuote != "\0" else { continue }
+            let hrefStart = tag.index(after: hrefRange.upperBound)
+            guard let hrefEnd = tag[hrefStart...].firstIndex(of: hrefQuote) else { continue }
+            let href = String(tag[hrefStart..<hrefEnd])
+            guard !href.isEmpty else { continue }
+            let target: String
+            if href.hasPrefix("http") { target = href }
+            else if href.hasPrefix("//") { target = "https:" + href }
+            else if href.hasPrefix("/") { target = "https://\(domain)\(href)" }
+            else { target = "https://\(domain)/\(href)" }
+            if await ok(target) { return true }
         }
         return false
     }
@@ -481,6 +514,12 @@ final class MerchantEditorViewModel: ObservableObject {
         }
         let iconValue = effectiveIconDomain
         let methodValue = selectedMethod?.ruleValue
+        /// The scope this save carries, captured up front: the
+        /// favicon check below awaits, and the scope buttons
+        /// stay live during it, so the follow-up update and the
+        /// verify must read the value this save started with,
+        /// never the live property (audit, Dec 1, 2026).
+        let scopeValue = scopeSuffixes
         let scopeChanged = (scopeSuffixes ?? []).sorted() != (loadedScope ?? []).sorted()
         // A new website domain must actually have a usable
         // favicon, or the save refuses: saving it would leave
@@ -488,7 +527,14 @@ final class MerchantEditorViewModel: ObservableObject {
         // save would half-apply — the name saved, the icon
         // silently not. A domain already on the rule skips the
         // check (it rendered before, or the user is keeping it).
-        if let iconValue, iconValue.contains("."), iconValue != loadedIconDomain {
+        // A KNOWN domain skips it too (audit, Dec 1, 2026):
+        // the built-in map, the server-curated list and the P2P
+        // brands were all verified when they were added, and
+        // the check cannot tell "no favicon" from "no network"
+        // — offline, it refused to save even a picked Amazon
+        // icon. Unknown domains still need the live check.
+        if let iconValue, iconValue.contains("."), iconValue != loadedIconDomain,
+           !TransactionIconLookup.isKnownIconDomain(iconValue) {
             guard await websiteHasFavicon(iconValue) else {
                 formError = "That site has no icon we can use — check the address, or clear it to save without an icon."
                 showToast("That site has no icon we can use.", .error)
@@ -514,7 +560,7 @@ final class MerchantEditorViewModel: ObservableObject {
             && matchType == "exact"
             && fixedKind == nil
             && methodValue == nil
-            && scopeSuffixes == nil
+            && scopeValue == nil
             && iconValue == nil {
             showToast("Nothing changed.", .error)
             return false
@@ -545,7 +591,7 @@ final class MerchantEditorViewModel: ObservableObject {
                     pMatchType: matchType,
                     pPattern: pattern,
                     pP2PMethod: methodValue,
-                    pScopeSuffixes: scopeSuffixes,
+                    pScopeSuffixes: scopeValue,
                     pIconDomain: iconValue
                 )
                 // The success toast fires only when the re-read
@@ -553,7 +599,7 @@ final class MerchantEditorViewModel: ObservableObject {
                 // whole save, name + icon + scope, actually
                 // persisted (owner, Dec 1, 2026 — the missing
                 // save toast is why the icon bug went unnoticed).
-                guard await verifySaved(ruleId: rule.id, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
+                guard await verifySaved(ruleId: rule.id, display: display, method: methodValue, scope: scopeValue, icon: iconValue) else {
                     showToast("Saved, but the icon didn't stick. Try again.", .error)
                     return false
                 }
@@ -580,31 +626,47 @@ final class MerchantEditorViewModel: ObservableObject {
                 }
                 // A chosen payment method, scope or icon rides a
                 // follow-up update on the rule the rename just
-                // taught (the rename RPC carries none of them). A
-                // failed follow-up keeps the form open on the saved
-                // rule, so the method / scope / icon can be
-                // retried — the name itself already saved.
-                if methodValue != nil || scopeSuffixes != nil || iconValue != nil {
-                    await load()
-                    if let rule = entry?.backingRule {
-                        do {
-                            try await client.rpcs.updateMerchantRule(
-                                pRuleId: rule.id,
-                                pDisplayName: rule.displayName,
-                                pFixedKind: rule.fixedKind,
-                                pMatchType: rule.matchType,
-                                pPattern: rule.patternText,
-                                pP2PMethod: methodValue,
-                                pScopeSuffixes: scopeSuffixes,
-                                pIconDomain: iconValue
-                            )
-                        } catch {
-                            showToast("Name saved, but the payment method, scope or icon didn't stick. Try again.", .error)
-                            return false
-                        }
+                // taught (the rename RPC carries none of them). The
+                // rule is found by its PATTERN, not through the
+                // entry: after a full rename every row wears the
+                // new display name, so a reload matches nothing by
+                // the old bank name and the entry comes back
+                // rule-less — the follow-up used to be skipped
+                // silently and the method / scope / icon never
+                // saved, while the success toast still fired
+                // (audit, Dec 1, 2026). A failed follow-up — or a
+                // rule that cannot be found — keeps the form open
+                // on the saved name, so the method / scope / icon
+                // can be retried.
+                var taughtRuleId: UUID?
+                if methodValue != nil || scopeValue != nil || iconValue != nil {
+                    let taughtPatternKey = MerchantDisplayName.key(matchType == "includes" ? words : bankName)
+                    let reloadedRules = try? await client.postgrest.merchantRules(householdId: householdId)
+                    let taught = reloadedRules?.first {
+                        MerchantDisplayName.key($0.patternText) == taughtPatternKey && $0.matchType == matchType
+                    }
+                    guard let taught else {
+                        showToast("Name saved, but the payment method, scope or icon didn't stick. Try again.", .error)
+                        return false
+                    }
+                    taughtRuleId = taught.id
+                    do {
+                        try await client.rpcs.updateMerchantRule(
+                            pRuleId: taught.id,
+                            pDisplayName: display,
+                            pFixedKind: fixedKind,
+                            pMatchType: matchType,
+                            pPattern: taught.patternText,
+                            pP2PMethod: methodValue,
+                            pScopeSuffixes: scopeValue,
+                            pIconDomain: iconValue
+                        )
+                    } catch {
+                        showToast("Name saved, but the payment method, scope or icon didn't stick. Try again.", .error)
+                        return false
                     }
                 }
-                guard await verifySaved(ruleId: nil, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
+                guard await verifySaved(ruleId: taughtRuleId, display: display, method: methodValue, scope: scopeValue, icon: iconValue) else {
                     showToast("Saved, but the icon didn't stick. Try again.", .error)
                     return false
                 }
@@ -624,10 +686,10 @@ final class MerchantEditorViewModel: ObservableObject {
                     pDisplayName: display,
                     pFixedKind: fixedKind,
                     pP2PMethod: methodValue,
-                    pScopeSuffixes: scopeSuffixes,
+                    pScopeSuffixes: scopeValue,
                     pIconDomain: iconValue
                 )
-                guard await verifySaved(ruleId: createdId, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
+                guard await verifySaved(ruleId: createdId, display: display, method: methodValue, scope: scopeValue, icon: iconValue) else {
                     showToast("Saved, but the icon didn't stick. Try again.", .error)
                     return false
                 }
@@ -742,7 +804,7 @@ final class MerchantEditorViewModel: ObservableObject {
 
     func beginIconUpload() {
         let merchant = bankName
-        if let domain = TransactionIconLookup.merchantDomain(for: merchant) {
+        if let domain = TransactionIconLookup.merchantDomain(for: merchant, cardSuffix: iconCardSuffix) {
             iconUploadTarget = IconUploadTarget(merchant: merchant, domain: domain, isSlug: false)
             iconPickerItem = nil
             showingIconPicker = true
@@ -781,7 +843,7 @@ final class MerchantEditorViewModel: ObservableObject {
             TransactionIconLookup.recordCustomIconDomain(target.domain, forMerchant: target.merchant)
         }
         TransactionIconLookup.clearRemovedIconDomain(target.domain)
-        if let url = TransactionIconLookup.iconURL(for: target.merchant) {
+        if let url = TransactionIconLookup.iconURL(for: target.merchant, cardSuffix: iconCardSuffix) {
             FaviconImageLoader.shared.evict(url: url)
         }
         if let googleURL = TransactionIconLookup.faviconURL(forDomain: target.domain) {
@@ -813,7 +875,7 @@ final class MerchantEditorViewModel: ObservableObject {
             refreshIconLists()
             return
         }
-        guard let domain = TransactionIconLookup.merchantDomain(for: bankName) else {
+        guard let domain = TransactionIconLookup.merchantDomain(for: bankName, cardSuffix: iconCardSuffix) else {
             showToast("That merchant has no icon to remove.", .error)
             return
         }
@@ -830,7 +892,7 @@ final class MerchantEditorViewModel: ObservableObject {
         if domain.contains("."), domain == entry?.iconDomain {
             iconDomain = nil
             website = ""
-            if let iconURL = TransactionIconLookup.iconURL(for: bankName) {
+            if let iconURL = TransactionIconLookup.iconURL(for: bankName, cardSuffix: iconCardSuffix) {
                 FaviconImageLoader.shared.evict(url: iconURL)
             }
             if let googleURL = TransactionIconLookup.faviconURL(forDomain: domain) {
@@ -840,7 +902,7 @@ final class MerchantEditorViewModel: ObservableObject {
             refreshIconLists()
             return
         }
-        let iconURL = TransactionIconLookup.iconURL(for: bankName)
+        let iconURL = TransactionIconLookup.iconURL(for: bankName, cardSuffix: iconCardSuffix)
         let googleURL = TransactionIconLookup.faviconURL(forDomain: domain)
         isUploadingIcon = true
         defer { isUploadingIcon = false }
@@ -1048,10 +1110,13 @@ struct MerchantEditorView: View {
         // 2026 — the merchant editor opened blank on first
         // tap while the first fetch was still running), so a
         // second fetch here would flash the skeleton over
-        // content that is already there. Only fetch when the
-        // entry is not loaded yet (first open, or a failed
-        // prefetch retries here).
-        .task { if viewModel.entry == nil { await viewModel.load() } }
+        // content that is already there. Only fetch when no
+        // load has started yet (first open, or a failed
+        // prefetch retries here) — `loadStarted` also covers
+        // a prefetch still in flight, which `entry == nil`
+        // alone cannot tell apart from "never started"
+        // (audit, Dec 1, 2026).
+        .task { if viewModel.entry == nil && !viewModel.loadStarted { await viewModel.load() } }
         .photosPicker(
             isPresented: $viewModel.showingIconPicker,
             selection: $viewModel.iconPickerItem,
@@ -1135,6 +1200,7 @@ struct MerchantEditorView: View {
             TransactionIconView(
                 merchant: viewModel.bankName,
                 p2pMethod: viewModel.entry?.p2pMethod,
+                cardSuffix: viewModel.iconCardSuffix,
                 size: 64
             )
             .id(viewModel.iconStateVersion)
@@ -1254,10 +1320,14 @@ struct MerchantEditorView: View {
     /// accounts stays the default; scoped picks work exactly
     /// as before; the picker still lists only the accounts
     /// that actually carry this charge. Hidden entirely when
-    /// the merchant has only one account.
+    /// the merchant has only one account and no scope is set —
+    /// a scoped rule always shows it, so it can be un-scoped
+    /// again (audit, Dec 1, 2026: the old
+    /// `!availableSuffixes.isEmpty` gate showed the picker for
+    /// a single-account merchant too).
     private var scopeSection: some View {
         Group {
-            if !viewModel.availableSuffixes.isEmpty {
+            if viewModel.availableSuffixes.count > 1 || viewModel.scopeSuffixes != nil {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionLabel("Applies to")
                     VStack(alignment: .leading, spacing: 10) {
@@ -1375,6 +1445,7 @@ struct MerchantEditorView: View {
                 TransactionIconView(
                     merchant: viewModel.bankName,
                     p2pMethod: viewModel.selectedMethod?.ruleValue ?? viewModel.entry?.p2pMethod,
+                    cardSuffix: viewModel.iconCardSuffix,
                     size: 44
                 )
                 .id(viewModel.iconStateVersion)
@@ -1511,7 +1582,7 @@ struct MerchantEditorView: View {
         Group {
             if let spellings = viewModel.entry?.includedSpellings, !spellings.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    sectionLabel("Included spellings")
+                    sectionLabel("Included Spellings")
                     Text("These spellings all follow this merchant.")
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)

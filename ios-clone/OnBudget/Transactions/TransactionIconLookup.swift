@@ -853,6 +853,23 @@ public enum TransactionIconLookup {
         return out
     }
 
+    /// True when this domain is one the app already knows and has
+    /// verified — a built-in merchant or bank domain, a P2P
+    /// brand domain, or a server-curated domain (audit, Dec 1,
+    /// 2026). The editor's Website liveness check skips these:
+    /// they were verified when they were added, and the check
+    /// cannot tell "no favicon" from "no network", so offline it
+    /// refused to save even a picked known icon.
+    public static func isKnownIconDomain(_ domain: String) -> Bool {
+        let needle = domain.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return false }
+        if merchantDomains.contains(where: { $0.domain == needle }) { return true }
+        if bankDomains.contains(where: { $0.domain == needle }) { return true }
+        if p2pMethodDomains.contains(where: { $0.domain == needle }) { return true }
+        if serverCuratedDomains.contains(where: { $0.domain == needle }) { return true }
+        return false
+    }
+
     // MARK: - Owner-managed icon state (build 99, Merchant Rules)
 
     /// Domains whose icon the owner REMOVED from the Merchant

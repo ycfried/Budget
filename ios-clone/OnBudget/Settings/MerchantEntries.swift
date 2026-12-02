@@ -125,8 +125,12 @@ struct MerchantEntry: Identifiable {
     }
 
     /// The entry's icon state, from the per-device lookup: true
-    /// when the lookup resolves a domain for the bank name.
-    var hasIcon: Bool { TransactionIconLookup.merchantDomain(for: bankName) != nil }
+    /// when the lookup resolves a domain for the bank name. A
+    /// scoped entry resolves with its own account, so a scoped
+    /// rule's icon counts for it (audit, Dec 1, 2026 — the
+    /// scope-blind read made a scoped entry look icon-less in
+    /// the No Icon filter even when its rows wore an icon).
+    var hasIcon: Bool { TransactionIconLookup.merchantDomain(for: bankName, cardSuffix: scopeSuffixes?.first) != nil }
 
     /// Included spellings: every distinct bank-name spelling
     /// this entry's settings cover, besides the entry's own bank
