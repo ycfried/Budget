@@ -6,8 +6,9 @@
 // alongside copies, so the tested code IS the deployed code.
 // Spec: FINAL — email alerts are PROVISIONAL only, Plaid authoritative;
 // cash-back is NOT a refund, card payments are NOT refunds. The email
-// path ingests Large Purchase alerts (positive charges) only; refunds
-// via email are out of scope by design (see gmail-parse.ts header).
+// path ingests Large Purchase alerts (positive charges) plus Amex
+// merchant credit/refund emails (negative amounts, kind='refund',
+// Dec 2, 2026 — see gmail-parse.ts header).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -115,6 +116,59 @@ test('parse: null when no amount, zero amount, no merchant, or bad date', () => 
   assert.equal(parseAmexAlertText({ subject: 'Large Purchase Alert', body: '$9.99 at Amazon', date: '10/28/2026' }), null);
 });
 
+// --- Amex merchant credit/refund emails (Dec 2, 2026) -------------------
+// Real format from the owner's screenshot: subject "Merchant
+// credit/refund was issued to your account", body shows the merchant
+// line, the credit as a negative amount, then the credit date, plus
+// "Account Ending: 01005". One credit per email; the email arrives
+// a day after the credit date, so the body date is the transaction
+// date. The three cases below are the three missing Dec 1, 2026
+// Amazon credits (card ending 01005).
+
+const CREDIT_SUBJECT = 'Merchant credit/refund was issued to your account';
+const creditBody = (amount) => `See the merchant credit details YEHOSHUA FRIEDMAN Account Ending: 01005 Your account has been credited Here's more information about any merchant credits you received AMAZON MARKETPLACE NA PA -${amount} Dec 01, 2026 Expecting a credit you don't see here?`;
+
+test('parse: Amex merchant credit -$38.24 is a refund, negative, body date', () => {
+  const out = parseAmexAlertText({ subject: CREDIT_SUBJECT, body: creditBody('$38.24'), date: '2026-12-02' });
+  assert.deepEqual(out, { amountCents: -3824, merchant: 'AMAZON MARKETPLACE NA PA', cardSuffix: '1005', date: '2026-12-01', kind: 'refund' });
+});
+
+test('parse: Amex merchant credit -$10.59 is a refund, negative, body date', () => {
+  const out = parseAmexAlertText({ subject: CREDIT_SUBJECT, body: creditBody('$10.59'), date: '2026-12-02' });
+  assert.deepEqual(out, { amountCents: -1059, merchant: 'AMAZON MARKETPLACE NA PA', cardSuffix: '1005', date: '2026-12-01', kind: 'refund' });
+});
+
+test('parse: Amex merchant credit -$9.56 is a refund, negative, body date', () => {
+  const out = parseAmexAlertText({ subject: CREDIT_SUBJECT, body: creditBody('$9.56'), date: '2026-12-02' });
+  assert.deepEqual(out, { amountCents: -956, merchant: 'AMAZON MARKETPLACE NA PA', cardSuffix: '1005', date: '2026-12-01', kind: 'refund' });
+});
+
+test('parse: credit email with no date after the amount falls back to the email date', () => {
+  const out = parseAmexAlertText({
+    subject: CREDIT_SUBJECT,
+    body: 'See the merchant credit details YEHOSHUA FRIEDMAN Account Ending: 01005 Your account has been credited AMAZON MARKETPLACE NA PA -$9.56 Expecting a credit you don\'t see here?',
+    date: '2026-12-02',
+  });
+  assert.deepEqual(out, { amountCents: -956, merchant: 'AMAZON MARKETPLACE NA PA', cardSuffix: '1005', date: '2026-12-02', kind: 'refund' });
+});
+
+test('parse: credit email with no negative amount returns null (never guessed)', () => {
+  assert.equal(parseAmexAlertText({
+    subject: CREDIT_SUBJECT,
+    body: 'Your account has been credited AMAZON MARKETPLACE NA PA Dec 01, 2026 Account Ending: 01005',
+    date: '2026-12-02',
+  }), null);
+});
+
+test('parse: purchase path regression — Dec 2 $33.79 Amazon charge still parses as a positive charge', () => {
+  const out = parseAmexAlertText({
+    subject: 'Large Purchase Approved',
+    body: 'YEHOSHUA FRIEDMAN Account Ending: 01005 There was a large purchase on your Additional Card Dear YEHOSHUA FRIEDMAN, As you requested, we\'re letting you know that this purchase on your Additional Card ending 101013 was more than $1.00. AMAZON MARKEPLACE NA PA $33.79* Wed, Dec 2, 2026',
+    date: '2026-12-02',
+  });
+  assert.deepEqual(out, { amountCents: 3379, merchant: 'AMAZON MARKEPLACE NA PA', cardSuffix: '1005', date: '2026-12-02' });
+});
+
 // --- Gmail payload helpers ------------------------------------------------
 
 const b64url = (s) => Buffer.from(s, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -211,6 +265,6 @@ test('filterNewMessageIds: drops already-processed ids only', () => {
   assert.deepEqual(filterNewMessageIds([], ['a']), []);
 });
 
-test('buildAlertQuery: Amex Large Purchase clause kept; nine banks added as sender clauses (Nov 26, 2026; single brace group Nov 29, 2026)', () => {
-  assert.equal(buildAlertQuery(), '{(from:(americanexpress.com) subject:"Large Purchase") from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}');
+test('buildAlertQuery: Amex Large Purchase + merchant credit/refund clauses; nine banks as sender clauses (Nov 26, 2026; single brace group Nov 29, 2026; credit clause Dec 2, 2026)', () => {
+  assert.equal(buildAlertQuery(), '{(from:(americanexpress.com) subject:"Large Purchase") (from:(americanexpress.com) subject:"Merchant credit/refund") from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}');
 });
