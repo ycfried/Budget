@@ -49,7 +49,7 @@ final class CalculatorFixesTests: XCTestCase {
     }
 
     func testExpensesGroupedSkipsEmptyFrequencies() {
-        XCTAssertEqual(ExpenseFrequency.grouped([]), [])
+        XCTAssertTrue(ExpenseFrequency.grouped([]).isEmpty)
         let groups = ExpenseFrequency.grouped([expense(name: "SOLO", amount: 100, frequency: .quarterly)])
         XCTAssertEqual(groups.map(\.frequency), [.quarterly])
         XCTAssertEqual(groups[0].expenses.map(\.name), ["SOLO"])
