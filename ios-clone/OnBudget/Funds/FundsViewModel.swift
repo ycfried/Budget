@@ -29,7 +29,9 @@ public final class FundsViewModel: ObservableObject {
     /// Called after a mutation that can change week math succeeds
     /// (duplicate merge, refund link/release, split-refund
     /// decision, expense tag/remove, fund delete, restore, debt
-    /// payment/clear/add/set, allowance-to-fund transfer —
+    /// payment/clear/add/set, allowance-to-fund transfer, charity
+    /// income record/correct/reverse, cash gifts, debt rule, base /
+    /// temporary allowance, weekly set-aside, rule merge —
     /// owner, Dec 2, 2026: "It should recompute whenever a
     /// change happens, no?"). The shell / owning view wires it to
     /// `AppViewModel.requestWeekRecompute()`; nil in previews /
@@ -1756,6 +1758,10 @@ public final class FundsViewModel: ObservableObject {
                 succeed("Income saved — commits \(MoneyFormat.formatCents(result.committedCents)) to charity.")
             }
             succeeded = true
+            // New / corrected income moves charity accrual (and, for
+            // a past date, the stored close of that week), so it
+            // recomputes.
+            onWeekMathChanged?()
             await refresh()
         }
         return succeeded
@@ -1794,6 +1800,9 @@ public final class FundsViewModel: ObservableObject {
                 succeed("Added \(MoneyFormat.formatCents(result.committedCents)) to \(charityName).")
             }
             succeeded = true
+            // A manual add commits to charity at once, so it
+            // recomputes.
+            onWeekMathChanged?()
             await refresh()
         }
         return succeeded
@@ -1832,6 +1841,9 @@ public final class FundsViewModel: ObservableObject {
                 succeed("Recorded a \(MoneyFormat.formatCents(amountCents)) donation.")
             }
             succeeded = true
+            // A cash gift moves Given / Available at once, so it
+            // recomputes.
+            onWeekMathChanged?()
         }
         return succeeded
     }
@@ -1861,6 +1873,9 @@ public final class FundsViewModel: ObservableObject {
             let leftCents = charitySummary?.remainingCents ?? result.remainingCents
             succeed("Donation removed. \(MoneyFormat.formatCents(leftCents)) left to give.")
             succeeded = true
+            // Removing a cash gift moves Given / Available back, so
+            // it recomputes.
+            onWeekMathChanged?()
         }
         return succeeded
     }
@@ -1882,6 +1897,10 @@ public final class FundsViewModel: ObservableObject {
             let result = try await context.client.rpcs.reverseCharityIncome(pIncomeId: income.id)
             succeed("Income removed — \(MoneyFormat.formatCents(result.committedCents)) no longer commits to \(charityName).")
             succeeded = true
+            // Reversing income drops its charity accrual (and, for a
+            // past-dated row, the stored close of that week), so it
+            // recomputes.
+            onWeekMathChanged?()
             await refresh()
         }
         return succeeded
@@ -2214,6 +2233,10 @@ public final class FundsViewModel: ObservableObject {
             // allowance-settings field and the Funds detail read
             // the new value at once, without waiting for a refresh.
             weeklySetAsideCents = cents
+            // The set-aside is netted out of this week's Available,
+            // so Home's figure moves — it recomputes (debounced,
+            // so a burst of keystrokes pays for one run).
+            onWeekMathChanged?()
             return true
         } catch {
             toast = Toast(message: userMessage(for: error), kind: .error)
@@ -2384,6 +2407,9 @@ public final class FundsViewModel: ObservableObject {
                 weeks: weeks
             )
             succeed("Weekly allowance override removed — the base allowance applies again.")
+            // The override set this week's total, so removing it
+            // moves Available — it recomputes.
+            onWeekMathChanged?()
             await refresh()
         }
     }
@@ -2412,6 +2438,8 @@ public final class FundsViewModel: ObservableObject {
                 ])
             }
             succeed("Allowance saved.")
+            // The base sets this week's Available, so it recomputes.
+            onWeekMathChanged?()
             await refresh()
         }
     }
@@ -2452,6 +2480,8 @@ public final class FundsViewModel: ObservableObject {
             ])
             succeeded = true
             succeed("Added \(MoneyFormat.formatCents(amountCents)).")
+            // A top-up raises this week's budget, so it recomputes.
+            onWeekMathChanged?()
             // Build 43, item 21: refresh() reloads the week's
             // top-ups (`loadWeeklyBudgetTopups`), so the Spending
             // breakdown's "Top Ups" line updates without a manual
@@ -2468,6 +2498,9 @@ public final class FundsViewModel: ObservableObject {
         await guarded("debt-rule", title: "Could Not Save Rule") {
             try await context.client.rpcs.setDebtRepaymentRule(pHouseholdId: context.householdId, rule: rule)
             succeed("\(debtName) repayment rule saved.")
+            // The rule sets this week's debt payment, so Home's
+            // Available moves — it recomputes.
+            onWeekMathChanged?()
             await refresh()
         }
     }
@@ -3087,6 +3120,9 @@ public final class FundsViewModel: ObservableObject {
             try await context.client.rpcs.mergeMerchantRuleConflict(
                 pConflictId: conflict.id, pWinnerRuleId: winningRule.id)
             succeed("Merged — \(TransactionFormatting.displayMerchant(winningRule.displayName)) now covers both rules.")
+            // The folded rule's rows re-apply under the winner's
+            // kind, so it recomputes.
+            onWeekMathChanged?()
             await refreshReview(force: true)
         } catch {
             ruleConflicts.insert(conflict, at: index)
@@ -3318,6 +3354,9 @@ public final class FundsViewModel: ObservableObject {
             }
             succeeded = true
             succeed("Weekly allowance set to \(MoneyFormat.formatCents(newTotalCents)) for \(weeks) week(s).")
+            // The override sets this week's total, so Available
+            // moves — it recomputes.
+            onWeekMathChanged?()
             await refresh()
         }
         return succeeded
