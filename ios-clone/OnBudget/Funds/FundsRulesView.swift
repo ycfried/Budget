@@ -387,6 +387,10 @@ public struct DebtRuleSection: View {
             return DebtRule(mode: .fixed, fixedCents: cents)
         case .off:
             return DebtRule(mode: .off)
+        case .all:
+            // ALL (owner, Dec 2, 2026): the whole remaining debt,
+            // no amount to type — the field hides, like Off.
+            return DebtRule(mode: .all)
         }
     }
 
@@ -395,6 +399,7 @@ public struct DebtRuleSection: View {
         case .percent: return "\(MoneyFormat.formatRateBp(savedRule.percentBp))% of Base"
         case .fixed: return "\(MoneyFormat.formatCents(savedRule.fixedCents)) per Week"
         case .off: return "Off"
+        case .all: return "All"
         }
     }
 
@@ -453,7 +458,8 @@ public struct DebtRuleSection: View {
     /// own line so it can never truncate, the mode picker + Apply
     /// on the next row (build 57: the picker is shortened so Apply
     /// fits beside it on the same line), then the field on its own
-    /// row below (in %/$ mode; Off has no field). Save + Reset are
+    /// row below (in %/$ mode; Off and All have no field — All pays
+    /// the whole remaining debt). Save + Reset are
     /// gone (build 56 — one small Apply, Reset removed entirely).
     /// The picker uses "%" for Percent (owner rule: a word
     /// that does not fit becomes a symbol, never a truncation —
@@ -481,7 +487,7 @@ public struct DebtRuleSection: View {
             // control (8pt radius, ink text, pale-blue selected
             // cell), no pill track.
             SquarishPicker(
-                [(DebtRule.Mode.percent, "%"), (DebtRule.Mode.fixed, "$"), (DebtRule.Mode.off, "Off")],
+                [(DebtRule.Mode.percent, "%"), (DebtRule.Mode.fixed, "$"), (DebtRule.Mode.off, "Off"), (DebtRule.Mode.all, "All")],
                 selection: $selectedMode,
                 minHeight: 52
             )
@@ -491,7 +497,7 @@ public struct DebtRuleSection: View {
             // In % mode the "%" is a LEFT prefix INSIDE the field,
             // mirroring the "$" prefix in DollarTextField and the
             // Tzedaka rate field — the "% of base" label outside
-            // the box is gone. In Off mode there is no field.
+            // the box is gone. In Off and All modes there is no field.
             if selectedMode == .percent {
                 HStack(spacing: 2) {
                     Text("%")

@@ -58,6 +58,34 @@ final class DebtRuleTests: XCTestCase {
         )
     }
 
+    func testDebtRuleAllPaysWholeDebtEvenAboveBase() {
+        // ALL (owner, Dec 2, 2026): the payment is the whole
+        // remaining debt — the base does NOT cap it. The live
+        // household's numbers: $400 base, $76.57 debt → $76.57
+        // paid, $0 remaining after this week.
+        XCTAssertEqual(
+            DebtRule.paymentCents(baseCents: 40000, debtCents: 7657, rule: DebtRule(mode: .all)),
+            7657
+        )
+        // Debt above the base: the full debt is the payment, so
+        // the week's Available goes negative and the excess
+        // returns as new debt at the close — never silently
+        // capped at the base (the old fixed-$ behaviour).
+        XCTAssertEqual(
+            DebtRule.paymentCents(baseCents: 40000, debtCents: 405816, rule: DebtRule(mode: .all)),
+            405816
+        )
+        // The rule amount itself is unbounded, not base-derived.
+        XCTAssertEqual(DebtRule(mode: .all).rulePaymentCents(baseCents: 40000), .max)
+    }
+
+    func testDebtRuleAllDecodes() throws {
+        let rule: DebtRule = try decode("""
+        {"mode": "all", "percent_bp": 0, "fixed_cents": 0}
+        """)
+        XCTAssertEqual(rule.mode, .all)
+    }
+
     func testDebtRuleDefaultIsTwentyFivePercent() {
         XCTAssertEqual(DebtRule.default.mode, .percent)
         XCTAssertEqual(DebtRule.default.percentBp, 2500)

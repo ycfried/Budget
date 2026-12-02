@@ -904,7 +904,7 @@ private struct WeekResultFlat: Decodable {
 /// change is future-only: a closed week keeps its stored payment.
 public struct DebtRule: Equatable, Codable, Sendable {
     public enum Mode: String, Equatable, Codable, Sendable {
-        case percent, fixed, off
+        case percent, fixed, off, all
     }
     public let mode: Mode
     public let percentBp: Int
@@ -927,22 +927,37 @@ public struct DebtRule: Equatable, Codable, Sendable {
 
     /// The rule's payment from the base, in cents — the same rule the
     /// server applies (engine.mjs debtRulePayment): percent floors,
-    /// fixed is the amount, off is zero. Uncapped: the engine caps
-    /// the effective payment at the debt and at the base.
+    /// fixed is the amount, off is zero. ALL is not a function of
+    /// the base — the rule amount is the whole remaining debt — so
+    /// this returns `.max` (unbounded); `paymentCents` is the
+    /// function that turns it into the effective payment. Uncapped:
+    /// the engine caps the effective payment at the debt and at the
+    /// base, except ALL (see `paymentCents`).
     public func rulePaymentCents(baseCents: Int) -> Int {
         switch mode {
         case .percent: return baseCents * percentBp / 10000
         case .fixed: return fixedCents
         case .off: return 0
+        case .all: return .max
         }
     }
 
-    /// The effective weekly debt payment: min(D, rule amount, B) —
-    /// the same cap the engine applies (engine.mjs computeWeek).
-    /// Pure, so the Funds preview and the tests share the server's
-    /// rule exactly.
+    /// The effective weekly debt payment — the same rule the server
+    /// applies (engine.mjs computeWeek). Percent / fixed / off are
+    /// min(D, rule amount, B): the base is the only money the
+    /// payment comes from. ALL is the exception (owner, Dec 2,
+    /// 2026): the payment is the whole remaining debt even when it
+    /// exceeds the base — the week's Available goes negative and
+    /// the excess comes back as new debt at the close — except a
+    /// temporary increase in the same week can absorb part of it,
+    /// so with a temp the debt can clear faster than the base
+    /// alone allows (see engine.mjs). What ALL buys is the payment
+    /// recorded in full and Remaining After This Week at $0. Pure,
+    /// so the Funds preview and the tests share the server's rule
+    /// exactly.
     public static func paymentCents(baseCents: Int, debtCents: Int, rule: DebtRule) -> Int {
-        min(debtCents, rule.rulePaymentCents(baseCents: baseCents), baseCents)
+        if rule.mode == .all { return debtCents }
+        return min(debtCents, rule.rulePaymentCents(baseCents: baseCents), baseCents)
     }
 }
 
