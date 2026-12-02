@@ -230,3 +230,99 @@ begin
     'replayed', false);
 end;
 $function$;
+
+-- (d) reverse_fund_topup — owner, Dec 2, 2026 ("Should also be
+-- able to delete/reverse these.."): a top-up row is append-only,
+-- never hard-deleted — reversing flips its status to 'reversed'
+-- and writes an audit row. A PENDING top-up never moved money
+-- (no ledger row), so the flip alone is the whole reversal. A
+-- CONFIRMED top-up wrote a +fund_added_cents 'adjustment' ledger
+-- row at confirm time, so reversing takes it back out with a
+-- compensating 'reversal' ledger row of −fund_added_cents, and
+-- refuses when that would take the fund balance negative
+-- ('insufficient fund', same message shape as allocate_fund, so
+-- the app's insufficient-fund mapping fires). Old pre-F-01 rows
+-- that covered a shortfall (shortfall_covered_cents > 0) give
+-- that cover back to households.fund_shortfall_cents; new rows
+-- never cover a shortfall, so the frozen shortfall is untouched.
+-- Same signature and return keys as confirm_fund_topup, so the
+-- app reuses AddFundMoneyResult. Re-reversing is idempotent.
+-- The status CHECK below gains 'reversed' first — the old
+-- ('pending','confirmed') CHECK would reject the flip.
+alter table public.fund_topups drop constraint if exists fund_topups_status_check;
+alter table public.fund_topups add constraint fund_topups_status_check
+  check (status in ('pending', 'confirmed', 'reversed'));
+
+create or replace function public.reverse_fund_topup(p_topup_id uuid)
+ returns jsonb
+ language plpgsql
+ security definer
+ set search_path to 'public'
+as $function$
+declare
+  v_row fund_topups%rowtype;
+  v_available integer;
+  v_taken_back integer;
+  v_after integer;
+begin
+  if auth.uid() is null then raise exception 'not authenticated'; end if;
+  select * into v_row from public.fund_topups where id = p_topup_id for update;
+  if not found then raise exception 'top-up not found'; end if;
+  if not exists (select 1 from public.household_members
+                 where household_id = v_row.household_id
+                   and user_id = auth.uid() and role = 'admin') then
+    raise exception 'admin only';
+  end if;
+  if v_row.status = 'reversed' then
+    -- Idempotent re-reverse: return the stored split, move nothing.
+    return jsonb_build_object(
+      'amount_cents', v_row.amount_cents,
+      'shortfall_covered_cents', v_row.shortfall_covered_cents,
+      'fund_added_cents', v_row.fund_added_cents,
+      'shortfall_after_cents', v_row.shortfall_after_cents,
+      'status', 'reversed',
+      'replayed', true);
+  end if;
+  if v_row.status = 'confirmed' then
+    select coalesce(sum(amount_cents), 0) into v_available
+      from public.fund_ledger where household_id = v_row.household_id;
+    v_taken_back := v_row.fund_added_cents;
+    if v_taken_back > v_available then
+      raise exception 'insufficient fund: available % cents', v_available;
+    end if;
+    insert into public.fund_ledger (household_id, kind, amount_cents, note, created_by)
+    values (v_row.household_id, 'reversal', -v_taken_back,
+            'Top-up reversed: ' || v_row.amount_cents::text || ' cents taken out of the fund.'
+            || case when v_row.note <> '' then ' Note: ' || v_row.note else '' end,
+            auth.uid());
+    -- Old split rows only: give the shortfall cover back.
+    if v_row.shortfall_covered_cents > 0 then
+      update public.households
+         set fund_shortfall_cents = coalesce(fund_shortfall_cents, 0) + v_row.shortfall_covered_cents
+       where id = v_row.household_id;
+    end if;
+  else
+    -- Pending: no ledger row exists, nothing to take back.
+    v_taken_back := 0;
+  end if;
+  select coalesce(fund_shortfall_cents, 0) into v_after
+    from public.households where id = v_row.household_id;
+  update public.fund_topups
+     set status = 'reversed'
+   where id = p_topup_id;
+  insert into public.audit_log (household_id, actor, actor_name, action, detail)
+  values (v_row.household_id, auth.uid(), 'admin', 'Extra Fund top-up reversed',
+          'Manual top-up ' || v_row.amount_cents::text || ' cents reversed'
+          || case when v_row.status = 'confirmed'
+               then ' — ' || v_taken_back::text || ' cents taken out of the fund.'
+               else ' (was pending — no money moved).' end
+          || case when v_row.note <> '' then ' Note: ' || v_row.note else '' end);
+  return jsonb_build_object(
+    'amount_cents', v_row.amount_cents,
+    'shortfall_covered_cents', v_row.shortfall_covered_cents,
+    'fund_added_cents', v_row.fund_added_cents,
+    'shortfall_after_cents', v_after,
+    'status', 'reversed',
+    'replayed', false);
+end;
+$function$;
