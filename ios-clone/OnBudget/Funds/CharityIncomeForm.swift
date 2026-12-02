@@ -1082,6 +1082,10 @@ public struct CharityIncomeHistory: View {
 public struct FundTopupsHistory: View {
     @ObservedObject public var viewModel: FundsViewModel
 
+    /// The top-up awaiting a reverse confirm (owner, Dec 2, 2026):
+    /// the destructive dialog is item-driven, like Remove Expense.
+    @State private var topupToReverse: FundTopup?
+
     public init(viewModel: FundsViewModel) {
         self.viewModel = viewModel
     }
@@ -1224,26 +1228,52 @@ public struct FundTopupsHistory: View {
                 }
             }
         }
+        // Reverse confirm (owner, Dec 2, 2026): a destructive
+        // dialog — soft-red Reverse primary, grey Keep It
+        // secondary — each button a different colour. The dialog
+        // names what reversing does: a pending top-up moves no
+        // money; a confirmed one takes its money back out.
+        .appConfirmDialog(item: $topupToReverse) { row in
+            AppConfirmDialog.Config(
+                title: "Reverse Top-Up",
+                message: row.isPending
+                    ? "Reverse the \(MoneyFormat.formatCents(row.amountCents)) top-up? It was pending, so no money moves."
+                    : "Reverse the \(MoneyFormat.formatCents(row.amountCents)) top-up? \(MoneyFormat.formatCents(row.fundAddedCents)) comes back out of the fund.",
+                primaryTitle: "Reverse Top-Up",
+                tone: .destructive,
+                secondaryTitle: "Keep It",
+                onPrimary: { Task { await viewModel.reverseTopup(row) } }
+            )
+        }
     }
 
     /// Minimal overview (amount only); the full detail —
     /// date, added to fund, note — expands on tap. Old rows
     /// (confirmed before the Dec 1, 2026 F-01 removal of the
     /// shortfall-first split) keep their recorded split in the
-    /// detail: it is honest history.
+    /// detail: it is honest history. A reversed row (owner, Dec 2,
+    /// 2026) stays in the feed as history — muted, tagged
+    /// Reversed, no actions — so the reversal is visible, not a
+    /// silent disappearance.
     private func topupRow(_ row: FundTopup) -> some View {
         // The top-up is money into the fund: green with a "+"
         // prefix under the shared kind rule (inflowDisplay) — but
         // only once it is CONFIRMED. A pending top-up is not in
         // checking yet, so it reads in ink with a Pending tag, not
         // green (build 41 — pending top-ups, owner Nov 17, 2026).
+        // A reversed top-up counts for nothing: muted with a
+        // Reversed tag.
         let display = TransactionFormatting.inflowDisplay(cents: row.amountCents)
         return FundsActivityRow {
             HStack(spacing: 4) {
                 Text(display.text)
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(row.isPending ? DesignTokens.ink : display.color)
-                if row.isPending {
+                    .foregroundStyle(row.isReversed ? DesignTokens.muted : (row.isPending ? DesignTokens.ink : display.color))
+                if row.isReversed {
+                    Text("· Reversed")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                } else if row.isPending {
                     Text("· Pending")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.muted)
@@ -1254,8 +1284,17 @@ public struct FundTopupsHistory: View {
             // destinations of the top-up, not standalone inflows.
             // A pending row has no split yet (it runs at confirm
             // time): the detail says so and offers the confirm.
+            // Every live row offers the reverse (owner, Dec 2,
+            // 2026): the soft-red Reverse sits below the blue
+            // Confirm, never beside it in the same colour.
             VStack(alignment: .leading, spacing: 6) {
-                if row.isPending {
+                if row.isReversed {
+                    Text("Reversed — it no longer counts toward the fund.")
+                    Text("\(row.createdAt.map { MoneyFormat.displayDay($0) } ?? "")")
+                    if !row.note.isEmpty {
+                        Text(row.note)
+                    }
+                } else if row.isPending {
                     Text("Pending — not in checking yet. It does not count toward Available until you confirm it.")
                     Text("\(row.createdAt.map { MoneyFormat.displayDay($0) } ?? "")")
                     if !row.note.isEmpty {
@@ -1264,10 +1303,16 @@ public struct FundTopupsHistory: View {
                     FundsPrimaryButton("Confirm in Checking", isBusy: viewModel.busyAction == "confirm-topup") {
                         Task { await viewModel.confirmTopup(row) }
                     }
+                    FundsDangerButton("Reverse Top-Up", isBusy: viewModel.busyAction == "reverse-topup") {
+                        topupToReverse = row
+                    }
                 } else {
                     Text(topupDetailText(row))
                     if !row.note.isEmpty {
                         Text(row.note)
+                    }
+                    FundsDangerButton("Reverse Top-Up", isBusy: viewModel.busyAction == "reverse-topup") {
+                        topupToReverse = row
                     }
                 }
             }

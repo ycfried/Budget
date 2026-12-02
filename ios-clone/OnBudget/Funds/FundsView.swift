@@ -2369,7 +2369,7 @@ public struct SavingsSection: View {
                 // summary rows + records hold the space until then.
                 savingsSkeleton
             } else if viewModel.savings.isEmpty {
-                FundsMuted("No past savings records.")
+                FundsMuted("No past Extra Spending records.")
             } else {
                 FundsBreakdownRow(
                     "Balance",
@@ -2395,7 +2395,7 @@ public struct SavingsSection: View {
                     )
                 )
                 if latestBalance == nil {
-                    FundsMuted("Past savings records exist, but no balance was ever recorded for them — that is a missing balance, not $0.")
+                    FundsMuted("Past Extra Spending records exist, but no balance was ever recorded for them — that is a missing balance, not $0.")
                 }
                 Divider()
                 let latest = Array(viewModel.savings.prefix(20))

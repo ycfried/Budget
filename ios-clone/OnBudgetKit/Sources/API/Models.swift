@@ -1272,6 +1272,12 @@ public struct FundTopup: Equatable, Codable {
     /// excluded from Available everywhere.
     public var isPending: Bool { status == "pending" }
 
+    /// A reversed top-up (owner, Dec 2, 2026 — "Should also be able
+    /// to delete/reverse these.."): the row stays as history with
+    /// status 'reversed' — it counts for nothing, like a pending
+    /// row, and never moves money again.
+    public var isReversed: Bool { status == "reversed" }
+
     enum CodingKeys: String, CodingKey {
         case id
         case householdId = "household_id"
@@ -1286,6 +1292,11 @@ public struct FundTopup: Equatable, Codable {
         case status
     }
 }
+
+/// Identifiable so a top-up can drive a `.appConfirmDialog(item:)`
+/// (owner, Dec 2, 2026 — reverse confirm). The `id` is the row's
+/// UUID; rows always carry one from the server.
+extension FundTopup: Identifiable {}
 
 /// The Extra Fund summary — a DISPLAY aggregation over the ledger,
 /// releases, and household shortfall, mirroring live.js:1609-1631
