@@ -536,6 +536,11 @@ public enum TransactionStatusFilter: String, Equatable, CaseIterable {
     case pending
     case posted
     case refunds
+    /// Build 140 (owner, Dec 2, 2026 — Excluded filter): the rows
+    /// every other status hides — excluded / Trash rows only.
+    /// Offered in the Filters sheet picker like the other
+    /// statuses (unlike .tzedaka, which the picker filters out).
+    case excluded
     /// Build 65 (Tzedaka sheet pre-filter): the rows behind the
     /// Tzedaka numbers — gifts given (kind .charity) only, all
     /// time. Build 70 (owner, Nov 24, 2026): income rows that
@@ -553,6 +558,7 @@ public enum TransactionStatusFilter: String, Equatable, CaseIterable {
         case .pending: return "Pending"
         case .posted: return "Posted"
         case .refunds: return "Refunds"
+        case .excluded: return "Excluded"
         case .tzedaka: return "Tzedaka"
         }
     }
@@ -804,15 +810,15 @@ public struct TransactionFilters: Equatable {
     /// — otherwise kind + status AND to an empty set (a kind of
     /// Income with a Spending status matches nothing, and the user
     /// sees an empty export for a pick that should match). A
-    /// state-ish status (pending / posted) composes with a kind
-    /// and is left alone; picking "All kinds" (nil) leaves the
-    /// status alone too.
+    /// state-ish status (pending / posted / excluded) composes
+    /// with a kind and is left alone; picking "All kinds" (nil)
+    /// leaves the status alone too.
     public mutating func setKind(_ kind: TransactionKind?) {
         self.kind = kind
         if kind != nil {
             switch status {
             case .refunds, .charity, .spending, .extraFund, .tzedaka: status = .all
-            case .all, .pending, .posted: break
+            case .all, .pending, .posted, .excluded: break
             }
         }
     }
@@ -865,6 +871,10 @@ public struct TransactionFilters: Equatable {
     /// and shows. The trash guard below is relaxed for a P2P row
     /// while `p2pOnly` is on; non-P2P trash is still excluded,
     /// and when the filter is off the trash guard is unchanged.
+    /// Build 140 (owner, Dec 2, 2026 — Excluded filter): under
+    /// status .excluded the guard INVERTS — only trash rows show,
+    /// of any kind, so the excluded rows are findable without
+    /// opening Trash.
     public func apply(to transactions: [Transaction]) -> [Transaction] {
         if amountRangeInvalid { return [] }
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
@@ -884,6 +894,8 @@ public struct TransactionFilters: Equatable {
             let isP2PRow = TransactionIconLookup.isP2P(merchant: tx.merchant, marker: tx.p2pMethod)
             if p2pOnly {
                 guard isP2PRow else { return false }
+            } else if status == .excluded {
+                guard tx.isInTrash else { return false }
             } else {
                 guard !tx.isInTrash else { return false }
             }
@@ -916,6 +928,10 @@ public struct TransactionFilters: Equatable {
             // polluted the list and inflated the total. The plain
             // .charity status matches gifts only, same as here.
             case .tzedaka: guard tx.kind == .charity else { return false }
+            // Build 140: the Excluded filter shows trash rows of
+            // ANY kind — the inverted trash guard above already
+            // selected them, so no further test here.
+            case .excluded: break
             case .all: break
             }
             // Kind (build 61 — export filter picker): an AND with
@@ -1044,6 +1060,13 @@ public struct TransactionFilters: Equatable {
         if status == .tzedaka {
             return shown.filter { !$0.isInTrash }
                 .reduce(0) { $0 + $1.amountCents }
+        }
+        // Build 140 (owner, Dec 2, 2026 — Excluded filter): the
+        // shown rows are ALL trash, so the spending total would
+        // read $0 (spendingTotal filters trash out). The honest
+        // total for this list is the plain sum of the shown rows.
+        if status == .excluded {
+            return shown.reduce(0) { $0 + $1.amountCents }
         }
         // Build 53 (audit C6): the spending total lives in
         // OnBudgetKit (WeekTransactionsNetting.spendingTotal) so

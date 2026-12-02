@@ -78,6 +78,30 @@ public final class FundsViewModel: ObservableObject {
     @Published public var calculatorDataReady = false
     /// Which action is in flight (per-row busy state + double-tap guard).
     @Published public var busyAction: String?
+
+    /// In-flight guarded actions, by key (build 140): the old
+    /// single `busyAction` string dropped ANY second action
+    /// outright — the owner's Dec 2 Xfinity expense create
+    /// vanished while another guarded action was in flight, with
+    /// no toast and no alert, and no row ever reached the DB.
+    /// Only the SAME key blocks (a double-tap of one button);
+    /// different actions run together. `busyAction` above stays
+    /// the (single) UI busy display, last writer wins.
+    private var busyGuardedKeys: Set<String> = []
+
+    /// Claim a busy key (same rule as `guarded`): false when this
+    /// key is already in flight. Pairs with `releaseBusyKey`.
+    private func claimBusyKey(_ key: String) -> Bool {
+        guard !busyGuardedKeys.contains(key) else { return false }
+        busyGuardedKeys.insert(key)
+        busyAction = key
+        return true
+    }
+
+    private func releaseBusyKey(_ key: String) {
+        busyGuardedKeys.remove(key)
+        if busyAction == key { busyAction = nil }
+    }
     @Published public var toast: Toast?
     @Published public var alertTitle: String?
     @Published public var alertMessage: String?
@@ -193,6 +217,13 @@ public final class FundsViewModel: ObservableObject {
     @Published public var merchantPairCandidates: [MerchantPairCandidate] = []
     @Published public var merchantPairsError: String?
     private var merchantPairEntries: [MerchantEntry] = []
+    /// Conflicting merchant rules (build 140, owner Dec 2, 2026 —
+    /// TOIREM / TOIREMORG): two rules that can match the same
+    /// merchant but disagree. Detection runs server-side on every
+    /// Review load; the section offers Keep Both or opening one
+    /// rule in the editor. Never auto-merges, never auto-deletes.
+    @Published public var ruleConflicts: [MerchantRuleConflict] = []
+    @Published public var ruleConflictsError: String?
     @Published public var refundSuggestions: [RefundSuggestion] = []
     @Published public var hasUnlinkedRefunds = false
     @Published public var refundLinksError: String?
@@ -628,6 +659,7 @@ public final class FundsViewModel: ObservableObject {
             p2pReviewTransactions = [:]; resolvedP2PReview = []
             resolvedP2PReviewTransactions = [:]; resolvedDuplicates = []; refundSuggestions = []
             merchantPairCandidates = []; merchantPairsError = nil
+            ruleConflicts = []; ruleConflictsError = nil
             pendingSplitRefundReview = []; splitRefundReviewTransactions = [:]
             decidedSplitRefundReview = []; decidedSplitRefundReviewTransactions = [:]
             return
@@ -639,6 +671,7 @@ public final class FundsViewModel: ObservableObject {
         async let p2pLoad: Void = loadP2PReview()
         async let resolvedP2PLoad: Void = loadResolvedP2PReview()
         async let pairsLoad: Void = loadMerchantPairs()
+        async let conflictsLoad: Void = loadRuleConflicts()
         async let splitRefundLoad: Void = loadSplitRefundReview()
         async let decidedSplitRefundLoad: Void = loadDecidedSplitRefundReview()
         await restorationsLoad
@@ -648,6 +681,7 @@ public final class FundsViewModel: ObservableObject {
         await p2pLoad
         await resolvedP2PLoad
         await pairsLoad
+        await conflictsLoad
         await splitRefundLoad
         await decidedSplitRefundLoad
     }
@@ -1381,10 +1415,11 @@ public final class FundsViewModel: ObservableObject {
     /// dismissed, so a failure must NOT raise the alert — it sets an
     /// error toast instead — and a success must NOT fire a second
     /// `succeed()` toast. The double-tap guard still applies.
+    /// Build 140: the guard is PER KEY (see busyGuardedKeys) —
+    /// a second, different action is no longer silently dropped.
     private func guarded(_ key: String, title: String = "Could Not Complete", silent: Bool = false, work: () async throws -> Void) async {
-        guard busyAction == nil else { return }
-        busyAction = key
-        defer { busyAction = nil }
+        guard claimBusyKey(key) else { return }
+        defer { releaseBusyKey(key) }
         do {
             try await work()
         } catch {
@@ -1433,9 +1468,8 @@ public final class FundsViewModel: ObservableObject {
     }
 
     public func addTopup(amountCents: Int, note: String, confirmed: Bool) async -> Bool {
-        guard busyAction == nil else { return false }
-        busyAction = "topup"
-        defer { busyAction = nil }
+        guard claimBusyKey("topup") else { return false }
+        defer { releaseBusyKey("topup") }
         if topupClientKey == nil { topupClientKey = UUID().uuidString }
         do {
             let result = try await context.client.rpcs.addFundMoney(
@@ -1464,9 +1498,8 @@ public final class FundsViewModel: ObservableObject {
     /// any more). Admin-only (the history feed is admin-only
     /// already).
     public func confirmTopup(_ row: FundTopup) async -> Bool {
-        guard let id = row.id, busyAction == nil else { return false }
-        busyAction = "confirm-topup"
-        defer { busyAction = nil }
+        guard let id = row.id, claimBusyKey("confirm-topup") else { return false }
+        defer { releaseBusyKey("confirm-topup") }
         do {
             let result = try await context.client.rpcs.confirmFundTopup(pTopupId: id)
             succeed("Top-up confirmed: \(MoneyFormat.formatCents(result.fundAddedCents)) added to fund.")
@@ -1818,9 +1851,15 @@ public final class FundsViewModel: ObservableObject {
     /// "tapping an expense goes really slowly"): the refresh runs
     /// in the BACKGROUND — the caller closes the editor at once,
     /// instead of waiting on the full re-fetch.
+    /// Build 140 (owner, Dec 2, 2026 — the Xfinity expense never
+    /// landed): the save VERIFIES — the row is re-read before the
+    /// green toast, so a success toast means the row is really
+    /// there. And failures surface as a red toast (silent: true):
+    /// the editor is a sheet, and the guarded alert cannot present
+    /// over a sheet — the failure used to be invisible.
     public func tagExpense(_ transaction: Transaction, name: String, amountCents: Int, frequency: ExpenseFrequency) async -> Bool {
         var succeeded = false
-        await guarded("tag-expense", title: "Could Not Tag as Expense") {
+        await guarded("tag-expense", title: "Could Not Tag as Expense", silent: true) {
             guard context.isAdmin else {
                 throw OnBudgetError.forbidden("Only the admin can tag transactions as expenses.")
             }
@@ -1845,6 +1884,13 @@ public final class FundsViewModel: ObservableObject {
                 try await context.client.rpcs.updateRecurringExpense(
                     pExpenseId: expenseId, pName: displayName, pAmountCents: amountCents, pFrequency: frequency)
             }
+            // Build 140: verify the row persisted before the
+            // green toast — a returned id is not proof on its
+            // own (the Xfinity tag returned nothing at all).
+            await loadExpenses()
+            guard expenses.contains(where: { $0.id == expenseId }) else {
+                throw OnBudgetError.unknown("The expense did not save — please try again.")
+            }
             succeed("Expense tagged.")
             succeeded = true
             // Build 78: the refresh runs in the background — the
@@ -1862,14 +1908,25 @@ public final class FundsViewModel: ObservableObject {
     /// created expense (built locally, like tagExpense) so the
     /// caller can close the editor at once; the refresh runs in
     /// the background, like tagExpense.
+    /// Build 140 (owner, Dec 2, 2026 — the Xfinity expense never
+    /// landed): the save VERIFIES — the row is re-read before the
+    /// green toast — and failures surface as a red toast
+    /// (silent: true), because the guarded alert cannot present
+    /// over the editor sheet.
     public func createExpense(name: String, amountCents: Int, frequency: ExpenseFrequency) async -> RecurringExpense? {
         var created: RecurringExpense?
-        await guarded("create-expense", title: "Could Not Create Expense") {
+        await guarded("create-expense", title: "Could Not Create Expense", silent: true) {
             guard context.isAdmin else {
                 throw OnBudgetError.forbidden("Only the admin can create expenses.")
             }
             let expenseId = try await context.client.rpcs.createRecurringExpense(
                 pHouseholdId: context.householdId, pName: name, pAmountCents: amountCents, pFrequency: frequency)
+            // Build 140: verify the row persisted before the
+            // green toast.
+            await loadExpenses()
+            guard expenses.contains(where: { $0.id == expenseId }) else {
+                throw OnBudgetError.unknown("The expense did not save — please try again.")
+            }
             created = RecurringExpense(
                 id: expenseId, householdId: context.householdId, transactionId: nil,
                 name: name, amountCents: amountCents, frequency: frequency)
@@ -2505,12 +2562,37 @@ public final class FundsViewModel: ObservableObject {
     /// Home reads from. Hiding never touches the fund's
     /// prominence, so showing it again puts it back where it was.
     public func setFundHidden(section: FundSectionID, hidden: Bool) async -> [String: Bool]? {
-        guard busyAction == nil else { return nil }
-        busyAction = "fund-hidden"
-        defer { busyAction = nil }
+        guard claimBusyKey("fund-hidden") else { return nil }
+        defer { releaseBusyKey("fund-hidden") }
         do {
             let map = try await context.client.rpcs.setFundHidden(
                 pHouseholdId: context.householdId, pFundKey: section.rawValue, pHidden: hidden
+            )
+            succeed(hidden ? "Hidden from Home." : "Back on Home.")
+            return map
+        } catch {
+            fail(title: "Could Not Change Home Layout", error: error)
+            return nil
+        }
+    }
+
+    /// Hide an EVENT fund from Home, or show it again (build 140 —
+    /// owner, Dec 2, 2026: the fixed cards had the toggle, event
+    /// funds like Chanuka didn't). Same map and RPC as
+    /// `setFundHidden`, keyed "event:<fund-uuid>" (see
+    /// FundHomeVisibility.eventKey); default VISIBLE — a missing
+    /// key means shown, per the Nov 29 auto-show rule. Needs the
+    /// server patch server-patch/set-fund-hidden-event-keys.sql:
+    /// until it lands the RPC refuses the key and this fails with
+    /// a red toast, never silence.
+    public func setEventFundHidden(fund: EventFund, hidden: Bool) async -> [String: Bool]? {
+        guard claimBusyKey("fund-hidden") else { return nil }
+        defer { releaseBusyKey("fund-hidden") }
+        do {
+            let map = try await context.client.rpcs.setFundHidden(
+                pHouseholdId: context.householdId,
+                pFundKey: FundHomeVisibility.eventKey(for: fund.id),
+                pHidden: hidden
             )
             succeed(hidden ? "Hidden from Home." : "Back on Home.")
             return map
@@ -2752,6 +2834,45 @@ public final class FundsViewModel: ObservableObject {
         } catch {
             merchantPairCandidates = []
             merchantPairsError = "Could not load possible same merchants. Try again."
+        }
+    }
+
+    /// Conflicting merchant rules (build 140, owner Dec 2, 2026 —
+    /// TOIREM / TOIREMORG): detection runs server-side on every
+    /// Review load and returns the pending flags. A failure leaves
+    /// the previous list and shows the error box — the section
+    /// must not read as "no conflicts" when the server half
+    /// simply hasn't landed yet (the detect RPC 404s until the
+    /// patch is applied).
+    private func loadRuleConflicts() async {
+        guard context.isAdmin else {
+            ruleConflicts = []
+            ruleConflictsError = nil
+            return
+        }
+        do {
+            ruleConflicts = try await context.client.rpcs.detectMerchantRuleConflicts(
+                pHouseholdId: context.householdId)
+            ruleConflictsError = nil
+        } catch {
+            ruleConflicts = []
+            ruleConflictsError = "Could not check for conflicting merchant rules. Try again."
+        }
+    }
+
+    /// "Keep Both" (owner, Dec 2, 2026): the human decided the two
+    /// rules are both wanted. Optimistic, like the P2P resolve:
+    /// the card leaves at once, a failure puts it back and
+    /// answers with a RED toast. Never deletes or merges a rule.
+    public func resolveRuleConflict(_ conflict: MerchantRuleConflict) async {
+        guard let index = ruleConflicts.firstIndex(where: { $0.id == conflict.id }) else { return }
+        ruleConflicts.remove(at: index)
+        do {
+            try await context.client.rpcs.resolveMerchantRuleConflict(pConflictId: conflict.id)
+            succeed("Kept both rules — they won't be flagged again.")
+        } catch {
+            ruleConflicts.insert(conflict, at: index)
+            toast = Toast(message: "Could not keep both rules. Try again.", kind: .error)
         }
     }
 

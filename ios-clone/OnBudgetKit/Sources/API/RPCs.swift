@@ -1281,6 +1281,30 @@ extension RPCClient {
         ])
     }
 
+    // MARK: - Conflicting merchant rules (build 140, owner Dec 2,
+    // 2026 — TOIREM / TOIREMORG). Server patch:
+    // server-patch/merchant-rule-conflicts.sql. Detection flags
+    // pairs whose squashed patterns overlap and which disagree
+    // on display name or fixed kind; nothing here merges or
+    // deletes a rule.
+
+    /// `detect_merchant_rule_conflicts(p_household_id)`: refreshes
+    /// the pending flags for the household and returns them.
+    public func detectMerchantRuleConflicts(pHouseholdId: UUID) async throws -> [MerchantRuleConflict] {
+        try await call(name: "detect_merchant_rule_conflicts", params: [
+            "p_household_id": pHouseholdId.uuidString,
+        ])
+    }
+
+    /// `resolve_merchant_rule_conflict(p_conflict_id)`: "Keep Both"
+    /// — the human decided the two rules are both wanted.
+    /// Admin-only.
+    public func resolveMerchantRuleConflict(pConflictId: UUID) async throws {
+        try await callVoid(name: "resolve_merchant_rule_conflict", params: [
+            "p_conflict_id": pConflictId.uuidString,
+        ])
+    }
+
     // MARK: - Split transactions (owner, Dec 1, 2026 — Purchases
     // & Tzedaka only). Written against the server contract; the
     // server half lands in parallel — until it does these calls

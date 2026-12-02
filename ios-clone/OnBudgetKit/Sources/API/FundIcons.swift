@@ -122,4 +122,20 @@ public enum FundHomeVisibility {
         guard canHide(fundKey: fundKey) else { return false }
         return hiddenMap[fundKey] == true
     }
+
+    /// The `fund_hidden` map key for one event fund (build 140 —
+    /// owner, Dec 2, 2026: event funds like Chanuka get the same
+    /// per-fund Home toggle the fixed cards have). Event keys are
+    /// dynamic — one per fund — so they are NOT in `hideableKeys`;
+    /// use `isEventFundHidden` for them, never `isHidden`.
+    public static func eventKey(for fundId: UUID) -> String {
+        "event:\(fundId.uuidString)"
+    }
+
+    /// Whether this event fund is hidden from Home under the
+    /// stored map. A missing key means shown (default VISIBLE,
+    /// per the Nov 29 auto-show rule).
+    public static func isEventFundHidden(fundId: UUID, hiddenMap: [String: Bool]) -> Bool {
+        hiddenMap[eventKey(for: fundId)] == true
+    }
 }

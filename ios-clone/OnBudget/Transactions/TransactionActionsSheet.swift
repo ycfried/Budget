@@ -1366,11 +1366,14 @@ public struct TransactionActionsSheet: View {
             fromTransaction: true,
             showToast: { message, kind in viewModel.showConfirmation(message, kind: kind) },
             onSaved: {
-                Task { await viewModel.load() }
+                // Build 140: forced — the save just mutated the
+                // rows, so the reload must refetch, never join an
+                // in-flight load's pre-save snapshot.
+                Task { await viewModel.load(force: true) }
                 onDismiss()
             },
             onRemoved: {
-                Task { await viewModel.load() }
+                Task { await viewModel.load(force: true) }
                 onDismiss()
             }
         )
@@ -1617,11 +1620,20 @@ public struct TransactionActionsSheet: View {
                             )
                             .overlay(alignment: .topTrailing) {
                                 if splitDestination == destination {
+                                    // Owner, Dec 1, 2026 (build 140):
+                                    // the badge used to hang 6pt past
+                                    // the button's top-trailing corner
+                                    // (offset 6, -6), so on the
+                                    // right-hand button it clipped at
+                                    // the sheet's edge. It now sits
+                                    // 4pt inside the corner — fully
+                                    // inside the button, so it can
+                                    // never clip, on either button.
                                     Image(systemName: "checkmark.circle.fill")
                                         .font(.system(size: 16, weight: .semibold))
                                         .foregroundStyle(DesignTokens.primary)
                                         .background(Circle().fill(DesignTokens.surface))
-                                        .offset(x: 6, y: -6)
+                                        .offset(x: -4, y: -4)
                                 }
                             }
                         }

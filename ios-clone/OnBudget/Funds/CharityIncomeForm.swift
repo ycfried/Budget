@@ -1100,10 +1100,35 @@ public struct FundTopupsHistory: View {
     /// 2026): direct fund spending — "Spend from Fund" and cash
     /// spent out of Savings — recorded as negative fund_ledger
     /// rows, NOT transaction rows, so they appear nowhere until now.
-    /// Only negative allocations (money out); positive ledger rows
-    /// (top-ups, releases) are shown by their own feed items.
+    /// Only negative allocations (money out).
     private var fundAllocations: [FundLedgerEntry] {
         viewModel.fundLedger.filter { $0.kind == "allocation" && $0.amountCents < 0 }
+    }
+
+    /// The fund-ledger CREDIT entries (build 140, owner Dec 2,
+    /// 2026 — Activity restore): positive ledger rows that are
+    /// NOT transaction rows and NOT top-ups, so they had NO feed
+    /// item until now — a week-close surplus credit ("Surplus
+    /// released for week …", kind 'release'), the weekly set-aside
+    /// credit (kind 'set_aside', PR #131), a positive 'adjustment'
+    /// or 'reversal'. The one exclusion: an 'adjustment' whose
+    /// note starts "Manual top-up" is the ledger mirror of a
+    /// fund_topups row — the top-up feed item already shows it,
+    /// and a second row would double-count the feed (verified in
+    /// the fixture household: +$740.00 adjustment == the $740.00
+    /// confirmed top-up, same second, same note).
+    private var fundCredits: [FundLedgerEntry] {
+        viewModel.fundLedger.filter { entry in
+            guard entry.amountCents > 0 else { return false }
+            switch entry.kind {
+            case "release", "set_aside", "reversal":
+                return true
+            case "adjustment":
+                return !entry.note.hasPrefix("Manual top-up")
+            default:
+                return false
+            }
+        }
     }
 
     /// One combined feed item. Top-ups sort by their created date;
@@ -1116,12 +1141,18 @@ public struct FundTopupsHistory: View {
         /// the fund directly — "Spend from Fund" / cash spent — not
         /// a transaction row.
         case allocation(FundLedgerEntry)
+        /// A fund-ledger CREDIT (build 140): money into the fund
+        /// that is neither a transaction row nor a top-up — a
+        /// week-close surplus release, a weekly set-aside credit,
+        /// a positive adjustment or reversal.
+        case credit(FundLedgerEntry)
 
         var id: String {
             switch self {
             case .topup(let row): return "topup-\(row.clientKey)"
             case .transaction(let tx): return "tx-\(tx.id.uuidString)"
             case .allocation(let entry): return "allocation-\(entry.id?.uuidString ?? "\(entry.createdAt ?? "")-\(entry.amountCents)-\(entry.note)")"
+            case .credit(let entry): return "credit-\(entry.id?.uuidString ?? "\(entry.createdAt ?? "")-\(entry.amountCents)-\(entry.note)")"
             }
         }
 
@@ -1130,6 +1161,7 @@ public struct FundTopupsHistory: View {
             case .topup(let row): return String(row.createdAt?.prefix(10) ?? "")
             case .transaction(let tx): return tx.date
             case .allocation(let entry): return String(entry.createdAt?.prefix(10) ?? "")
+            case .credit(let entry): return String(entry.createdAt?.prefix(10) ?? "")
             }
         }
     }
@@ -1142,6 +1174,11 @@ public struct FundTopupsHistory: View {
         // are NOT transaction rows, so this feed is their audit
         // trail.
         items += fundAllocations.map { .allocation($0) }
+        // Fund-ledger credits (build 140): money into the fund
+        // with no transaction row and no top-up row — surplus
+        // releases, set-aside credits, positive adjustments and
+        // reversals — which until now appeared nowhere.
+        items += fundCredits.map { .credit($0) }
         // Build 52 (owner, Nov 20, 2026 — the same pattern as the
         // Transactions week list): the full feed shows at once,
         // no 20-cap and no "Showing the latest 20" note. The rows
@@ -1178,6 +1215,8 @@ public struct FundTopupsHistory: View {
                         )
                     case .allocation(let entry):
                         allocationRow(entry)
+                    case .credit(let entry):
+                        creditRow(entry)
                     }
                     if index < feed.count - 1 {
                         Divider()
@@ -1248,6 +1287,51 @@ public struct FundTopupsHistory: View {
             return "\(date) · \(MoneyFormat.formatCents(row.shortfallCoveredCents)) covered owed back · \(added) · Owed back after \(MoneyFormat.formatCents(row.shortfallAfterCents))"
         }
         return "\(date) · \(added)"
+    }
+
+    /// A fund-ledger CREDIT (build 140, owner Dec 2, 2026 —
+    /// Activity restore): money into the fund with no transaction
+    /// row and no top-up row — a week-close surplus release, a
+    /// weekly set-aside credit, a positive adjustment or reversal.
+    /// Green with a "+" prefix under the shared kind rule
+    /// (inflowDisplay), like a confirmed top-up. Minimal overview
+    /// (label + amount); the full detail — date, note — expands
+    /// on tap.
+    private func creditRow(_ entry: FundLedgerEntry) -> some View {
+        let display = TransactionFormatting.inflowDisplay(cents: entry.amountCents)
+        let label: String = {
+            switch entry.kind {
+            case "release": return "Surplus Released"
+            case "set_aside": return "Set Aside"
+            case "reversal": return "Reversal"
+            default: return "Adjustment"
+            }
+        }()
+        return FundsActivityRow {
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                    .lineLimit(1)
+                Text("·")
+                    .foregroundStyle(DesignTokens.muted)
+                Text(display.text)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(display.color)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        } detail: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(entry.createdAt.map { MoneyFormat.displayDay($0) } ?? "") · \(MoneyFormat.formatCents(entry.amountCents)) added to the fund.")
+                if !entry.note.isEmpty {
+                    Text(entry.note)
+                }
+                Text("No transaction row — recorded on the fund only.")
+            }
+            .font(.system(size: 14))
+            .foregroundStyle(DesignTokens.muted)
+        }
     }
 
     /// A fund-ledger 'allocation' (build 40, Nov 16, 2026): money

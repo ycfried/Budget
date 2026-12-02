@@ -227,6 +227,15 @@ public final class TransactionsViewModel {
         case .charity, .tzedaka: out.append(.equal("kind", TransactionKind.charity.rawValue))
         case .spending: out.append(.equal("kind", TransactionKind.charge.rawValue))
         case .extraFund: out.append(.equal("kind", TransactionKind.fundCharge.rawValue))
+        // Build 140 (owner, Dec 2, 2026 — Excluded filter):
+        // trash rows are excluded=true OR state='excluded'
+        // (Transaction.isInTrash). No hardcoded excluded=false
+        // sits on the page fetch, so this OR is all the server
+        // side needs; the client re-filters with apply(to:).
+        case .excluded: out.append(.or([
+            .equal("excluded", "true"),
+            .equal("state", "excluded"),
+        ]))
         case .all: break
         }
         if let kind = f.kind { out.append(.equal("kind", kind.rawValue)) }
@@ -637,7 +646,7 @@ public final class TransactionsViewModel {
     /// or an endless spinner (the web app has a live "Loading…"
     /// hang; the clone must not copy it). Requests time out at 30s
     /// server-side in the client.
-    public func load() async {
+    public func load(force: Bool = false) async {
         // Same-content reload (speed, Nov 30, 2026 — the week-load
         // stall): when the requested list is exactly what is
         // already loading, wait for that task instead of cancelling
@@ -646,8 +655,19 @@ public final class TransactionsViewModel {
         // trailing load) chained into ~20s of skeletons. A load for
         // different content still cancels below: the old rows are
         // the wrong data there.
+        //
+        // Build 140 (owner, Dec 2, 2026 — the Xfinity rename):
+        // a FORCED reload never joins an in-flight load. The
+        // in-flight load's snapshot predates the mutation — the
+        // auto-sync's trailing load was still fetching when the
+        // rename saved at 8:40 AM, so the reload awaited it and
+        // returned the old rows, and the list kept showing
+        // COMCAST XFINITY after the save. A forced reload cancels
+        // it and refetches. Every post-mutation reload uses
+        // force (see reloadAfterMutation); ordinary reloads keep
+        // the dedup above.
         let key = LoadKey(weekMode: isWeekMode, tzedakaMode: isTzedakaMode, filters: filters)
-        if let current = loadTask, loadTaskKey == key {
+        if !force, let current = loadTask, loadTaskKey == key {
             await current.value
             return
         }
@@ -1441,8 +1461,11 @@ public final class TransactionsViewModel {
         try? await client.postgrest.appendAudit(entry)
     }
 
+    /// A post-mutation reload (build 140): forced — it must never
+    /// join an in-flight load whose snapshot predates the mutation
+    /// (the Xfinity rename, Dec 2, 2026). See load(force:).
     private func reloadAfterMutation() async {
-        await load()
+        await load(force: true)
     }
 
     /// Mark as Charity (live.js:3813-3832): admin only, charge only,
@@ -1777,6 +1800,13 @@ public final class TransactionsViewModel {
                 }
                 try await client.rpcs.updateRecurringExpense(
                     pExpenseId: expense.id, pName: displayName, pAmountCents: amountCents, pFrequency: frequency)
+            }
+            // Build 140 (owner, Dec 2, 2026 — the Xfinity expense
+            // never landed): verify the row persisted before the
+            // green toast — a returned id is not proof on its own.
+            let savedExpenses = try await client.postgrest.recurringExpenses(householdId: householdId)
+            guard savedExpenses.contains(where: { $0.id == expenseId }) else {
+                throw OnBudgetError.unknown("The expense did not save — please try again.")
             }
             confirm("Expense tagged.", kind: .success)
             await reloadAfterMutation()

@@ -1935,6 +1935,35 @@ public struct CuratedMerchantDomain: Equatable, Codable {
     public let domain: String
 }
 
+/// Two merchant rules that can match the same merchant but
+/// disagree (build 140, owner Dec 2, 2026 — the live TOIREM /
+/// TOIREMORG pair: the TOIREM rule matches "TOIREMORG" too, and
+/// the two rules stamp different names/kinds). Surfaced in
+/// Review for a human call — Keep Both, or fix one rule in the
+/// editor. NEVER auto-merged or auto-deleted: the rows are
+/// flags, not decisions.
+public struct MerchantRuleConflict: Equatable, Codable, Identifiable {
+    public let id: UUID
+    public let householdId: UUID
+    public let ruleAId: UUID
+    public let ruleBId: UUID
+    /// Human-readable why, built server-side ("Rules X and Y can
+    /// both match the same merchant but disagree on: …").
+    public let reason: String
+    public let status: String
+    public let createdAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case householdId = "household_id"
+        case ruleAId = "rule_a_id"
+        case ruleBId = "rule_b_id"
+        case reason
+        case status
+        case createdAt = "created_at"
+    }
+}
+
 /// One FOUND internet-lookup row (owner, Dec 1, 2026 —
 /// merchant icons): a merchant the server already resolved to
 /// a domain, cached so the app shows its icon at once.

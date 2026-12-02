@@ -41,6 +41,7 @@
 
 import SwiftUI
 import WidgetKit
+import os
 import OnBudgetKit
 
 // MARK: - Section load state
@@ -269,6 +270,20 @@ public final class HomeViewModel: ObservableObject {
         await refresh()
     }
 
+    /// Per-fetch timing (build 140 — Home slow load, owner Dec 1,
+    /// 2026: Home sat on skeletons "a long long time" then loaded
+    /// fine). The reveal waits for the LAST fetch to finish, so the
+    /// log stamps each await with the wall-clock time since the
+    /// load started — the section with the big jump between stamps
+    /// is the slow call. Read it in Console (subsystem
+    /// com.onbudget.ios, category HomeLoad) on the next slow load.
+    private static let loadLog = Logger(subsystem: "com.onbudget.ios", category: "HomeLoad")
+
+    private static func logReady(_ label: String, loadStart: Date) {
+        let seconds = Date().timeIntervalSince(loadStart)
+        loadLog.info("Home load: \(label) ready at \(String(format: "%.2f", seconds))s")
+    }
+
     /// The actual load (live.js refresh() order, Home subset):
     /// compute-week (+ admin week-close once per session), allowance
     /// flag, transactions page, fund ledger + releases, charity
@@ -287,6 +302,9 @@ public final class HomeViewModel: ObservableObject {
     /// `plaidItems` fetch is gone — its result was never used (the
     /// icon map only needs institutions + masks).
     private func performRefresh() async {
+        // Build 140 (Home slow load): the reveal stamps below are
+        // timed against this start — see logReady.
+        let loadStart = Date()
         // Keep last-known values on screen during a refresh (owner,
         // Nov 16, 2026 — build 38): only sections with no value yet
         // show skeletons. A refresh never blanks loaded cards.
@@ -299,11 +317,30 @@ public final class HomeViewModel: ObservableObject {
         // fetch and return; the section assignments below are the
         // only writes to this view model.
         let weekTask = Task<WeekResult, Error> {
-            var result = try await client.functions.computeWeek(householdId: householdId)
+            try await client.functions.computeWeek(householdId: householdId)
+        }
+        // Week-close OFF the critical path (build 140 — Home slow
+        // load): the close used to run inside weekTask between two
+        // compute-week calls, so every first load of a session
+        // waited on 2–3 sequential Edge Function calls before any
+        // card revealed. The close now runs detached in parallel
+        // with the reveal; when it closes weeks, the week numbers
+        // are re-fetched and assigned on their own. (runWeekCloseIfDue
+        // is once-per-session, so the re-fetch cannot loop; and a
+        // close changes only the week numbers mid-refresh — the
+        // other sections already read pre-close state in the old
+        // code too, and correct themselves on the next refresh.)
+        Task { [weak self] in
+            guard let self else { return }
             if await appState.runWeekCloseIfDue() {
-                result = try await client.functions.computeWeek(householdId: householdId)
+                do {
+                    let result = try await client.functions.computeWeek(householdId: householdId)
+                    self.week = .loaded(result)
+                } catch {
+                    // Keep the revealed numbers; the next refresh
+                    // corrects them.
+                }
             }
-            return result
         }
         let allowanceTask = Task<(baseAllowanceCents: Int?, allowanceExplicitlySet: Bool), Error> {
             try await client.postgrest.householdAllowance(householdId: householdId)
@@ -354,9 +391,15 @@ public final class HomeViewModel: ObservableObject {
         // given, provisional → pending). Best-effort: a failed
         // read adds $0 rather than failing the charity section
         // (the table does not exist until the server half lands).
+        // Build 140 (Home slow load): the allocations were fetched
+        // TWICE — once here, once for the parts map below. One
+        // shared fetch now; both tasks derive from it.
+        let splitAllocationsTask = Task<[SplitAllocation], Never> {
+            (try? await client.postgrest.splitAllocations(householdId: householdId)) ?? []
+        }
         let splitCharityTask = Task<(given: Int, pending: Int), Never> {
             do {
-                let splits = try await client.postgrest.splitAllocations(householdId: householdId)
+                let splits = await splitAllocationsTask.value
                 guard !splits.isEmpty else { return (0, 0) }
                 let ids = Array(Set(splits.map(\.transactionId)))
                 let parents: [Transaction] = try await client.postgrest.fetch(
@@ -377,20 +420,16 @@ public final class HomeViewModel: ObservableObject {
             }
         }
         // The same split list as a lookup for the recent rows'
-        // "· Split" labels (owner, Dec 1, 2026). A second fetch
-        // of a tiny table — the charity task above keeps its own
-        // copy so its parents join stays one task.
+        // "· Split" labels (owner, Dec 1, 2026). Shares the fetch
+        // above — the charity task keeps its own copy so its
+        // parents join stays one task.
         let splitPartsTask = Task<[UUID: [SplitAllocation]], Never> {
-            do {
-                let splits = try await client.postgrest.splitAllocations(householdId: householdId)
-                var map: [UUID: [SplitAllocation]] = [:]
-                for row in splits {
-                    map[row.transactionId, default: []].append(row)
-                }
-                return map
-            } catch {
-                return [:]
+            let splits = await splitAllocationsTask.value
+            var map: [UUID: [SplitAllocation]] = [:]
+            for row in splits {
+                map[row.transactionId, default: []].append(row)
             }
+            return map
         }
         let fundLedgerTask = Task<[FundLedgerEntry], Error> {
             try await client.postgrest.fundLedger(householdId: householdId)
@@ -451,17 +490,31 @@ public final class HomeViewModel: ObservableObject {
             let savings = funds.first(where: \.isSavings)
             guard !active.isEmpty || savings != nil else { return (pairs: [], allFunds: funds, savingsSpentCents: 0) }
             let refunds = try await client.postgrest.refundRows(householdId: householdId)
-            var result: [(fund: EventFund, spentCents: Int)] = []
-            for fund in active {
-                let tagged = try await client.postgrest.eventFundTransactions(fundId: fund.id)
-                result.append((fund, EventFund.spentCents(transactions: tagged + refunds, fundId: fund.id)))
+            // Build 140 (Home slow load): each fund's tagged rows
+            // were fetched SEQUENTIALLY — one round trip per fund,
+            // plus one for Savings, all on the reveal's critical
+            // path. They now fetch together in a task group; the
+            // result is re-assembled in fund order.
+            var spentById: [UUID: Int] = [:]
+            try await withThrowingTaskGroup(of: (UUID, Int).self) { group in
+                for fund in active {
+                    group.addTask {
+                        let tagged = try await self.client.postgrest.eventFundTransactions(fundId: fund.id)
+                        return (fund.id, EventFund.spentCents(transactions: tagged + refunds, fundId: fund.id))
+                    }
+                }
+                if let savings {
+                    group.addTask {
+                        let tagged = try await self.client.postgrest.eventFundTransactions(fundId: savings.id)
+                        return (savings.id, EventFund.spentCents(transactions: tagged + refunds, fundId: savings.id))
+                    }
+                }
+                for try await (id, spent) in group {
+                    spentById[id] = spent
+                }
             }
-            var savingsSpent = 0
-            if let savings {
-                let tagged = try await client.postgrest.eventFundTransactions(fundId: savings.id)
-                savingsSpent = EventFund.spentCents(transactions: tagged + refunds, fundId: savings.id)
-            }
-            return (pairs: result, allFunds: funds, savingsSpentCents: savingsSpent)
+            let pairs = active.map { (fund: $0, spentCents: spentById[$0.id] ?? 0) }
+            return (pairs: pairs, allFunds: funds, savingsSpentCents: savings.map { spentById[$0.id] ?? 0 } ?? 0)
         }
 
         // Collect every result FIRST, then assign all sections
@@ -483,6 +536,7 @@ public final class HomeViewModel: ObservableObject {
         } catch {
             weekError = .unknown("Could not load this week's numbers.")
         }
+        Self.logReady("week", loadStart: loadStart)
         let weekStart = weekResult?.weekStart
 
         // Allowance-set flag ($375 is the schema default, not a
@@ -500,6 +554,7 @@ public final class HomeViewModel: ObservableObject {
         } catch {
             allowanceErrorValue = .unknown("Could not load your allowance setting.")
         }
+        Self.logReady("allowance", loadStart: loadStart)
 
         // Transactions page: the full 100-row page, purchases
         // count, charity gifts. A failure here is an error state,
@@ -522,6 +577,7 @@ public final class HomeViewModel: ObservableObject {
         } catch {
             txError = .unknown("Could not load recent transactions.")
         }
+        Self.logReady("transactions", loadStart: loadStart)
 
         // Charity summary (only when the transactions load above
         // succeeded — a failed transactions load already failed the
@@ -563,6 +619,7 @@ public final class HomeViewModel: ObservableObject {
         } else {
             charityError = txError
         }
+        Self.logReady("charity", loadStart: loadStart)
 
         // Extra Fund display aggregation (sums over server rows).
         var fundSummary: FundSummary?
@@ -580,6 +637,7 @@ public final class HomeViewModel: ObservableObject {
             // CURRENT display name, never the hardcoded default.
             fundError = .unknown("Could not load \(FundSectionID.fund.displayName(customNames: appState.fundNames)) balances.")
         }
+        Self.logReady("fund", loadStart: loadStart)
 
         // Plaid suffix → institution map (bank icons). Best-effort —
         // never blocks Home. No sync stamp is kept here: the sync
@@ -590,10 +648,12 @@ public final class HomeViewModel: ObservableObject {
         } catch {
             institutionMap = nil
         }
+        Self.logReady("plaid", loadStart: loadStart)
 
         // Gmail connections (build 49): best-effort — a failed fetch
         // leaves no banner rather than failing Home.
         let gmailConnections = try? await emailTask.value
+        Self.logReady("email", loadStart: loadStart)
 
         // ---- Reveal together: every section assignment happens
         // here, in one step, after all fetches have resolved. ----
@@ -650,6 +710,7 @@ public final class HomeViewModel: ObservableObject {
         } catch {
             pendingTopupsCents = 0
         }
+        Self.logReady("fundTopups", loadStart: loadStart)
         if let institutionMap {
             institutionBySuffix = institutionMap
         }
@@ -670,11 +731,16 @@ public final class HomeViewModel: ObservableObject {
             eventFundSpentCents = Dictionary(uniqueKeysWithValues: loaded.pairs.map { ($0.fund.id, $0.spentCents) })
             eventFundNamesById = Dictionary(uniqueKeysWithValues: loaded.allFunds.map { ($0.id, $0.name) })
             savingsSpentCents = loaded.savingsSpentCents
-            // Remember how many active funds there are, so the
-            // Home loading skeleton can show one card skeleton per
-            // fund (owner, Nov 29, 2026 — the skeleton must mirror
-            // the loaded page per user).
-            UserDefaults.standard.set(activeEventFunds.count, forKey: activeEventFundCountKey)
+            // Remember how many VISIBLE active funds there are, so
+            // the Home loading skeleton can show one card skeleton
+            // per fund (owner, Nov 29, 2026 — the skeleton must
+            // mirror the loaded page per user). Hidden funds count
+            // as zero here (build 140): a hidden fund must not
+            // leave a skeleton behind on the next load.
+            let visibleCount = loaded.pairs.filter {
+                !FundHomeVisibility.isEventFundHidden(fundId: $0.fund.id, hiddenMap: appState.fundHidden)
+            }.count
+            UserDefaults.standard.set(visibleCount, forKey: activeEventFundCountKey)
         }
         // The funds fetch has settled (success or failure) — the
         // skeleton gives way to the real cards (or to nothing, when
@@ -682,12 +748,14 @@ public final class HomeViewModel: ObservableObject {
         // first, so a later refresh never re-shows the skeleton
         // while the previous cards are still on screen.
         eventFundsLoaded = true
+        Self.logReady("eventFunds", loadStart: loadStart)
 
         // Split parts (owner, Dec 1, 2026): the recent rows' "·
         // Split" labels resolve through this map. Best-effort
         // like the active funds above — a failed fetch leaves
         // the previous map, never fails Home.
         splitParts = await splitPartsTask.value
+        Self.logReady("splits", loadStart: loadStart)
 
         // Widget snapshot (build 17): the two numbers the Home-screen
         // widget shows — the same figures as the hero and Charity
@@ -736,6 +804,7 @@ public final class HomeViewModel: ObservableObject {
             // does not burn the budget).
             appState.reloadWidgetTimelinesIfSnapshotChanged()
         }
+        Self.logReady("revealed", loadStart: loadStart)
     }
 
 
@@ -2764,11 +2833,17 @@ private struct HomeCardSkeletonBody: View {
     /// `isHiddenFromHome`. The view model already keeps Savings
     /// out of `activeEventFunds` (it has its own card); this is
     /// the guard at the render site, so a Savings row can never
-    /// leak onto Home while hidden. Chanuka and other event funds
-    /// are unaffected — only the Savings row consults the "fund"
-    /// key (only Savings and Overspent can be hidden).
+    /// leak onto Home while hidden.
+    ///
+    /// Build 140 (owner, Dec 2, 2026 — per-fund hide/show):
+    /// every event fund gets the same treatment — a fund hidden
+    /// on the Funds page (key "event:<fund-uuid>") is skipped
+    /// here too. Default VISIBLE: a missing key means shown.
     private var eventFundRows: some View {
-        let visible = viewModel.activeEventFunds.filter { !$0.isSavings || !isHiddenFromHome(.fund) }
+        let visible = viewModel.activeEventFunds.filter { fund in
+            if fund.isSavings { return !isHiddenFromHome(.fund) }
+            return !FundHomeVisibility.isEventFundHidden(fundId: fund.id, hiddenMap: appState.fundHidden)
+        }
         if !visible.isEmpty {
             VStack(spacing: 16) {
                 ForEach(visible) { fund in

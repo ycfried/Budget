@@ -987,6 +987,20 @@ public struct FundsView: View {
                 expandedEventFundId = expandedEventFundId == fund.id ? nil : fund.id
             },
             fundDescription: "A one-time allowance for \(fund.name). Purchases on this fund count against it, not against weekly spending. Unspent allowance disappears when the fund ends.",
+            // Build 140 (owner, Dec 2, 2026 — per-fund hide/show):
+            // event funds get the same Show on Home toggle the
+            // fixed cards have (admin-only, like Edit / End /
+            // Delete). Stored as "event:<fund-uuid>" in the same
+            // fund_hidden map; default VISIBLE.
+            showHomeVisibility: isAdmin,
+            isHiddenFromHome: FundHomeVisibility.isEventFundHidden(fundId: fund.id, hiddenMap: appState.fundHidden),
+            onSetHiddenFromHome: { hidden in
+                Task {
+                    if let map = await viewModel.setEventFundHidden(fund: fund, hidden: hidden) {
+                        appState.fundHidden = map
+                    }
+                }
+            },
         ) {
             if !viewModel.eventFundsReady {
                 FundsDetailSkeleton()
@@ -3834,9 +3848,26 @@ public struct WeeklyBudgetCalculatorContent: View {
                                     .foregroundStyle(DesignTokens.ink)
                                     .lineLimit(1)
                                 Spacer()
-                                Text("\(MoneyFormat.formatCents(expense.amountCents))\(expense.frequency.shortSuffix)")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(DesignTokens.ink)
+                                // Owner, Dec 1, 2026 (build 140):
+                                // the weekly breakdown, not monthly —
+                                // a $3,000/mo mortgage reads
+                                // $692.31/wk here (monthly × 12/52,
+                                // exact). The per-occurrence amount
+                                // above stays as-is; the subline only
+                                // shows when the frequency is not
+                                // already weekly. The monthly total
+                                // feeding the suggestion formula is
+                                // untouched.
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text("\(MoneyFormat.formatCents(expense.amountCents))\(expense.frequency.shortSuffix)")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.ink)
+                                    if expense.frequency != .weekly {
+                                        Text("\(MoneyFormat.formatCents(expense.weeklyCents))/wk")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(DesignTokens.muted)
+                                    }
+                                }
                             }
                             .contentShape(Rectangle())
                         }

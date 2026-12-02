@@ -542,11 +542,22 @@ public struct ExpenseEditorSheet: View {
         MoneyFormat.parseDollarsStrict(amountText)
     }
 
-    /// The monthly cost of the entered amount at one frequency —
-    /// so each frequency row shows what it works out to a month.
+    /// The weekly cost of the entered amount at one frequency —
+    /// so each frequency row shows what it works out to a week
+    /// (owner, Dec 1, 2026 — the picker used to show the monthly
+    /// figure: a $3,000/mo mortgage read $3,000.00/mo, and the
+    /// owner asked for the weekly breakdown instead). Monthly ×
+    /// 12/52, exact — $3,000/mo is $692.31/wk, not $750 (owner,
+    /// Dec 1, 2026 — exact, based on the calendar year). The
+    /// monthly figure feeding the suggestion formula is untouched.
     private func monthlyCents(for frequency: ExpenseFrequency) -> Int? {
         guard let cents = enteredCents else { return nil }
         return Int((Double(cents) * frequency.monthlyFactor).rounded())
+    }
+
+    private func weeklyCents(for frequency: ExpenseFrequency) -> Int? {
+        guard let monthly = monthlyCents(for: frequency) else { return nil }
+        return Int((Double(monthly) * 12.0 / 52.0).rounded())
     }
 
     public var body: some View {
@@ -595,8 +606,8 @@ public struct ExpenseEditorSheet: View {
                         // Owner, Dec 1, 2026 (expense-label rule):
                         // the frequency is REQUIRED — while nothing
                         // is picked the hint says so, and Save stays
-                        // disabled below. One-Time reads $0.00/mo:
-                        // it does not recur, so its monthly figure
+                        // disabled below. One-Time reads $0.00/wk:
+                        // it does not recur, so its weekly figure
                         // is honestly $0.00.
                         if frequency == nil {
                             Text("Pick how often — required before saving.")
@@ -616,8 +627,8 @@ public struct ExpenseEditorSheet: View {
                                             .font(.system(size: 15, weight: .semibold))
                                             .foregroundStyle(DesignTokens.ink)
                                         Spacer()
-                                        if let monthly = monthlyCents(for: option) {
-                                            Text("\(MoneyFormat.formatCents(monthly))/mo")
+                                        if let weekly = weeklyCents(for: option) {
+                                            Text("\(MoneyFormat.formatCents(weekly))/wk")
                                                 .font(.system(size: 14))
                                                 .foregroundStyle(DesignTokens.muted)
                                         }
@@ -668,10 +679,14 @@ public struct ExpenseEditorSheet: View {
                         // swipe-right dismiss without saving, so Cancel
                         // was a third redundant way out.
                         // Owner, Dec 1, 2026 (expense-label rule):
-                        // Save stays disabled until a frequency is
-                        // picked — a tap with nothing picked can
-                        // never tag at a silent default. The guard
-                        // below is the backstop, not the gate.
+                        // Save stays enabled so a tap with nothing
+                        // picked reaches the guards below and shows
+                        // the inline error — a disabled Save gave no
+                        // feedback at all, and the owner's Dec 2
+                        // Xfinity expense never landed with no row
+                        // and no message (build 140: the save must
+                        // verify, and a failure must say so). The
+                        // guards are the gate, not a backstop.
                         Button("Save") {
                             Task {
                                 let trimmed = name.trimmingCharacters(in: .whitespaces)
@@ -695,7 +710,7 @@ public struct ExpenseEditorSheet: View {
                             }
                         }
                         .buttonStyle(PrimaryButtonStyle())
-                        .disabled(isWorking || frequency == nil)
+                        .disabled(isWorking)
                         // Below the Save button, not beside it — a
                         // red text button, so it never shares a colour or
                         // treatment with it. Hidden for a new expense
