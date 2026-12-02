@@ -349,14 +349,15 @@ public struct TransactionsView: View {
                 // a full-screen cover — the full-screen Filters left
                 // a huge empty middle (fields at the top, Apply /
                 // Reset pinned at the bottom). The sheet sizes to
-                // its content (`.presentationSizing(.fitted)` — the
-                // build-68 fitted-sheet pattern), so there is no
-                // dead space. The toolbar Back button + swipe
-                // dismiss still work in sheet form; Apply / Reset
-                // stay pinned at the bottom via safeAreaInset.
+                // its content via the measured detents inside
+                // TransactionsFilterSheet (owner, Dec 1, 2026 —
+                // `.presentationSizing(.fitted)` collapsed to one
+                // field on device: a ScrollView reports no intrinsic
+                // content height in the fitting pass). The toolbar
+                // Back button + swipe dismiss still work in sheet
+                // form.
                 .sheet(isPresented: $showingFilters) {
                     TransactionsFilterSheet(viewModel: viewModel, fundNames: appState.fundNames, onDismiss: { showingFilters = false })
-                        .presentationSizing(.fitted)
                         .presentationDragIndicator(.visible)
                         // The shell-root popup sits UNDERNEATH a
                         // sheet, so a confirmation fired while this
@@ -1210,6 +1211,27 @@ public struct SmallGreyOutlineButtonStyle: ButtonStyle {
 ///   link under the buttons, not a third button) clears everything to
 ///   defaults and closes.
 /// - Bottom row: Apply (primary) / Cancel (tertiary) only.
+/// The Filters sheet's scroll-content height, measured from the
+/// real layout — the two scroll sections (fields + action bar)
+/// each report their height and the key sums them; the detent
+/// adds the gap between them (see `filterFirstDetent`).
+private struct FilterSheetContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value += nextValue()
+    }
+}
+
+/// The sheet's bottom safe-area inset (home-indicator zone),
+/// measured from the real layout — the detent must include it
+/// or the last row is short by exactly this much.
+private struct FilterSheetBottomSafeInsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 public struct TransactionsFilterSheet: View {
     @Bindable var viewModel: TransactionsViewModel
     let onDismiss: () -> Void
@@ -1238,6 +1260,10 @@ public struct TransactionsFilterSheet: View {
     /// has no return key, so the keyboard toolbar's Done button
     /// is the only way out (owner, Nov 13, 2026).
     @FocusState private var focusedField: AmountField?
+    /// Measured scroll-content height + bottom safe-area inset,
+    /// for the sheet's first detent (see `sheetDetents` below).
+    @State private var contentHeight: CGFloat = 0
+    @State private var bottomSafeInset: CGFloat = 0
 
     private enum AmountField: Hashable { case min, max }
 
@@ -1253,6 +1279,49 @@ public struct TransactionsFilterSheet: View {
         _draftSort = State(initialValue: viewModel.filters.sort)
         _minText = State(initialValue: viewModel.filters.minCents.map { String(format: "%.2f", Double($0) / 100.0) } ?? "")
         _maxText = State(initialValue: viewModel.filters.maxCents.map { String(format: "%.2f", Double($0) / 100.0) } ?? "")
+    }
+
+    /// The sheet's detents, measured from the real layout
+    /// (owner, Dec 1, 2026 — the fitted sheet collapsed to one
+    /// field on device, the third flag on this sheet).
+    /// `.presentationSizing(.fitted)` cannot size a sheet whose
+    /// content is a ScrollView: a ScrollView reports no intrinsic
+    /// content height in the fitting pass, so the sheet sized to
+    /// a fraction of its fields (on build 138: only the Spending
+    /// picker showed). The same failure class as the merchant
+    /// editor's fitted height — so this mirrors the Actions
+    /// sheet's working pattern instead: the scroll content's
+    /// real height, plus the chrome around it, capped at 92% of
+    /// the screen, as the first detent; `.large` stays the second
+    /// detent. Until the first layout pass measures it,
+    /// `.fraction(0.8)` is the fallback — and the set changes
+    /// shape (fraction → height) once measured, which a
+    /// presented sheet reliably applies.
+    private var sheetDetents: Set<PresentationDetent> {
+        if let first = filterFirstDetent {
+            return [first, .large]
+        }
+        return [.fraction(0.8), .large]
+    }
+
+    /// The first detent: tall enough to show every field plus
+    /// Apply + Reset Filters with no scrolling on a normal phone,
+    /// and no taller — the content fills the sheet, no huge empty
+    /// middle (owner, Nov 27, 2026). Nil until the content is
+    /// measured, so the caller falls back to the fixed fractions.
+    private var filterFirstDetent: PresentationDetent? {
+        guard contentHeight > 0 else { return nil }
+        let screenHeight = UIScreen.main.bounds.height
+        guard screenHeight > 0 else { return nil }
+        // Chrome above/below the scroll content: the inline nav
+        // bar (44pt) + the drag indicator (~20pt) + the bottom
+        // safe-area inset + 16pt slack — 8pt for the gap between
+        // the fields section and the action bar (the summed
+        // content height does not include it) and 8pt so the
+        // last row can never sit half-clipped by rounding.
+        let chrome = 44 + 20 + bottomSafeInset + 16
+        let fitted = contentHeight + chrome
+        return .height(min(fitted, screenHeight * 0.92))
     }
 
     public var body: some View {
@@ -1396,6 +1465,11 @@ public struct TransactionsFilterSheet: View {
 
                 }
                 .padding()
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: FilterSheetContentHeightKey.self, value: proxy.size.height)
+                    }
+                )
                 // The action bar lives INSIDE the scroll content
                 // (owner, Dec 1, 2026 — the Filters sheet cut
                 // "Reset Filters" off at its bottom edge): the bar
@@ -1404,8 +1478,8 @@ public struct TransactionsFilterSheet: View {
                 // NavigationStack + ScrollView + safeAreaInset bar
                 // is not counted in the fitted sheet's measured
                 // height, so the bottom button was clipped at the
-                // sheet's edge. Inside the content, the fitted
-                // sizing measures Apply + Reset too, so they can
+                // sheet's edge. Inside the content, the measured
+                // detent includes Apply + Reset too, so they can
                 // never be cut off. The sheet sizes to its content
                 // (no scrolling on a normal phone), so the buttons
                 // stay visible without scrolling, exactly as the
@@ -1436,6 +1510,11 @@ public struct TransactionsFilterSheet: View {
                 }
                 .padding()
                 .background(DesignTokens.surface)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: FilterSheetContentHeightKey.self, value: proxy.size.height)
+                    }
+                )
             }
             // Dragging the sheet dismisses the keyboard too — the
             // number pad has no return key, so Done + drag are
@@ -1480,6 +1559,14 @@ public struct TransactionsFilterSheet: View {
         // neither gesture comes from there.
         .sheetSwipeBack()
         .enableSwipeBack()
+        .presentationDetents(sheetDetents)
+        .onPreferenceChange(FilterSheetContentHeightKey.self) { contentHeight = $0 }
+        .onPreferenceChange(FilterSheetBottomSafeInsetKey.self) { bottomSafeInset = $0 }
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: FilterSheetBottomSafeInsetKey.self, value: proxy.safeAreaInsets.bottom)
+            }
+        )
     }
 
     /// Draft amount bounds are invalid when both ends parse and

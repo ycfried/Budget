@@ -3704,7 +3704,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                             editorExpenseIsDraft = false
                         } label: {
                             HStack(spacing: 4) {
-                                Text(expense.name)
+                                Text(TransactionFormatting.displayMerchant(expense.name))
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(DesignTokens.ink)
                                     .lineLimit(1)
@@ -3955,7 +3955,7 @@ public struct WeeklyBudgetCalculatorContent: View {
             } else {
                 ForEach(items) { item in
                     HStack(spacing: 4) {
-                        Text(item.name)
+                        Text(TransactionFormatting.displayMerchant(item.name))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)
                             .lineLimit(1)
