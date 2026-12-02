@@ -1162,6 +1162,17 @@ struct MerchantEditorView: View {
     /// Save pinned at the bottom, under the scrolling content —
     /// never scrolled away, never floating in dead space. Delete
     /// (Remove Rule) sits under it.
+    ///
+    /// Local to this save bar (owner, Dec 1, 2026 — build 137
+    /// feedback: "This one [Save] is too small. Also, the removed
+    /// rule is bigger than the save."). Save uses the local
+    /// SaveButtonStyle below — same blue primary treatment as
+    /// PrimaryButtonStyle, but 17pt semibold with 16pt vertical
+    /// padding (~52pt tall), so it is unmistakably the biggest
+    /// button in the pair. Remove Rule uses the existing
+    /// SmallDangerButtonStyle (~37pt tall), so the destructive
+    /// action reads clearly smaller than Save. The shared styles
+    /// are untouched — they serve the whole app.
     private var saveBar: some View {
         VStack(spacing: 8) {
             Button("Save") {
@@ -1169,7 +1180,7 @@ struct MerchantEditorView: View {
                     if await viewModel.save() { dismiss() }
                 }
             }
-            .buttonStyle(PrimaryButtonStyle())
+            .buttonStyle(SaveButtonStyle())
             .disabled(viewModel.isSaving)
             if viewModel.entryHasRule {
                 // Owner, Dec 1, 2026 — bare red text did not look
@@ -1178,13 +1189,17 @@ struct MerchantEditorView: View {
                 // (soft-red bg, standard destructive red text),
                 // full-width like Save above it but a clearly
                 // different treatment — never a solid red button.
+                // Owner, Dec 1, 2026 (build 137 feedback) — the
+                // small danger treatment, so Remove Rule reads
+                // smaller than Save.
                 Button {
                     viewModel.showRemoveConfirm = true
                 } label: {
                     Text("Remove Rule")
+                        .lineLimit(1)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(DangerButtonStyle())
+                .buttonStyle(SmallDangerButtonStyle())
             }
         }
         .padding(.horizontal)
@@ -1196,6 +1211,24 @@ struct MerchantEditorView: View {
                 Color.clear.preference(key: EditorSaveBarHeightKey.self, value: proxy.size.height)
             }
         )
+    }
+
+    /// Save button for the editor save bar only — mirrors
+    /// PrimaryButtonStyle (blue primary, white text, radius 10)
+    /// at 17pt semibold with 16pt vertical padding, ~52pt tall.
+    private struct SaveButtonStyle: ButtonStyle {
+        func makeBody(configuration: ButtonStyle.Configuration) -> some View {
+            configuration.label
+                .font(.system(size: 17, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(.white)
+                .padding(.vertical, 16)
+                .padding(.horizontal, 18)
+                .frame(maxWidth: .infinity)
+                .background(DesignTokens.primaryFill)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .opacity(configuration.isPressed ? 0.85 : 1)
+        }
     }
 
     // MARK: - Sections
