@@ -391,6 +391,15 @@ public final class FundsViewModel: ObservableObject {
     /// This week's payment P, from compute-week (nil on the old server).
     public var debtPaymentCents: Int? { debtWeek?.debtPaymentCents }
 
+    /// The debt at the start of the current week (owner, Dec 2,
+    /// 2026): the last closed week's outgoing debt — the balance
+    /// the week opened with, before this week's payments. Nil
+    /// until a week has closed; the card hides the row then,
+    /// never a $0 that would be wrong. The current balance can
+    /// sit below it (a Pay from Extra Fund / Clear this week) —
+    /// that drop is the point of showing both.
+    public var debtWeekStartCents: Int? { debtHistory.first?.outgoingDebtCents }
+
     /// The rule's preview: the weekly payment and the week-starts-at
     /// figure, from the base only ("Each week $X goes to debt — the
     /// week starts at $Y"). Nil when the base, the balance, or the

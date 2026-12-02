@@ -161,7 +161,7 @@ public enum TourAnchor: String, CaseIterable {
     /// ("Pay from [Fund]" + Adjust / Clear Debt). Admin-only.
     case debtActions
     /// Funds — the Debt Repayment Rule section inside the
-    /// expanded Debt card (percent / fixed / off).
+    /// expanded Debt card (percent / fixed / off / all).
     case debtRule
     /// Settings > Connections — the Bank Connection card
     /// (Plaid). Lives on the Connections subpage, which the

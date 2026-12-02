@@ -1588,6 +1588,16 @@ public struct FundsView: View {
                         // from here — it lives behind the ⓘ in
                         // the card header now.
                         if let payment = week.debtPaymentCents {
+                            // Dec 2, 2026 (owner: "no indication of
+                            // what it was in the beginning of the
+                            // week"): the debt the week opened with —
+                            // the last closed week's outgoing debt —
+                            // so the drop to the current balance is
+                            // visible. Hidden until a week has
+                            // closed; never a $0 that would be wrong.
+                            if let start = viewModel.debtWeekStartCents {
+                                FundsBreakdownRow("Debt at Start of Week", value: MoneyFormat.formatCents(start))
+                            }
                             FundsBreakdownRow("This Week's Payment", value: MoneyFormat.formatCents(payment))
                             FundsBreakdownRow("Remaining After This Week", value: MoneyFormat.formatCents(max(0, week.carriedDebtCents - payment)))
                         } else {
@@ -1605,7 +1615,7 @@ public struct FundsView: View {
                         DebtRuleSection(viewModel: viewModel, bare: true, fundNames: appState.fundNames)
                     }
                     // Walkthrough anchor (Nov 26, 2026): the Debt
-                    // Repayment Rule — percent / fixed / off. Lives
+                    // Repayment Rule — percent / fixed / off / all. Lives
                     // inside the expanded Debt card (goToStep
                     // expands it for this step). Nov 28, 2026 (tour
                     // highlight FALLBACK): this anchor reports a
@@ -2405,6 +2415,32 @@ public struct DebtActivityView: View {
                 title: "Rule Changed",
                 detail: "\(MoneyFormat.displayDay(row.createdAt)) · \(row.detail)"
             ), row.createdAt)
+        }
+        // Weekly rule payments (owner, Dec 2, 2026 — "show
+        // payments as well, not just weekly balances"): the
+        // payment the rule took each week. The current week's
+        // comes from compute-week (live now); closed weeks read
+        // their STORED payment (week_closes.debt_payment_cents —
+        // written since the F-13 fix, Nov 23, 2026; older closes
+        // stored NULL, so they show no entry rather than a
+        // reconstructed figure). The surplus / fund / clear
+        // payments above are the same events the ledger shows;
+        // the weekly payment was the one that never appeared.
+        if let week = viewModel.debtWeek, let payment = week.debtPaymentCents {
+            dated.append((Entry(
+                id: "weekly-payment-\(week.weekStart)",
+                title: "Weekly Payment \(MoneyFormat.formatCents(payment))",
+                detail: "Week of \(MoneyFormat.fmtLong(week.weekStart))"
+            ), week.weekStart))
+        }
+        dated += viewModel.debtHistory.compactMap { close in
+            guard let payment = close.debtPaymentCents,
+                  close.weekStart != viewModel.debtWeek?.weekStart else { return nil }
+            return (Entry(
+                id: "weekly-payment-\(close.weekStart)",
+                title: "Weekly Payment \(MoneyFormat.formatCents(payment))",
+                detail: "Week of \(MoneyFormat.fmtLong(close.weekStart))"
+            ), close.weekStart)
         }
         // Manual changes (build 41 — Add/Set debt): an Add shows
         // the amount added; a Set shows the total it was set to,

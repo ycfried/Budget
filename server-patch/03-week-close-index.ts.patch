@@ -1,0 +1,18 @@
+--- a/supabase/functions/week-close/index.ts
++++ b/supabase/functions/week-close/index.ts
+@@ -753,8 +753,13 @@
+       // SQL not applied yet) means the old behaviour — P = Dws, the
+       // base absorbs the whole debt — and the surplus-to-debt step
+       // below is skipped entirely, so the walk is the old walk.
+-      const P = debtRuleMissing ? Dws : debtRulePayment(debtRule, B);
+-      const result = computeWeek({ B, T, D: Dws, C: Math.max(0, Cnet), P });
++      // ALL (owner, Dec 2, 2026): the payment is the whole
++      // remaining debt, even above the base — the B cap in
++      // computeWeek is skipped for this mode only. The stored
++      // debt_payment_cents below is then the full debt, and the
++      // card's Remaining After This Week reads $0.
++      const P = debtRuleMissing ? Dws : debtRulePayment(debtRule, B, Dws);
++      const result = computeWeek({ B, T, D: Dws, C: Math.max(0, Cnet), P, ...(!debtRuleMissing && debtRule?.mode === 'all' ? { uncappedDebtPayment: true } : {}) });
+ 
+       // Weekly set-aside (owner, Dec 1, 2026 — §3.9): the set-aside
+       // is the first slice of the week's budget, so the week's

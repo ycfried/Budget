@@ -985,11 +985,12 @@ extension RPCClient {
 extension RPCClient {
     /// `set_debt_repayment_rule(p_household_id, p_mode, p_percent_bp,
     /// p_fixed_cents)` (`debt-fund.sql` §5). Admin only. The mode is
-    /// `percent` (p_percent_bp 0–10000), `fixed` (p_fixed_cents >= 0)
-    /// or `off` (both ignored). Future-only: it applies to the
-    /// current open week and future weeks; closed weeks keep their
-    /// stored payment. Server-audited, same as
-    /// `set_charity_default_rate`.
+    /// `percent` (p_percent_bp 0–10000), `fixed` (p_fixed_cents >= 0),
+    /// `off` (both ignored) or `all` (both ignored — the whole
+    /// remaining debt, even above the base; owner, Dec 2, 2026).
+    /// Future-only: it applies to the current open week and future
+    /// weeks; closed weeks keep their stored payment. Server-audited,
+    /// same as `set_charity_default_rate`.
     public func setDebtRepaymentRule(pHouseholdId: UUID, rule: DebtRule) async throws {
         try await callVoid(name: "set_debt_repayment_rule", params: [
             "p_household_id": pHouseholdId.uuidString,
