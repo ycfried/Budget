@@ -1,0 +1,33 @@
+-- Add plaid_raw_name to transactions (Dec 2, 2026 — Tidewater payee
+-- resolution).
+--
+-- Set at ingestion by plaid-sync from the RAW Plaid `name` (the bank
+-- description as Plaid sent it), BEFORE merchant_name fallback,
+-- payee resolution and rules. The resolved merchant is what is
+-- stored in transactions.merchant; this column keeps the original
+-- string so a resolved merchant can be traced back to what Plaid
+-- actually sent — the next generic transfer is debuggable from the
+-- row alone, without re-fetching Plaid.
+--
+-- NULL means "not a Plaid row" (email/manual/CSV rows never set it)
+-- or "ingested before this column existed". Set at insert only, like
+-- kind: a pending→posted re-delivery carries the same raw name, so
+-- no refresh is needed. No weekly math reads this column — it is
+-- provenance only. The resolution source (which Plaid field named
+-- the payee) is recorded in the audit log on resolution
+-- (plaid-sync, action 'Plaid payee resolved'), not in this column.
+--
+-- Single ADD COLUMN, no backfill, no default, nullable. Idempotent:
+-- safe to re-run. Apply via the supabase_sql helper or the dashboard
+-- SQL editor.
+--
+-- APPLY BEFORE MERGING server/plaid-payee-resolution: the new
+-- plaid-sync inserts plaid_raw_name on every Plaid row, and an insert
+-- naming a missing column fails — sync would stop inserting.
+--
+-- Verification (after applying):
+--   select column_name, data_type, is_nullable
+--     from information_schema.columns
+--     where table_name = 'transactions' and column_name = 'plaid_raw_name';
+--   -- expect: plaid_raw_name | text | YES
+alter table public.transactions add column if not exists plaid_raw_name text;

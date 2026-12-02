@@ -182,7 +182,7 @@
 // file; no new auth flow is invented.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { accrueCharityForIncomeTx, addDaysToDate, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, detectP2PMethod, EMAIL_SOURCES, flagLookalikes, flagP2PReviewItem, isPersonLikeMerchant, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, pickPlaidWindowClaim, plaidCategoryIndicatesTransfer, PLAID_PENDING_POST_WINDOW_DAYS, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
+import { accrueCharityForIncomeTx, addDaysToDate, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, detectP2PMethod, EMAIL_SOURCES, flagLookalikes, flagP2PReviewItem, isPersonLikeMerchant, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, pickPlaidWindowClaim, plaidCategoryIndicatesTransfer, PLAID_PENDING_POST_WINDOW_DAYS, resolvePlaidPayeeName, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -644,6 +644,13 @@ Deno.serve(async (req) => {
       for (let page = 0; page < MAX_PAGES; page++) {
         const { ok, data } = await plaidPost(base, '/transactions/sync', clientId, secret, {
           access_token: accessToken, cursor,
+          // Dec 2, 2026 (Tidewater $160): ask Plaid for the bank's raw
+          // description on every tx — it is the only place a payee
+          // token (e.g. "PL*TidewaterProp") can hide, and it costs
+          // nothing. resolvePlaidPayeeName reads it (plus
+          // payment_meta / counterparties) for generic transfer
+          // names; no other behaviour changes.
+          options: { include_original_description: true },
         });
         if (!ok) { plaidFailed = true; plaidErrorCode = String(data?.error_code ?? ''); break; }
         cursor = data.next_cursor ?? null;
@@ -671,7 +678,10 @@ Deno.serve(async (req) => {
           const arrivalDate = String(tx.date ?? '').slice(0, 10);
           const arrivalAuthDate = String(tx.authorized_date ?? '').slice(0, 10);
           if (Number.isFinite(arrivalSigned) && /^\d{4}-\d{2}-\d{2}$/.test(arrivalDate)) {
-            const arrivalMerchant = normalizeMerchant(String(tx.merchant_name ?? tx.name ?? 'UNKNOWN')).slice(0, 80);
+            // Same payee resolution as upsertPlaidTx above, so the
+            // removed[] matcher sees the same merchant string.
+            const arrivalPayee = resolvePlaidPayeeName(tx);
+            const arrivalMerchant = normalizeMerchant(arrivalPayee?.name ?? String(tx.merchant_name ?? tx.name ?? 'UNKNOWN')).slice(0, 80);
             syncArrivals.push({
               merchant: applyMerchantRuleToMerchant(merchantRules, arrivalMerchant, arrivalSigned, maskByAccount.get(tx.account_id) ?? '0000').merchant,
               date: arrivalDate,
@@ -1061,7 +1071,20 @@ async function upsertPlaidTx(
   const signed = Math.round(Number(tx.amount) * 100);
   if (!Number.isFinite(signed)) return { result: 'skipped', reason: 'invalid-amount' };
   const merchantRaw = String(tx.merchant_name ?? tx.name ?? 'UNKNOWN');
-  const merchant = normalizeMerchant(merchantRaw).slice(0, 80);
+  // Dec 2, 2026 (Tidewater $160): when Plaid sends only a generic
+  // transfer description, resolve the payee from payment_meta /
+  // counterparties / original_description (resolvePlaidPayeeName —
+  // no-guess: empty or low-confidence sources leave the generic name
+  // untouched). The RESOLVED name is what is stored, ruled and
+  // hashed; classification still runs on the ORIGINAL name below, so
+  // a resolved payee never flips the kind (a Tidewater transfer
+  // stays a payment/transfer, never a charge).
+  const payee = resolvePlaidPayeeName(tx);
+  const merchant = normalizeMerchant(payee?.name ?? merchantRaw).slice(0, 80);
+  // Provenance (supabase/add-plaid-raw-name-column.sql): the raw bank
+  // description Plaid sent, so a resolved merchant can be traced back
+  // to it. Set at insert only, like kind.
+  const plaidRawName = String(tx.name ?? '').slice(0, 200) || null;
   // P2P marker (owner, Nov 29, 2026): detect from the RAW Plaid
   // description (tx.name) and merchant name BEFORE rules clean it.
   // tx.name is the raw bank description ("ZELLE TO CHONI MARASOW");
@@ -1127,6 +1150,7 @@ async function upsertPlaidTx(
     plaid_pending_transaction_id: pendingTxId,
     p2p_method: p2pMethod,
     logo_url: logoUrl,
+    plaid_raw_name: plaidRawName,
     // original_purchase_id starts null; the link is made just after
     // insert by auto_link_refund / link_refunds_to_purchase (P0-1).
     original_purchase_id: null,
@@ -1423,6 +1447,20 @@ async function upsertPlaidTx(
   // charity now; a provisional one accrues on its pending→posted
   // transition above. Best-effort, never fails the sync.
   await accrueCharityForIncomeTx(supabaseAdmin, householdId, inserted.id, kind, state);
+  // Dec 2, 2026: when a payee resolution fired, leave a trace — the
+  // next generic transfer is debuggable from the audit log alone.
+  // Insert path only (re-deliveries do not re-log). Best-effort.
+  if (payee) {
+    try {
+      await supabaseAdmin.from('audit_log').insert({
+        household_id: householdId,
+        actor: null,
+        actor_name: 'plaid-sync',
+        action: 'Plaid payee resolved',
+        detail: `Payee resolved from generic "${merchantRaw}" via ${payee.source} to "${payee.name}" (transaction ${inserted.id}).`,
+      });
+    } catch { /* best-effort; never fails the sync */ }
+  }
   return { result: 'added', id: inserted.id };
 }
 
