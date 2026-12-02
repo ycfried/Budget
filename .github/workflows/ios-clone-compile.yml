@@ -51,7 +51,13 @@ jobs:
             -destination "generic/platform=iOS Simulator" \
             -derivedDataPath ios-clone/CloudResults/DerivedData \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build-for-testing
-      - name: App unit tests — RefundSuggestionTests only (audit follow-up, Dec 2, 2026: the app test bundle only ever built for testing, so its 14 tests compiled but never executed; run just this class on the simulator, reusing the build-for-testing products via test-without-building, to keep the added slot time minimal — the rest of the app bundle still only builds)
+      # Audit follow-up, Dec 2, 2026: the app test bundle only
+      # ever built for testing, so its 14 RefundSuggestionTests
+      # compiled but never executed. Run just this class on the
+      # simulator, reusing the build-for-testing products via
+      # test-without-building, to keep the added slot time minimal
+      # (the rest of the app bundle still only builds).
+      - name: App unit tests - RefundSuggestionTests only
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
