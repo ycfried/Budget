@@ -962,62 +962,7 @@ public struct TransactionsView: View {
                 // container, so the look is unchanged.
                 LazyVStack(spacing: 0) {
                     ForEach(shown) { transaction in
-                        TransactionRowView(
-                            transaction: transaction,
-                            institutionName: transaction.cardSuffix == "0000"
-                                ? nil : viewModel.institutionBySuffix[transaction.cardSuffix],
-                            isExpanded: viewModel.expandedTransactionId == transaction.id,
-                            hasActions: viewModel.hasActions(for: transaction),
-                            searchQuery: viewModel.filters.search,
-                            // Build 52 (week mode): a charge with a
-                            // linked refund shows a "Refunded" mark
-                            // — its amount nets to $0 in the header
-                            // total, and the row keeps its original
-                            // amount. Only in week mode, where the
-                            // week's rows plus the refunds from the
-                            // week start onward are loaded, so the
-                            // mark is exact (build 53: the fetch is
-                            // date-range filtered, not whole-history).
-                            isRefunded: viewModel.isWeekMode && viewModel.refundedChargeIds.contains(transaction.id),
-                            // Owner, Nov 26, 2026 (Needs Review):
-                            // a row in a pending duplicate pair
-                            // carries a blue dot on its icon.
-                            isPendingDuplicate: pendingDuplicateIds.contains(transaction.id),
-                            // Event funds (owner, Nov 28, 2026 —
-                            // core): the small label for which fund
-                            // the row is on, resolved from the
-                            // loaded funds (nil when untagged).
-                            eventFundName: viewModel.eventFundName(for: transaction),
-                            // Split purchase (owner, Dec 1, 2026):
-                            // the "Split" label + the parts in the
-                            // detail, from the loaded splits.
-                            splitParts: viewModel.splitParts(for: transaction),
-                            onToggle: {
-                                if viewModel.expandedTransactionId == transaction.id {
-                                    viewModel.expandedTransactionId = nil
-                                } else {
-                                    viewModel.expandedTransactionId = transaction.id
-                                }
-                            },
-                            onActions: { actionsTransaction = transaction }
-                        )
-                        // Walkthrough anchor (build 48): the first
-                        // row — the tour points at it and expands it
-                        // for the "open a row" step. Nov 28, 2026
-                        // (tour highlight FALLBACK): this anchor
-                        // reports a VALUE-based frame (GeometryReader
-                        // + TourAnchorFrameKey — the v2 mechanism),
-                        // not an anchorPreference — the shell overlay
-                        // receives nothing for .firstRow through
-                        // TourAnchorKey (diagnostic runs 46082844316
-                        // and 46086053282; the leaf move onto the
-                        // header Button inside the row did not arrive
-                        // either).
-                        .tourFrame(
-                            shown.first?.id == transaction.id ? .firstRow : nil,
-                            tour: appState.tour
-                        )
-                        .id(shown.first?.id == transaction.id ? TourAnchor.firstRow : nil)
+                        transactionRow(transaction, isFirst: shown.first?.id == transaction.id)
                         if transaction.id != shown.last?.id {
                             Divider()
                                 .padding(.leading, 64)
@@ -1032,6 +977,84 @@ public struct TransactionsView: View {
                 .id(TourAnchor.transactionsList)
                 }
             }
+        }
+    }
+
+    /// One list row, with its walkthrough anchor (build 48): the
+    /// first row — the tour points at it and expands it for the
+    /// "open a row" step — carries `.id(TourAnchor.firstRow)` so
+    /// the tour's `scrollTo` can find it. Dec 1, 2026 (scroll
+    /// glitch): the id is applied ONLY to the first row. The old
+    /// `.id(isFirst ? .firstRow : nil)` gave every other row the
+    /// same explicit identity (nil), and SwiftUI matched rows to
+    /// the wrong slots while scrolling with a row expanded —
+    /// headers drawn twice at the top, blank rows below, the
+    /// expanded detail stuck at the top. A row with no explicit
+    /// id keeps the ForEach's own (transaction) identity, which
+    /// is unique per row. The `.tourFrame` anchor still reports
+    /// the first row's frame for the tour; its scroll-time writes
+    /// are gated in `TourState.setFrame`.
+    @ViewBuilder
+    private func transactionRow(_ transaction: Transaction, isFirst: Bool) -> some View {
+        let row = TransactionRowView(
+            transaction: transaction,
+            institutionName: transaction.cardSuffix == "0000"
+                ? nil : viewModel.institutionBySuffix[transaction.cardSuffix],
+            isExpanded: viewModel.expandedTransactionId == transaction.id,
+            hasActions: viewModel.hasActions(for: transaction),
+            searchQuery: viewModel.filters.search,
+            // Build 52 (week mode): a charge with a
+            // linked refund shows a "Refunded" mark
+            // — its amount nets to $0 in the header
+            // total, and the row keeps its original
+            // amount. Only in week mode, where the
+            // week's rows plus the refunds from the
+            // week start onward are loaded, so the
+            // mark is exact (build 53: the fetch is
+            // date-range filtered, not whole-history).
+            isRefunded: viewModel.isWeekMode && viewModel.refundedChargeIds.contains(transaction.id),
+            // Owner, Nov 26, 2026 (Needs Review):
+            // a row in a pending duplicate pair
+            // carries a blue dot on its icon.
+            isPendingDuplicate: pendingDuplicateIds.contains(transaction.id),
+            // Event funds (owner, Nov 28, 2026 —
+            // core): the small label for which fund
+            // the row is on, resolved from the
+            // loaded funds (nil when untagged).
+            eventFundName: viewModel.eventFundName(for: transaction),
+            // Split purchase (owner, Dec 1, 2026):
+            // the "Split" label + the parts in the
+            // detail, from the loaded splits.
+            splitParts: viewModel.splitParts(for: transaction),
+            onToggle: {
+                if viewModel.expandedTransactionId == transaction.id {
+                    viewModel.expandedTransactionId = nil
+                } else {
+                    viewModel.expandedTransactionId = transaction.id
+                }
+            },
+            onActions: { actionsTransaction = transaction }
+        )
+        // Walkthrough anchor (build 48): the first
+        // row — the tour points at it and expands it
+        // for the "open a row" step. Nov 28, 2026
+        // (tour highlight FALLBACK): this anchor
+        // reports a VALUE-based frame (GeometryReader
+        // + TourAnchorFrameKey — the v2 mechanism),
+        // not an anchorPreference — the shell overlay
+        // receives nothing for .firstRow through
+        // TourAnchorKey (diagnostic runs 46082844316
+        // and 46086053282; the leaf move onto the
+        // header Button inside the row did not arrive
+        // either).
+        .tourFrame(
+            isFirst ? .firstRow : nil,
+            tour: appState.tour
+        )
+        if isFirst {
+            row.id(TourAnchor.firstRow)
+        } else {
+            row
         }
     }
 
