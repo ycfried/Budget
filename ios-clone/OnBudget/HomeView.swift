@@ -499,13 +499,13 @@ public final class HomeViewModel: ObservableObject {
             try await withThrowingTaskGroup(of: (UUID, Int).self) { group in
                 for fund in active {
                     group.addTask {
-                        let tagged = try await client.postgrest.eventFundTransactions(fundId: fund.id)
+                        let tagged = try await self.client.postgrest.eventFundTransactions(fundId: fund.id)
                         return (fund.id, EventFund.spentCents(transactions: tagged + refunds, fundId: fund.id))
                     }
                 }
                 if let savings {
                     group.addTask {
-                        let tagged = try await client.postgrest.eventFundTransactions(fundId: savings.id)
+                        let tagged = try await self.client.postgrest.eventFundTransactions(fundId: savings.id)
                         return (savings.id, EventFund.spentCents(transactions: tagged + refunds, fundId: savings.id))
                     }
                 }
