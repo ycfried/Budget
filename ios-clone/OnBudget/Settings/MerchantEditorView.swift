@@ -254,9 +254,46 @@ final class MerchantEditorViewModel: ObservableObject {
         scopeSuffixes = current.isEmpty ? nil : current.sorted()
     }
 
+    /// Whether a load has started (blank-editor fix, Dec 1,
+    /// 2026 — adopted from audit/merchants 38109ab): the
+    /// Actions sheet prefetches this view model on open, so
+    /// the editor's own `.task` must not start a SECOND load
+    /// while the prefetch is still in flight — two concurrent
+    /// loads reset the form twice and can flash the skeleton
+    /// over content. `isLoading` cannot gate it (it starts
+    /// true), so this flag does. Retries call `load()`
+    /// directly and are unaffected.
+    private(set) var loadStarted = false
+
+    /// How long a load may run before the editor gives up
+    /// waiting and shows the error state with Try Again
+    /// instead of an eternal skeleton (blank-editor fix,
+    /// Dec 1, 2026).
+    private static let loadTimeoutNanoseconds: UInt64 = 10_000_000_000
+
     func load() async {
+        loadStarted = true
         isLoading = true
-        defer { isLoading = false }
+        // A load that has not finished in ~10s surfaces the
+        // error state with Try Again instead of an eternal
+        // skeleton. The timeout task is owned by THIS load
+        // call (a local, cancelled in the defer) so a retry's
+        // timeout is never cancelled by an earlier load
+        // finishing. The load itself keeps running: if it
+        // lands later it clears this error and shows the form;
+        // if it fails, its own error replaces it.
+        let timeoutTask = Task {
+            try? await Task.sleep(nanoseconds: Self.loadTimeoutNanoseconds)
+            guard !Task.isCancelled else { return }
+            if isLoading, entry == nil, loadError == nil {
+                loadError = "Couldn't load this merchant. Check your connection and try again."
+                isLoading = false
+            }
+        }
+        defer {
+            timeoutTask.cancel()
+            isLoading = false
+        }
         do {
             async let rulesLoad = client.postgrest.merchantRules(householdId: householdId)
             async let aliasesLoad = client.postgrest.merchantAliases(householdId: householdId)
@@ -926,7 +963,14 @@ private extension View {
         } else if let sheetHeight {
             self.presentationDetents([.height(sheetHeight)])
         } else {
-            self
+            // No measurement yet: open at medium with the
+            // skeleton, never at the system large detent as a
+            // full-height blank slab (blank-editor fix, Dec 1,
+            // 2026 — when the content never rendered, no
+            // measurement ever landed, so the sheet stayed tall
+            // and empty forever). Once measured, the
+            // exact-height detent above takes over.
+            self.presentationDetents([.medium])
         }
     }
 }
@@ -1048,10 +1092,14 @@ struct MerchantEditorView: View {
         // 2026 — the merchant editor opened blank on first
         // tap while the first fetch was still running), so a
         // second fetch here would flash the skeleton over
-        // content that is already there. Only fetch when the
-        // entry is not loaded yet (first open, or a failed
-        // prefetch retries here).
-        .task { if viewModel.entry == nil { await viewModel.load() } }
+        // content that is already there. Only fetch when no
+        // load has started yet (first open, or a failed
+        // prefetch retries here) — `loadStarted` also covers
+        // a prefetch still in flight, which `entry == nil`
+        // alone cannot tell apart from "never started"
+        // (blank-editor fix, Dec 1, 2026 — same guard as
+        // audit/merchants 38109ab).
+        .task { if viewModel.entry == nil && !viewModel.loadStarted { await viewModel.load() } }
         .photosPicker(
             isPresented: $viewModel.showingIconPicker,
             selection: $viewModel.iconPickerItem,
