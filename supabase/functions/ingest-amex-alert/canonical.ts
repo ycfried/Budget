@@ -137,6 +137,141 @@ export function classifyMerchantOnly(merchantName: string, signedAmountCents: nu
   return classifyKind({}, merchantName, signedAmountCents, accountType);
 }
 
+// --- Plaid payee resolution (Dec 2, 2026 — Tidewater $160) -------------
+// Some transfers arrive from Plaid with only a generic description
+// ("ONLINE TRANSFER / PAYMENT: DEBIT", merchant_name null) — the payee
+// is invisible in the name, so the row cannot be ruled or classified
+// by who it is. Plaid carries payee information on OTHER fields of
+// the same payload; this resolver reads them, ONLY when the derived
+// merchant name is generic, and ONLY when a field actually names
+// someone. No-guess rules (owner: a wrong payee is worse than a
+// generic name):
+//   * no payee anywhere -> null (today's generic handling, unchanged);
+//   * a low/medium-confidence counterparty -> ignored;
+//   * two counterparties disagreeing at equal confidence -> null;
+//   * a counterparty whose own name is generic -> ignored.
+// Resolution order (first hit wins):
+//   0. the OTHER name field — merchant_name is preferred today, but
+//      when it is generic and tx.name is specific, the name wins
+//      (it is Plaid's raw bank description, often more specific);
+//   a. payment_meta.payee (inter-bank transfers; null otherwise);
+//   b. top counterparty by confidence (VERY_HIGH > HIGH), preferring
+//      type merchant / financial_institution on ties;
+//   c. a payee token in original_description after "PL*" (the bank's
+//      own paid-to marker, e.g. "PL*TidewaterProp"). Only requested
+//      when the sync asks for it (options.include_original_description).
+// The resolver never runs on a non-generic name, so ordinary merchants
+// are untouched. P2P detection is unaffected: it reads the RAW
+// name/merchant_name before this runs (plaid-sync), and a person-like
+// resolved name still reaches the Layer-2 review queue via
+// plaidCategoryIndicatesTransfer + isPersonLikeMerchant.
+// Settled Dec 2, 2026 by a read-only re-fetch of the Tidewater row:
+// NO Plaid field carries its payee (name = merchant_name = the
+// generic string, counterparties [], payment_meta all null,
+// original_description identical to name) — that row stays generic.
+// The resolver exists so the NEXT such transfer resolves when Plaid
+// does carry the payee.
+export type PayeeSource = 'name' | 'payment_meta.payee' | 'counterparty' | 'original_description';
+export type PayeeResolution = { name: string; source: PayeeSource } | null;
+
+// Words that make up a generic transfer description and nothing else.
+// A name is generic only when it carries a transfer word AND every
+// word in it is one of these — "TIDEWATER PROPERTY MANAGEMENT" keeps
+// its words, "INTERNAL TRANSFER CREDIT: SAVINGS" keeps SAVINGS, and
+// "PAYMENT - THANK YOU" keeps THANK YOU.
+const GENERIC_TRANSFER_WORD = /\b(TRANSFER|TRANSFERS|XFER|PAYMENT|PAYMENTS|ACH|WIRE|EFT)\b/i;
+const GENERIC_TRANSFER_STOPWORDS = new Set([
+  'ONLINE', 'TRANSFER', 'TRANSFERS', 'XFER', 'PAYMENT', 'PAYMENTS',
+  'DEBIT', 'CREDIT', 'ACH', 'ELECTRONIC', 'EFT', 'WIRE', 'FEE',
+  'DOMESTIC', 'OUTGOING', 'INCOMING', 'INTERNAL', 'EXTERNAL', 'MOBILE',
+  'FROM', 'TO', 'THE', 'A', 'AN', 'OF', 'FOR', 'AND', 'ON', 'BY',
+]);
+
+export function isGenericTransferName(name: string): boolean {
+  const upper = normalizeMerchant(name);
+  if (!upper) return false;
+  if (!GENERIC_TRANSFER_WORD.test(upper)) return false;
+  const words = upper.split(/[^A-Z0-9]+/).filter(Boolean);
+  if (!words.length) return false;
+  return words.every((w) => GENERIC_TRANSFER_STOPWORDS.has(w));
+}
+
+const COUNTERPARTY_CONFIDENCE: Record<string, number> = {
+  VERY_HIGH: 3,
+  HIGH: 2,
+  MEDIUM: 1,
+  LOW: 0,
+};
+
+function counterpartyTypeRank(type: unknown): number {
+  const t = String(type ?? '').toLowerCase();
+  return t === 'merchant' || t === 'financial_institution' ? 1 : 0;
+}
+
+function cleanPayeeName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const name = value.trim().replace(/\s+/g, ' ');
+  return name ? name : null;
+}
+
+export function resolvePlaidPayeeName(tx: Record<string, unknown>): PayeeResolution {
+  const merchantName = cleanPayeeName(tx.merchant_name);
+  const rawName = cleanPayeeName(tx.name);
+  const primary = merchantName ?? rawName ?? '';
+  if (!primary || !isGenericTransferName(primary)) return null;
+
+  // (0) The other name field, when it is specific.
+  const other = merchantName ? rawName : null;
+  if (other && !isGenericTransferName(other)) return { name: other, source: 'name' };
+
+  // (a) payment_meta.payee — inter-bank transfers only.
+  const pm = tx.payment_meta as { payee?: unknown } | undefined;
+  const metaPayee = cleanPayeeName(pm?.payee);
+  if (metaPayee && !isGenericTransferName(metaPayee)) {
+    return { name: metaPayee, source: 'payment_meta.payee' };
+  }
+
+  // (b) Top counterparty: highest confidence, merchant /
+  // financial_institution preferred on ties; HIGH or VERY_HIGH only.
+  // Equal-confidence disagreement (two different names) -> null.
+  const counterparties = Array.isArray(tx.counterparties) ? tx.counterparties : [];
+  const candidates = counterparties
+    .map((c) => {
+      const rec = c as { name?: unknown; type?: unknown; confidence_level?: unknown };
+      return {
+        name: cleanPayeeName(rec?.name),
+        confidence: COUNTERPARTY_CONFIDENCE[String(rec?.confidence_level ?? '').toUpperCase()] ?? 0,
+        typeRank: counterpartyTypeRank(rec?.type),
+      };
+    })
+    .filter((c) => c.name && !isGenericTransferName(c.name));
+  if (candidates.length) {
+    candidates.sort((a, b) => (b.confidence - a.confidence) || (b.typeRank - a.typeRank));
+    const best = candidates[0];
+    if (best.confidence >= 2) {
+      const disagree = candidates.some(
+        (c) => c.confidence === best.confidence
+          && normalizeMerchant(c.name!) !== normalizeMerchant(best.name!),
+      );
+      if (!disagree) return { name: best.name!, source: 'counterparty' };
+    }
+  }
+
+  // (c) A payee token in the bank's raw description after "PL*".
+  // Single compressed token, no spaces ("PL*TidewaterProp") — a
+  // trailing reference number is never swallowed into the name.
+  const original = typeof tx.original_description === 'string' ? tx.original_description : '';
+  const plMatch = original.match(/\bPL\*\s*([A-Za-z0-9][A-Za-z0-9&'’\-]{0,40})/);
+  if (plMatch) {
+    const token = plMatch[1].replace(/[.,;:\-]+$/, '').trim();
+    if (token && !isGenericTransferName(token)) {
+      return { name: token, source: 'original_description' };
+    }
+  }
+
+  return null;
+}
+
 // --- P2P payment-method detection (owner, Nov 29, 2026) ---
 // A P2P payment is tagged by its payment METHOD (Zelle / PayPal /
 // Venmo / Cash App), detected from the RAW bank description at
