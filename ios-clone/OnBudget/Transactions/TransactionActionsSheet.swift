@@ -82,10 +82,10 @@ import OnBudgetKit
 /// Owner, Dec 1, 2026 (Counts-as + expense ordering): the order
 /// is the owner's principle — everyday reclassifications first,
 /// then the basic actions (Split, Edit Merchant, Exclude,
-/// Delete), then everything extra (the Savings actions, the
-/// "More" kinds, event-fund tagging). `grouped()` renders the
-/// sections in that order; Delete stays last in its own Remove
-/// block.
+/// Delete), then everything extra (the "More" kinds, event-fund
+/// tagging, the Savings actions — Savings LAST). `grouped()`
+/// renders the sections in that order; Delete stays last in its
+/// own Remove block.
 ///
 /// "Add to Savings" only appears when `canDesignateAsSavings`
 /// (admin, non-zero, live row, charge/income/refund/cashback).
@@ -438,10 +438,11 @@ public struct TransactionActionsSheet: View {
     /// sections render in the owner's order — everyday
     /// reclassifications first, then the basic actions (Split,
     /// Edit Merchant, Exclude, Delete), then everything extra
-    /// (the Savings actions, the "More" kinds, event-fund
-    /// tagging). The Savings section sits AFTER Remove now:
-    /// it is an extra, not a basic action — and Delete still
-    /// sits last in its own Remove block, below its own rule.
+    /// (the "More" kinds, event-fund tagging, the Savings
+    /// actions — Savings LAST). The Savings section sits after
+    /// the Spending Fund picker: it is an extra, not a basic
+    /// action — and Delete still sits last in its own Remove
+    /// block, below its own rule.
     private func grouped(_ group1: [SheetAction], more: [SheetAction]) -> [ActionGroup] {
         let savingsIds: Set<ActionKind> = [.extraFund, .designateSavings]
         let restIds: Set<ActionKind> = [.exclude, .delete]
@@ -451,8 +452,8 @@ public struct TransactionActionsSheet: View {
         var groups: [ActionGroup] = []
         if !counting.isEmpty { groups.append(ActionGroup(label: nil, actions: counting)) }
         if !rest.isEmpty { groups.append(ActionGroup(label: "Remove", actions: rest)) }
-        if !savings.isEmpty { groups.append(ActionGroup(label: "Savings", actions: savings)) }
         if !more.isEmpty { groups.append(ActionGroup(label: nil, actions: more, isMore: true)) }
+        if !savings.isEmpty { groups.append(ActionGroup(label: "Savings", actions: savings)) }
         return groups
     }
 
@@ -481,9 +482,9 @@ public struct TransactionActionsSheet: View {
         // labels say their direction, so they no longer read as
         // the same thing. Build 62: the two fund actions share
         // one muted slate family so they read as a pair.
-        let extraFund = SheetAction(id: .extraFund, label: "Cover with \(extraFundName)", subline: "Use the fund to cover this charge", colorHex: DesignTokens.inkHex, icon: "shield")
+        let extraFund = SheetAction(id: .extraFund, label: "Cover with \(extraFundName)", subline: "Takes this amount out of Savings", colorHex: DesignTokens.inkHex, icon: "shield")
         let charity = SheetAction(id: .charity, label: charityName, subline: charitySubline, colorHex: DesignTokens.inkHex, icon: "heart")
-        let designate = SheetAction(id: .designateSavings, label: "Add to \(extraFundName)", subline: "Counts this amount toward the fund", colorHex: DesignTokens.inkHex, icon: "plus.circle")
+        let designate = SheetAction(id: .designateSavings, label: "Add to \(extraFundName)", subline: "Puts this amount into Savings", colorHex: DesignTokens.inkHex, icon: "plus.circle")
 
         /// A reclassify row for a kind — nil when it IS the row's
         /// current kind (reclassifying to what it already is is
@@ -1187,6 +1188,88 @@ public struct TransactionActionsSheet: View {
 
     // MARK: - List
 
+    /// One group of actions — the More disclosure or a labelled
+    /// flat group (counting, Remove, Savings). Extracted from
+    /// `listContent` (owner, Dec 1, 2026): the Savings group
+    /// renders after the Spending Fund section, so the groups
+    /// render in two passes and share this one renderer.
+    @ViewBuilder
+    private func groupView(_ group: ActionGroup) -> some View {
+        if group.isMore {
+            VStack(spacing: 0) {
+                Button {
+                    // Instant, no animation (standing rule).
+                    moreExpanded.toggle()
+                } label: {
+                    HStack {
+                        Text("More")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
+                        Spacer()
+                        Image(systemName: moreExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: ActionsMoreBottomKey.self, value: proxy.frame(in: .named("actionsListContent")).maxY)
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+                if moreExpanded {
+                    ForEach(group.actions) { action in
+                        Divider()
+                        actionRow(action)
+                    }
+                }
+            }
+        } else {
+            // Build 63 (Lean): a flat list — no group
+            // header — and Delete sits last below its own
+            // rule, in its own block, so the destructive
+            // action reads as separate from the rest. The
+            // actions themselves are unchanged — only the
+            // look changes.
+            // Build 64 (F-33): the one exception is the
+            // "Savings" section — it carries a small muted
+            // header, so the two fund actions read as
+            // their own group instead of a continuation of
+            // the counting rows. The counting group keeps
+            // the flat build-63 look with no header.
+            // Build 75: a labelled group (Savings / Remove)
+            // keeps its header tight to its rows (6pt) —
+            // the old 16pt (the list's own spacing) left a
+            // dead gap under the subheader.
+            let mainActions = group.actions.filter { $0.id != .delete }
+            let deleteActions = group.actions.filter { $0.id == .delete }
+            VStack(alignment: .leading, spacing: 6) {
+                if let label = group.label {
+                    Text(label)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                VStack(spacing: 0) {
+                    ForEach(mainActions) { action in
+                        actionRow(action)
+                        if action.id != mainActions.last?.id {
+                            Divider()
+                        }
+                    }
+                    if !deleteActions.isEmpty {
+                        Divider()
+                            .padding(.top, 12)
+                        ForEach(deleteActions) { action in
+                            actionRow(action)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private var listContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             // Build 75: the merchant + amount now lives in the
@@ -1197,80 +1280,15 @@ public struct TransactionActionsSheet: View {
             // Group 2 ("More") renders behind a disclosure row
             // that expands inline. The sheet opens showing only
             // Group 1 + the More row.
+            // Owner, Dec 1, 2026 — order: counting → Remove →
+            // More → Spending Fund → Savings (Savings LAST). The
+            // groups render in two passes through `groupView` so
+            // the fund section sits between More and Savings
+            // without duplicating any rendering.
             ForEach(actionGroups.indices, id: \.self) { groupIndex in
                 let group = actionGroups[groupIndex]
-                if group.isMore {
-                    VStack(spacing: 0) {
-                        Button {
-                            // Instant, no animation (standing rule).
-                            moreExpanded.toggle()
-                        } label: {
-                            HStack {
-                                Text("More")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(DesignTokens.ink)
-                                Spacer()
-                                Image(systemName: moreExpanded ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(DesignTokens.muted)
-                            }
-                            .padding(.vertical, 12)
-                            .contentShape(Rectangle())
-                            .background(
-                                GeometryReader { proxy in
-                                    Color.clear.preference(key: ActionsMoreBottomKey.self, value: proxy.frame(in: .named("actionsListContent")).maxY)
-                                }
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        if moreExpanded {
-                            ForEach(group.actions) { action in
-                                Divider()
-                                actionRow(action)
-                            }
-                        }
-                    }
-                } else {
-                    // Build 63 (Lean): a flat list — no group
-                    // header — and Delete sits last below its own
-                    // rule, in its own block, so the destructive
-                    // action reads as separate from the rest. The
-                    // actions themselves are unchanged — only the
-                    // look changes.
-                    // Build 64 (F-33): the one exception is the
-                    // "Savings" section — it carries a small muted
-                    // header, so the two fund actions read as
-                    // their own group instead of a continuation of
-                    // the counting rows. The counting group keeps
-                    // the flat build-63 look with no header.
-                    // Build 75: a labelled group (Savings / Remove)
-                    // keeps its header tight to its rows (6pt) —
-                    // the old 16pt (the list's own spacing) left a
-                    // dead gap under the subheader.
-                    let mainActions = group.actions.filter { $0.id != .delete }
-                    let deleteActions = group.actions.filter { $0.id == .delete }
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let label = group.label {
-                            Text(label)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(DesignTokens.muted)
-                        }
-                        VStack(spacing: 0) {
-                            ForEach(mainActions) { action in
-                                actionRow(action)
-                                if action.id != mainActions.last?.id {
-                                    Divider()
-                                }
-                            }
-                            if !deleteActions.isEmpty {
-                                Divider()
-                                    .padding(.top, 12)
-                                ForEach(deleteActions) { action in
-                                    actionRow(action)
-                                }
-                            }
-                        }
-                    }
+                if group.label != "Savings" {
+                    groupView(group)
                 }
             }
             if showsNonCountingNote {
@@ -1283,6 +1301,14 @@ public struct TransactionActionsSheet: View {
             // section — tagging a purchase is a counting choice,
             // and it sits next to the other math-driving actions.
             eventFundSection
+            // Savings last (owner, Dec 1, 2026): the fund actions
+            // sit below the Spending Fund picker, not above it.
+            ForEach(actionGroups.indices, id: \.self) { groupIndex in
+                let group = actionGroups[groupIndex]
+                if group.label == "Savings" {
+                    groupView(group)
+                }
+            }
         }
         .coordinateSpace(name: "actionsListContent")
         .background(
