@@ -78,10 +78,10 @@ public enum MerchantRename {
         // taught in the meantime just gets updated). 0 rows
         // renamed is a failed save, not a success — same as the
         // Merchants editor.
-        let renamed = try await client.rpcs.renameTransactionAndApplyRule(
+        let result = try await client.rpcs.renameTransactionAndApplyRule(
             pTransactionId: transactionId, pDisplayName: display,
             pFixedKind: nil, pMatchType: "exact", pPattern: nil)
-        guard renamed > 0 else {
+        guard result.renamedCount > 0 else {
             throw OnBudgetError.validationFailed("Nothing matched — check the name and try again.")
         }
     }
