@@ -98,7 +98,8 @@ public struct ReviewView: View {
                 targetRuleId: rule.id,
                 showToast: { message, kind in viewModel.toast = Toast(message: message, kind: kind) },
                 onSaved: { Task { await viewModel.refresh() } },
-                onRemoved: { Task { await viewModel.refresh() } }
+                onRemoved: { Task { await viewModel.refresh() } },
+                onWeekMathChanged: { viewModel.onWeekMathChanged?() }
             ))
         }
     }

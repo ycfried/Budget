@@ -56,6 +56,15 @@ public final class TransactionsViewModel {
     /// signs the user out to the sign-in panel ("Sign In Again").
     public var onSignInAgain: (() -> Void)?
 
+    /// Called after a mutation that can change week math succeeds
+    /// (reclassify, exclude, delete, refund link, split, fund tag,
+    /// expense tag, manual add, sync — owner, Dec 2, 2026: "It
+    /// should recompute whenever a change happens, no?"). The shell
+    /// wires it to `AppViewModel.requestWeekRecompute()`; nil in
+    /// previews/tests, where no recompute runs. Display-only
+    /// changes (renames, icon picks) never call it.
+    public var onWeekMathChanged: (() -> Void)?
+
     /// The household's custom fund names (build 43, owner Nov 17,
     /// 2026 — item 16, fund rename propagation): the `fund_names`
     /// map, synced from `appState.fundNames` by the owning view
@@ -1467,6 +1476,10 @@ public final class TransactionsViewModel {
             }
         }
         await load()
+        // A sync can land rows in past (unlocked) weeks — late
+        // postings, backfilled credits — so the stored closes
+        // recompute, like any other week-math mutation.
+        onWeekMathChanged?()
     }
 
     /// Auto-sync on open (build 69, owner Nov 24, 2026): the
@@ -1525,6 +1538,7 @@ public final class TransactionsViewModel {
                 "Marked as charity gift: \(TransactionFormatting.amountDisplay(for: transaction).text) to \(TransactionFormatting.displayMerchant(transaction.merchant)).",
                 kind: .success
             )
+            onWeekMathChanged?()
             // Reload in the background (owner, Nov 25, 2026):
             // the toast is already fired, so the caller does
             // not wait on the full reload — same pattern as
@@ -1575,6 +1589,7 @@ public final class TransactionsViewModel {
         Task {
             do {
                 try await client.rpcs.reclassifyTransaction(txnId: transaction.id, newKind: kind, reason: reason)
+                onWeekMathChanged?()
                 await reloadAfterMutation()
             } catch let error as OnBudgetError {
                 applyLocalKind(previousKind, to: transaction.id)
@@ -1687,6 +1702,7 @@ public final class TransactionsViewModel {
         Task {
             do {
                 try await client.rpcs.setTransactionSplit(pTransactionId: transaction.id, pParts: parts)
+                onWeekMathChanged?()
                 await reloadAfterMutation()
             } catch let error as OnBudgetError {
                 if let previousParts {
@@ -1754,6 +1770,7 @@ public final class TransactionsViewModel {
         Task {
             do {
                 try await client.rpcs.setTransactionEventFund(pTransactionId: transaction.id, pFundId: fund?.id)
+                onWeekMathChanged?()
                 await reloadAfterMutation()
             } catch let error as OnBudgetError {
                 applyLocalEventFund(previousFundId, to: transaction.id)
@@ -1852,6 +1869,7 @@ public final class TransactionsViewModel {
                 throw OnBudgetError.unknown("The expense did not save — please try again.")
             }
             confirm("Expense tagged.", kind: .success)
+            onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
@@ -1910,6 +1928,7 @@ public final class TransactionsViewModel {
         do {
             try await client.rpcs.removeRecurringExpense(pExpenseId: expense.id, pReason: "")
             confirm("Expense removed.", kind: .success)
+            onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
@@ -1937,6 +1956,7 @@ public final class TransactionsViewModel {
                 try await client.rpcs.excludeTransaction(txnId: transaction.id, reason: reason)
                 confirm("Moved to trash bin.", kind: .success)
             }
+            onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
@@ -1964,6 +1984,7 @@ public final class TransactionsViewModel {
         do {
             try await client.rpcs.excludeTransaction(txnId: transaction.id, reason: reason)
             confirm("Transaction excluded.", kind: .success)
+            onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
@@ -2005,6 +2026,7 @@ public final class TransactionsViewModel {
                 detail: "\(TransactionFormatting.displayMerchant(transaction.merchant)) returned to the week."
             )
             confirm("Transaction restored.", kind: .success)
+            onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
@@ -2038,6 +2060,7 @@ public final class TransactionsViewModel {
                 detail: "\(TransactionFormatting.displayMerchant(transaction.merchant)) returned to the week as verified (bank-dropped row)."
             )
             confirm("Transaction restored.", kind: .success)
+            onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
@@ -2102,6 +2125,7 @@ public final class TransactionsViewModel {
         do {
             _ = try await client.rpcs.linkRefund(pRefundId: refund.id, pPurchaseId: purchase.id)
             confirm("Refund linked to its purchase.", kind: .success)
+            onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
@@ -2124,6 +2148,7 @@ public final class TransactionsViewModel {
         do {
             try await client.rpcs.unlinkRefund(pRefundId: refund.id)
             confirm("Refund unlinked.", kind: .success)
+            onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
@@ -2193,6 +2218,7 @@ public final class TransactionsViewModel {
                 detail: "\(TransactionFormatting.displayMerchant(merchant)) \(TransactionFormatting.formatCents(amountCents)) on \(TransactionFormatting.fmtLong(date))."
             )
             confirm("Transaction added.", kind: .success)
+            onWeekMathChanged?()
             await reloadAfterMutation()
             return .saved
         } catch let error as OnBudgetError {

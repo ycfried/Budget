@@ -672,6 +672,64 @@ public final class AppViewModel: ObservableObject {
         }
     }
 
+    /// Refresh the Funds figures after a background recompute
+    /// actually ran (set by the shell — AppState owns Home's view
+    /// model directly, Funds' is shell-owned). The closure
+    /// refreshes the shell-owned Funds view model; it is
+    /// fire-and-forget and never blocks the recompute.
+    public var onWeekRecomputed: (() -> Void)?
+
+    /// Debounced week recompute (owner, Dec 2, 2026 — "It should
+    /// recompute whenever a change happens, no?").
+    ///
+    /// The week-close walk used to run on Home load once per
+    /// session only, so a reclassification left the stored closes
+    /// (and the debt) stale until the next fresh session — the
+    /// $160 Tidewater charge→expense, Dec 2, 2026: the row was an
+    /// expense, the debt still read $236.57. View models call
+    /// `requestWeekRecompute()` after any mutation that can
+    /// change week math; the walk runs debounced (one call per
+    /// burst, one in flight at a time — see
+    /// `WeekRecomputeScheduler`) and the visible figures refresh
+    /// through the existing paths. The Home-load walk above stays
+    /// as the backstop. Failures are silent: the mutation already
+    /// succeeded, never blocked, never toasted.
+    private lazy var recomputeScheduler = WeekRecomputeScheduler { [weak self] in
+        await self?.performWeekRecompute()
+    }
+
+    /// Schedule a debounced week recompute after a week-math
+    /// mutation. Admin only (week-close is admin-only); members
+    /// skip silently — the admin's next Home load recomputes.
+    /// Fire-and-forget: returns at once, never awaits the walk.
+    public func requestWeekRecompute() {
+        guard isAdmin, householdId != nil else { return }
+        recomputeScheduler.request()
+    }
+
+    /// The walk + the refresh, run on the scheduler (debounced,
+    /// single-flight). A successful walk marks the session's
+    /// Home-load walk done, so it never re-runs the same close.
+    /// The refresh runs even when the walk closed nothing: the
+    /// live compute-week numbers moved with the mutation itself
+    /// (a reclassified charge leaves this week's spending at
+    /// once), and Home / Funds only re-read on appear when not
+    /// yet loaded — without this the new numbers would sit hidden
+    /// until a pull-to-refresh. A failed walk refreshes nothing
+    /// (the mutation's own reload already showed its rows); the
+    /// Home-load walk retries on the next session.
+    private func performWeekRecompute() async {
+        guard isAdmin, let householdId else { return }
+        do {
+            _ = try await client.functions.weekClose(householdId: householdId)
+            weekCloseAttempted = true
+        } catch {
+            return
+        }
+        await homeViewModel?.refresh()
+        onWeekRecomputed?()
+    }
+
     // MARK: - Sign out / session expiry
 
     /// Sign-out (live.js:2601-2615): clears the session even if the

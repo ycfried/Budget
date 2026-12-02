@@ -166,6 +166,8 @@ final class MerchantEditorViewModel: ObservableObject {
     private let showToast: (String, ToastStyle.Kind) -> Void
     private let onSaved: () -> Void
     private let onRemoved: () -> Void
+    /// Called after a save that changed a row's kind (see init).
+    private let onWeekMathChanged: (() -> Void)?
 
     /// The loaded state, for the no-change check (a save that
     /// changes nothing is a red toast, not a success).
@@ -200,7 +202,14 @@ final class MerchantEditorViewModel: ObservableObject {
         targetRuleId: UUID? = nil,
         showToast: @escaping (String, ToastStyle.Kind) -> Void,
         onSaved: @escaping () -> Void,
-        onRemoved: @escaping () -> Void
+        onRemoved: @escaping () -> Void,
+        /// Called after a save that changed a row's kind (the
+        /// "Counts as" kind differs from the loaded one — owner,
+        /// Dec 2, 2026: "It should recompute whenever a change
+        /// happens, no?"). The owning view wires it to its view
+        /// model's `onWeekMathChanged`; display-only saves
+        /// (rename, icon, method, scope) never call it.
+        onWeekMathChanged: (() -> Void)? = nil
     ) {
         self.client = client
         self.householdId = householdId
@@ -212,6 +221,7 @@ final class MerchantEditorViewModel: ObservableObject {
         self.showToast = showToast
         self.onSaved = onSaved
         self.onRemoved = onRemoved
+        self.onWeekMathChanged = onWeekMathChanged
     }
 
     var entryHasRule: Bool { entry?.hasRule == true }
@@ -604,6 +614,20 @@ final class MerchantEditorViewModel: ObservableObject {
         formError = nil
         isSaving = true
         defer { isSaving = false }
+        // Whether this save can change any row's kind: the rule
+        // carries a "Counts as" kind AND (the kind itself changed,
+        // the scope widened, the match changed, or the rule is
+        // new — any of those re-applies the kind to rows that did
+        // not carry it before). Computed HERE, before the save —
+        // the fromTransaction path's follow-up load() resets the
+        // form from the saved rule, so a later read would always
+        // say "unchanged". A rule with no kind can never change a
+        // row's kind, so renames, icons, methods and scopes on
+        // kind-less rules never trigger.
+        let matchChanged = matchType != loadedMatch
+            || (matchType == "includes" && MerchantDisplayName.key(words) != MerchantDisplayName.key(loadedWords))
+        let kindChanged = fixedKind != nil
+            && (fixedKind != loadedKind || scopeChanged || matchChanged || entry?.hasRule != true)
         do {
             // A rule for this merchant already exists — either
             // loaded at open, or taught by this session's rename
@@ -752,6 +776,7 @@ final class MerchantEditorViewModel: ObservableObject {
                 }
                 showSavedToast("Saved.")
             }
+            if kindChanged { onWeekMathChanged?() }
             onSaved()
             return true
         } catch {

@@ -114,7 +114,8 @@ final class MerchantListViewModel: ObservableObject {
             onRemoved: { [weak self] in
                 guard let self else { return }
                 Task { await self.load() }
-            }
+            },
+            onWeekMathChanged: context.onWeekMathChanged
         )
     }
 }

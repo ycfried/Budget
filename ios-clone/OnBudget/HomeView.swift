@@ -3593,7 +3593,8 @@ private struct HomeCardSkeletonBody: View {
                 showPastWeeks = false
                 appState.showTransactionsForWeek(week)
             },
-            unregisterPushToken: { await appState.unregisterPushToken() }
+            unregisterPushToken: { await appState.unregisterPushToken() },
+            onWeekMathChanged: { [weak appState] in appState?.requestWeekRecompute() }
         )
     }
 
@@ -3881,6 +3882,7 @@ private func makeFundsViewModel(appState: AppViewModel) -> FundsViewModel? {
           let userId = appState.client.currentSession?.user.id else { return nil }
     let viewModel = FundsViewModel(context: FundsContext(
         client: appState.client, householdId: householdId, role: role, userId: userId))
+    viewModel.onWeekMathChanged = { [weak appState] in appState?.requestWeekRecompute() }
     viewModel.fundNames = appState.fundNames
     return viewModel
 }

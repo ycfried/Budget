@@ -1375,7 +1375,8 @@ public struct TransactionActionsSheet: View {
             onRemoved: {
                 Task { await viewModel.load(force: true) }
                 onDismiss()
-            }
+            },
+            onWeekMathChanged: { viewModel.onWeekMathChanged?() }
         )
     }
 
