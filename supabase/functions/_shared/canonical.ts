@@ -865,6 +865,10 @@ export type BankClaimExisting = {
   state?: string | null;
   excluded?: boolean | null;
   date?: string | null;
+  // The row's live Plaid id (external_id). Needed only for the
+  // pending→posted link below: when a provisional Plaid row is
+  // claimed by its posted version, this IS the pending Plaid id.
+  external_id?: string | null;
 };
 
 export type BankClaimIncoming = {
@@ -904,6 +908,28 @@ export async function buildBankClaimUpdate(
   const storedHash = keepDate
     ? await canonicalHash(incoming.merchant, existing.date as string, incoming.amountCents, incoming.cardSuffix)
     : incoming.hash;
+  // Pending→posted link persistence (Dec 1, 2026 — Croustille):
+  // Plaid does not always send pending_transaction_id on the
+  // posted tx (Amex sent none for either Croustille charge), so a
+  // hash/window claim used to leave plaid_pending_transaction_id
+  // NULL — the link was unauditable and the next removed[] entry
+  // for the pending id could not be tied to the posted row. When
+  // the incoming tx carries no pending link AND the claimed row is
+  // a live provisional Plaid row being posted, the claimed row's
+  // own external_id IS the pending Plaid id — store it. Never on
+  // an email row (its external_id is an alert id, not a Plaid id)
+  // and never on a verified row (its external_id is its own posted
+  // id, not a pending id). The key is set only when a link exists;
+  // a re-delivery that carries no link leaves the stored value
+  // alone instead of blanking it to NULL.
+  const claimedPendingId =
+    !incoming.pendingTxId &&
+    existing.source === 'plaid' &&
+    existing.state === 'provisional' &&
+    incoming.state === 'verified'
+      ? (existing.external_id ?? null)
+      : null;
+  const storedPendingId = incoming.pendingTxId ?? claimedPendingId;
   const update: Record<string, unknown> = {
     merchant: incoming.merchant,
     amount_cents: incoming.amountCents,
@@ -911,8 +937,8 @@ export async function buildBankClaimUpdate(
     external_id: incoming.txId,
     dedupe_hash: storedHash,
     plaid_transaction_id: incoming.txId,
-    plaid_pending_transaction_id: incoming.pendingTxId,
   };
+  if (storedPendingId) update.plaid_pending_transaction_id = storedPendingId;
   if (isEmailRow) update.source = 'plaid';
   if (!keepDate) update.date = incoming.date;
   if (!trashed) update.state = incoming.state;
@@ -1253,6 +1279,15 @@ export type SyncArrivalLike = {
   // The upserted row id of this arrival, when the caller knows it.
   rowId?: string | null;
   pending_transaction_id?: string | null;
+  // Plaid's authorization (purchase) date, YYYY-MM-DD, when the
+  // institution provides it. A posted transaction's `date` is its
+  // POSTING date, which is days after the purchase — the row's
+  // stored date is its purchase date (build 65), so the
+  // replacement / re-issue checks below compare against the
+  // purchase date: authorized_date when present, else `date`.
+  // (Dec 1, 2026 — Croustille: the posted tx dated Nov 22 never
+  // matched its Nov 17 pending row on `date` alone.)
+  authorized_date?: string | null;
 };
 
 export type RemovedReplacement = {
@@ -1301,7 +1336,18 @@ export function decideRemovedRow(
       .filter((v): v is string => typeof v === 'string' && v.length > 0),
   );
   const merchant = normalizeMerchant(row.merchant);
+  // The arrival's PURCHASE date: Plaid's authorized_date when the
+  // institution provides it, else the arrival's `date`. The row's
+  // stored date is its purchase date (build 65), so a posted
+  // arrival dated days after its purchase still matches its
+  // pending row. Without an authorized_date this is exactly the
+  // old behaviour (posted date == purchase date).
+  const purchaseDateOf = (tx: SyncArrivalLike): string => {
+    const auth = typeof tx.authorized_date === 'string' ? tx.authorized_date.slice(0, 10) : '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(auth) ? auth : tx.date;
+  };
   for (const tx of arrivals) {
+    const txPurchaseDate = purchaseDateOf(tx);
     // Replacement link (fix 2): a POSTED arrival under a new id with
     // the same merchant + amount + date + card is the same money,
     // not a reversal — link the row to it. The arrival must carry a
@@ -1315,7 +1361,7 @@ export function decideRemovedRow(
       tx.card_suffix &&
       tx.card_suffix === row.card_suffix &&
       normalizeMerchant(tx.merchant) === merchant &&
-      tx.date === row.date &&
+      txPurchaseDate === row.date &&
       tx.amount_cents === row.amount_cents
     ) {
       return {
@@ -1332,7 +1378,7 @@ export function decideRemovedRow(
     }
     if (
       normalizeMerchant(tx.merchant) === merchant &&
-      tx.date === row.date &&
+      txPurchaseDate === row.date &&
       tx.amount_cents === row.amount_cents
     ) {
       return { action: 'leave', reason: 'reissue-same-merchant-amount-date' };
@@ -1340,7 +1386,7 @@ export function decideRemovedRow(
     if (
       tx.pending_transaction_id &&
       rowIds.has(tx.pending_transaction_id) &&
-      tx.date === row.date &&
+      txPurchaseDate === row.date &&
       tx.amount_cents === row.amount_cents
     ) {
       return { action: 'leave', reason: 'reissue-pending-link' };
@@ -1382,6 +1428,59 @@ export function pickPlaidHashClaim(
     if (row.source !== 'plaid') continue;
     if (row.state !== 'provisional') continue;
     if (row.excluded === true) continue;
+    return row;
+  }
+  return null;
+}
+
+// --- Plaid pending→posted window claim (Dec 1, 2026 — Croustille) ---
+// Why the hash fallback alone is not enough: the dedupe_hash
+// carries the DATE, and a posted transaction's `date` is its
+// POSTING date — days after the purchase. The pending row was
+// stored with the purchase date (Nov 17) while the posted tx
+// arrives dated Nov 22, so the hashes never match and the posted
+// tx inserts a second row. Plaid does not always link them either:
+// for these Amex rows it sent NO pending_transaction_id and never
+// reported the pending ids in removed[]. The only signal left is
+// same merchant + same amount + same card, with the pending row
+// dated shortly before the posted date.
+// The window claim is the last-resort matcher for exactly that
+// case: the EARLIEST provisional Plaid row with the same merchant
+// + amount + card suffix, dated on or before the posted date and
+// no more than PLAID_PENDING_POST_WINDOW_DAYS earlier. Same guards
+// as the hash claim (provisional only, never a verified row — two
+// identical real purchases still coexist — never an excluded row),
+// plus the date window: a pending row dated AFTER the posted tx
+// is a later purchase, never a predecessor, and a row older than
+// the window is a stale pending, not this posting. `rows` must be
+// in created_at order, earliest first; the first claimable row
+// wins and the rest are untouched. A genuinely new charge with no
+// provisional predecessor in the window still inserts its own row.
+export const PLAID_PENDING_POST_WINDOW_DAYS = 7;
+
+export type WindowClaimCandidate = {
+  id: string;
+  source?: string | null;
+  state?: string | null;
+  excluded?: boolean | null;
+  date?: string | null;
+};
+
+export function pickPlaidWindowClaim(
+  rows: WindowClaimCandidate[],
+  postedDate: string,
+  windowDays: number = PLAID_PENDING_POST_WINDOW_DAYS,
+): WindowClaimCandidate | null {
+  const posted = Date.parse(`${postedDate}T00:00:00Z`);
+  if (!Number.isFinite(posted)) return null;
+  for (const row of rows) {
+    if (row.source !== 'plaid') continue;
+    if (row.state !== 'provisional') continue;
+    if (row.excluded === true) continue;
+    const d = Date.parse(`${row.date ?? ''}T00:00:00Z`);
+    if (!Number.isFinite(d)) continue;
+    const gapDays = Math.round((posted - d) / 86400000);
+    if (gapDays < 0 || gapDays > windowDays) continue;
     return row;
   }
   return null;
