@@ -130,6 +130,15 @@ final class MerchantEditorViewModel: ObservableObject {
     @Published var availableSuffixes: [String] = []
     @Published var formError: String?
     @Published var isSaving = false
+    /// Toasts that must be seen while the editor is open render
+    /// inside the sheet itself (owner, Dec 1, 2026 — the shell
+    /// toast sits underneath a presented sheet, so an error fired
+    /// while the editor is open renders behind the sheet's
+    /// dimming and cannot be seen; the Filters sheet solved the
+    /// same thing with an in-sheet overlay). Success toasts that
+    /// land after the sheet tears down ("Saved.", "Rule
+    /// removed.") keep the injected shell path.
+    @Published var toast: Toast?
     @Published var showRemoveConfirm = false
 
     /// Icon upload state.
@@ -490,6 +499,13 @@ final class MerchantEditorViewModel: ObservableObject {
         }
     }
 
+    /// Stay-open toasts — errors, and successes where the form
+    /// stays open (icon picked/uploaded/removed, spelling
+    /// removed) — render in the sheet, never the shell.
+    private func showInSheetToast(_ message: String, _ kind: ToastStyle.Kind) {
+        toast = Toast(message: message, kind: kind)
+    }
+
     // MARK: - Save
 
     /// Save the editor. Returns true only when the save committed
@@ -523,7 +539,7 @@ final class MerchantEditorViewModel: ObservableObject {
         let websiteText = website.trimmingCharacters(in: .whitespacesAndNewlines)
         if !websiteText.isEmpty, domainFromWebsite(websiteText) == nil {
             formError = "That website doesn't look like a site address."
-            showToast("That website doesn't look like a site address.", .error)
+            showInSheetToast("That website doesn't look like a site address.", .error)
             return false
         }
         let iconValue = effectiveIconDomain
@@ -538,7 +554,7 @@ final class MerchantEditorViewModel: ObservableObject {
         if let iconValue, iconValue.contains("."), iconValue != loadedIconDomain {
             guard await websiteHasFavicon(iconValue) else {
                 formError = "That site has no icon we can use — check the address, or clear it to save without an icon."
-                showToast("That site has no icon we can use.", .error)
+                showInSheetToast("That site has no icon we can use.", .error)
                 return false
             }
         }
@@ -563,7 +579,7 @@ final class MerchantEditorViewModel: ObservableObject {
             && methodValue == loadedMethod
             && !scopeChanged
             && iconValue == loadedIconDomain {
-            showToast("Nothing changed.", .error)
+            showInSheetToast("Nothing changed.", .error)
             return false
         }
         if entry?.hasRule != true
@@ -573,7 +589,7 @@ final class MerchantEditorViewModel: ObservableObject {
             && methodValue == nil
             && scopeSuffixes == nil
             && iconValue == nil {
-            showToast("Nothing changed.", .error)
+            showInSheetToast("Nothing changed.", .error)
             return false
         }
         formError = nil
@@ -616,17 +632,27 @@ final class MerchantEditorViewModel: ObservableObject {
                 // persisted (owner, Dec 1, 2026 — the missing
                 // save toast is why the icon bug went unnoticed).
                 guard await verifySaved(ruleId: rule.id, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
-                    showToast("Saved, but the icon didn't stick. Try again.", .error)
+                    showInSheetToast("Saved, but the icon didn't stick. Try again.", .error)
                     return false
                 }
                 showSavedToast("Saved.")
             } else if fromTransaction {
                 // No rule yet, opened from a transaction: teach
                 // the rule from the row and rename every matching
-                // row. The RPC returns the renamed count — 0 is a
-                // failed save, not a success.
+                // row. The RPC returns the renamed count — the
+                // count of rows whose merchant/kind actually
+                // changed. 0 means the rename matched nothing
+                // ONLY when the display name differs from the
+                // bank name; when the name is unchanged (an
+                // icon-only change — owner, Dec 1, 2026: "You
+                // should be able to change icon only.."), 0 is
+                // expected — the row already wears the name — and
+                // the save proceeds to the follow-up update below.
+                // (The rule itself was already created by the
+                // RPC's upsert, so the failure was purely the
+                // app's reading of the count.)
                 guard let transactionId else {
-                    showToast("Couldn't rename without the transaction. Try again.", .error)
+                    showInSheetToast("Couldn't rename without the transaction. Try again.", .error)
                     return false
                 }
                 let renamed = try await client.rpcs.renameTransactionAndApplyRule(
@@ -636,8 +662,8 @@ final class MerchantEditorViewModel: ObservableObject {
                     pMatchType: matchType,
                     pPattern: matchType == "includes" ? words : nil
                 )
-                guard renamed > 0 else {
-                    showToast("Nothing matched — check the words to match.", .error)
+                guard renamed > 0 || MerchantDisplayName.key(display) == MerchantDisplayName.key(bankName) else {
+                    showInSheetToast("Nothing matched — check the words to match.", .error)
                     return false
                 }
                 // A chosen payment method, scope, icon or expense
@@ -663,17 +689,17 @@ final class MerchantEditorViewModel: ObservableObject {
                                 pExpenseFrequency: frequencyValue
                             )
                         } catch {
-                            showToast("Name saved, but the payment method, scope, icon or frequency didn't stick. Try again.", .error)
+                            showInSheetToast("Name saved, but the payment method, scope, icon or frequency didn't stick. Try again.", .error)
                             return false
                         }
                     }
                 }
                 guard await verifySaved(ruleId: nil, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
-                    showToast("Saved, but the icon didn't stick. Try again.", .error)
+                    showInSheetToast("Saved, but the icon didn't stick. Try again.", .error)
                     return false
                 }
                 showSavedToast(
-                    renamed == 1 ? "Renamed 1 transaction." : "Renamed \(renamed) transactions."
+                    renamed == 0 ? "Saved." : (renamed == 1 ? "Renamed 1 transaction." : "Renamed \(renamed) transactions.")
                 )
             } else {
                 // No rule yet, opened from the Merchants page:
@@ -693,7 +719,7 @@ final class MerchantEditorViewModel: ObservableObject {
                     pExpenseFrequency: frequencyValue
                 )
                 guard await verifySaved(ruleId: createdId, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
-                    showToast("Saved, but the icon didn't stick. Try again.", .error)
+                    showInSheetToast("Saved, but the icon didn't stick. Try again.", .error)
                     return false
                 }
                 showSavedToast("Saved.")
@@ -701,7 +727,7 @@ final class MerchantEditorViewModel: ObservableObject {
             onSaved()
             return true
         } catch {
-            showToast(OnBudgetError.displayMessage(for: error), .error)
+            showInSheetToast(OnBudgetError.displayMessage(for: error), .error)
             return false
         }
     }
@@ -747,7 +773,7 @@ final class MerchantEditorViewModel: ObservableObject {
             onRemoved()
             return true
         } catch {
-            showToast(OnBudgetError.displayMessage(for: error), .error)
+            showInSheetToast(OnBudgetError.displayMessage(for: error), .error)
             return false
         }
     }
@@ -769,10 +795,10 @@ final class MerchantEditorViewModel: ObservableObject {
                     pNameB: nameB
                 )
             }
-            showToast("\(TransactionFormatting.displayMerchant(spelling.text)) is its own merchant again.", .success)
+            showInSheetToast("\(TransactionFormatting.displayMerchant(spelling.text)) is its own merchant again.", .success)
             await load()
         } catch {
-            showToast(OnBudgetError.displayMessage(for: error), .error)
+            showInSheetToast(OnBudgetError.displayMessage(for: error), .error)
         }
     }
 
@@ -793,7 +819,7 @@ final class MerchantEditorViewModel: ObservableObject {
         TransactionIconLookup.recordPickedIconDomain(domain, forMerchant: bankName)
         iconDomain = domain
         website = domain
-        showToast("Icon updated.", .success)
+        showInSheetToast("Icon updated.", .success)
         refreshIconLists()
     }
 
@@ -814,12 +840,12 @@ final class MerchantEditorViewModel: ObservableObject {
             return
         }
         guard let slug = TransactionIconLookup.iconSlug(for: merchant) else {
-            showToast("Couldn't make an icon key for this merchant.", .error)
+            showInSheetToast("Couldn't make an icon key for this merchant.", .error)
             return
         }
         let key = TransactionIconLookup.customIconKey(for: merchant)
         if TransactionIconLookup.customIconDomains().contains(where: { $0.value == slug && $0.key != key }) {
-            showToast("That icon key is already used by another merchant.", .error)
+            showInSheetToast("That icon key is already used by another merchant.", .error)
             return
         }
         iconUploadTarget = IconUploadTarget(merchant: merchant, domain: slug, isSlug: true)
@@ -832,14 +858,14 @@ final class MerchantEditorViewModel: ObservableObject {
         iconPickerItem = nil
         guard let data = try? await item.loadTransferable(type: Data.self),
               let png = iconPNGData(from: data) else {
-            showToast("Couldn't read that image. Try another.", .error)
+            showInSheetToast("Couldn't read that image. Try another.", .error)
             return
         }
         isUploadingIcon = true
         defer { isUploadingIcon = false }
         let ok = await FaviconImageLoader.uploadIcon(data: png, domain: target.domain)
         guard ok else {
-            showToast("Couldn't upload the icon. Try again.", .error)
+            showInSheetToast("Couldn't upload the icon. Try again.", .error)
             return
         }
         if target.isSlug {
@@ -858,7 +884,7 @@ final class MerchantEditorViewModel: ObservableObject {
         // the slug onto the rule, where it survives a rename.
         iconDomain = target.domain
         website = ""
-        showToast(target.isSlug ? "Icon uploaded." : "Icon updated.", .success)
+        showInSheetToast(target.isSlug ? "Icon uploaded." : "Icon updated.", .success)
         refreshIconLists()
     }
 
@@ -874,12 +900,12 @@ final class MerchantEditorViewModel: ObservableObject {
             TransactionIconLookup.clearPickedIconDomain(forMerchant: bankName)
             iconDomain = nil
             website = ""
-            showToast("Icon removed.", .success)
+            showInSheetToast("Icon removed.", .success)
             refreshIconLists()
             return
         }
         guard let domain = TransactionIconLookup.merchantDomain(for: bankName) else {
-            showToast("That merchant has no icon to remove.", .error)
+            showInSheetToast("That merchant has no icon to remove.", .error)
             return
         }
         // A rule-taught real domain (Website field, or a pick
@@ -901,7 +927,7 @@ final class MerchantEditorViewModel: ObservableObject {
             if let googleURL = TransactionIconLookup.faviconURL(forDomain: domain) {
                 FaviconImageLoader.shared.evict(url: googleURL)
             }
-            showToast("Icon removed.", .success)
+            showInSheetToast("Icon removed.", .success)
             refreshIconLists()
             return
         }
@@ -911,7 +937,7 @@ final class MerchantEditorViewModel: ObservableObject {
         defer { isUploadingIcon = false }
         let deleted = await FaviconImageLoader.deleteIcon(domain: domain)
         guard deleted else {
-            showToast("Couldn't remove the icon. Try again.", .error)
+            showInSheetToast("Couldn't remove the icon. Try again.", .error)
             return
         }
         TransactionIconLookup.recordRemovedIconDomain(domain)
@@ -921,7 +947,7 @@ final class MerchantEditorViewModel: ObservableObject {
         TransactionIconLookup.recordNeedsIcon(bankName)
         iconDomain = nil
         website = ""
-        showToast("Icon removed.", .success)
+        showInSheetToast("Icon removed.", .success)
         refreshIconLists()
     }
 
@@ -943,61 +969,41 @@ final class MerchantEditorViewModel: ObservableObject {
     }
 }
 
-// MARK: - Fitted-sheet sizing
+// MARK: - Editor sheet sizing
 //
-// The sheet sizes to its content (owner, Dec 1, 2026 — the old
-// sheet opened tall with dead space). The measured heights of
-// the header, the scroll content, and the pinned save bar add up
-// to the sheet height, capped at 92% of the screen so taller
-// content still scrolls instead of running off-screen. The
-// screen height is the largest sheet height ever seen — the
-// sheet first lays out at the default large detent, so the first
-// measurement is the screen; later (smaller) layouts never lower
-// it. iPad keeps `.presentationSizing(.fitted)` — the same split
-// as the Settings hub (AppShellView).
-
-private struct EditorContentHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-private struct EditorHeaderHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-private struct EditorSaveBarHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-private struct EditorSheetHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
+// iPhone: medium while loading, large once content is actually
+// present (owner, Dec 1, 2026 — build 138 feedback: "This
+// window is still too small"). The fitted height this replaces
+// never took over on device: it was computed from measurements
+// taken from the sheet itself while the sheet sat at the medium
+// detent, so the "screen height" it captured was the medium
+// height and the 92% cap landed at ~46% of the screen — and the
+// detent could only change by updating a `.height()` VALUE
+// inside the same single-detent set, which a presented sheet
+// does not reliably re-apply. Measured on the owner's phone
+// (build 138): the sheet sat at ~51% of the screen, i.e. it
+// never left medium. The fix drops the measurement entirely:
+// the detent set itself changes shape (medium -> large) once
+// content is actually there, which the presentation reliably
+// applies. Medium while loading keeps the blank-editor fix
+// (Dec 1, 2026): a sheet that never gets content never grows
+// into a tall blank slab — it only goes large once real content
+// is present. iPad keeps `.presentationSizing(.fitted)` — the
+// same split as the Settings hub (AppShellView).
 
 private extension View {
-    @ViewBuilder func editorSheetSizing(sheetHeight: CGFloat?, horizontalSizeClass: UserInterfaceSizeClass?) -> some View {
+    @ViewBuilder func editorSheetSizing(contentLoaded: Bool, horizontalSizeClass: UserInterfaceSizeClass?) -> some View {
         if horizontalSizeClass == .regular {
             self.presentationSizing(.fitted)
-        } else if let sheetHeight {
-            self.presentationDetents([.height(sheetHeight)])
+        } else if contentLoaded {
+            // The editor content is always taller than the
+            // screen, so large shows as much of it as possible
+            // with the save bar pinned at the bottom.
+            self.presentationDetents([.large])
         } else {
-            // No measurement yet: open at medium with the
-            // skeleton, never at the system large detent as a
-            // full-height blank slab (blank-editor fix, Dec 1,
-            // 2026 — when the content never rendered, no
-            // measurement ever landed, so the sheet stayed tall
-            // and empty forever). Once measured, the
-            // exact-height detent above takes over.
+            // No content yet: open at medium with the skeleton,
+            // never at the system large detent as a full-height
+            // blank slab (blank-editor fix, Dec 1, 2026).
             self.presentationDetents([.medium])
         }
     }
@@ -1010,41 +1016,13 @@ struct MerchantEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    /// Measured heights for the fitted sheet (see above).
-    @State private var contentHeight: CGFloat = 0
-    @State private var headerHeight: CGFloat = 0
-    @State private var saveBarHeight: CGFloat = 0
-    @State private var screenHeight: CGFloat = 0
-
-    /// The fitted sheet height, once every part is measured.
-    /// The save bar is hidden while loading, so its height is
-    /// 0 then — it must NOT gate the height, or the sheet
-    /// opens at the large detent (tall and mostly empty) on
-    /// iPhone and only shrinks to fit once the data lands
-    /// (owner, Dec 1, 2026 — the merchant editor opened blank
-    /// on first tap). The bar adds its height once it appears.
-    private var sheetHeight: CGFloat? {
-        guard contentHeight > 0, headerHeight > 0, screenHeight > 0 else { return nil }
-        return min(headerHeight + contentHeight + saveBarHeight, screenHeight * 0.92)
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             SheetHeader(title: "Merchant") { dismiss() }
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: EditorHeaderHeightKey.self, value: proxy.size.height)
-                    }
-                )
             if viewModel.isLoading {
                 ScrollView {
                     editorSkeleton
                         .padding()
-                        .background(
-                            GeometryReader { proxy in
-                                Color.clear.preference(key: EditorContentHeightKey.self, value: proxy.size.height)
-                            }
-                        )
                 }
                 .disabled(true)
             } else if let loadError = viewModel.loadError {
@@ -1079,20 +1057,10 @@ struct MerchantEditorView: View {
                             .lineLimit(1)
                     }
                     .padding()
-                    .background(
-                        GeometryReader { proxy in
-                            Color.clear.preference(key: EditorContentHeightKey.self, value: proxy.size.height)
-                        }
-                    )
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
         }
-        .background(
-            GeometryReader { proxy in
-                Color.clear.preference(key: EditorSheetHeightKey.self, value: proxy.size.height)
-            }
-        )
         .safeAreaInset(edge: .bottom) {
             if !viewModel.isLoading, viewModel.loadError == nil {
                 saveBar
@@ -1105,17 +1073,11 @@ struct MerchantEditorView: View {
         // "From the bank:" wrapping awkwardly. 560pt in the
         // regular size class, full-width on iPhone — the same
         // treatment as the Actions sheet (600pt) and the Weekly
-        // Budget sheet. The fitted height is unchanged.
+        // Budget sheet. iPad keeps fitted sizing; iPhone height
+        // is load-gated (see editorSheetSizing above).
         .frame(width: horizontalSizeClass == .regular ? 560 : nil)
-        .editorSheetSizing(sheetHeight: sheetHeight, horizontalSizeClass: horizontalSizeClass)
-        .onPreferenceChange(EditorContentHeightKey.self) { contentHeight = $0 }
-        .onPreferenceChange(EditorHeaderHeightKey.self) { headerHeight = $0 }
-        .onPreferenceChange(EditorSaveBarHeightKey.self) { saveBarHeight = $0 }
-        .onPreferenceChange(EditorSheetHeightKey.self) { height in
-            // The largest height ever seen is the screen — the
-            // sheet first lays out large, then shrinks to fit.
-            if height > screenHeight { screenHeight = height }
-        }
+        .editorSheetSizing(contentLoaded: !viewModel.isLoading && viewModel.loadError == nil, horizontalSizeClass: horizontalSizeClass)
+        .toastOverlay($viewModel.toast)
         // The rule data may already be loaded — the Actions
         // sheet prefetches it when it opens (owner, Dec 1,
         // 2026 — the merchant editor opened blank on first
@@ -1163,16 +1125,17 @@ struct MerchantEditorView: View {
     /// never scrolled away, never floating in dead space. Delete
     /// (Remove Rule) sits under it.
     ///
-    /// Local to this save bar (owner, Dec 1, 2026 — build 137
-    /// feedback: "This one [Save] is too small. Also, the removed
-    /// rule is bigger than the save."). Save uses the local
-    /// SaveButtonStyle below — same blue primary treatment as
-    /// PrimaryButtonStyle, but 17pt semibold with 16pt vertical
-    /// padding (~52pt tall), so it is unmistakably the biggest
-    /// button in the pair. Remove Rule uses the existing
-    /// SmallDangerButtonStyle (~37pt tall), so the destructive
-    /// action reads clearly smaller than Save. The shared styles
-    /// are untouched — they serve the whole app.
+    /// Local to this save bar (owner, Dec 1, 2026). Save uses the
+    /// local SaveButtonStyle below — same blue primary treatment
+    /// as PrimaryButtonStyle, but 17pt semibold with 16pt vertical
+    /// padding (~52pt tall). Remove Rule uses the local
+    /// RemoveRuleButtonStyle below — the same destructive
+    /// treatment (soft-red bg, standard destructive red text) at
+    /// the SAME 17pt / 16pt size (~52pt tall), so both buttons are
+    /// the same size and only the color differs (owner, Dec 1,
+    /// 2026, build 138 feedback: "the remove/delete button looks
+    /// too thin" — the ~37pt small treatment overshot). The
+    /// shared styles are untouched — they serve the whole app.
     private var saveBar: some View {
         VStack(spacing: 8) {
             Button("Save") {
@@ -1187,11 +1150,10 @@ struct MerchantEditorView: View {
                 // tappable. Remove Rule gets the same proper
                 // destructive button treatment as Remove Icon
                 // (soft-red bg, standard destructive red text),
-                // full-width like Save above it but a clearly
-                // different treatment — never a solid red button.
-                // Owner, Dec 1, 2026 (build 137 feedback) — the
-                // small danger treatment, so Remove Rule reads
-                // smaller than Save.
+                // full-width like Save above it and the SAME height
+                // (~52pt) — only the color differs, never a solid
+                // red button. (Build 138 feedback: the small
+                // treatment looked too thin next to Save.)
                 Button {
                     viewModel.showRemoveConfirm = true
                 } label: {
@@ -1199,18 +1161,13 @@ struct MerchantEditorView: View {
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(SmallDangerButtonStyle())
+                .buttonStyle(RemoveRuleButtonStyle())
             }
         }
         .padding(.horizontal)
         .padding(.top, 8)
         .padding(.bottom, 8)
         .background(DesignTokens.background)
-        .background(
-            GeometryReader { proxy in
-                Color.clear.preference(key: EditorSaveBarHeightKey.self, value: proxy.size.height)
-            }
-        )
     }
 
     /// Save button for the editor save bar only — mirrors
@@ -1226,6 +1183,25 @@ struct MerchantEditorView: View {
                 .padding(.horizontal, 18)
                 .frame(maxWidth: .infinity)
                 .background(DesignTokens.primaryFill)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .opacity(configuration.isPressed ? 0.85 : 1)
+        }
+    }
+
+    /// Remove Rule button for the editor save bar only — mirrors
+    /// SaveButtonStyle (17pt semibold, 16pt vertical padding,
+    /// ~52pt tall, radius 10) with the destructive treatment:
+    /// soft-red background, standard destructive red text.
+    private struct RemoveRuleButtonStyle: ButtonStyle {
+        func makeBody(configuration: ButtonStyle.Configuration) -> some View {
+            configuration.label
+                .font(.system(size: 17, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(DesignTokens.errorText)
+                .padding(.vertical, 16)
+                .padding(.horizontal, 18)
+                .frame(maxWidth: .infinity)
+                .background(DesignTokens.errorBackground)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .opacity(configuration.isPressed ? 0.85 : 1)
         }
