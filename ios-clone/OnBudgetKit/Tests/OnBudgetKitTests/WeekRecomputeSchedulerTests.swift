@@ -20,7 +20,11 @@ final class WeekRecomputeSchedulerTests: XCTestCase {
         await scheduler.request()
         await scheduler.request()
         try? await Task.sleep(nanoseconds: 200_000_000)
-        XCTAssertEqual(await counter.value, 1)
+        // The await is hoisted: XCTAssertEqual's arguments are
+        // nonisolated autoclosures, so `await counter.value`
+        // inside one does not compile (Xcode 26 / Swift 6).
+        let runs = await counter.value
+        XCTAssertEqual(runs, 1)
     }
 
     func testRequestDuringRunQueuesExactlyOneMoreRun() async {
@@ -40,7 +44,8 @@ final class WeekRecomputeSchedulerTests: XCTestCase {
         await scheduler.request()
         await scheduler.request()
         try? await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertEqual(await counter.value, 2)
+        let runs = await counter.value
+        XCTAssertEqual(runs, 2)
     }
 
     func testCancelledDebounceNeverRuns() async {
@@ -52,8 +57,10 @@ final class WeekRecomputeSchedulerTests: XCTestCase {
         // A second request inside the window cancels the first.
         await scheduler.request()
         try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(await counter.value, 0)
+        let beforeWindow = await counter.value
+        XCTAssertEqual(beforeWindow, 0)
         try? await Task.sleep(nanoseconds: 200_000_000)
-        XCTAssertEqual(await counter.value, 1)
+        let afterWindow = await counter.value
+        XCTAssertEqual(afterWindow, 1)
     }
 }
