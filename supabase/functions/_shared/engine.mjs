@@ -133,15 +133,18 @@ export function debtRulePayment(rule, baseCents, debtCents) {
 
 // Debt payments after a close (Carried Debt fund, build 29): the
 // same window as restorationDebtCutsAfterClose — payments posted
-// after the latest close's week and up to the requested week. Only
-// 'extra_fund' and 'clear' payments reduce the incoming debt;
-// 'surplus' payments are already inside the close that recorded
-// them (the close stores outgoing net of the surplus payment), so
-// they are never subtracted here — subtracting them would count the
-// same payment twice.
+// after the latest close's week and up to the requested week.
+// 'extra_fund', 'clear' AND 'allowance' payments reduce the
+// incoming debt (owner, Dec 2, 2026 — allowance as a funding
+// source: a manual payment from the week's allowance pays the
+// debt down the same way a fund payment does); 'surplus'
+// payments are already inside the close that recorded them (the
+// close stores outgoing net of the surplus payment), so they are
+// never subtracted here — subtracting them would count the same
+// payment twice.
 export function debtPaymentsAfterClose(payments, latestCloseWeekStart, weekStart) {
   return (payments ?? [])
-    .filter((p) => (p.source === 'extra_fund' || p.source === 'clear')
+    .filter((p) => (p.source === 'extra_fund' || p.source === 'clear' || p.source === 'allowance')
       && (latestCloseWeekStart == null || p.week_start > latestCloseWeekStart)
       && (weekStart == null || p.week_start <= weekStart))
     .reduce((s, p) => s + (p.amount_cents ?? 0), 0);

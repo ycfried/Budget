@@ -298,6 +298,39 @@ Deno.serve(async (req) => {
     // exactly once.
     const setAsideCents = thisClose ? 0 : Math.max(0, household.weekly_set_aside_cents ?? 0);
 
+    // Allowance outflows this week (owner, Dec 2, 2026 — allowance
+    // as a funding source): a manual debt payment from the allowance
+    // (debt_payments source 'allowance') and a one-time transfer to
+    // the Extra Spending fund (fund_ledger kind
+    // 'allowance_transfer') both leave this week's allowance the
+    // moment they are tapped, so they are deducted from the two
+    // response fields below exactly like the set-aside — and only
+    // for open weeks (a closed week is frozen by its snapshot).
+    // The engine itself is untouched, same as the set-aside:
+    // week-close nets the surplus itself, exactly once. A missing
+    // table means 0, the old figure.
+    let allowanceOutCents = 0;
+    if (!thisClose) {
+      const allowPayRes = await supabase
+        .from('debt_payments')
+        .select('amount_cents')
+        .eq('household_id', householdId)
+        .eq('source', 'allowance')
+        .eq('week_start', weekStart);
+      if (!allowPayRes.error) {
+        allowanceOutCents += (allowPayRes.data ?? []).reduce((s: number, p: any) => s + (p.amount_cents ?? 0), 0);
+      }
+      const allowTrRes = await supabase
+        .from('fund_ledger')
+        .select('amount_cents')
+        .eq('household_id', householdId)
+        .eq('kind', 'allowance_transfer')
+        .eq('week_start', weekStart);
+      if (!allowTrRes.error) {
+        allowanceOutCents += (allowTrRes.data ?? []).reduce((s: number, r: any) => s + (r.amount_cents ?? 0), 0);
+      }
+    }
+
     // Temporary increases for the requested week (server-side).
     const { data: temps, error: tempErr } = await supabase
       .from('temp_increases')
@@ -600,13 +633,14 @@ Deno.serve(async (req) => {
     // is visible instead of silent.
     return json({
       week_start: weekStart,
-      base_available_cents: result.baseAvailable - setAsideCents,
+      base_available_cents: result.baseAvailable - setAsideCents - allowanceOutCents,
       temp_cents: result.T,
       carried_debt_cents: result.D,
       debt_payment_cents: result.debtPayment,
       charges_cents: result.C,
-      available_cents: result.available - setAsideCents,
+      available_cents: result.available - setAsideCents - allowanceOutCents,
       weekly_set_aside_cents: setAsideCents,
+      allowance_out_cents: allowanceOutCents,
       week_locked: weekLocked,
       pending_refund_excluded_cents: pendingExcluded,
       unlinked_excess_cents: unlinkedExcessCents,

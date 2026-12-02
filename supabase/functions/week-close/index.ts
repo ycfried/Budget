@@ -346,13 +346,14 @@ Deno.serve(async (req) => {
       debtRule = { mode: 'percent', percentBp: 2500 };
     }
 
-    // Debt payments (Pay from Extra Fund / Clear rows) posted
-    // after a close, keyed by week — they reduce the incoming debt
-    // for later weeks in the walk. 'surplus' rows are NOT in this
-    // map: they are already inside the close that recorded them
-    // (see engine.mjs debtPaymentsAfterClose). A missing table
-    // means no payments. The raw rows are kept too: the restoration
-    // phase needs them for the same window helper.
+    // Debt payments (Pay from Extra Fund / Clear / Pay from
+    // Allowance rows) posted after a close, keyed by week — they
+    // reduce the incoming debt for later weeks in the walk.
+    // 'surplus' rows are NOT in this map: they are already inside
+    // the close that recorded them (see engine.mjs
+    // debtPaymentsAfterClose). A missing table means no payments.
+    // The raw rows are kept too: the restoration phase needs them
+    // for the same window helper.
     const debtPaymentsByWeek = new Map<string, number>();
     let debtPaymentRows: any[] = [];
     const payRes = await supabase
@@ -362,9 +363,38 @@ Deno.serve(async (req) => {
     if (!payRes.error) {
       debtPaymentRows = payRes.data ?? [];
       for (const p of debtPaymentRows) {
-        if (p.source === 'extra_fund' || p.source === 'clear') {
+        if (p.source === 'extra_fund' || p.source === 'clear' || p.source === 'allowance') {
           debtPaymentsByWeek.set(p.week_start, (debtPaymentsByWeek.get(p.week_start) ?? 0) + p.amount_cents);
         }
+      }
+    }
+
+    // Allowance outflows by week (owner, Dec 2, 2026 — allowance
+    // as a funding source): a manual debt payment from the
+    // allowance (debt_payments source 'allowance') and a one-time
+    // transfer to the Extra Spending fund (fund_ledger kind
+    // 'allowance_transfer'). Both leave the week's allowance the
+    // moment they are tapped, so the walk nets them out of that
+    // week's earned surplus below — a dollar that already left
+    // the allowance never ALSO flows to the fund as surplus at
+    // the close. Keyed by the row's own week (unlike the
+    // set-aside, which is a forward-only setting): a payment made
+    // in week W is netted from W's surplus whenever W closes. A
+    // missing table means no outflows.
+    const allowanceOutByWeek = new Map<string, number>();
+    for (const p of debtPaymentRows) {
+      if (p.source === 'allowance') {
+        allowanceOutByWeek.set(p.week_start, (allowanceOutByWeek.get(p.week_start) ?? 0) + p.amount_cents);
+      }
+    }
+    const allowTrRes = await supabase
+      .from('fund_ledger')
+      .select('week_start, amount_cents')
+      .eq('household_id', householdId)
+      .eq('kind', 'allowance_transfer');
+    if (!allowTrRes.error) {
+      for (const r of (allowTrRes.data ?? [])) {
+        allowanceOutByWeek.set(r.week_start, (allowanceOutByWeek.get(r.week_start) ?? 0) + r.amount_cents);
       }
     }
 
@@ -776,6 +806,19 @@ Deno.serve(async (req) => {
         ? Math.max(0, result.earnedSurplus - setAsideCents)
         : result.earnedSurplus;
 
+      // Allowance outflows (owner, Dec 2, 2026 — allowance as a
+      // funding source): this week's manual debt payments from
+      // the allowance and one-time transfers to the Extra Spending
+      // fund are netted out of the earned surplus, exactly like
+      // the set-aside above — the same dollar is never credited
+      // twice. The payment side is already in Dws (via
+      // debtPaymentsByWeek above); this is the surplus side only.
+      // When the week overspent, earnedSurplus is already 0, so
+      // the netting changes nothing — the payment still stands
+      // in the debt chain and the transfer still stands in the
+      // fund ledger.
+      const earnedAfterAllowance = Math.max(0, earnedAfterSetAside - (allowanceOutByWeek.get(ws) ?? 0));
+
       // Surplus pays the debt down FIRST (same shortfall-first
       // logic as the Extra Fund top-up rule, Nov 3, 2026): only the
       // remainder becomes surplus for the fund. The close stores
@@ -784,9 +827,9 @@ Deno.serve(async (req) => {
       // so the payment is never counted twice: a 'surplus'
       // debt_payments row is not subtracted again from D (see
       // engine.mjs debtPaymentsAfterClose).
-      const surplusToDebt = debtRuleMissing ? 0 : Math.min(earnedAfterSetAside, result.outgoingDebt);
+      const surplusToDebt = debtRuleMissing ? 0 : Math.min(earnedAfterAllowance, result.outgoingDebt);
       const outgoingStored = result.outgoingDebt - surplusToDebt;
-      const fundBoundSurplus = earnedAfterSetAside - surplusToDebt;
+      const fundBoundSurplus = earnedAfterAllowance - surplusToDebt;
 
       await upsertClose({
         household_id: householdId, week_start: ws,

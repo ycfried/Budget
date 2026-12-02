@@ -116,6 +116,12 @@ create unique index if not exists debt_payments_surplus_week_uidx
 -- rule in effect now). Same snapshot principle as B/T.
 alter table public.week_closes add column if not exists debt_payment_cents integer;
 
+-- NOTE (Dec 2, 2026): the LIVE home for debt_balance_cents is
+-- now supabase/allowance-as-source.sql — it adds the 'allowance'
+-- payment source (owner: pay debt from the week's allowance).
+-- The version below is STALE (no 'allowance') — do NOT re-apply
+-- this file as-is.
+--
 -- 4. Current debt balance D, derived exactly as compute-week
 -- derives it: the latest close's outgoing debt, minus restoration
 -- cuts and extra_fund/clear payments posted after that close's
