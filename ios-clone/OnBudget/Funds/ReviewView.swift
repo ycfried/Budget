@@ -720,17 +720,23 @@ public struct ReviewView: View {
             } else if viewModel.refundSuggestions.isEmpty {
                 FundsMuted("No refund links to suggest.")
             } else {
+                // One card per refund, not one per (refund, purchase)
+                // pair — the count is refunds with suggestions.
                 let shown = Array(viewModel.refundSuggestions.prefix(refundLinkShownCount))
                 if viewModel.refundSuggestions.count > shown.count {
-                    FundsMuted("Showing the first \(shown.count) of \(viewModel.refundSuggestions.count) refund link suggestions.")
+                    FundsMuted("Showing the first \(shown.count) of \(viewModel.refundSuggestions.count) refunds with suggestions.")
                 }
-                ForEach(shown) { suggestion in
-                    RefundLinkCard(
-                        suggestion: suggestion,
-                        isLinkBusy: viewModel.busyAction == "link-\(suggestion.id)",
-                        isDismissBusy: viewModel.busyAction == "dismiss-\(suggestion.id)",
-                        onLink: { Task { await viewModel.linkRefund(suggestion) } },
-                        onDismiss: { Task { await viewModel.dismissSuggestion(suggestion) } }
+                ForEach(shown) { group in
+                    RefundLinkGroupCard(
+                        group: group,
+                        isLeaveUnlinkedBusy: viewModel.busyAction == "leave-unlinked-\(group.refund.id.uuidString)",
+                        isLinkBusy: { viewModel.busyAction == "link-\($0.id)" },
+                        isDismissBusy: { viewModel.busyAction == "dismiss-\($0.id)" },
+                        onLink: { suggestion in Task { await viewModel.linkRefund(suggestion) } },
+                        onDismiss: { suggestion in Task { await viewModel.dismissSuggestion(suggestion) } },
+                        onLeaveUnlinked: { Task { await viewModel.leaveRefundUnlinked(group) } },
+                        isPickerLinkBusy: { viewModel.busyAction == "link-\(group.refund.id.uuidString)|\($0.id.uuidString)" },
+                        onPickerLink: { refund, purchase in Task { await viewModel.linkRefundToPurchase(refund: refund, purchase: purchase) } }
                     )
                 }
                 if viewModel.refundSuggestions.count > shown.count {
@@ -836,51 +842,119 @@ private struct ResolvedDuplicateRow: View {
     }
 }
 
-/// One refund-link suggestion card. Its Link / Dismiss confirms
-/// hang off their own buttons (build 30 anchoring fix).
-private struct RefundLinkCard: View {
-    let suggestion: RefundSuggestion
-    let isLinkBusy: Bool
-    let isDismissBusy: Bool
-    let onLink: () -> Void
-    let onDismiss: () -> Void
-    @State private var showLinkConfirm = false
-    @State private var showDismissConfirm = false
+/// One refund and all of its candidate purchases, as a single card
+/// (Dec 2, 2026 — the Refund Links flood: one card per pair turned
+/// two unlinked refunds into 28 cards). The refund is shown once at
+/// the top; each exact candidate is one row with its own Link /
+/// Dismiss. When more than one exact purchase matches, the card says
+/// plainly the app can't tell them apart and offers Leave Unlinked —
+/// the refund still counts against the week it is dated in, so
+/// leaving it loses nothing. When there is no exact match, the card
+/// shows a "Link to a purchase" picker instead: same-merchant
+/// charges, newest first — tapping one links it, and a bigger
+/// purchase just counts as a partial. Confirms hang off their own
+/// buttons (build 30 anchoring fix).
+private struct RefundLinkGroupCard: View {
+    let group: RefundSuggestionGroup
+    let isLeaveUnlinkedBusy: Bool
+    let isLinkBusy: (RefundSuggestion) -> Bool
+    let isDismissBusy: (RefundSuggestion) -> Bool
+    let onLink: (RefundSuggestion) -> Void
+    let onDismiss: (RefundSuggestion) -> Void
+    let onLeaveUnlinked: () -> Void
+    let isPickerLinkBusy: (Transaction) -> Bool
+    let onPickerLink: (Transaction, Transaction) -> Void
+    @State private var showLeaveUnlinkedConfirm = false
+    @State private var pickerShownCount = 20
+
+    /// Header line for the group: the strongest match first, and an
+    /// honest line when several identical purchases match. A group
+    /// with one exact plus a different-merchant row must not claim
+    /// "only one purchase matches" while listing more below it.
+    private var headerText: String {
+        if group.hasExactMulti {
+            return RefundSuggestionReason.exactMulti.text
+        }
+        if group.exactMatches.count == 1 {
+            if group.differentMerchantMatches.isEmpty {
+                return RefundSuggestionReason.onlyMatch.text
+            }
+            return "One purchase matches exactly — same amount, card, and place."
+        }
+        return RefundSuggestionReason.differentMerchant.text
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(suggestion.reason.text)
-                .font(.system(size: 14, weight: .semibold))
-            HStack(alignment: .top, spacing: 16) {
-                refundLinkSide(label: "Refund", transaction: suggestion.refund)
-                refundLinkSide(label: "Purchase", transaction: suggestion.purchase)
+        VStack(alignment: .leading, spacing: 10) {
+            refundLinkSide(label: "Refund", transaction: group.refund)
+            if !group.candidates.isEmpty {
+                Text(headerText)
+                    .font(.system(size: 14, weight: .semibold))
+                if group.hasExactMulti {
+                    FundsMuted("Leaving it unlinked loses nothing — it already counts against the week it is dated in.")
+                }
+                ForEach(group.candidates) { suggestion in
+                    RefundLinkCandidateRow(
+                        suggestion: suggestion,
+                        warnIndistinguishable: group.hasExactMulti,
+                        isLinkBusy: isLinkBusy(suggestion),
+                        isDismissBusy: isDismissBusy(suggestion),
+                        onLink: { onLink(suggestion) },
+                        onDismiss: { onDismiss(suggestion) }
+                    )
+                    if suggestion.id != group.candidates.last?.id {
+                        Divider()
+                    }
+                }
+                if group.candidates.count > 1 {
+                    FundsInkOutlineButton("Leave Unlinked", isBusy: isLeaveUnlinkedBusy) {
+                        showLeaveUnlinkedConfirm = true
+                    }
+                    .appConfirmDialog(
+                        isPresented: $showLeaveUnlinkedConfirm,
+                        title: "Leave Unlinked",
+                        message: "Leave this refund unlinked? It still counts against the week it is dated in, so nothing is lost.",
+                        primaryTitle: "Leave Unlinked",
+                        onPrimary: { onLeaveUnlinked() }
+                    )
+                }
             }
-            HStack(spacing: 12) {
-                FundsSmallPrimaryButton("Link", isBusy: isLinkBusy) {
-                    showLinkConfirm = true
-                }
-                .appConfirmDialog(
-                    isPresented: $showLinkConfirm,
-                    title: "Link Refund",
-                    message: "Link this \(TransactionFormatting.amountDisplay(for: suggestion.refund).text) refund from \(TransactionFormatting.displayMerchant(suggestion.refund.merchant)) to \(TransactionFormatting.displayMerchant(suggestion.purchase.merchant)) \(MoneyFormat.formatCents(suggestion.purchase.amountCents))?",
-                    primaryTitle: "Link Refund",
-                    onPrimary: { onLink() }
-                )
-                FundsSmallTertiaryButton("Dismiss", isBusy: isDismissBusy) {
-                    showDismissConfirm = true
-                }
-                .appConfirmDialog(
-                    isPresented: $showDismissConfirm,
-                    title: "Dismiss Suggestion",
-                    message: "Hide this suggestion? It will not be shown again.",
-                    primaryTitle: "Dismiss",
-                    onPrimary: { onDismiss() }
-                )
+            if !group.pickerCandidates.isEmpty {
+                pickerSection
             }
         }
         .padding(12)
         .background(DesignTokens.inset)
         .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// "Link to a purchase": same-merchant charges the refund could
+    /// belong to, newest first, first 20 plus Show More — the Review
+    /// page's existing list pattern. A bigger purchase counts as a
+    /// partial refund; the server fit check stays the guard.
+    private var pickerSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Link to a Purchase")
+                .font(.system(size: 14, weight: .semibold))
+            FundsMuted("Same place, same card — pick the purchase this refund belongs to. A bigger purchase counts as a partial refund.")
+            let shown = Array(group.pickerCandidates.prefix(pickerShownCount))
+            ForEach(shown) { purchase in
+                RefundLinkPickerRow(
+                    refund: group.refund,
+                    purchase: purchase,
+                    isLinkBusy: isPickerLinkBusy(purchase),
+                    onLink: { onPickerLink(group.refund, purchase) }
+                )
+                if purchase.id != shown.last?.id {
+                    Divider()
+                }
+            }
+            if group.pickerCandidates.count > shown.count {
+                FundsSmallTertiaryButton("Show More") {
+                    pickerShownCount += 20
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -909,6 +983,117 @@ private struct RefundLinkCard: View {
             Text(value).fontWeight(.medium).foregroundStyle(valueColor ?? DesignTokens.ink)
         }
         .font(.system(size: 14))
+    }
+}
+
+/// One candidate purchase row inside a grouped refund-link card:
+/// purchase summary plus its own Link / Dismiss, each with its own
+/// confirm.
+private struct RefundLinkCandidateRow: View {
+    let suggestion: RefundSuggestion
+    let warnIndistinguishable: Bool
+    let isLinkBusy: Bool
+    let isDismissBusy: Bool
+    let onLink: () -> Void
+    let onDismiss: () -> Void
+    @State private var showLinkConfirm = false
+    @State private var showDismissConfirm = false
+
+    private var linkMessage: String {
+        var message = "Link this \(TransactionFormatting.amountDisplay(for: suggestion.refund).text) refund from \(TransactionFormatting.displayMerchant(suggestion.refund.merchant)) to \(TransactionFormatting.displayMerchant(suggestion.purchase.merchant)) \(MoneyFormat.formatCents(suggestion.purchase.amountCents))?"
+        if warnIndistinguishable {
+            message += " The app can't tell these purchases apart — link only if you know this is the right one."
+        }
+        return message
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(TransactionFormatting.displayMerchant(suggestion.purchase.merchant))
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("\(MoneyFormat.fmtLong(suggestion.purchase.date)) · ••\(suggestion.purchase.cardSuffix)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                Spacer()
+                Text(MoneyFormat.formatCents(suggestion.purchase.amountCents))
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            HStack(spacing: 12) {
+                FundsSmallPrimaryButton("Link", isBusy: isLinkBusy) {
+                    showLinkConfirm = true
+                }
+                .appConfirmDialog(
+                    isPresented: $showLinkConfirm,
+                    title: "Link Refund",
+                    message: linkMessage,
+                    primaryTitle: "Link Refund",
+                    onPrimary: { onLink() }
+                )
+                FundsSmallTertiaryButton("Dismiss", isBusy: isDismissBusy) {
+                    showDismissConfirm = true
+                }
+                .appConfirmDialog(
+                    isPresented: $showDismissConfirm,
+                    title: "Dismiss Suggestion",
+                    message: "Hide this suggestion? It will not be shown again.",
+                    primaryTitle: "Dismiss",
+                    onPrimary: { onDismiss() }
+                )
+            }
+        }
+    }
+}
+
+/// One row of the "Link to a purchase" picker: purchase summary
+/// plus its own Link, with its own confirm. No Dismiss — the picker
+/// is a tool, not a suggestion list; a refund simply stays unlinked
+/// when nothing is tapped. A bigger purchase counts as a partial
+/// refund, and the confirm says so.
+private struct RefundLinkPickerRow: View {
+    let refund: Transaction
+    let purchase: Transaction
+    let isLinkBusy: Bool
+    let onLink: () -> Void
+    @State private var showLinkConfirm = false
+
+    private var linkMessage: String {
+        var message = "Link this \(TransactionFormatting.amountDisplay(for: refund).text) refund from \(TransactionFormatting.displayMerchant(refund.merchant)) to \(TransactionFormatting.displayMerchant(purchase.merchant)) \(MoneyFormat.formatCents(purchase.amountCents))?"
+        if purchase.amountCents > abs(refund.amountCents) {
+            message += " The purchase is bigger, so this counts as a partial refund."
+        }
+        return message
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(TransactionFormatting.displayMerchant(purchase.merchant))
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("\(MoneyFormat.fmtLong(purchase.date)) · ••\(purchase.cardSuffix)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                Spacer()
+                Text(MoneyFormat.formatCents(purchase.amountCents))
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            HStack(spacing: 12) {
+                FundsSmallPrimaryButton("Link", isBusy: isLinkBusy) {
+                    showLinkConfirm = true
+                }
+                .appConfirmDialog(
+                    isPresented: $showLinkConfirm,
+                    title: "Link Refund",
+                    message: linkMessage,
+                    primaryTitle: "Link Refund",
+                    onPrimary: { onLink() }
+                )
+            }
+        }
     }
 }
 
