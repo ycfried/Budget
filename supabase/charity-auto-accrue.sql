@@ -18,15 +18,18 @@
 --
 -- DECISION (owner rule, build 44): income auto-accrues charity at the
 -- household default rate (10% unless changed) when an income
--- transaction is DETECTED. The RPC below accrues VERIFIED rows only
--- (the ingest hook calls it on the pending→posted transition, and
--- on insert of a verified row); a provisional income row accrues
--- through the TRIGGER instead (reclassify-income-accrual.sql v4:
--- provisional income accrues immediately when it becomes income
--- by reclassification / restore, owner rule Nov 22, 2026 — pending
--- counts toward totals). Transfers, refunds, card payments, and
--- cashback NEVER accrue: only kind='income' rows reach the RPC, and
--- the RPC refuses every other kind itself.
+-- transaction is DETECTED. The RPC below accrues VERIFIED and
+-- PROVISIONAL rows (the ingest hook calls it on insert and on the
+-- pending→posted transition). Dec 2, 2026 fix: provisional income
+-- used to be refused here ('not_verified'), so a row that ARRIVED as
+-- provisional income via Plaid accrued nowhere — the trigger only
+-- fires on UPDATE (reclassify/restore), never on insert. Provisional
+-- income now accrues immediately, per the owner rule Nov 22, 2026
+-- (build 58 — pending counts toward totals); the trigger's
+-- exclusion / reclassify-away branches reverse the accrual if the
+-- row disappears. Transfers, refunds, card payments, and cashback
+-- NEVER accrue: only kind='income' rows reach the RPC, and the RPC
+-- refuses every other kind itself.
 --
 -- RATE LOCK (F-10, owner decision Nov 23, 2026 — "Always stay to
 -- old charity rate.. unless changed for a specific transaction.."):
@@ -106,23 +109,25 @@ begin
     into v_household_start
     from public.households where id = v_tx.household_id;
   v_household_start := coalesce(v_household_start, date '2026-11-01');
-  -- Guards: only a VERIFIED, non-excluded income row dated on/after
-  -- the household's start accrues. Anything else returns
-  -- accrued:false with a reason — the edge-function caller is
-  -- best-effort and must never fail the sync on this.
+  -- Guards: only a VERIFIED or PROVISIONAL, non-excluded income row
+  -- dated on/after the household's start accrues. Anything else
+  -- returns accrued:false with a reason — the edge-function
+  -- caller is best-effort and must never fail the sync on this.
+  -- Dec 2, 2026 fix (owner rule Nov 22, 2026, build 58 — pending
+  -- counts toward totals): provisional income accrues immediately.
   if v_tx.kind <> 'income' then
     return jsonb_build_object('accrued', false, 'reason', 'not_income');
   end if;
-  if v_tx.state <> 'verified' then
+  if v_tx.state not in ('verified', 'provisional') then
     return jsonb_build_object('accrued', false, 'reason', 'not_verified');
   end if;
   if coalesce(v_tx.excluded, false) then
     return jsonb_build_object('accrued', false, 'reason', 'excluded');
   end if;
   -- Pre-start income never accrues charity owed — there was no
-  -- budget then. (The reason string stays 'before_nov_2026':
-  -- test/charity-auto-accrue.test.mjs pins it, and the caller
-  -- only logs it.) A pre-start DONATION still counts toward the
+  -- budget then. (The reason string stays 'before_nov_2026': no
+  -- test pins it — the test file named here does not exist — and
+  -- the caller only logs it.) A pre-start DONATION still counts toward the
   -- year's charity total — that is a transaction, not an accrual,
   -- and this guard only governs accruals.
   if v_tx.date < v_household_start then
