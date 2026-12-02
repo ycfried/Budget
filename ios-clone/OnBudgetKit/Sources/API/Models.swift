@@ -619,6 +619,15 @@ public struct WeekResult: Equatable, Codable {
     /// frozen). The sheet shows it as its own deduction row so the
     /// reconciliation adds up. 0 on older servers.
     public let weeklySetAsideCents: Int
+    /// Allowance outflows this week, in cents (owner, Dec 2, 2026 —
+    /// allowance as a funding source): a manual debt payment from
+    /// the allowance plus a one-time transfer to the Extra Spending
+    /// fund, both dated this week. compute-week already deducted
+    /// them from `baseAvailableCents` and `availableCents` for open
+    /// weeks (0 for closed weeks). The sheet shows them as one
+    /// deduction row so the reconciliation adds up. 0 on older
+    /// servers.
+    public let allowanceOutCents: Int
     public let weekLocked: Bool
     public let pendingRefundExcludedCents: Int
     public let unlinkedExcessCents: Int
@@ -633,6 +642,7 @@ public struct WeekResult: Equatable, Codable {
         case chargesCents = "charges_cents"
         case availableCents = "available_cents"
         case weeklySetAsideCents = "weekly_set_aside_cents"
+        case allowanceOutCents = "allowance_out_cents"
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
@@ -650,6 +660,7 @@ public struct WeekResult: Equatable, Codable {
         case chargesCents = "charges_cents"
         case availableCents = "available_cents"
         case weeklySetAsideCents = "weekly_set_aside_cents"
+        case allowanceOutCents = "allowance_out_cents"
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
@@ -676,6 +687,7 @@ public struct WeekResult: Equatable, Codable {
         self.chargesCents = flat.chargesCents
         self.availableCents = flat.availableCents
         self.weeklySetAsideCents = flat.weeklySetAsideCents
+        self.allowanceOutCents = flat.allowanceOutCents
         self.weekLocked = flat.weekLocked
         self.pendingRefundExcludedCents = flat.pendingRefundExcludedCents
         self.unlinkedExcessCents = flat.unlinkedExcessCents
@@ -685,7 +697,7 @@ public struct WeekResult: Equatable, Codable {
         weekStart: String, baseAvailableCents: Int, tempCents: Int,
         carriedDebtCents: Int, chargesCents: Int, availableCents: Int,
         weekLocked: Bool, pendingRefundExcludedCents: Int, unlinkedExcessCents: Int,
-        overrideCents: Int? = nil, debtPaymentCents: Int? = nil, weeklySetAsideCents: Int = 0
+        overrideCents: Int? = nil, debtPaymentCents: Int? = nil, weeklySetAsideCents: Int = 0, allowanceOutCents: Int = 0
     ) {
         self.weekStart = weekStart
         self.baseAvailableCents = baseAvailableCents
@@ -696,6 +708,7 @@ public struct WeekResult: Equatable, Codable {
         self.chargesCents = chargesCents
         self.availableCents = availableCents
         self.weeklySetAsideCents = weeklySetAsideCents
+        self.allowanceOutCents = allowanceOutCents
         self.weekLocked = weekLocked
         self.pendingRefundExcludedCents = pendingRefundExcludedCents
         self.unlinkedExcessCents = unlinkedExcessCents
@@ -755,7 +768,7 @@ public struct WeekResult: Equatable, Codable {
         // Balance in every week, and in a breakdown week it is the
         // total the Base / Temporary / Debt Payment rows add up to.
         rows.append(WeekSheetRow(label: "Allowance", cents: availableCents + chargesCents))
-        if let base = baseAllowanceCents, hasTemp || hasTempDecrease || hasDebt || weeklySetAsideCents > 0 {
+        if let base = baseAllowanceCents, hasTemp || hasTempDecrease || hasDebt || weeklySetAsideCents > 0 || allowanceOutCents > 0 {
             rows.append(WeekSheetRow(label: "Base Allowance", cents: base))
         }
         if hasTemp {
@@ -775,6 +788,15 @@ public struct WeekResult: Equatable, Codable {
         // not add up to Allowance.
         if weeklySetAsideCents > 0 {
             rows.append(WeekSheetRow(label: "Set Aside for \(fundName)", cents: weeklySetAsideCents, isDeduction: true))
+        }
+        // Allowance outflows (owner, Dec 2, 2026 — allowance as a
+        // funding source): a manual debt payment from the allowance
+        // plus a one-time transfer to the fund, both dated this
+        // week. The Allowance row is already net of them
+        // (compute-week), so they appear here as one deduction —
+        // otherwise the rows would not add up to Allowance.
+        if allowanceOutCents > 0 {
+            rows.append(WeekSheetRow(label: "From Allowance", cents: allowanceOutCents, isDeduction: true))
         }
         rows.append(WeekSheetRow(label: "Spent", cents: chargesCents))
         rows.append(WeekSheetRow(label: "Balance", cents: availableCents))
@@ -798,9 +820,11 @@ public struct WeekResult: Equatable, Codable {
     /// one is set, too — the line would need a third term and would
     /// not fit on one line (the simple hero renders it with
     /// lineLimit(1) and no shrink, so it would clip). The Weekly
-    /// sheet's rows explain the week instead.
+    /// sheet's rows explain the week instead. Same for allowance
+    /// outflows (owner, Dec 2, 2026): a debt payment from the
+    /// allowance or a one-time transfer needs its own term.
     public func debtMathLine(baseAllowanceCents: Int?) -> String? {
-        guard weeklySetAsideCents == 0,
+        guard weeklySetAsideCents == 0, allowanceOutCents == 0,
               let payment = debtPaymentCents, payment > 0,
               let base = baseAllowanceCents else { return nil }
         return "Base \(MoneyFormat.formatCents(base)) − Debt \(MoneyFormat.formatCents(payment)) = \(MoneyFormat.formatCents(baseAvailableCents))"
@@ -834,6 +858,7 @@ private struct WeekResultFlat: Decodable {
     let chargesCents: Int
     let availableCents: Int
     let weeklySetAsideCents: Int
+    let allowanceOutCents: Int
     let weekLocked: Bool
     let pendingRefundExcludedCents: Int
     let unlinkedExcessCents: Int
@@ -848,6 +873,7 @@ private struct WeekResultFlat: Decodable {
         case chargesCents = "charges_cents"
         case availableCents = "available_cents"
         case weeklySetAsideCents = "weekly_set_aside_cents"
+        case allowanceOutCents = "allowance_out_cents"
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
@@ -871,6 +897,7 @@ private struct WeekResultFlat: Decodable {
         self.chargesCents = try container.decode(Int.self, forKey: .chargesCents)
         self.availableCents = try container.decode(Int.self, forKey: .availableCents)
         self.weeklySetAsideCents = try container.decodeIfPresent(Int.self, forKey: .weeklySetAsideCents) ?? 0
+        self.allowanceOutCents = try container.decodeIfPresent(Int.self, forKey: .allowanceOutCents) ?? 0
         self.weekLocked = try container.decodeIfPresent(Bool.self, forKey: .weekLocked) ?? false
         self.pendingRefundExcludedCents = try container.decodeIfPresent(Int.self, forKey: .pendingRefundExcludedCents) ?? 0
         self.unlinkedExcessCents = try container.decodeIfPresent(Int.self, forKey: .unlinkedExcessCents) ?? 0
@@ -888,6 +915,7 @@ private struct WeekResultFlat: Decodable {
         self.chargesCents = try container.decode(Int.self, forKey: .chargesCents)
         self.availableCents = try container.decode(Int.self, forKey: .availableCents)
         self.weeklySetAsideCents = try container.decodeIfPresent(Int.self, forKey: .weeklySetAsideCents) ?? 0
+        self.allowanceOutCents = try container.decodeIfPresent(Int.self, forKey: .allowanceOutCents) ?? 0
         self.weekLocked = try container.decodeIfPresent(Bool.self, forKey: .weekLocked) ?? false
         self.pendingRefundExcludedCents = try container.decodeIfPresent(Int.self, forKey: .pendingRefundExcludedCents) ?? 0
         self.unlinkedExcessCents = try container.decodeIfPresent(Int.self, forKey: .unlinkedExcessCents) ?? 0
