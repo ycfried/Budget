@@ -2074,6 +2074,23 @@ public enum ExpenseFrequency: String, Codable, CaseIterable, Sendable {
         case .oneTime: return 0
         }
     }
+
+    /// Grouped for the Recurring Expenses list (owner, Dec 2, 2026 —
+    /// "sort out expenses by yearly.. monthly etc."): longest
+    /// period first — Yearly, Monthly, Quarterly, Weekly, One-Time —
+    /// and alphabetical by name inside each group. Only groups with
+    /// rows are returned. Order only — the totals sum all rows
+    /// regardless, so Monthly Total and Weekly Impact are unchanged.
+    public static func grouped(_ expenses: [RecurringExpense]) -> [(frequency: ExpenseFrequency, expenses: [RecurringExpense])] {
+        let order: [ExpenseFrequency] = [.yearly, .monthly, .quarterly, .weekly, .oneTime]
+        var byFrequency: [ExpenseFrequency: [RecurringExpense]] = [:]
+        for expense in expenses { byFrequency[expense.frequency, default: []].append(expense) }
+        return order.compactMap { frequency in
+            guard var rows = byFrequency[frequency], !rows.isEmpty else { return nil }
+            rows.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            return (frequency, rows)
+        }
+    }
 }
 
 /// One row of `recurring_expenses` (build 67, owner Nov 23, 2026):

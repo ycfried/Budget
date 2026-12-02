@@ -215,10 +215,23 @@ public struct ExpensesListView: View {
                                 .foregroundStyle(DesignTokens.muted)
                         } else {
                             VStack(spacing: 0) {
-                                ForEach(displayedExpenses) { expense in
-                                    expenseRow(expense)
-                                    if expense.id != displayedExpenses.last?.id {
-                                        SheetActionDivider()
+                                // Owner, Dec 2, 2026 — the rows are
+                                // grouped by frequency, longest first
+                                // (Yearly, Monthly, Quarterly, Weekly,
+                                // One-Time), alphabetical inside each
+                                // group, with a small header per group —
+                                // the yearly row used to sit in the
+                                // middle of the monthlies. Order only:
+                                // the totals above sum all rows.
+                                let groups = ExpenseFrequency.grouped(displayedExpenses)
+                                ForEach(groups.indices, id: \.self) { groupIndex in
+                                    let group = groups[groupIndex]
+                                    FrequencySectionHeader(group.frequency.displayName)
+                                    ForEach(group.expenses) { expense in
+                                        expenseRow(expense)
+                                        if expense.id != group.expenses.last?.id {
+                                            SheetActionDivider()
+                                        }
                                     }
                                 }
                             }

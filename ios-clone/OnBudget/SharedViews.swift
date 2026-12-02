@@ -518,6 +518,20 @@ public struct DollarTextField: View {
     /// key, so Done is the only way out. Nil keeps the internal
     /// focus — the field works exactly as before.
     private var externalFocus: FocusState<Bool>.Binding?
+    /// First-keystroke wipe (owner, Dec 2, 2026 — "when typing a
+    /// number here it should automatically wipe the current
+    /// number"): the first digit typed after the field gains focus
+    /// REPLACES the whole content — typing 292 into "$292.00"
+    /// leaves $292.00, never $0.00292. The state machine arms on
+    /// focus and feeds each text change to the kit's
+    /// AmountFieldWipeState; once the user has typed into this
+    /// field, leaving and coming back appends normally instead of
+    /// wiping what they just typed.
+    @State private var wipeState = AmountFieldWipeState()
+
+    /// The focus binding actually driving this field — the external
+    /// one when a form passes one, else the internal one.
+    private var effectiveFocus: FocusState<Bool>.Binding { externalFocus ?? $isFocused }
 
     public init(text: Binding<String>, placeholder: String = "0.00", maxWidth: CGFloat? = 220, minHeight: CGFloat = 48, focus: FocusState<Bool>.Binding? = nil) {
         self._text = text
@@ -544,7 +558,15 @@ public struct DollarTextField: View {
                 // adapt as a pair.
                 .foregroundColor(DesignTokens.ink)
                 .keyboardType(.decimalPad)
-                .focused(externalFocus ?? $isFocused)
+                .focused(effectiveFocus)
+                .onChange(of: effectiveFocus.wrappedValue) { _, focused in
+                    if focused { wipeState.focusGained(currentText: text) }
+                }
+                .onChange(of: text) { _, newText in
+                    if let replacement = wipeState.textChanged(to: newText) {
+                        text = replacement
+                    }
+                }
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: maxWidth, minHeight: minHeight, alignment: .leading)
@@ -555,7 +577,27 @@ public struct DollarTextField: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
-        .onTapGesture { (externalFocus ?? $isFocused).wrappedValue = true }
+        .onTapGesture { effectiveFocus.wrappedValue = true }
+    }
+}
+
+/// Small frequency section header (owner, Dec 2, 2026 —
+/// expenses grouped by frequency): a muted Title Case label
+/// above each frequency's rows — "Yearly", "Monthly",
+/// "Quarterly", "Weekly", "One-Time". Shared by the Recurring
+/// Expenses list sheet and the Calculator's charges section, so
+/// the grouping reads the same in both places.
+public struct FrequencySectionHeader: View {
+    public let title: String
+    public init(_ title: String) { self.title = title }
+
+    public var body: some View {
+        Text(title)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(DesignTokens.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
     }
 }
 
