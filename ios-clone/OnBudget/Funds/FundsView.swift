@@ -3013,9 +3013,10 @@ public struct WeeklyBudgetCalculatorSheet: View {
     /// portrait on a mini and clip again.
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    public init(householdId: UUID, charityName: String, viewModel: FundsViewModel, appState: AppViewModel, onClose: @escaping () -> Void = {}) {
+    public init(householdId: UUID, charityName: String, fundName: String, viewModel: FundsViewModel, appState: AppViewModel, onClose: @escaping () -> Void = {}) {
         self.householdId = householdId
         self.charityName = charityName
+        self.fundName = fundName
         self._viewModel = ObservedObject(wrappedValue: viewModel)
         self.appState = appState
         self.onClose = onClose
@@ -3191,9 +3192,10 @@ public struct WeeklyBudgetCalculatorContent: View {
     @State private var didLoad = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    public init(householdId: UUID, charityName: String, viewModel: FundsViewModel, tour: TourState) {
+    public init(householdId: UUID, charityName: String, fundName: String, viewModel: FundsViewModel, tour: TourState) {
         self.householdId = householdId
         self.charityName = charityName
+        self.fundName = fundName
         self._viewModel = ObservedObject(wrappedValue: viewModel)
         self._tour = ObservedObject(wrappedValue: tour)
         // Loading mandate (owner, Nov 26, 2026): the stored
