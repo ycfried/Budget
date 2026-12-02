@@ -46,6 +46,13 @@ struct SettingsContext {
     /// forget on sign-out / account deletion). Nil = no token store
     /// wired yet; deletion still proceeds.
     var unregisterPushToken: (() async -> Void)?
+    /// Called after a Settings mutation that can change week math
+    /// succeeds (a merchant-rule save that re-applies a kind —
+    /// owner, Dec 2, 2026: "It should recompute whenever a change
+    /// happens, no?"). The shell wires it to
+    /// `AppViewModel.requestWeekRecompute()`; nil where no
+    /// recompute is wired (previews).
+    var onWeekMathChanged: (() -> Void)?
 
     init(
         client: SupabaseClient,
@@ -59,7 +66,8 @@ struct SettingsContext {
         onSignOut: @escaping () -> Void = {},
         onAccountDeleted: @escaping (String) -> Void = { _ in },
         onShowWeekTransactions: @escaping (String) -> Void = { _ in },
-        unregisterPushToken: (() async -> Void)? = nil
+        unregisterPushToken: (() async -> Void)? = nil,
+        onWeekMathChanged: (() -> Void)? = nil
     ) {
         self.client = client
         self.householdId = householdId
@@ -73,6 +81,7 @@ struct SettingsContext {
         self.onAccountDeleted = onAccountDeleted
         self.onShowWeekTransactions = onShowWeekTransactions
         self.unregisterPushToken = unregisterPushToken
+        self.onWeekMathChanged = onWeekMathChanged
     }
 }
 

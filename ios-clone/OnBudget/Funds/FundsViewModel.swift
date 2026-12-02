@@ -26,6 +26,16 @@ import OnBudgetKit
 public final class FundsViewModel: ObservableObject {
     public let context: FundsContext
 
+    /// Called after a mutation that can change week math succeeds
+    /// (duplicate merge, refund link/release, split-refund
+    /// decision, expense tag/remove, fund delete, restore —
+    /// owner, Dec 2, 2026: "It should recompute whenever a
+    /// change happens, no?"). The shell / owning view wires it to
+    /// `AppViewModel.requestWeekRecompute()`; nil in previews /
+    /// tests, where no recompute runs. Display-only changes
+    /// (renames, icons, Keep Both, P2P answers) never call it.
+    public var onWeekMathChanged: (() -> Void)?
+
     /// The household's custom fund names (build 43, owner Nov 17,
     /// 2026 — item 16, fund rename propagation): the `fund_names`
     /// map, synced from `appState.fundNames` by the owning view
@@ -1240,6 +1250,7 @@ public final class FundsViewModel: ObservableObject {
                     pReviewItemId: item.id,
                     pDestination: destination
                 )
+                onWeekMathChanged?()
                 await refreshReview(force: true)
             } catch {
                 // Owner, Nov 30, 2026: a failed action answers with
@@ -1918,6 +1929,7 @@ public final class FundsViewModel: ObservableObject {
             try await context.client.rpcs.removeRecurringExpense(pExpenseId: expense.id, pReason: "")
             succeed("Expense removed.")
             succeeded = true
+            onWeekMathChanged?()
             await refresh()
         }
         return succeeded
@@ -1984,6 +1996,7 @@ public final class FundsViewModel: ObservableObject {
             }
             succeed("Expense tagged.")
             succeeded = true
+            onWeekMathChanged?()
             // Build 78: the refresh runs in the background — the
             // caller closes the editor at once, instead of waiting
             // on the full re-fetch.
@@ -2123,6 +2136,7 @@ public final class FundsViewModel: ObservableObject {
             try await context.client.rpcs.deleteEventFund(pFundId: fund.id)
             succeed("Spending fund deleted — its purchases count as regular spending again.")
             succeeded = true
+            onWeekMathChanged?()
             Task { await refresh() }
         }
         return succeeded
@@ -2348,6 +2362,7 @@ public final class FundsViewModel: ObservableObject {
                 succeed("Moved to trash bin.")
             }
             succeeded = true
+            onWeekMathChanged?()
             await refresh()
         }
         return succeeded
@@ -2771,6 +2786,7 @@ public final class FundsViewModel: ObservableObject {
             try await context.client.rpcs.resolveHeldRefund(
                 pHeldId: held.id, pAction: .release, pNote: ""
             )
+            onWeekMathChanged?()
             await refreshReview(force: true)
         }
     }
@@ -2822,6 +2838,10 @@ public final class FundsViewModel: ObservableObject {
                     pNote: "",
                     pRememberAlias: false
                 )
+                // Only a merge changes rows (the duplicate is
+                // excluded); Separate keeps both and touches
+                // nothing, so it never recomputes.
+                if action == .merge { onWeekMathChanged?() }
                 await refreshReview(force: true)
             } catch {
                 pendingDuplicates.insert(candidate, at: min(index, pendingDuplicates.count))
@@ -2833,6 +2853,7 @@ public final class FundsViewModel: ObservableObject {
     public func reopenDuplicate(_ candidate: DuplicateCandidate) async {
         await guarded("reopen-\(candidate.id.uuidString)", title: "Could Not Reopen") {
             try await context.client.rpcs.reopenDuplicateCandidate(pCandidateId: candidate.id)
+            onWeekMathChanged?()
             await refreshReview(force: true)
         }
     }
@@ -3131,6 +3152,7 @@ public final class FundsViewModel: ObservableObject {
                 pPurchaseId: suggestion.purchase.id
             )
             succeed("Refund linked to its purchase.")
+            onWeekMathChanged?()
             await refreshReview(force: true)
         }
     }
@@ -3194,6 +3216,7 @@ public final class FundsViewModel: ObservableObject {
         await guarded("restore-\(transaction.id.uuidString)", title: "Could Not Restore") {
             try await context.client.rpcs.restoreTransaction(txnId: transaction.id)
             succeed("Transaction restored.")
+            onWeekMathChanged?()
             await refreshReview(force: true)
         }
     }
@@ -3209,6 +3232,7 @@ public final class FundsViewModel: ObservableObject {
         await guarded("restore-\(candidate.duplicateTransactionId.uuidString)", title: "Could Not Restore") {
             try await context.client.rpcs.restoreTransaction(txnId: candidate.duplicateTransactionId)
             succeed("Transaction restored.")
+            onWeekMathChanged?()
             await refreshReview(force: true)
         }
     }

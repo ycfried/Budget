@@ -466,7 +466,8 @@ public struct AppShellView: View {
                 appState.showToast(message, kind: .info)
             },
             onShowWeekTransactions: { appState.showTransactionsForWeek($0) },
-            unregisterPushToken: { await appState.unregisterPushToken() }
+            unregisterPushToken: { await appState.unregisterPushToken() },
+            onWeekMathChanged: { [weak appState] in appState?.requestWeekRecompute() }
         )
     }
 
@@ -780,6 +781,7 @@ public struct AppShellView: View {
             currentUserId: userId
         )
         viewModel.onSignInAgain = { appState.showSessionExpired() }
+        viewModel.onWeekMathChanged = { [weak appState] in appState?.requestWeekRecompute() }
         viewModel.fundNames = appState.fundNames
         transactionsViewModel = viewModel
     }
@@ -799,6 +801,7 @@ public struct AppShellView: View {
             role: role,
             userId: userId
         ))
+        review.onWeekMathChanged = { [weak appState] in appState?.requestWeekRecompute() }
         review.fundNames = appState.fundNames
         reviewViewModel = review
     }
@@ -820,7 +823,13 @@ public struct AppShellView: View {
             role: role,
             userId: userId
         ))
+        funds.onWeekMathChanged = { [weak appState] in appState?.requestWeekRecompute() }
         funds.fundNames = appState.fundNames
         fundsViewModel = funds
+        // After a background recompute ran, the Funds figures
+        // refresh through the existing full reload (the debt card
+        // reads the stored closes it just rewrote); Home's view
+        // model is owned by AppState directly and refreshes there.
+        appState.onWeekRecomputed = { [weak funds] in Task { await funds?.refresh() } }
     }
 }
