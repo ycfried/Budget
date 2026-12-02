@@ -1361,10 +1361,11 @@ extension RPCClient {
 
     // MARK: - Conflicting merchant rules (build 140, owner Dec 2,
     // 2026 — TOIREM / TOIREMORG). Server patch:
-    // server-patch/merchant-rule-conflicts.sql. Detection flags
+    // supabase/merchant-rule-conflicts.sql. Detection flags
     // pairs whose squashed patterns overlap and which disagree
-    // on display name or fixed kind; nothing here merges or
-    // deletes a rule.
+    // on display name or fixed kind; the app never merges or
+    // deletes on its own — Merge is the owner's explicit tap on
+    // one pair (owner, Dec 2, 2026).
 
     /// `detect_merchant_rule_conflicts(p_household_id)`: refreshes
     /// the pending flags for the household and returns them.
@@ -1380,6 +1381,18 @@ extension RPCClient {
     public func resolveMerchantRuleConflict(pConflictId: UUID) async throws {
         try await callVoid(name: "resolve_merchant_rule_conflict", params: [
             "p_conflict_id": pConflictId.uuidString,
+        ])
+    }
+
+    /// `merge_merchant_rule_conflict(p_conflict_id,
+    /// p_winner_rule_id)`: "Merge" (owner, Dec 2, 2026) — the
+    /// human picked one rule to keep; the other rule's pattern
+    /// becomes an extra spelling of the kept rule, and the pair
+    /// is marked 'merged'. Admin-only. One atomic server call.
+    public func mergeMerchantRuleConflict(pConflictId: UUID, pWinnerRuleId: UUID) async throws {
+        try await callVoid(name: "merge_merchant_rule_conflict", params: [
+            "p_conflict_id": pConflictId.uuidString,
+            "p_winner_rule_id": pWinnerRuleId.uuidString,
         ])
     }
 

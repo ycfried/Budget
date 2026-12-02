@@ -43,6 +43,9 @@ public struct ReviewView: View {
     /// editor is open. The editor gets transaction: nil and the
     /// rule's id as its target, so it opens that exact rule.
     @State private var editingConflictRule: MerchantRule?
+    /// The conflict the Merge picker is open for (owner, Dec 2,
+    /// 2026 — Merge option): nil when no picker is open.
+    @State private var mergingConflict: MerchantRuleConflict?
     /// Resolved Duplicates starts COLLAPSED (build 52): the list
     /// dominated the page and every row repeated the same line.
     @State private var resolvedExpanded = false
@@ -100,6 +103,19 @@ public struct ReviewView: View {
                 onSaved: { Task { await viewModel.refresh() } },
                 onRemoved: { Task { await viewModel.refresh() } }
             ))
+        }
+        .sheet(item: $mergingConflict) { conflict in
+            MergeRuleConflictSheet(
+                conflict: conflict,
+                ruleA: viewModel.merchantRules.first { $0.id == conflict.ruleAId },
+                ruleB: viewModel.merchantRules.first { $0.id == conflict.ruleBId },
+                onMerge: { winner in
+                    mergingConflict = nil
+                    Task { await viewModel.mergeRuleConflict(conflict, winningRule: winner) }
+                },
+                onClose: { mergingConflict = nil }
+            )
+            .presentationDetents([.medium])
         }
     }
 
@@ -325,8 +341,9 @@ public struct ReviewView: View {
     /// (build 140, owner Dec 2, 2026 — TOIREM / TOIREMORG): one
     /// rule's pattern contains the other's, and they stamp a
     /// different name or kind. The app only ever suggests — the
-    /// pair sits here for a human call: Keep Both, or tap a rule
-    /// to fix it in the editor. NEVER auto-merges or auto-deletes.
+    /// pair sits here for a human call: Keep Both, Merge into one
+    /// rule, or tap a rule to fix it in the editor. NEVER
+    /// auto-merges or auto-deletes.
     /// Sits right after Possibly Same Merchant — it is the same
     /// kind of one-tap review. No Show More: a conflicting pair
     /// is rare, so the list stays short.
@@ -348,6 +365,9 @@ public struct ReviewView: View {
                         ruleB: viewModel.merchantRules.first { $0.id == conflict.ruleBId },
                         onKeepBoth: {
                             Task { await viewModel.resolveRuleConflict(conflict) }
+                        },
+                        onMerge: {
+                            mergingConflict = conflict
                         },
                         onEditRule: { rule in
                             editingConflictRule = rule
@@ -1177,21 +1197,27 @@ public struct MerchantPairCard: View {
 /// 2026 — TOIREM / TOIREMORG): two rules that can match the same
 /// merchant but disagree on the name or the kind, the reason the
 /// server flagged them, and the human's call — "Keep Both" when
-/// both rules are wanted, or tap a rule to fix it in the editor.
-/// The app only ever suggests — never auto-merges, never
-/// auto-deletes a rule.
+/// both rules are wanted, "Merge" to fold them into one rule, or
+/// tap a rule to fix it in the editor. The app only ever
+/// suggests — never auto-merges, never auto-deletes a rule.
+/// Merge is the ink outline beside solid-blue Keep Both (standing
+/// button rule: no two adjacent buttons share a colour or
+/// treatment). Merge only shows when both rules still exist — a
+/// rule that is gone cannot be merged.
 public struct MerchantRuleConflictCard: View {
     public let conflict: MerchantRuleConflict
     public let ruleA: MerchantRule?
     public let ruleB: MerchantRule?
     public let onKeepBoth: () -> Void
+    public let onMerge: () -> Void
     public let onEditRule: (MerchantRule) -> Void
 
-    public init(conflict: MerchantRuleConflict, ruleA: MerchantRule?, ruleB: MerchantRule?, onKeepBoth: @escaping () -> Void, onEditRule: @escaping (MerchantRule) -> Void) {
+    public init(conflict: MerchantRuleConflict, ruleA: MerchantRule?, ruleB: MerchantRule?, onKeepBoth: @escaping () -> Void, onMerge: @escaping () -> Void, onEditRule: @escaping (MerchantRule) -> Void) {
         self.conflict = conflict
         self.ruleA = ruleA
         self.ruleB = ruleB
         self.onKeepBoth = onKeepBoth
+        self.onMerge = onMerge
         self.onEditRule = onEditRule
     }
 
@@ -1257,18 +1283,108 @@ public struct MerchantRuleConflictCard: View {
             Text(conflict.reason)
                 .font(.system(size: 14))
                 .foregroundStyle(DesignTokens.muted)
-            Button {
-                onKeepBoth()
-            } label: {
-                Text("Keep Both")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(maxWidth: .infinity)
+            if ruleA != nil && ruleB != nil {
+                HStack(spacing: 12) {
+                    Button {
+                        onKeepBoth()
+                    } label: {
+                        Text("Keep Both")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    FundsInkOutlineButton("Merge") {
+                        onMerge()
+                    }
+                }
+            } else {
+                Button {
+                    onKeepBoth()
+                } label: {
+                    Text("Keep Both")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PrimaryButtonStyle())
             }
-            .buttonStyle(PrimaryButtonStyle())
         }
         .padding(12)
         .background(DesignTokens.inset)
         .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// "Merge" picker for one conflicting pair (owner, Dec 2, 2026):
+/// the two rules, the owner taps the one to KEEP, then Merge
+/// confirms. The other rule's pattern becomes an extra spelling
+/// of the kept rule — old rows re-apply and new rows match under
+/// the kept name — and nothing is deleted. The first rule is
+/// pre-selected, so Merge always has a winner and is never a
+/// button that does nothing.
+public struct MergeRuleConflictSheet: View {
+    public let conflict: MerchantRuleConflict
+    public let ruleA: MerchantRule?
+    public let ruleB: MerchantRule?
+    public let onMerge: (MerchantRule) -> Void
+    public let onClose: () -> Void
+    @State private var selectedWinnerId: UUID?
+
+    public init(conflict: MerchantRuleConflict, ruleA: MerchantRule?, ruleB: MerchantRule?, onMerge: @escaping (MerchantRule) -> Void, onClose: @escaping () -> Void) {
+        self.conflict = conflict
+        self.ruleA = ruleA
+        self.ruleB = ruleB
+        self.onMerge = onMerge
+        self.onClose = onClose
+        self._selectedWinnerId = State(initialValue: ruleA?.id ?? ruleB?.id)
+    }
+
+    /// One rule as a line, same wording as the conflict card:
+    /// "TOIREM" — Shows as TOIREM · Counts as Charity · Includes.
+    private func ruleLine(for rule: MerchantRule) -> String {
+        var parts: [String] = ["Shows as \(TransactionFormatting.displayMerchant(rule.displayName))"]
+        if let kind = rule.fixedKind {
+            parts.append("Counts as \(kind.capitalized)")
+        }
+        parts.append(rule.matchType == "includes" ? "Includes" : "Exact")
+        return "\"\(rule.patternText)\" — \(parts.joined(separator: " · "))"
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(title: "Merge Rules", onClose: onClose)
+            Text("Pick the rule to keep. The other rule keeps matching its own pattern, under the kept name. Nothing is deleted.")
+                .font(.system(size: 14))
+                .foregroundStyle(DesignTokens.muted)
+            ForEach([ruleA, ruleB].compactMap { $0 }) { rule in
+                Button { selectedWinnerId = rule.id } label: {
+                    HStack(spacing: 10) {
+                        TransactionIconView(merchant: rule.displayName, size: 32)
+                        Text(ruleLine(for: rule))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
+                            .multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: selectedWinnerId == rule.id ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 20))
+                            .foregroundStyle(selectedWinnerId == rule.id ? DesignTokens.primary : DesignTokens.muted)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Button {
+                if let winner = [ruleA, ruleB].compactMap({ $0 }).first(where: { $0.id == selectedWinnerId }) {
+                    onMerge(winner)
+                }
+            } label: {
+                Text("Merge")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            Spacer()
+        }
+        .padding()
     }
 }
 
