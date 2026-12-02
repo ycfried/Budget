@@ -1125,7 +1125,7 @@ public struct FundTopupsHistory: View {
         viewModel.fundLedger.filter { entry in
             guard entry.amountCents > 0 else { return false }
             switch entry.kind {
-            case "release", "set_aside", "reversal":
+            case "release", "set_aside", "reversal", "allowance_transfer":
                 return true
             case "adjustment":
                 return !entry.note.hasPrefix("Manual top-up")
@@ -1348,6 +1348,7 @@ public struct FundTopupsHistory: View {
             switch entry.kind {
             case "release": return "Surplus Released"
             case "set_aside": return "Set Aside"
+            case "allowance_transfer": return "From Allowance"
             case "reversal": return "Reversal"
             default: return "Adjustment"
             }

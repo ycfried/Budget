@@ -311,6 +311,251 @@ public struct PayDebtForm: View {
     }
 }
 
+// MARK: - Pay debt from this week's allowance (owner, Dec 2, 2026)
+//
+// Allowance as a funding source, item 1: pay the carried debt
+// down from THIS WEEK'S allowance instead of the fund. The money
+// leaves the week's allowance (Available drops by the amount)
+// and the debt drops by the same amount. Modeled on PayDebtForm:
+// the amount field, a note, a preview, and a centered
+// confirmation alert. The cap is visible — this week's Available
+// is shown above the field — and the form refuses above the
+// remaining debt or above this week's Available (the view model
+// checks again, and the RPC refuses above either, plus its
+// server-side capacity ceiling).
+
+public struct PayDebtFromAllowanceForm: View {
+    @ObservedObject public var viewModel: FundsViewModel
+    /// The debt's CURRENT display name (e.g. "Overspent (Past)"
+    /// when renamed) — the heading and buttons read it, never a
+    /// hardcoded default (build 41).
+    public let debtName: String
+    /// Closes the form back to the Funds list (owned by FundsView).
+    public var onClose: () -> Void = {}
+    @State private var amountText = ""
+    @State private var note = ""
+    @State private var fieldError: String?
+    @State private var showConfirm = false
+    @State private var pendingCents: Int?
+    @FocusState private var keyboardFocused: Bool
+
+    public init(viewModel: FundsViewModel, debtName: String, onClose: @escaping () -> Void = {}) {
+        self.viewModel = viewModel
+        self.debtName = debtName
+        self.onClose = onClose
+    }
+
+    private var amountCents: Int? { MoneyFormat.parseDollarsStrict(amountText) }
+
+    private var availableCents: Int? { viewModel.debtWeek?.availableCents }
+
+    /// The preview line: what leaves the week's allowance and what
+    /// the debt becomes. Client-side only — the server's remaining
+    /// debt (returned by the RPC) is authoritative.
+    private var previewText: String? {
+        guard let cents = amountCents, cents > 0,
+              let debt = viewModel.debtBalanceCents else { return nil }
+        return "\(MoneyFormat.formatCents(cents)) leaves this week's allowance, debt becomes \(MoneyFormat.formatCents(max(0, debt - cents)))."
+    }
+
+    public var body: some View {
+        FundsCard {
+            VStack(alignment: .leading, spacing: 12) {
+                FundsHeading("Pay \(debtName) from Allowance")
+                FundsMuted("Lowers the \(debtName) and this week's allowance.")
+                if let availableCents {
+                    FundsMuted("This week's allowance: \(MoneyFormat.formatCents(availableCents)).")
+                }
+                FundsMoneyField("Amount", text: $amountText, focus: $keyboardFocused)
+                VStack(alignment: .leading, spacing: 4) {
+                    FieldLabel("Note")
+                    FundsTextField("", text: $note, focus: $keyboardFocused)
+                }
+                if let previewText {
+                    FundsMuted(previewText)
+                }
+                if let fieldError {
+                    FundsErrorBox(fieldError)
+                }
+                FundsPrimaryButton("Pay \(debtName)") {
+                    guard let cents = amountCents, cents > 0 else {
+                        fieldError = "Enter a valid amount."
+                        return
+                    }
+                    if let debt = viewModel.debtBalanceCents, cents > debt {
+                        fieldError = "That is more than the \(MoneyFormat.formatCents(debt)) debt left."
+                        return
+                    }
+                    if let availableCents, cents > availableCents {
+                        fieldError = "That is more than the \(MoneyFormat.formatCents(availableCents)) left in this week's allowance."
+                        return
+                    }
+                    fieldError = nil
+                    pendingCents = cents
+                    showConfirm = true
+                }
+            }
+        }
+        .alert(
+            "Pay \(debtName) from Allowance",
+            isPresented: $showConfirm
+        ) {
+            Button(TitleCase.apply(to: "Pay \(debtName)")) {
+                Task { await record() }
+            }
+            Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
+        } message: {
+            if let pendingCents {
+                Text(previewText ?? "Pay \(MoneyFormat.formatCents(pendingCents)) toward the carried debt?")
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { keyboardFocused = false }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
+            }
+        }
+    }
+
+    private func record() async {
+        guard let cents = pendingCents else { return }
+        do {
+            _ = try await viewModel.payDebtFromAllowance(amountCents: cents, note: note.trimmingCharacters(in: .whitespaces))
+            amountText = ""
+            note = ""
+            pendingCents = nil
+        } catch let error as OnBudgetError {
+            viewModel.alertTitle = "Could Not Pay \(debtName)"
+            viewModel.alertMessage = error.displayMessage
+        } catch {
+            viewModel.alertTitle = "Could Not Pay \(debtName)"
+            viewModel.alertMessage = OnBudgetError.displayMessage(for: error)
+        }
+    }
+}
+
+// MARK: - Add to Extra Spending from this week's allowance (owner, Dec 2, 2026)
+//
+// Allowance as a funding source, item 2: a ONE-TIME transfer from
+// this week's allowance into the Extra Spending fund. Unlike the
+// weekly set-aside (which lands at the week close), this credits
+// the fund IMMEDIATELY and drops this week's Available
+// immediately. Modeled on PayDebtForm: the amount field, a note,
+// a preview, and a centered confirmation alert. The cap is
+// visible — this week's Available is shown above the field —
+// and the form refuses above it (the view model checks again,
+// and the RPC refuses above it, plus its server-side capacity
+// ceiling).
+
+public struct AddFromAllowanceForm: View {
+    @ObservedObject public var viewModel: FundsViewModel
+    /// The fund's CURRENT display name (e.g. "Extra Spending"
+    /// when renamed) — the heading and buttons read it, never a
+    /// hardcoded default (build 41).
+    public let fundName: String
+    /// Closes the form back to the Funds list (owned by FundsView).
+    public var onClose: () -> Void = {}
+    @State private var amountText = ""
+    @State private var note = ""
+    @State private var fieldError: String?
+    @State private var showConfirm = false
+    @State private var pendingCents: Int?
+    @FocusState private var keyboardFocused: Bool
+
+    public init(viewModel: FundsViewModel, fundName: String, onClose: @escaping () -> Void = {}) {
+        self.viewModel = viewModel
+        self.fundName = fundName
+        self.onClose = onClose
+    }
+
+    private var amountCents: Int? { MoneyFormat.parseDollarsStrict(amountText) }
+
+    private var availableCents: Int? { viewModel.debtWeek?.availableCents }
+
+    /// The preview line: what leaves the week's allowance and what
+    /// the fund gains. Client-side only — the server's remaining
+    /// Available (returned by the RPC) is authoritative.
+    private var previewText: String? {
+        guard let cents = amountCents, cents > 0 else { return nil }
+        return "\(MoneyFormat.formatCents(cents)) leaves this week's allowance, \(fundName) gains \(MoneyFormat.formatCents(cents))."
+    }
+
+    public var body: some View {
+        FundsCard {
+            VStack(alignment: .leading, spacing: 12) {
+                FundsHeading("Add to \(fundName) from Allowance")
+                FundsMuted("Moves money from this week's allowance into \(fundName) right away.")
+                if let availableCents {
+                    FundsMuted("This week's allowance: \(MoneyFormat.formatCents(availableCents)).")
+                }
+                FundsMoneyField("Amount", text: $amountText, focus: $keyboardFocused)
+                VStack(alignment: .leading, spacing: 4) {
+                    FieldLabel("Note")
+                    FundsTextField("", text: $note, focus: $keyboardFocused)
+                }
+                if let previewText {
+                    FundsMuted(previewText)
+                }
+                if let fieldError {
+                    FundsErrorBox(fieldError)
+                }
+                FundsPrimaryButton("Add to \(fundName)") {
+                    guard let cents = amountCents, cents > 0 else {
+                        fieldError = "Enter a valid amount."
+                        return
+                    }
+                    if let availableCents, cents > availableCents {
+                        fieldError = "That is more than the \(MoneyFormat.formatCents(availableCents)) left in this week's allowance."
+                        return
+                    }
+                    fieldError = nil
+                    pendingCents = cents
+                    showConfirm = true
+                }
+            }
+        }
+        .alert(
+            "Add to \(fundName) from Allowance",
+            isPresented: $showConfirm
+        ) {
+            Button(TitleCase.apply(to: "Add to \(fundName)")) {
+                Task { await record() }
+            }
+            Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
+        } message: {
+            if let pendingCents {
+                Text(previewText ?? "Add \(MoneyFormat.formatCents(pendingCents)) to \(fundName)?")
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { keyboardFocused = false }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.primary)
+            }
+        }
+    }
+
+    private func record() async {
+        guard let cents = pendingCents else { return }
+        do {
+            _ = try await viewModel.addToFundFromAllowance(amountCents: cents, note: note.trimmingCharacters(in: .whitespaces))
+            amountText = ""
+            note = ""
+            pendingCents = nil
+        } catch let error as OnBudgetError {
+            viewModel.alertTitle = "Could Not Add to \(fundName)"
+            viewModel.alertMessage = error.displayMessage
+        } catch {
+            viewModel.alertTitle = "Could Not Add to \(fundName)"
+            viewModel.alertMessage = OnBudgetError.displayMessage(for: error)
+        }
+    }
+}
+
 // MARK: - Debt management: Clear + Adjust in ONE sheet (build 70)
 //
 // Owner, Nov 24, 2026: the "Edit Overspent (Past)" screen was

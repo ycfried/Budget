@@ -1062,6 +1062,61 @@ extension RPCClient {
         return try await callScalar(name: "pay_debt_from_fund", params: params)
     }
 
+    /// `pay_debt_from_allowance(p_household_id, p_amount_cents,
+    /// p_note, p_available_cents)` (owner, Dec 2, 2026 — allowance
+    /// as a funding source): pay the carried debt down from THIS
+    /// WEEK'S allowance instead of the fund. Parallel to
+    /// `payDebtFromFund` — same debt guards (positive, ≤ remaining
+    /// debt), plus the RPC refuses when the amount exceeds this
+    /// week's Available (the caller passes the fresh compute-week
+    /// figure — never let a manual payment drive Available
+    /// negative) and when it exceeds the server's capacity ceiling
+    /// (base less the effective rule payment less the set-aside
+    /// less allowance already out this week). Records a
+    /// `debt_payments` row with source 'allowance', this week, +
+    /// audit. Returns the remaining debt in cents.
+    public func payDebtFromAllowance(
+        pHouseholdId: UUID,
+        pAmountCents: Int,
+        pNote: String,
+        pAvailableCents: Int
+    ) async throws -> Int {
+        let params: [String: Any] = [
+            "p_household_id": pHouseholdId.uuidString,
+            "p_amount_cents": pAmountCents,
+            "p_note": pNote,
+            "p_available_cents": pAvailableCents,
+        ]
+        return try await callScalar(name: "pay_debt_from_allowance", params: params)
+    }
+
+    /// `transfer_allowance_to_fund(p_household_id, p_amount_cents,
+    /// p_note, p_available_cents)` (owner, Dec 2, 2026 — allowance
+    /// as a funding source): a ONE-TIME transfer from this week's
+    /// allowance to the Extra Spending fund. Unlike the weekly
+    /// set-aside (which lands at the week close), this credits the
+    /// fund IMMEDIATELY — the `fund_ledger` row (kind
+    /// 'allowance_transfer') IS the credit — and compute-week
+    /// deducts it from this week's Available immediately. Refused
+    /// when the amount exceeds this week's Available (the caller
+    /// passes the fresh compute-week figure) or the server's
+    /// capacity ceiling. Returns the remaining Available for this
+    /// week, in cents.
+    public func transferAllowanceToFund(
+        pHouseholdId: UUID,
+        pAmountCents: Int,
+        pNote: String,
+        pAvailableCents: Int
+    ) async throws -> Int {
+        let params: [String: Any] = [
+            "p_household_id": pHouseholdId.uuidString,
+            "p_amount_cents": pAmountCents,
+            "p_note": pNote,
+            "p_available_cents": pAvailableCents,
+        ]
+        return try await callScalar(name: "transfer_allowance_to_fund", params: params)
+    }
+
     /// `clear_debt(p_household_id, p_note)` (`debt-fund.sql` §7).
     /// Admin only. Erases the balance — no money moves — and audits
     /// it. Refused when there is no debt to clear. Returns the
