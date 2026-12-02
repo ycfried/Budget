@@ -58,11 +58,13 @@
 --                              resolve_duplicate_candidate (guarded); NOT
 --                              duplicated inside carry_merge_state.
 --   Deliberately NOT carried:
---     kind — the auto-merge requires kind equality, so there is nothing
---            to carry there; kind OVERRIDES live on merchant_rules
---            .fixed_kind, which reaches both rows via squash matching
---            (apply_merchant_rule_to_rows / matchMerchantRule tier 2).
---            A direct reclassification (reclassify_transaction /
+--     kind — EXCEPT the expense case (Dec 1, 2026): an email row
+--            tagged kind='expense' (rule or manual) folding into a
+--            charge bank row is the SAME purchase, so the kept row
+--            takes kind='expense' (see the expense block inside
+--            carry_merge_state). Every OTHER kind mismatch still
+--            refuses the merge upstream (bank_email_merge_check) —
+--            a direct reclassification (reclassify_transaction /
 --            mark_transaction_charity) makes the kinds differ and the
 --            auto-merge correctly refuses (ambiguity -> human review);
 --            the manual merge keeps the canonical row's kind.
@@ -75,6 +77,11 @@
 --            kept row accrues on its own via the ingest hook
 --            (accrueCharityForIncomeTx after insert / on transition),
 --            so exactly one active accrual survives.
+--     recurring_expenses — an expense record on the folded row
+--            re-points to the kept row (kept-row-wins: if the kept
+--            row already has its own record, the folded row's is
+--            redundant and is dropped, never duplicated). See the
+--            expense block inside carry_merge_state.
 --     merchant_rules (display name, fixed kind, P2P method, icon,
 --            scope) — household-level, keyed by merchant; they apply
 --            to both rows via squash matching, so nothing is lost.
@@ -91,6 +98,12 @@
 -- as-is: their merchants_related_for_merge / bank_email_merge_check
 -- are also stale vs live (live has a 5-arg scope-aware relatedness).
 -- Apply ONLY this file live.
+--
+-- EXPENSE-AWARE EXTENSION (Dec 1, 2026 — all-banks-expense-aware-merge):
+-- carry_merge_state also carries kind='expense' + the RecurringExpense
+-- record when the folded row is an expense and the kept row is a
+-- charge. The kind-allowance itself lives in bank_email_merge_check
+-- (supabase/all-banks-expense-aware-merge.sql).
 --
 -- APPLY: via the Supabase dashboard SQL editor or the supabase_sql
 -- helper, then run the backfill (section 3) and verify the Mackenzie
@@ -144,6 +157,36 @@ begin
   end if;
   if v_keep.original_purchase_id is null and v_fold.original_purchase_id is not null then
     v_carried := array_append(v_carried, 'original_purchase_id');
+  end if;
+
+  -- Expense (Dec 1, 2026 — expense-aware merge): the folded row may
+  -- be an expense (rule- or manually tagged) while the kept row is a
+  -- plain charge for the SAME purchase. Only the expense case crosses
+  -- kinds (bank_email_merge_check enforces that upstream). The kept
+  -- row takes kind='expense' so the purchase still reads as an
+  -- expense everywhere, and its RecurringExpense record re-points
+  -- to the kept row — never duplicated (one record per merchant).
+  -- Kept-row-wins: if the kept row already has its own expense
+  -- record, the folded row's is redundant and is dropped.
+  -- NOTE on refund links: repoint_refund_links only accepts a
+  -- charge/fund_charge target, so once the kept row becomes an
+  -- expense, merge_bank_email_pair's guard unlinks (rather than
+  -- re-points) refunds that pointed at the folded row — consistent
+  -- with tag_transaction_expense, which clears the refund link when
+  -- a row is tagged an expense.
+  if v_fold.kind = 'expense' and v_keep.kind = 'charge' then
+    update public.transactions set kind = 'expense' where id = p_keep_id;
+    v_carried := array_append(v_carried, 'kind=expense');
+  end if;
+  select count(*) into v_n from public.recurring_expenses where transaction_id = p_keep_id;
+  if v_n = 0 then
+    update public.recurring_expenses set transaction_id = p_keep_id where transaction_id = p_fold_id;
+    get diagnostics v_n = row_count;
+    if v_n > 0 then v_carried := array_append(v_carried, 'recurring_expenses(' || v_n::text || ')'); end if;
+  else
+    delete from public.recurring_expenses where transaction_id = p_fold_id;
+    get diagnostics v_n = row_count;
+    if v_n > 0 then v_carried := array_append(v_carried, 'recurring_expenses(dropped ' || v_n::text || ' redundant)'); end if;
   end if;
 
   -- Split allocations: move only when the kept row has none of its own.
