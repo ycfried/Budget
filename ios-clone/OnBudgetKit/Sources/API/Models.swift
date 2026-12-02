@@ -612,6 +612,13 @@ public struct WeekResult: Equatable, Codable {
     public let debtPaymentCents: Int?
     public let chargesCents: Int
     public let availableCents: Int
+    /// The weekly set-aside for Extra Spending this week, in cents
+    /// (owner, Dec 2, 2026 — spec §3.9): compute-week already
+    /// deducted it from `baseAvailableCents` and `availableCents`
+    /// for open weeks (0 for closed weeks, whose snapshots are
+    /// frozen). The sheet shows it as its own deduction row so the
+    /// reconciliation adds up. 0 on older servers.
+    public let weeklySetAsideCents: Int
     public let weekLocked: Bool
     public let pendingRefundExcludedCents: Int
     public let unlinkedExcessCents: Int
@@ -625,6 +632,7 @@ public struct WeekResult: Equatable, Codable {
         case debtPaymentCents = "debt_payment_cents"
         case chargesCents = "charges_cents"
         case availableCents = "available_cents"
+        case weeklySetAsideCents = "weekly_set_aside_cents"
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
@@ -641,6 +649,7 @@ public struct WeekResult: Equatable, Codable {
         case debtPaymentCents = "debt_payment_cents"
         case chargesCents = "charges_cents"
         case availableCents = "available_cents"
+        case weeklySetAsideCents = "weekly_set_aside_cents"
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
@@ -666,6 +675,7 @@ public struct WeekResult: Equatable, Codable {
         self.debtPaymentCents = flat.debtPaymentCents
         self.chargesCents = flat.chargesCents
         self.availableCents = flat.availableCents
+        self.weeklySetAsideCents = flat.weeklySetAsideCents
         self.weekLocked = flat.weekLocked
         self.pendingRefundExcludedCents = flat.pendingRefundExcludedCents
         self.unlinkedExcessCents = flat.unlinkedExcessCents
@@ -675,7 +685,7 @@ public struct WeekResult: Equatable, Codable {
         weekStart: String, baseAvailableCents: Int, tempCents: Int,
         carriedDebtCents: Int, chargesCents: Int, availableCents: Int,
         weekLocked: Bool, pendingRefundExcludedCents: Int, unlinkedExcessCents: Int,
-        overrideCents: Int? = nil, debtPaymentCents: Int? = nil
+        overrideCents: Int? = nil, debtPaymentCents: Int? = nil, weeklySetAsideCents: Int = 0
     ) {
         self.weekStart = weekStart
         self.baseAvailableCents = baseAvailableCents
@@ -685,6 +695,7 @@ public struct WeekResult: Equatable, Codable {
         self.debtPaymentCents = debtPaymentCents
         self.chargesCents = chargesCents
         self.availableCents = availableCents
+        self.weeklySetAsideCents = weeklySetAsideCents
         self.weekLocked = weekLocked
         self.pendingRefundExcludedCents = pendingRefundExcludedCents
         self.unlinkedExcessCents = unlinkedExcessCents
@@ -712,7 +723,13 @@ public struct WeekResult: Equatable, Codable {
     /// deduction, which would no longer add up (the week's
     /// available amount is B − P, not B − D). A nil payment means
     /// the old server: the old rows, exactly as before.
-    public func sheetRows(baseAllowanceCents: Int?) -> [WeekSheetRow] {
+    ///
+    /// Weekly set-aside (owner, Dec 2, 2026 — spec §3.9): when the
+    /// server reports one, the sheet shows it as its own deduction
+    /// row, and the Base Allowance row appears too — otherwise Base
+    /// − Debt would not add up to the (net) Allowance. `fundName`
+    /// is the fund's display name for the row label.
+    public func sheetRows(baseAllowanceCents: Int?, fundName: String = "Extra Spending") -> [WeekSheetRow] {
         let overrideDelta: Int
         if let override = overrideCents, let base = baseAllowanceCents, !weekLocked {
             overrideDelta = override - base
@@ -738,7 +755,7 @@ public struct WeekResult: Equatable, Codable {
         // Balance in every week, and in a breakdown week it is the
         // total the Base / Temporary / Debt Payment rows add up to.
         rows.append(WeekSheetRow(label: "Allowance", cents: availableCents + chargesCents))
-        if let base = baseAllowanceCents, hasTemp || hasTempDecrease || hasDebt {
+        if let base = baseAllowanceCents, hasTemp || hasTempDecrease || hasDebt || weeklySetAsideCents > 0 {
             rows.append(WeekSheetRow(label: "Base Allowance", cents: base))
         }
         if hasTemp {
@@ -751,6 +768,13 @@ public struct WeekResult: Equatable, Codable {
             rows.append(WeekSheetRow(label: "Debt Payment", cents: debtPayment!, isDeduction: true))
         } else if hasDebt && debtPayment == nil {
             rows.append(WeekSheetRow(label: "Carried Debt", cents: carriedDebtCents, isDeduction: true))
+        }
+        // Weekly set-aside (owner, Dec 2, 2026 — spec §3.9): the
+        // Allowance row is already net of it (compute-week), so it
+        // appears here as a deduction — otherwise the rows would
+        // not add up to Allowance.
+        if weeklySetAsideCents > 0 {
+            rows.append(WeekSheetRow(label: "Set Aside for \(fundName)", cents: weeklySetAsideCents, isDeduction: true))
         }
         rows.append(WeekSheetRow(label: "Spent", cents: chargesCents))
         rows.append(WeekSheetRow(label: "Balance", cents: availableCents))
@@ -770,8 +794,14 @@ public struct WeekResult: Equatable, Codable {
     /// old (no debt payment reported) or when nothing was paid this
     /// week (P == 0: the week keeps the full base, so there is no
     /// math to explain) or when the stored base is unknown.
+    /// Weekly set-aside (owner, Dec 2, 2026 — spec §3.9): nil when
+    /// one is set, too — the line would need a third term and would
+    /// not fit on one line (the simple hero renders it with
+    /// lineLimit(1) and no shrink, so it would clip). The Weekly
+    /// sheet's rows explain the week instead.
     public func debtMathLine(baseAllowanceCents: Int?) -> String? {
-        guard let payment = debtPaymentCents, payment > 0,
+        guard weeklySetAsideCents == 0,
+              let payment = debtPaymentCents, payment > 0,
               let base = baseAllowanceCents else { return nil }
         return "Base \(MoneyFormat.formatCents(base)) − Debt \(MoneyFormat.formatCents(payment)) = \(MoneyFormat.formatCents(baseAvailableCents))"
     }
@@ -803,6 +833,7 @@ private struct WeekResultFlat: Decodable {
     let debtPaymentCents: Int?
     let chargesCents: Int
     let availableCents: Int
+    let weeklySetAsideCents: Int
     let weekLocked: Bool
     let pendingRefundExcludedCents: Int
     let unlinkedExcessCents: Int
@@ -816,6 +847,7 @@ private struct WeekResultFlat: Decodable {
         case debtPaymentCents = "debt_payment_cents"
         case chargesCents = "charges_cents"
         case availableCents = "available_cents"
+        case weeklySetAsideCents = "weekly_set_aside_cents"
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
@@ -832,6 +864,7 @@ private struct WeekResultFlat: Decodable {
         self.debtPaymentCents = try container.decodeIfPresent(Int.self, forKey: .debtPaymentCents)
         self.chargesCents = try container.decode(Int.self, forKey: .chargesCents)
         self.availableCents = try container.decode(Int.self, forKey: .availableCents)
+        self.weeklySetAsideCents = try container.decodeIfPresent(Int.self, forKey: .weeklySetAsideCents) ?? 0
         self.weekLocked = try container.decodeIfPresent(Bool.self, forKey: .weekLocked) ?? false
         self.pendingRefundExcludedCents = try container.decodeIfPresent(Int.self, forKey: .pendingRefundExcludedCents) ?? 0
         self.unlinkedExcessCents = try container.decodeIfPresent(Int.self, forKey: .unlinkedExcessCents) ?? 0

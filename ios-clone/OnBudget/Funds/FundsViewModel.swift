@@ -355,6 +355,14 @@ public final class FundsViewModel: ObservableObject {
     /// to $100. The Funds page shows $100.00 when this is nil.
     @Published public var largePurchaseThresholdCents: Int?
 
+    /// The weekly set-aside for Extra Spending, in cents (owner,
+    /// Dec 2, 2026 — spec §3.9): the one stored value behind both
+    /// editors (the allowance-settings field and the Calculator
+    /// line). Nil until loaded; the settings editor shows its
+    /// skeleton until then rather than a $0 that might overwrite a
+    /// real value. The server defaults it to $0.
+    @Published public var weeklySetAsideCents: Int?
+
     /// This week's effective total allowance (base less this week's
     /// debt payment, plus any temporary amount) — the figure the
     /// Spending face shows. Falls back to the stored base while the
@@ -1234,6 +1242,7 @@ public final class FundsViewModel: ObservableObject {
         // round trip to the Spending card's critical path).
         async let allowanceLoad = context.client.postgrest.householdAllowance(householdId: context.householdId)
         async let thresholdLoad = loadLargePurchaseThreshold()
+        async let setAsideLoad = loadWeeklySetAside()
         do {
             let allowance = try await allowanceLoad
             baseAllowanceCents = allowance.baseAllowanceCents
@@ -1245,6 +1254,16 @@ public final class FundsViewModel: ObservableObject {
             allowanceError = "Could not load your current allowance. Try again."
         }
         largePurchaseThresholdCents = await thresholdLoad
+        weeklySetAsideCents = await setAsideLoad
+    }
+
+    /// The weekly set-aside, fault-tolerant like the threshold
+    /// above: a missing column (migration not yet applied) reads as
+    /// nil — never a failed allowance card. The Calculator reads
+    /// the same column directly on open; this published copy is
+    /// what the allowance-settings field syncs from.
+    private func loadWeeklySetAside() async -> Int? {
+        try? await context.client.postgrest.householdWeeklySetAsideCents(householdId: context.householdId)
     }
 
     /// The household's large-purchase threshold, fault-tolerant:
@@ -2018,6 +2037,11 @@ public final class FundsViewModel: ObservableObject {
         guard context.isAdmin else { return true }
         do {
             try await context.client.rpcs.setWeeklySetAside(pHouseholdId: context.householdId, pCents: cents)
+            // One stored value, two editors (owner, Dec 2, 2026 —
+            // §3.9): keep the published copy in step, so the
+            // allowance-settings field and the Funds detail read
+            // the new value at once, without waiting for a refresh.
+            weeklySetAsideCents = cents
             return true
         } catch {
             toast = Toast(message: userMessage(for: error), kind: .error)

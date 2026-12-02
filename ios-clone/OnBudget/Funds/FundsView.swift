@@ -821,12 +821,13 @@ public struct FundsView: View {
     // total allowance (build 42, owner Nov 17, 2026: the face
     // showed $400.00, the Total, while $74.78 was already spent).
     // The breakdown still reconciles with the Total row: Base ±
-    // Temporary increase/decrease − Debt Payment = Total. The
-    // Weekly Allowance editor + Temporary Allowance live INSIDE
-    // the section (build 33): the banner heads the section and the
-    // detail sits below it on plain white, so the whole thing reads
-    // as one group — the editor used to sit below the card, outside
-    // it.
+    // Temporary increase/decrease − Debt Payment − Set Aside = Total
+    // (the set-aside row appears only when one is set, owner Dec 2,
+    // 2026 — spec §3.9). The Weekly Allowance editor + Temporary
+    // Allowance live INSIDE the section (build 33): the banner heads
+    // the section and the detail sits below it on plain white, so the
+    // whole thing reads as one group — the editor used to sit below
+    // the card, outside it.
 
     /// The spending-funds block below the four built-in fund
     /// cards: one small card per active fund (own allowance,
@@ -1106,6 +1107,14 @@ public struct FundsView: View {
                         }
                         if let payment = viewModel.debtWeek?.debtPaymentCents, payment > 0 {
                             FundsBreakdownRow("Less \(FundSectionID.debt.displayName(customNames: appState.fundNames)) Payment", value: "−\(MoneyFormat.formatCents(payment))")
+                        }
+                        // Weekly set-aside (owner, Dec 2, 2026 —
+                        // spec §3.9): the Total is already net of
+                        // it (compute-week), so it appears here as
+                        // a deduction — otherwise Base + Top Ups −
+                        // Debt would not add up to Total.
+                        if let setAside = viewModel.weeklySetAsideCents, setAside > 0 {
+                            FundsBreakdownRow("Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))", value: "−\(MoneyFormat.formatCents(setAside))")
                         }
                         if let total = spendingTotalCents {
                             FundsBreakdownRow("Total", value: MoneyFormat.formatCents(total))

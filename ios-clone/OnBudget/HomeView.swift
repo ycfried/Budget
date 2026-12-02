@@ -3941,13 +3941,34 @@ public struct WeeklySheet: View {
     /// model cents stay positive. Purchases is a count, not money —
     /// same row shape, no dollar sign (owner, Nov 14, 2026).
     private var weeklyNumbersRows: [(label: String, value: String)] {
-        var rows = week.sheetRows(baseAllowanceCents: baseAllowanceCents).map { row in
+        var rows = week.sheetRows(
+            baseAllowanceCents: baseAllowanceCents,
+            fundName: FundSectionID.fund.displayName(customNames: appState.fundNames)
+        ).map { row in
             (label: row.label, value: MoneyFormat.string(cents: row.isDeduction ? -row.cents : row.cents))
         }
         if let purchases = purchasesThisWeek {
             rows.append((label: "Purchases", value: String(purchases)))
         }
         return rows
+    }
+
+    /// The ⓘ beside the Allowance row (owner, Dec 2, 2026 — spec
+    /// §3.9): the breakdown as ONE short sentence — the card face
+    /// stays clean, and the Weekly sheet's rows already reconcile,
+    /// so this is the plain-language summary, not a second
+    /// breakdown. Nil when no set-aside is set: nothing new to
+    /// explain, so no icon at all.
+    @State private var showingAllowanceInfo = false
+
+    private var allowanceInfoSentence: String? {
+        guard week.weeklySetAsideCents > 0, let base = baseAllowanceCents else { return nil }
+        let fundName = FundSectionID.fund.displayName(customNames: appState.fundNames)
+        let setAside = MoneyFormat.formatCents(week.weeklySetAsideCents)
+        if let payment = week.debtPaymentCents, payment > 0 {
+            return "\(MoneyFormat.formatCents(base)) allowance, less \(MoneyFormat.formatCents(payment)) debt payment and \(setAside) set aside for \(fundName)."
+        }
+        return "\(MoneyFormat.formatCents(base)) allowance, less \(setAside) set aside for \(fundName)."
     }
 
     /// The Funds view model, built on first need (see
@@ -3993,7 +4014,21 @@ public struct WeeklySheet: View {
             VStack(spacing: 0) {
                 ForEach(weeklyNumbersRows.indices, id: \.self) { index in
                     let row = weeklyNumbersRows[index]
-                    sheetRow(label: row.label, value: row.value)
+                    if index == 0, allowanceInfoSentence != nil {
+                        HStack(spacing: 4) {
+                            sheetRow(label: row.label, value: row.value)
+                            Button { showingAllowanceInfo = true } label: {
+                                Image(systemName: "info.circle")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.primary)
+                                    .hitArea44()
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("How the allowance is worked out")
+                        }
+                    } else {
+                        sheetRow(label: row.label, value: row.value)
+                    }
                     if index < weeklyNumbersRows.count - 1 {
                         SheetActionDivider()
                     }
@@ -4008,6 +4043,13 @@ public struct WeeklySheet: View {
                     .stroke(DesignTokens.border, lineWidth: 1)
             )
             .fundCardShadow()
+            .alert("Weekly Allowance", isPresented: $showingAllowanceInfo) {
+                Button("OK") {}
+            } message: {
+                if let sentence = allowanceInfoSentence {
+                    Text(sentence)
+                }
+            }
             // Walkthrough anchors (Nov 26, 2026): the numbers
             // card — the weeklyNumbers step and the weekClose
             // step both point here. The sheet fits without

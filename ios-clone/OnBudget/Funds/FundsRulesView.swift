@@ -574,12 +574,19 @@ public struct SpendingAllowanceSection: View {
     /// shape as the allowance field.
     @State private var thresholdText = ""
     @State private var thresholdError: String?
+    /// Weekly set-aside field (owner, Dec 2, 2026 — spec §3.9):
+    /// the same editor shape as the allowance field. One stored
+    /// value with the Calculator line — both write the same server
+    /// column, so the two can never disagree.
+    @State private var setAsideText = ""
+    @State private var setAsideError: String?
     /// Per-field explanations (owner, Nov 25, 2026): each label
     /// carries a small blue ⓘ that shows a short plain-language
     /// alert — the same pattern as CharityIncomeForm. No inline
     /// paragraphs; the explanations live behind the ⓘ.
     @State private var showingAllowanceInfo = false
     @State private var showingThresholdInfo = false
+    @State private var showingSetAsideInfo = false
     @State private var showingTempInfo = false
     /// True inside the Spending fund container: no card of its own.
     public let bare: Bool
@@ -627,6 +634,21 @@ public struct SpendingAllowanceSection: View {
         return pending != savedThreshold
     }
 
+    /// The saved weekly set-aside, in cents. Nil until loaded —
+    /// the editor shows its skeleton until then (see
+    /// allowanceContent), never a $0 that might overwrite a real
+    /// value on Apply.
+    private var savedSetAside: Int? { viewModel.weeklySetAsideCents }
+
+    private var setAsideCents: Int? {
+        MoneyFormat.parseDollarsStrict(setAsideText)
+    }
+
+    private var setAsideDiffers: Bool {
+        guard let pending = setAsideCents, let saved = savedSetAside else { return false }
+        return pending != saved
+    }
+
     private var pendingCents: Int? {
         MoneyFormat.parseDollarsStrict(allowanceText)
     }
@@ -656,9 +678,10 @@ public struct SpendingAllowanceSection: View {
             }
         }
         .accessibilityIdentifier("funds.spendingAllowance")
-        .onAppear { syncField(); syncThresholdField() }
+        .onAppear { syncField(); syncThresholdField(); syncSetAsideField() }
         .onChange(of: savedBase) { _, _ in syncField() }
         .onChange(of: savedThreshold) { _, _ in syncThresholdField() }
+        .onChange(of: savedSetAside) { _, _ in syncSetAsideField() }
         .appConfirmDialog(item: $confirmChange) { change in
             let message: String
             if let old = change.oldCents {
@@ -690,11 +713,27 @@ public struct SpendingAllowanceSection: View {
             if let base = savedBase {
                 if isAdmin {
                     allowanceEditor
+                    // Weekly set-aside (owner, Dec 2, 2026 — spec
+                    // §3.9): beside the allowance, same shape. The
+                    // skeleton while unloaded, never a $0 field —
+                    // an Apply on a $0 guess would overwrite a real
+                    // saved value.
+                    if savedSetAside != nil {
+                        setAsideEditor
+                    } else {
+                        VStack(alignment: .leading, spacing: 12) {
+                            SkeletonBlock(height: 20)
+                            SkeletonBlock(height: 52)
+                        }
+                    }
                     thresholdEditor
                 } else {
                     FundsBreakdownRow("Weekly Allowance", value: MoneyFormat.formatCents(base))
+                    if let setAside = savedSetAside {
+                        FundsBreakdownRow("Set Aside for \(viewModel.fundName)", value: MoneyFormat.formatCents(setAside))
+                    }
                     FundsBreakdownRow("Large Purchase Threshold", value: MoneyFormat.formatCents(savedThreshold))
-                    FundsMuted("Only the admin can change the weekly allowance and the large purchase threshold.")
+                    FundsMuted("Only the admin can change the weekly allowance, the amount set aside for \(viewModel.fundName), and the large purchase threshold.")
                 }
                 tempBlock
             } else if let error = viewModel.allowanceError {
@@ -724,6 +763,12 @@ public struct SpendingAllowanceSection: View {
 
     private func syncThresholdField() {
         thresholdText = String(format: "%.2f", Double(savedThreshold) / 100)
+    }
+
+    private func syncSetAsideField() {
+        if let saved = savedSetAside {
+            setAsideText = String(format: "%.2f", Double(saved) / 100)
+        }
     }
 
     /// The large-purchase threshold editor (Nov 16, 2026): the same
@@ -787,6 +832,70 @@ public struct SpendingAllowanceSection: View {
         }
         thresholdError = nil
         Task { await viewModel.setLargePurchaseThreshold(cents: cents) }
+    }
+
+    /// The weekly set-aside editor (owner, Dec 2, 2026 — spec
+    /// §3.9): the same shape as the allowance and threshold
+    /// editors (label on its own line, $ field + small Apply on
+    /// the row below, 52pt). One stored value with the Calculator
+    /// line — both write `households.weekly_set_aside_cents`
+    /// through the same RPC, so the two can never disagree. No
+    /// confirm dialog (like the threshold): the allowance's
+    /// confirm is for changing the week's budget going forward;
+    /// this is a smaller setting.
+    private var setAsideEditor: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text("Set Aside for \(viewModel.fundName)")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                Button(action: { showingSetAsideInfo = true }) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                        .hitArea44()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("About the amount set aside")
+            }
+            HStack(spacing: 10) {
+                DollarTextField(text: $setAsideText, placeholder: "0.00", maxWidth: .infinity, minHeight: 52)
+                FundsEditorPrimaryButton("Apply") {
+                    setAsideSaveTapped()
+                }
+                .frame(minHeight: 52)
+            }
+            if setAsideDiffers {
+                FundsMuted("Comes off the weekly allowance each week and goes to \(viewModel.fundName).")
+            } else if setAsideCents == nil {
+                FundsMuted("Enter a valid amount (empty is not 0).")
+            }
+            if let setAsideError {
+                FundsErrorBox(setAsideError)
+            }
+        }
+        .alert(TitleCase.apply(to: "Set Aside for \(viewModel.fundName)"), isPresented: $showingSetAsideInfo) {
+            Button("OK") {}
+        } message: {
+            Text("This amount comes off your weekly allowance each week and goes to \(viewModel.fundName). Set it here or in the Calculator — it is the same amount.")
+        }
+    }
+
+    private func setAsideSaveTapped() {
+        guard let cents = setAsideCents, cents >= 0 else {
+            setAsideError = "Enter a valid amount (empty is not 0)."
+            return
+        }
+        guard setAsideDiffers else {
+            setAsideError = "That is already the amount set aside for \(viewModel.fundName)."
+            return
+        }
+        setAsideError = nil
+        Task {
+            if await viewModel.saveWeeklySetAside(cents) {
+                viewModel.toast = Toast(message: "\(viewModel.fundName) amount saved.", kind: .success)
+            }
+        }
     }
 
     private var allowanceEditor: some View {
