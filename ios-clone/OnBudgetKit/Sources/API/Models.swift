@@ -1542,6 +1542,23 @@ public struct CharityCashGiftResult: Equatable, Codable {
     }
 }
 
+/// The `rename_transaction_and_apply_rule` jsonb return
+/// (`counts-as-expense-rules.sql` §3c): the count of rows renamed
+/// plus the id of the rule the rename taught (or reused). The
+/// editor's follow-up update uses the id directly (owner, Dec 2,
+/// 2026 — the Elba/Zelle save: after the rename changed the row's
+/// name, re-finding the rule by name could miss it and silently
+/// skip the payment method).
+public struct RenameTransactionResult: Equatable, Codable {
+    public let renamedCount: Int
+    public let ruleId: UUID
+
+    enum CodingKeys: String, CodingKey {
+        case renamedCount = "renamed_count"
+        case ruleId = "rule_id"
+    }
+}
+
 /// The `record_charity_income` / `correct_charity_income` jsonb return
 /// (`r13-charity.sql:190,239`).
 public struct CharityIncomeResult: Equatable, Codable {
