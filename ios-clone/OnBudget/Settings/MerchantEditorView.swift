@@ -943,61 +943,41 @@ final class MerchantEditorViewModel: ObservableObject {
     }
 }
 
-// MARK: - Fitted-sheet sizing
+// MARK: - Editor sheet sizing
 //
-// The sheet sizes to its content (owner, Dec 1, 2026 — the old
-// sheet opened tall with dead space). The measured heights of
-// the header, the scroll content, and the pinned save bar add up
-// to the sheet height, capped at 92% of the screen so taller
-// content still scrolls instead of running off-screen. The
-// screen height is the largest sheet height ever seen — the
-// sheet first lays out at the default large detent, so the first
-// measurement is the screen; later (smaller) layouts never lower
-// it. iPad keeps `.presentationSizing(.fitted)` — the same split
-// as the Settings hub (AppShellView).
-
-private struct EditorContentHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-private struct EditorHeaderHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-private struct EditorSaveBarHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-private struct EditorSheetHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
+// iPhone: medium while loading, large once content is actually
+// present (owner, Dec 1, 2026 — build 138 feedback: "This
+// window is still too small"). The fitted height this replaces
+// never took over on device: it was computed from measurements
+// taken from the sheet itself while the sheet sat at the medium
+// detent, so the "screen height" it captured was the medium
+// height and the 92% cap landed at ~46% of the screen — and the
+// detent could only change by updating a `.height()` VALUE
+// inside the same single-detent set, which a presented sheet
+// does not reliably re-apply. Measured on the owner's phone
+// (build 138): the sheet sat at ~51% of the screen, i.e. it
+// never left medium. The fix drops the measurement entirely:
+// the detent set itself changes shape (medium -> large) once
+// content is actually there, which the presentation reliably
+// applies. Medium while loading keeps the blank-editor fix
+// (Dec 1, 2026): a sheet that never gets content never grows
+// into a tall blank slab — it only goes large once real content
+// is present. iPad keeps `.presentationSizing(.fitted)` — the
+// same split as the Settings hub (AppShellView).
 
 private extension View {
-    @ViewBuilder func editorSheetSizing(sheetHeight: CGFloat?, horizontalSizeClass: UserInterfaceSizeClass?) -> some View {
+    @ViewBuilder func editorSheetSizing(contentLoaded: Bool, horizontalSizeClass: UserInterfaceSizeClass?) -> some View {
         if horizontalSizeClass == .regular {
             self.presentationSizing(.fitted)
-        } else if let sheetHeight {
-            self.presentationDetents([.height(sheetHeight)])
+        } else if contentLoaded {
+            // The editor content is always taller than the
+            // screen, so large shows as much of it as possible
+            // with the save bar pinned at the bottom.
+            self.presentationDetents([.large])
         } else {
-            // No measurement yet: open at medium with the
-            // skeleton, never at the system large detent as a
-            // full-height blank slab (blank-editor fix, Dec 1,
-            // 2026 — when the content never rendered, no
-            // measurement ever landed, so the sheet stayed tall
-            // and empty forever). Once measured, the
-            // exact-height detent above takes over.
+            // No content yet: open at medium with the skeleton,
+            // never at the system large detent as a full-height
+            // blank slab (blank-editor fix, Dec 1, 2026).
             self.presentationDetents([.medium])
         }
     }
@@ -1010,41 +990,13 @@ struct MerchantEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    /// Measured heights for the fitted sheet (see above).
-    @State private var contentHeight: CGFloat = 0
-    @State private var headerHeight: CGFloat = 0
-    @State private var saveBarHeight: CGFloat = 0
-    @State private var screenHeight: CGFloat = 0
-
-    /// The fitted sheet height, once every part is measured.
-    /// The save bar is hidden while loading, so its height is
-    /// 0 then — it must NOT gate the height, or the sheet
-    /// opens at the large detent (tall and mostly empty) on
-    /// iPhone and only shrinks to fit once the data lands
-    /// (owner, Dec 1, 2026 — the merchant editor opened blank
-    /// on first tap). The bar adds its height once it appears.
-    private var sheetHeight: CGFloat? {
-        guard contentHeight > 0, headerHeight > 0, screenHeight > 0 else { return nil }
-        return min(headerHeight + contentHeight + saveBarHeight, screenHeight * 0.92)
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             SheetHeader(title: "Merchant") { dismiss() }
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: EditorHeaderHeightKey.self, value: proxy.size.height)
-                    }
-                )
             if viewModel.isLoading {
                 ScrollView {
                     editorSkeleton
                         .padding()
-                        .background(
-                            GeometryReader { proxy in
-                                Color.clear.preference(key: EditorContentHeightKey.self, value: proxy.size.height)
-                            }
-                        )
                 }
                 .disabled(true)
             } else if let loadError = viewModel.loadError {
@@ -1079,20 +1031,10 @@ struct MerchantEditorView: View {
                             .lineLimit(1)
                     }
                     .padding()
-                    .background(
-                        GeometryReader { proxy in
-                            Color.clear.preference(key: EditorContentHeightKey.self, value: proxy.size.height)
-                        }
-                    )
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
         }
-        .background(
-            GeometryReader { proxy in
-                Color.clear.preference(key: EditorSheetHeightKey.self, value: proxy.size.height)
-            }
-        )
         .safeAreaInset(edge: .bottom) {
             if !viewModel.isLoading, viewModel.loadError == nil {
                 saveBar
@@ -1105,17 +1047,10 @@ struct MerchantEditorView: View {
         // "From the bank:" wrapping awkwardly. 560pt in the
         // regular size class, full-width on iPhone — the same
         // treatment as the Actions sheet (600pt) and the Weekly
-        // Budget sheet. The fitted height is unchanged.
+        // Budget sheet. iPad keeps fitted sizing; iPhone height
+        // is load-gated (see editorSheetSizing above).
         .frame(width: horizontalSizeClass == .regular ? 560 : nil)
-        .editorSheetSizing(sheetHeight: sheetHeight, horizontalSizeClass: horizontalSizeClass)
-        .onPreferenceChange(EditorContentHeightKey.self) { contentHeight = $0 }
-        .onPreferenceChange(EditorHeaderHeightKey.self) { headerHeight = $0 }
-        .onPreferenceChange(EditorSaveBarHeightKey.self) { saveBarHeight = $0 }
-        .onPreferenceChange(EditorSheetHeightKey.self) { height in
-            // The largest height ever seen is the screen — the
-            // sheet first lays out large, then shrinks to fit.
-            if height > screenHeight { screenHeight = height }
-        }
+        .editorSheetSizing(contentLoaded: !viewModel.isLoading && viewModel.loadError == nil, horizontalSizeClass: horizontalSizeClass)
         // The rule data may already be loaded — the Actions
         // sheet prefetches it when it opens (owner, Dec 1,
         // 2026 — the merchant editor opened blank on first
@@ -1163,16 +1098,17 @@ struct MerchantEditorView: View {
     /// never scrolled away, never floating in dead space. Delete
     /// (Remove Rule) sits under it.
     ///
-    /// Local to this save bar (owner, Dec 1, 2026 — build 137
-    /// feedback: "This one [Save] is too small. Also, the removed
-    /// rule is bigger than the save."). Save uses the local
-    /// SaveButtonStyle below — same blue primary treatment as
-    /// PrimaryButtonStyle, but 17pt semibold with 16pt vertical
-    /// padding (~52pt tall), so it is unmistakably the biggest
-    /// button in the pair. Remove Rule uses the existing
-    /// SmallDangerButtonStyle (~37pt tall), so the destructive
-    /// action reads clearly smaller than Save. The shared styles
-    /// are untouched — they serve the whole app.
+    /// Local to this save bar (owner, Dec 1, 2026). Save uses the
+    /// local SaveButtonStyle below — same blue primary treatment
+    /// as PrimaryButtonStyle, but 17pt semibold with 16pt vertical
+    /// padding (~52pt tall). Remove Rule uses the local
+    /// RemoveRuleButtonStyle below — the same destructive
+    /// treatment (soft-red bg, standard destructive red text) at
+    /// the SAME 17pt / 16pt size (~52pt tall), so both buttons are
+    /// the same size and only the color differs (owner, Dec 1,
+    /// 2026, build 138 feedback: "the remove/delete button looks
+    /// too thin" — the ~37pt small treatment overshot). The
+    /// shared styles are untouched — they serve the whole app.
     private var saveBar: some View {
         VStack(spacing: 8) {
             Button("Save") {
@@ -1187,11 +1123,10 @@ struct MerchantEditorView: View {
                 // tappable. Remove Rule gets the same proper
                 // destructive button treatment as Remove Icon
                 // (soft-red bg, standard destructive red text),
-                // full-width like Save above it but a clearly
-                // different treatment — never a solid red button.
-                // Owner, Dec 1, 2026 (build 137 feedback) — the
-                // small danger treatment, so Remove Rule reads
-                // smaller than Save.
+                // full-width like Save above it and the SAME height
+                // (~52pt) — only the color differs, never a solid
+                // red button. (Build 138 feedback: the small
+                // treatment looked too thin next to Save.)
                 Button {
                     viewModel.showRemoveConfirm = true
                 } label: {
@@ -1199,18 +1134,13 @@ struct MerchantEditorView: View {
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(SmallDangerButtonStyle())
+                .buttonStyle(RemoveRuleButtonStyle())
             }
         }
         .padding(.horizontal)
         .padding(.top, 8)
         .padding(.bottom, 8)
         .background(DesignTokens.background)
-        .background(
-            GeometryReader { proxy in
-                Color.clear.preference(key: EditorSaveBarHeightKey.self, value: proxy.size.height)
-            }
-        )
     }
 
     /// Save button for the editor save bar only — mirrors
@@ -1226,6 +1156,25 @@ struct MerchantEditorView: View {
                 .padding(.horizontal, 18)
                 .frame(maxWidth: .infinity)
                 .background(DesignTokens.primaryFill)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .opacity(configuration.isPressed ? 0.85 : 1)
+        }
+    }
+
+    /// Remove Rule button for the editor save bar only — mirrors
+    /// SaveButtonStyle (17pt semibold, 16pt vertical padding,
+    /// ~52pt tall, radius 10) with the destructive treatment:
+    /// soft-red background, standard destructive red text.
+    private struct RemoveRuleButtonStyle: ButtonStyle {
+        func makeBody(configuration: ButtonStyle.Configuration) -> some View {
+            configuration.label
+                .font(.system(size: 17, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(DesignTokens.errorText)
+                .padding(.vertical, 16)
+                .padding(.horizontal, 18)
+                .frame(maxWidth: .infinity)
+                .background(DesignTokens.errorBackground)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .opacity(configuration.isPressed ? 0.85 : 1)
         }
