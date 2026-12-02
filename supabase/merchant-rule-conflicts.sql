@@ -7,12 +7,30 @@
 -- Review for a human call — merge them, keep both, or fix one.
 -- NOTHING here auto-merges or auto-deletes a rule, ever.
 --
+-- "Merge" (owner, Dec 2, 2026 — "there should be another option
+-- besides for keep both.. like, merge or something"): the human
+-- picks ONE rule to keep. The other rule is folded into it — its
+-- pattern becomes an extra spelling of the kept rule, the same
+-- mechanism as the Nov 30 Same Merchant merge: the folded rule
+-- is re-pointed at the winner's display name and fixed kind, so
+-- old rows re-apply and new rows match under the winner, and the
+-- folded rule's pattern shows in the winner entry's Included
+-- spellings (removable later from the editor, which deletes that
+-- rule). The folded rule row is NOT deleted: deleting it would
+-- stop its pattern matching at all — aliases are deliberately
+-- NOT consulted at ingestion, and there is no multi-pattern
+-- column on merchant_rules — so deletion would break the merge's
+-- own promise that the winner still matches both patterns.
+-- The conflict is marked 'merged' (history, never re-flagged),
+-- and the merge writes an audit_log entry naming the winner and
+-- the folded rule.
+--
 -- Apply: psql / Supabase SQL editor, once. Idempotent (create if
 -- not exists / create or replace). Detection runs from the app on
 -- Review load and after a rule save; it only inserts pending rows
 -- for pairs that still qualify and clears pending rows whose pair
--- stopped qualifying. A resolved row stays resolved even if the
--- rules change again — the human already decided "keep both" for
+-- stopped qualifying. A resolved or merged row stays as history
+-- even if the rules change again — the human already decided for
 -- that pair; re-flagging would nag.
 --
 -- Live-case check after applying (Proof Household 2 or live):
@@ -26,7 +44,7 @@ create table if not exists public.merchant_rule_conflicts (
   rule_b_id uuid not null references public.merchant_rules (id) on delete cascade,
   reason text not null,
   status text not null default 'pending'
-    check (status in ('pending', 'resolved')),
+    check (status in ('pending', 'resolved', 'merged')),
   resolved_by uuid references auth.users (id),
   resolved_at timestamptz,
   created_at timestamptz not null default now(),
@@ -45,6 +63,17 @@ create policy "members read own rule conflicts"
   using (household_id in (select household_id from public.household_members
                           where user_id = auth.uid()));
 grant select on public.merchant_rule_conflicts to authenticated;
+
+-- Deployments that already have the table with the old
+-- ('pending', 'resolved') check widen it to admit 'merged'.
+-- Idempotent: safe to run on a fresh table too (the drop is a
+-- no-op when the constraint is already the widened one, because
+-- the name is the same and the add re-creates it).
+alter table public.merchant_rule_conflicts
+  drop constraint if exists merchant_rule_conflicts_status_check;
+alter table public.merchant_rule_conflicts
+  add constraint merchant_rule_conflicts_status_check
+  check (status in ('pending', 'resolved', 'merged'));
 
 -- One pair qualifies when the squashed patterns are related — one
 -- contains the other, at least 2 characters (the app's squash
@@ -173,3 +202,78 @@ begin
    where id = p_conflict_id;
 end;
 $$;
+
+-- "Merge" (owner, Dec 2, 2026): the human picked one rule to
+-- keep. The other rule is folded into it in one atomic call:
+-- re-pointed at the winner's display name and fixed kind via
+-- update_merchant_rule (which re-applies the folded rule to old
+-- rows, so they wear the winner's name and kind), and the pair
+-- is marked 'merged'. The winner's scope, match type, method,
+-- icon and expense frequency are untouched, and so are the
+-- folded rule's — only its display name and fixed kind change,
+-- so its pattern keeps matching the same rows it always did.
+-- The folded rule's pattern survives as an extra spelling of
+-- the winner's entry (Included spellings in the editor).
+create or replace function public.merge_merchant_rule_conflict(
+  p_conflict_id uuid, p_winner_rule_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_conflict public.merchant_rule_conflicts%rowtype;
+  v_winner public.merchant_rules%rowtype;
+  v_loser public.merchant_rules%rowtype;
+  v_loser_id uuid;
+begin
+  select * into v_conflict
+    from public.merchant_rule_conflicts
+   where id = p_conflict_id;
+  if not found then
+    raise exception 'conflict not found';
+  end if;
+  if v_conflict.status <> 'pending' then
+    raise exception 'conflict is not pending';
+  end if;
+  if p_winner_rule_id = v_conflict.rule_a_id then
+    v_loser_id := v_conflict.rule_b_id;
+  elsif p_winner_rule_id = v_conflict.rule_b_id then
+    v_loser_id := v_conflict.rule_a_id;
+  else
+    raise exception 'winner must be one of the conflicting rules';
+  end if;
+  select * into v_winner from public.merchant_rules where id = p_winner_rule_id;
+  if not found then
+    raise exception 'winner rule not found';
+  end if;
+  select * into v_loser from public.merchant_rules where id = v_loser_id;
+  if not found then
+    raise exception 'loser rule not found';
+  end if;
+  if not exists (select 1 from public.household_members
+                 where household_id = v_conflict.household_id
+                   and user_id = auth.uid() and role = 'admin') then
+    raise exception 'admin only';
+  end if;
+  -- Fold the loser into the winner's entry. Passing the winner's
+  -- fixed kind (null included) makes the winner's kind stand for
+  -- both patterns; passing null for match type and pattern keeps
+  -- the loser's own. update_merchant_rule re-applies the folded
+  -- rule to old rows as part of the same call.
+  perform public.update_merchant_rule(
+    v_loser_id, v_winner.display_name, v_winner.fixed_kind, null, null);
+  update public.merchant_rule_conflicts
+     set status = 'merged',
+         resolved_by = auth.uid(),
+         resolved_at = now(),
+         updated_at = now()
+   where id = p_conflict_id;
+  insert into public.audit_log (household_id, actor, actor_name, action, detail)
+  values (v_conflict.household_id, auth.uid(), 'admin', 'Merchant rules merged',
+          'Merged rule "' || v_loser.pattern_text || '" into "' || v_winner.pattern_text
+          || '" — "' || v_loser.pattern_text || '" now shows as ' || v_winner.display_name || '.');
+end;
+$$;
+revoke execute on function public.merge_merchant_rule_conflict(uuid, uuid) from public;
+grant execute on function public.merge_merchant_rule_conflict(uuid, uuid) to authenticated;
