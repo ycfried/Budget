@@ -42,6 +42,15 @@ public enum FundsForm: Equatable {
     case temp
     /// Pay Carried Debt from the Extra Fund (build 29).
     case payDebt
+    /// Pay Carried Debt from this week's allowance (owner, Dec 2,
+    /// 2026 — allowance as a funding source): the money leaves
+    /// the week's allowance and the debt drops by the same amount.
+    case payDebtFromAllowance
+    /// A one-time transfer from this week's allowance to the Extra
+    /// Spending fund (owner, Dec 2, 2026 — allowance as a funding
+    /// source): the fund rises immediately, unlike the weekly
+    /// set-aside which lands at the week close.
+    case addFromAllowance
     /// Debt management (build 70, owner Nov 24, 2026): ONE sheet
     /// for the debt — Clear Debt + Adjust Debt — replacing the
     /// separate Clear Debt form and Edit Debt sheet. The mode
@@ -330,6 +339,10 @@ public struct FundsView: View {
                         TemporaryAllowanceView(viewModel: viewModel)
                     case .payDebt:
                         PayDebtForm(viewModel: viewModel, fundName: FundSectionID.fund.displayName(customNames: appState.fundNames), debtName: FundSectionID.debt.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
+                    case .payDebtFromAllowance:
+                        PayDebtFromAllowanceForm(viewModel: viewModel, debtName: FundSectionID.debt.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
+                    case .addFromAllowance:
+                        AddFromAllowanceForm(viewModel: viewModel, fundName: FundSectionID.fund.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
                     case .manageDebt(let mode):
                         DebtManagementSheet(viewModel: viewModel, initialMode: mode, onClose: { openForm = nil })
                     }
@@ -806,6 +819,45 @@ public struct FundsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if let debt = viewModel.debtBalanceCents {
                         FundsBreakdownRow(FundSectionID.debt.displayName(customNames: appState.fundNames), value: MoneyFormat.formatCents(debt))
+                    } else if let error = viewModel.debtError {
+                        FundsErrorBox(error)
+                    } else {
+                        SkeletonBlock(width: 200, height: 20)
+                    }
+                }
+            }
+        case .payDebtFromAllowance:
+            FundsCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let debt = viewModel.debtBalanceCents {
+                        FundsBreakdownRow(FundSectionID.debt.displayName(customNames: appState.fundNames), value: MoneyFormat.formatCents(debt))
+                    } else if let error = viewModel.debtError {
+                        FundsErrorBox(error)
+                    } else {
+                        SkeletonBlock(width: 200, height: 20)
+                    }
+                    if let available = viewModel.debtWeek?.availableCents {
+                        FundsBreakdownRow("This Week's Allowance", value: MoneyFormat.formatCents(available), isNegative: available < 0)
+                    } else if let error = viewModel.debtError {
+                        FundsErrorBox(error)
+                    } else {
+                        SkeletonBlock(width: 200, height: 20)
+                    }
+                }
+            }
+        case .addFromAllowance:
+            FundsCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    if viewModel.fundSummary != nil {
+                        FundsBreakdownRow("Cap", value: MoneyFormat.formatCents(viewModel.savingsCapCents), isNegative: viewModel.savingsCapCents < 0)
+                        FundsBreakdownRow("Remaining", value: MoneyFormat.formatCents(viewModel.savingsRemainingCents), isNegative: viewModel.savingsRemainingCents < 0)
+                    } else if let error = viewModel.fundError {
+                        FundsErrorBox(error)
+                    } else {
+                        SkeletonBlock(width: 200, height: 20)
+                    }
+                    if let available = viewModel.debtWeek?.availableCents {
+                        FundsBreakdownRow("This Week's Allowance", value: MoneyFormat.formatCents(available), isNegative: available < 0)
                     } else if let error = viewModel.debtError {
                         FundsErrorBox(error)
                     } else {
@@ -1322,6 +1374,16 @@ public struct FundsView: View {
                     if isAdmin {
                         VStack(alignment: .leading, spacing: 12) {
                             FundsPrimaryButton("Add Money") { openForm = .add }
+                            // Add from Allowance (owner, Dec 2,
+                            // 2026 — allowance as a funding source):
+                            // a one-time transfer from this week's
+                            // allowance into the fund — the fund
+                            // rises immediately, unlike the weekly
+                            // set-aside. The ink outline is the
+                            // third distinct treatment in this
+                            // group (solid blue Add Money, grey
+                            // Take Money Out).
+                            FundsInkOutlineButton("Add from Allowance") { openForm = .addFromAllowance }
                             FundsTertiaryButton("Take Money Out") { showRemoveFromSavings = true }
                                 .accessibilityIdentifier("funds.removeFromSavings")
                                 // Build 43 (owner, Nov 17, 2026 — item 17):
@@ -1700,6 +1762,18 @@ public struct FundsView: View {
                             // it is the ink outline, not solid blue.
                             if week.carriedDebtCents > 0 {
                                 FundsInkOutlineButton("Pay from \(FundSectionID.fund.displayName(customNames: appState.fundNames))") { openForm = .payDebt }
+                                // Pay from Allowance (owner, Dec 2,
+                                // 2026 — allowance as a funding
+                                // source): pay the debt down from
+                                // this week's allowance. The grey
+                                // fill is the third distinct
+                                // treatment in this group (ink
+                                // outline Pay from [Fund], slate
+                                // outline Adjust or Clear Debt).
+                                // It hides with no debt, like Pay
+                                // from [Fund]: no button that
+                                // cannot work.
+                                FundsTertiaryButton("Pay from Allowance") { openForm = .payDebtFromAllowance }
                             }
                             // ONE button for Adjust / Clear Debt
                             // (owner, Nov 29, 2026): the slate

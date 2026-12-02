@@ -76,8 +76,13 @@ public struct CharityIncomeForm: View {
 
     private var defaultRateBp: Int { viewModel.charitySettings?.defaultRateBp ?? 1000 }
     private var amountCents: Int? { MoneyFormat.parseDollarsStrict(amountText) }
+    /// Owner, Dec 2, 2026: the per-entry rate override lives on
+    /// the Correct flow only — Record Income always follows the
+    /// default rate, so in add mode there is no override to read
+    /// (the Rate field is hidden there).
     private var overrideBp: Int? {
-        rateOverrideText.trimmingCharacters(in: .whitespaces).isEmpty
+        guard correcting != nil else { return nil }
+        return rateOverrideText.trimmingCharacters(in: .whitespaces).isEmpty
             ? nil : MoneyFormat.parseRatePercent(rateOverrideText)
     }
     private var effectiveRateBp: Int { overrideBp ?? defaultRateBp }
@@ -104,8 +109,9 @@ public struct CharityIncomeForm: View {
                 // admin-only by construction) and the
                 // change-the-default-rate note lives behind the ⓘ
                 // — the current default rate is the fact the owner
-                // needs, since the Rate field reads "blank =
-                // default".
+                // needs, since new income always follows the
+                // default rate (owner, Dec 2, 2026 — the Rate
+                // field lives on the Correct flow only).
                 HStack(spacing: 6) {
                     // Loading mandate (owner, Nov 26, 2026): the
                     // rate reads from the charity settings, which
@@ -170,11 +176,18 @@ public struct CharityIncomeForm: View {
                     FieldLabel("Date")
                     DateField(date: $incomeDate)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    FieldLabel("Rate % (blank = default)")
-                    FundsTextField("", text: $rateOverrideText, focus: $keyboardFocused)
-                        .keyboardType(.decimalPad)
-                        .frame(maxWidth: 120)
+                // Owner, Dec 2, 2026: the Rate field is gone from
+                // Record Income — new income always follows the
+                // default rate, and the field was ugly there. The
+                // per-entry override survives here on the Correct
+                // flow only (exceptions via the Tzedaka card).
+                if correcting != nil {
+                    VStack(alignment: .leading, spacing: 4) {
+                        FieldLabel("Rate % (blank = default)")
+                        FundsTextField("", text: $rateOverrideText, focus: $keyboardFocused)
+                            .keyboardType(.decimalPad)
+                            .frame(maxWidth: 120)
+                    }
                 }
                 // Build 47 (owner, Nov 19, 2026 — page cleanup):
                 // the Note field stays collapsed until the owner
@@ -368,7 +381,7 @@ public struct CharityIncomeForm: View {
             fieldError = "\(fundName) starts November 2026 — income before then cannot accrue."
             return
         }
-        if !rateOverrideText.trimmingCharacters(in: .whitespaces).isEmpty, overrideBp == nil {
+        if correcting != nil, !rateOverrideText.trimmingCharacters(in: .whitespaces).isEmpty, overrideBp == nil {
             fieldError = "Enter a rate between 0 and 100, or leave it blank for the default."
             return
         }
@@ -1126,7 +1139,7 @@ public struct FundTopupsHistory: View {
         viewModel.fundLedger.filter { entry in
             guard entry.amountCents > 0 else { return false }
             switch entry.kind {
-            case "release", "set_aside", "reversal":
+            case "release", "set_aside", "reversal", "allowance_transfer":
                 return true
             case "adjustment":
                 return !entry.note.hasPrefix("Manual top-up")
@@ -1350,6 +1363,7 @@ public struct FundTopupsHistory: View {
             switch entry.kind {
             case "release": return "Surplus Released"
             case "set_aside": return "Set Aside"
+            case "allowance_transfer": return "From Allowance"
             case "reversal": return "Reversal"
             default: return "Adjustment"
             }

@@ -2486,6 +2486,66 @@ public final class FundsViewModel: ObservableObject {
         return remaining
     }
 
+    /// Pay the carried debt down from THIS WEEK'S allowance (owner,
+    /// Dec 2, 2026 — allowance as a funding source). Parallel to
+    /// `payDebtFromFund`, but the money leaves the week's allowance
+    /// instead of the fund: the client guards are the remaining
+    /// debt and this week's Available (the fresh compute-week
+    /// figure — the RPC refuses above either, and above the
+    /// server's capacity ceiling). The week math self-corrects
+    /// after the payment: refresh() re-fetches compute-week, whose
+    /// Available is already net of this week's allowance outflows.
+    public func payDebtFromAllowance(amountCents: Int, note: String) async throws -> Int {
+        guard let debt = debtBalanceCents, debt > 0 else {
+            throw OnBudgetError.validationFailed("There is no \(debtName) to pay.")
+        }
+        guard amountCents <= debt else {
+            throw OnBudgetError.validationFailed("Only \(MoneyFormat.formatCents(debt)) of \(debtName) is left — the payment cannot be larger than the debt.")
+        }
+        guard let available = debtWeek?.availableCents else {
+            throw OnBudgetError.validationFailed("This week's allowance has not loaded yet — try again in a moment.")
+        }
+        guard amountCents <= available else {
+            throw OnBudgetError.validationFailed("Only \(MoneyFormat.formatCents(available)) is left in this week's allowance.")
+        }
+        let remaining = try await context.client.rpcs.payDebtFromAllowance(
+            pHouseholdId: context.householdId,
+            pAmountCents: amountCents,
+            pNote: note,
+            pAvailableCents: available
+        )
+        succeed("\(debtName) payment recorded — \(MoneyFormat.formatCents(remaining)) left.")
+        await refresh()
+        return remaining
+    }
+
+    /// A one-time transfer from this week's allowance to the Extra
+    /// Spending fund (owner, Dec 2, 2026 — allowance as a funding
+    /// source). Unlike the weekly set-aside (which lands at the
+    /// week close), this credits the fund IMMEDIATELY — the
+    /// `fund_ledger` row IS the credit — and drops this week's
+    /// Available immediately. The client guard is this week's
+    /// Available (the fresh compute-week figure — the RPC refuses
+    /// above it, and above the server's capacity ceiling).
+    /// Returns the remaining Available for this week, in cents.
+    public func addToFundFromAllowance(amountCents: Int, note: String) async throws -> Int {
+        guard let available = debtWeek?.availableCents else {
+            throw OnBudgetError.validationFailed("This week's allowance has not loaded yet — try again in a moment.")
+        }
+        guard amountCents <= available else {
+            throw OnBudgetError.validationFailed("Only \(MoneyFormat.formatCents(available)) is left in this week's allowance.")
+        }
+        let remainingAvailable = try await context.client.rpcs.transferAllowanceToFund(
+            pHouseholdId: context.householdId,
+            pAmountCents: amountCents,
+            pNote: note,
+            pAvailableCents: available
+        )
+        succeed("\(MoneyFormat.formatCents(amountCents)) added to \(fundName) — \(MoneyFormat.formatCents(remainingAvailable)) left this week.")
+        await refresh()
+        return remainingAvailable
+    }
+
     /// Clear (erase) the debt balance via `clear_debt`. No money
     /// moves; the RPC audits it. Refused when there is no debt.
     /// Clear carried debt (admin only). `amountCents == nil` clears
