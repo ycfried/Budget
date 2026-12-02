@@ -1075,10 +1075,16 @@ public struct TransactionActionsSheet: View {
         // opens the SAME unified editor the Merchants page uses,
         // as a sheet over this sheet — the editor dismisses itself
         // on save, and onSaved/onRemoved close this sheet too.
+        // The content is UNCONDITIONAL (blank-editor fix, Dec 1,
+        // 2026): it used to be `if let` on the prefetched view
+        // model, and on the owner's phone (build 136) the sheet
+        // presented with the view model nil, so the sheet had NO
+        // content at all — no header, no skeleton, no error.
+        // `merchantEditorViewModelForSheet` below guarantees a
+        // view model exists by construction, so this sheet can
+        // never present empty.
         .sheet(isPresented: $showMerchantEditor) {
-            if let merchantEditorViewModel {
-                MerchantEditorView(viewModel: merchantEditorViewModel)
-            }
+            MerchantEditorView(viewModel: merchantEditorViewModelForSheet)
         }
         // T-P2-1: the failure alert lives on this sheet, not on the
         // Transactions parent — an alert attached behind a presented
@@ -1110,8 +1116,13 @@ public struct TransactionActionsSheet: View {
         // when the fetch lands.
         .task {
             if merchantEditorViewModel == nil {
-                let editorViewModel = makeMerchantEditorViewModel()
-                merchantEditorViewModel = editorViewModel
+                merchantEditorViewModel = makeMerchantEditorViewModel()
+            }
+            // Load unless a load already started: the view model
+            // may have been created by the sheet-content fallback
+            // below (not only by this prefetch), and it still
+            // needs its data before Edit Merchant is tapped.
+            if let editorViewModel = merchantEditorViewModel, !editorViewModel.loadStarted {
                 await editorViewModel.load()
             }
         }
@@ -1387,6 +1398,26 @@ public struct TransactionActionsSheet: View {
                 onDismiss()
             }
         )
+    }
+
+    /// The view model the editor sheet shows — NEVER nil by
+    /// construction (blank-editor fix, Dec 1, 2026). The sheet
+    /// content used to be `if let` on the prefetched view
+    /// model, and on the owner's phone the prefetch evidently
+    /// had not delivered one when the sheet presented, so the
+    /// sheet opened with NO content at all. The tap and the
+    /// prefetch still create it first; this is the last resort:
+    /// if it is somehow nil when the sheet builds, create one
+    /// here and STORE it, so the sheet always has a view model
+    /// — and the editor's own `.task` loads it when its entry
+    /// is nil. Storing matters: a fresh view model built inline
+    /// on every evaluation would lose its load and its form
+    /// state on the next render.
+    private var merchantEditorViewModelForSheet: MerchantEditorViewModel {
+        if let merchantEditorViewModel { return merchantEditorViewModel }
+        let created = makeMerchantEditorViewModel()
+        merchantEditorViewModel = created
+        return created
     }
 
     private func select(_ action: ActionKind) {
