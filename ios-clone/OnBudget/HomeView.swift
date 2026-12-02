@@ -119,6 +119,16 @@ public final class HomeViewModel: ObservableObject {
     @Published public var isSyncing = false
     /// Card suffix → institution name (best-effort, for bank icons).
     @Published public var institutionBySuffix: [String: String] = [:]
+    /// Merchant rename rules + confirmed aliases (owner, Dec 2,
+    /// 2026 — display follows aliases): the recent rows resolve
+    /// their titles through these, so a merged bank row reads
+    /// under its rule's display name on Home too. Best-effort, in
+    /// the tail section of performRefresh() with the splits and
+    /// event funds — the cards never wait on them, and a failed
+    /// fetch leaves the previous lists, so the rows show their
+    /// direct-rule names as before.
+    @Published public var merchantRules: [MerchantRule] = []
+    @Published public var merchantAliases: [MerchantAlias] = []
     /// Gmail error banner (build 49, owner Nov 19, 2026): the plain
     /// line when a Gmail connection is in error state — email alerts
     /// have stopped and Home must say so, not stay silent. Nil when
@@ -396,6 +406,12 @@ public final class HomeViewModel: ObservableObject {
         // shared fetch now; both tasks derive from it.
         let splitAllocationsTask = Task<[SplitAllocation], Never> {
             (try? await client.postgrest.splitAllocations(householdId: householdId)) ?? []
+        }
+        let merchantRulesTask = Task<[MerchantRule]?, Never> {
+            try? await client.postgrest.merchantRules(householdId: householdId)
+        }
+        let merchantAliasesTask = Task<[MerchantAlias]?, Never> {
+            try? await client.postgrest.merchantAliases(householdId: householdId)
         }
         let splitCharityTask = Task<(given: Int, pending: Int), Never> {
             do {
@@ -756,6 +772,19 @@ public final class HomeViewModel: ObservableObject {
         // the previous map, never fails Home.
         splitParts = await splitPartsTask.value
         Self.logReady("splits", loadStart: loadStart)
+
+        // Display names (owner, Dec 2, 2026 — display follows
+        // aliases): the recent rows resolve their titles through
+        // these. Best-effort like the splits above — a failed
+        // fetch leaves the previous lists, so the rows show their
+        // direct-rule names, as before.
+        if let rules = await merchantRulesTask.value {
+            merchantRules = rules
+        }
+        if let aliases = await merchantAliasesTask.value {
+            merchantAliases = aliases
+        }
+        Self.logReady("merchantNames", loadStart: loadStart)
 
         // Widget snapshot (build 17): the two numbers the Home-screen
         // widget shows — the same figures as the hero and Charity
@@ -3762,7 +3791,7 @@ private struct HomeCardSkeletonBody: View {
                     isBankRow: row.kind == .transfer || row.kind == .payment,
                     p2pMethod: row.p2pMethod, plaidLogoURL: row.plaidLogoURL)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(TransactionFormatting.displayMerchant(row.merchant))
+                    Text(TransactionFormatting.rowTitle(for: row, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases))
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(DesignTokens.ink)
                     HStack(spacing: 6) {

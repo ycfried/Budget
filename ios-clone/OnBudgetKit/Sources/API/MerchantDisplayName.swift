@@ -18,7 +18,18 @@
 /// removed. Tiers: 0 = key equality, 1 = includes/prefix rule whose
 /// squashed pattern is contained in the squashed merchant, 2 =
 /// squash equality. Lowest tier wins; ties go to the longest
-/// pattern key. No rule matches → the merchant is returned
+/// pattern key.
+///
+/// Alias tier (owner, Dec 2, 2026 — merged bank rows read under
+/// their rule's display name): a merged bank row keeps the BANK
+/// name as its stored merchant (COMCAST), while its rule was
+/// taught from the EMAIL spelling (COMCAST XFINITY → XFINITY) —
+/// no rule matches the bank name directly, so the list showed
+/// COMCAST. When no direct rule matches and the merchant is one
+/// side of a confirmed `merchant_aliases` pair, the OTHER side's
+/// spelling is tried — if a rule matches that spelling, its
+/// display name is used. A direct match ALWAYS wins over the
+/// alias tier. No rule matches → the merchant is returned
 /// unchanged (display only — the data, the rules, and any merge
 /// are untouched).
 public enum MerchantDisplayName {
@@ -42,9 +53,11 @@ public enum MerchantDisplayName {
     /// the best matching rule's display name, else the merchant
     /// unchanged. The caller Title-Cases the result through
     /// `TransactionFormatting.displayMerchant`, as the Transactions
-    /// list does.
-    public static func displayName(for merchant: String, rules: [MerchantRule]) -> String {
-        matchingRule(for: merchant, rules: rules)?.displayName ?? merchant
+    /// list does. `aliases` adds the alias tier (see
+    /// `matchingRule`); callers without aliases pass none and the
+    /// behaviour is exactly the direct tiers.
+    public static func displayName(for merchant: String, rules: [MerchantRule], aliases: [MerchantAlias] = []) -> String {
+        matchingRule(for: merchant, rules: rules, aliases: aliases)?.displayName ?? merchant
     }
 
     /// The rule that `displayName` would use for a merchant (build
@@ -52,13 +65,48 @@ public enum MerchantDisplayName {
     /// name, match type and bank name). Nil when no rule matches.
     /// Same tiers as `displayName` — it IS the `displayName`
     /// matcher, factored out so both stay in step.
-    public static func matchingRule(for merchant: String, rules: [MerchantRule]) -> MerchantRule? {
+    ///
+    /// Alias tier (owner, Dec 2, 2026): only when NO direct rule
+    /// matches. The merchant's squash is looked up on either side
+    /// of each confirmed alias pair; the OTHER side's spelling is
+    /// then matched directly (same tiers 0–2). The best
+    /// counterpart match wins — lowest tier, then longest pattern
+    /// key — and it can never beat a direct match, which returns
+    /// first. One hop only: an alias of an alias is not followed.
+    public static func matchingRule(for merchant: String, rules: [MerchantRule], aliases: [MerchantAlias] = []) -> MerchantRule? {
         let merchantKey = key(merchant)
         guard !merchantKey.isEmpty else { return nil }
         let merchantSquash = squash(merchant)
-        var best: MerchantRule?
-        var bestTier = 99
-        var bestLen = -1
+        if let direct = bestDirectMatch(merchantKey: merchantKey, merchantSquash: merchantSquash, rules: rules) {
+            return direct.rule
+        }
+        var best: (rule: MerchantRule, tier: Int, len: Int)?
+        for alias in aliases {
+            let aSquash = squash(alias.nameA)
+            let bSquash = squash(alias.nameB)
+            guard !aSquash.isEmpty, !bSquash.isEmpty else { continue }
+            let counterpart: String?
+            if aSquash == merchantSquash {
+                counterpart = alias.nameB
+            } else if bSquash == merchantSquash {
+                counterpart = alias.nameA
+            } else {
+                continue
+            }
+            guard let other = counterpart,
+                  let candidate = bestDirectMatch(merchantKey: key(other), merchantSquash: squash(other), rules: rules) else { continue }
+            if best == nil || candidate.tier < best!.tier || (candidate.tier == best!.tier && candidate.len > best!.len) {
+                best = candidate
+            }
+        }
+        return best?.rule
+    }
+
+    /// The best DIRECT rule match for a merchant (tiers 0–2), or
+    /// nil. Shared by the direct path and the alias tier, so the
+    /// two can never disagree about what counts as a match.
+    private static func bestDirectMatch(merchantKey: String, merchantSquash: String, rules: [MerchantRule]) -> (rule: MerchantRule, tier: Int, len: Int)? {
+        var best: (rule: MerchantRule, tier: Int, len: Int)?
         for rule in rules {
             let patternKey = key(rule.patternText)
             guard !patternKey.isEmpty else { continue }
@@ -72,10 +120,8 @@ public enum MerchantDisplayName {
                 tier = 2
             }
             guard tier >= 0 else { continue }
-            if tier < bestTier || (tier == bestTier && patternKey.count > bestLen) {
-                best = rule
-                bestTier = tier
-                bestLen = patternKey.count
+            if best == nil || tier < best!.tier || (tier == best!.tier && patternKey.count > best!.len) {
+                best = (rule, tier, patternKey.count)
             }
         }
         return best

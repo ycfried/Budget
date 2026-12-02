@@ -134,4 +134,88 @@ final class MerchantDisplayNameTests: XCTestCase {
         XCTAssertEqual(matched?.displayName, "Tenyad Kallah Gemach")
         XCTAssertEqual(matched?.matchType, "includes")
     }
+
+    // MARK: alias tier (owner, Dec 2, 2026 — merged bank rows)
+
+    private func alias(nameA: String, nameB: String) -> MerchantAlias {
+        let json = """
+        {"id": "\(UUID().uuidString)", "household_id": "\(UUID().uuidString)",
+         "name_a": "\(nameA)", "name_b": "\(nameB)",
+         "confirmed_by": null, "created_at": null}
+        """.data(using: .utf8)!
+        return try! JSONDecoder().decode(MerchantAlias.self, from: json)
+    }
+
+    func testAliasTierResolvesThroughOtherSpelling() {
+        // The live case: the bank row reads COMCAST, the rule was
+        // taught from the email spelling COMCAST XFINITY → XFINITY.
+        // No rule matches COMCAST directly, so the alias carries it.
+        let rules = [rule(pattern: "COMCAST XFINITY", matchType: "includes", display: "XFINITY")]
+        let aliases = [alias(nameA: "COMCAST", nameB: "COMCAST XFINITY")]
+        XCTAssertEqual(MerchantDisplayName.displayName(for: "COMCAST", rules: rules, aliases: aliases), "XFINITY")
+        XCTAssertEqual(MerchantDisplayName.matchingRule(for: "COMCAST", rules: rules, aliases: aliases)?.displayName, "XFINITY")
+    }
+
+    func testAliasTierWorksInReverseDirection() {
+        // The alias is unordered: a rule on COMCAST also resolves
+        // a COMCAST XFINITY row through the same pair.
+        let rules = [rule(pattern: "COMCAST", matchType: "exact", display: "Comcast")]
+        let aliases = [alias(nameA: "COMCAST", nameB: "COMCAST XFINITY")]
+        XCTAssertEqual(MerchantDisplayName.displayName(for: "COMCAST XFINITY", rules: rules, aliases: aliases), "Comcast")
+    }
+
+    func testDirectMatchBeatsAliasTier() {
+        // A merchant with its OWN rule never falls through to the
+        // alias — the direct match wins even when the alias would
+        // give a different display name.
+        let rules = [
+            rule(pattern: "COMCAST", matchType: "exact", display: "Comcast Direct"),
+            rule(pattern: "COMCAST XFINITY", matchType: "includes", display: "XFINITY"),
+        ]
+        let aliases = [alias(nameA: "COMCAST", nameB: "COMCAST XFINITY")]
+        XCTAssertEqual(MerchantDisplayName.displayName(for: "COMCAST", rules: rules, aliases: aliases), "Comcast Direct")
+    }
+
+    func testAliasTierNeedsARuleOnTheOtherSide() {
+        // An alias with no rule on either spelling changes nothing
+        // — the merchant reads as itself, never blank or aliased
+        // to a bare spelling.
+        let aliases = [alias(nameA: "COMCAST", nameB: "COMCAST XFINITY")]
+        XCTAssertEqual(MerchantDisplayName.displayName(for: "COMCAST", rules: [], aliases: aliases), "COMCAST")
+        XCTAssertEqual(MerchantDisplayName.displayName(for: "WALMART", rules: [], aliases: aliases), "WALMART")
+        XCTAssertNil(MerchantDisplayName.matchingRule(for: "COMCAST", rules: [], aliases: aliases))
+    }
+
+    func testAliasTierPicksBestCounterpartMatch() {
+        // Two alias pairs, two candidate rules — the counterpart
+        // whose rule matches at the lowest tier wins (exact beats
+        // includes), as on the direct path.
+        let rules = [
+            rule(pattern: "ALPHA", matchType: "includes", display: "Includes Name"),
+            rule(pattern: "BETA PRIME", matchType: "exact", display: "Exact Name"),
+        ]
+        let aliases = [
+            alias(nameA: "MERCHANT", nameB: "ALPHA STORE"),
+            alias(nameA: "MERCHANT", nameB: "BETA PRIME"),
+        ]
+        XCTAssertEqual(MerchantDisplayName.displayName(for: "MERCHANT", rules: rules, aliases: aliases), "Exact Name")
+    }
+
+    func testAliasLookupUsesSquash() {
+        // The alias lookup normalises like the matcher: punctuation
+        // and case differences on either side do not break it.
+        let rules = [rule(pattern: "COMCAST XFINITY", matchType: "includes", display: "XFINITY")]
+        let aliases = [alias(nameA: "Comcast", nameB: "Comcast Xfinity")]
+        XCTAssertEqual(MerchantDisplayName.displayName(for: "COMCAST", rules: rules, aliases: aliases), "XFINITY")
+        XCTAssertEqual(MerchantDisplayName.displayName(for: "comcast.", rules: rules, aliases: aliases), "XFINITY")
+    }
+
+    func testNoAliasBehavesExactlyAsBefore() {
+        // Callers that pass no aliases get the old behaviour bit
+        // for bit — including the empty-aliases default.
+        let rules = [rule(pattern: "TOIREMORG", matchType: "exact", display: "Toiremorg")]
+        XCTAssertEqual(MerchantDisplayName.displayName(for: "TOIREMORG", rules: rules), "Toiremorg")
+        XCTAssertEqual(MerchantDisplayName.displayName(for: "TOIREMORG", rules: rules, aliases: []), "Toiremorg")
+        XCTAssertEqual(MerchantDisplayName.displayName(for: "WALMART", rules: rules), "WALMART")
+    }
 }

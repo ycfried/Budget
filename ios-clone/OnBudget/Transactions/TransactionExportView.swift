@@ -643,7 +643,7 @@ public struct TransactionExportView: View {
             let data: Data
             switch chosenFormat {
             case .csv:
-                data = Data(TransactionExport.csvString(transactions: scopeRows, fundNames: fundNames).utf8)
+                data = Data(TransactionExport.csvString(transactions: scopeRows, fundNames: fundNames, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases).utf8)
             case .pdf:
                 // Build 74: the filter rides into the statement
                 // as its subtitle (the "when" chip is left out —
@@ -655,7 +655,9 @@ public struct TransactionExportView: View {
                 let statement = TransactionExport.pdfStatement(
                     transactions: scopeRows,
                     householdName: household,
-                    filterLine: filterChips.isEmpty ? nil : filterChips.joined(separator: " · ")
+                    filterLine: filterChips.isEmpty ? nil : filterChips.joined(separator: " · "),
+                    rules: viewModel.merchantRules,
+                    aliases: viewModel.merchantAliases
                 )
                 data = TransactionExportPDFRenderer.data(statement: statement)
             }
@@ -1082,12 +1084,14 @@ public enum TransactionExportPDFRenderer {
         )
         // Merchant names ALL CAPS (build 65, owner Nov 23, 2026):
         // display-only, via the one shared `displayMerchant`
-        // helper — the statement row itself is built in kit
-        // (`TransactionExport.merchantDisplay`, still Title-Case),
-        // so the caps are applied here, at the draw site. The CSV
-        // file is built whole in kit (`csvString`) and is NOT
-        // covered by this file — the kit's `merchantDisplay`
-        // needs the same one-line change for CSV names to match.
+        // helper. The row's merchant is already resolved through
+        // the rules + aliases by the kit statement builder
+        // (`TransactionExport.pdfStatement`, owner Dec 2, 2026 —
+        // display follows aliases), so the statement reads the
+        // same names the list shows; the caps are applied here,
+        // at the draw site. The CSV file is built whole in kit
+        // (`csvString`, same rules + aliases) — the two can never
+        // disagree.
         (TransactionFormatting.displayMerchant(row.merchant) as NSString).draw(
             in: CGRect(x: margin + 100, y: y, width: 240, height: 16),
             withAttributes: merchantAttributes

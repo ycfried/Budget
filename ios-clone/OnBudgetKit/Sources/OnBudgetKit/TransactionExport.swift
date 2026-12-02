@@ -295,9 +295,16 @@ public enum TransactionExport {
     /// export merchant name is uppercased, matching the app list
     /// (`TransactionFormatting.displayMerchant`). Stored data,
     /// dedupe, and search are untouched.
-    public static func merchantDisplay(for transaction: Transaction) -> String {
+    /// Alias tier (owner, Dec 2, 2026): like the list, a merged
+    /// bank row reads under its rule's display name through a
+    /// confirmed alias — the non-transfer branch resolves through
+    /// `MerchantDisplayName` with the household's rules + aliases
+    /// (both default to empty, so callers without them behave
+    /// exactly as before). Transfers keep the direction rendering
+    /// below, never a merchant name.
+    public static func merchantDisplay(for transaction: Transaction, rules: [MerchantRule] = [], aliases: [MerchantAlias] = []) -> String {
         guard transaction.kind == .transfer else {
-            return TitleCase.apply(to: transaction.merchant).uppercased()
+            return MerchantDisplayName.displayName(for: transaction.merchant, rules: rules, aliases: aliases).uppercased()
         }
         let direction: String?
         if transaction.amountCents < 0 {
@@ -365,12 +372,14 @@ public enum TransactionExport {
     /// generator never re-sorts, so a filtered list stays filtered
     /// and ordered). Dates stay `YYYY-MM-DD` (sortable,
     /// unambiguous); amounts are plain display-signed numbers.
-    public static func csvString(transactions: [Transaction], fundNames: [String: String] = [:]) -> String {
+    /// Merchant names resolve through the rules + aliases, like
+    /// the list, so the CSV reads the same names the app shows.
+    public static func csvString(transactions: [Transaction], fundNames: [String: String] = [:], rules: [MerchantRule] = [], aliases: [MerchantAlias] = []) -> String {
         var lines = [csvHeader]
         for transaction in transactions {
             let fields = [
                 transaction.date,
-                merchantDisplay(for: transaction),
+                merchantDisplay(for: transaction, rules: rules, aliases: aliases),
                 amountDecimalText(for: transaction),
                 kindName(for: transaction),
                 sourceName(for: transaction),
@@ -575,18 +584,22 @@ public enum TransactionExport {
     /// The statement content the PDF renderer draws: header
     /// (household, range, generated date), one row per transaction
     /// (date, merchant, amount, kind), footer totals. Rows keep
-    /// the order given.
+    /// the order given. Merchant names resolve through the rules
+    /// + aliases, like the list, so the statement reads the same
+    /// names the app shows.
     public static func pdfStatement(
         transactions: [Transaction],
         householdName: String,
         generatedDate: String = todayString(),
-        filterLine: String? = nil
+        filterLine: String? = nil,
+        rules: [MerchantRule] = [],
+        aliases: [MerchantAlias] = []
     ) -> TransactionExportPDFStatement {
         let totals = totals(transactions: transactions)
         let rows = transactions.map { transaction in
             TransactionExportPDFRow(
                 date: MoneyFormat.fmtLong(transaction.date),
-                merchant: merchantDisplay(for: transaction),
+                merchant: merchantDisplay(for: transaction, rules: rules, aliases: aliases),
                 amount: amountText(for: transaction),
                 kind: kindName(for: transaction),
                 colorHex: rowColorHex(for: transaction)

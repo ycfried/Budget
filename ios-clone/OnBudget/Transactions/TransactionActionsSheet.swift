@@ -765,7 +765,7 @@ public struct TransactionActionsSheet: View {
                     plaidLogoURL: transaction.plaidLogoURL,
                     size: 34
                 )
-                Text(TransactionFormatting.displayMerchant(transaction.merchant))
+                Text(TransactionFormatting.rowTitle(for: transaction, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases))
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
@@ -800,7 +800,7 @@ public struct TransactionActionsSheet: View {
                     plaidLogoURL: transaction.plaidLogoURL,
                     size: 34
                 )
-                Text(TransactionFormatting.displayMerchant(transaction.merchant))
+                Text(TransactionFormatting.rowTitle(for: transaction, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases))
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
@@ -1796,7 +1796,7 @@ public struct TransactionActionsSheet: View {
                             } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(TransactionFormatting.displayMerchant(purchase.merchant))
+                                        Text(TransactionFormatting.rowTitle(for: purchase, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases))
                                             .font(.system(size: 16, weight: .bold))
                                             .foregroundStyle(DesignTokens.ink)
                                             // Owner, Dec 1, 2026 (one-line
@@ -1896,7 +1896,7 @@ public struct TransactionActionsSheet: View {
 
     private var unlinkMessage: String {
         if let linkedSummary {
-            return "This refund is linked to \(TransactionFormatting.displayMerchant(linkedSummary.merchant)) — \(TransactionFormatting.formatCents(linkedSummary.amountCents)) · \(TransactionFormatting.displayDay(linkedSummary.date)). Unlink it? It will count as an unlinked refund again."
+            return "This refund is linked to \(TransactionFormatting.displayMerchant(MerchantDisplayName.displayName(for: linkedSummary.merchant, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases))) — \(TransactionFormatting.formatCents(linkedSummary.amountCents)) · \(TransactionFormatting.displayDay(linkedSummary.date)). Unlink it? It will count as an unlinked refund again."
         }
         return "This refund is linked to a purchase. Unlink it? It will count as an unlinked refund again."
     }

@@ -1067,6 +1067,13 @@ public struct TransactionsView: View {
             // the "Split" label + the parts in the
             // detail, from the loaded splits.
             splitParts: viewModel.splitParts(for: transaction),
+            // Display names (owner, Dec 2, 2026 —
+            // display follows aliases): the row title
+            // resolves through the rules + aliases, so
+            // a merged bank row reads under its rule's
+            // display name.
+            merchantRules: viewModel.merchantRules,
+            merchantAliases: viewModel.merchantAliases,
             onToggle: {
                 if viewModel.expandedTransactionId == transaction.id {
                     viewModel.expandedTransactionId = nil

@@ -351,6 +351,18 @@ public enum TransactionFormatting {
         displayMerchant(TransactionTitles.rowTitle(for: transaction))
     }
 
+    /// The row's title through the household's rules + aliases
+    /// (owner, Dec 2, 2026 — display follows aliases): a merged
+    /// bank row reads under its rule's display name, not the raw
+    /// bank name — COMCAST reads XFINITY when the COMCAST XFINITY
+    /// rule + alias say so. With no rule or alias the output is
+    /// identical to the plain `rowTitle` above (the stored
+    /// merchant, uppercased), so existing call sites that pass no
+    /// rules keep their behaviour.
+    public static func rowTitle(for transaction: Transaction, rules: [MerchantRule], aliases: [MerchantAlias]) -> String {
+        displayMerchant(MerchantDisplayName.displayName(for: TransactionTitles.rowTitle(for: transaction), rules: rules, aliases: aliases))
+    }
+
     /// "Transfer from ••5939" / "Transfer to ••5939" (detail only).
     public static func transferTitle(for transaction: Transaction) -> String {
         TransactionTitles.transferTitle(for: transaction)
@@ -876,6 +888,18 @@ public struct TransactionFilters: Equatable {
     /// of any kind, so the excluded rows are findable without
     /// opening Trash.
     public func apply(to transactions: [Transaction]) -> [Transaction] {
+        apply(to: transactions, displayNames: [:])
+    }
+
+    /// Same filtering, but the search also matches the resolved
+    /// display name (owner, Dec 2, 2026 — display follows
+    /// aliases): a row that READS as XFINITY must be found by
+    /// searching "xfinity", even though its stored merchant is
+    /// COMCAST. `displayNames` maps transaction id → resolved
+    /// title (the caller builds it from its rules + aliases); an
+    /// absent entry matches on the stored merchant only, as
+    /// before. The plain `apply(to:)` above is this with no map.
+    public func apply(to transactions: [Transaction], displayNames: [UUID: String]) -> [Transaction] {
         if amountRangeInvalid { return [] }
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let week = TransactionFormatting.currentWeekBounds()
@@ -949,6 +973,7 @@ public struct TransactionFilters: Equatable {
             if let maxCents, tx.amountCents > maxCents { return false }
             if !query.isEmpty {
                 let merchantMatch = tx.merchant.lowercased().contains(query)
+                    || (displayNames[tx.id]?.lowercased().contains(query) ?? false)
                 let dateMatch = tx.date.contains(query)
                 let amountMatch = TransactionFormatting.formatCents(tx.amountCents).lowercased().contains(query)
                 // Build 41 (owner, Nov 17, 2026): a bare number
@@ -958,10 +983,13 @@ public struct TransactionFilters: Equatable {
                 // substring, so "7000" matched nothing. Digits
                 // only, both sides: the amount in cents ("700000")
                 // contains "7000", and a number inside a merchant
-                // name ("CHECK 7000") matches the same way.
+                // name ("CHECK 7000") matches the same way. The
+                // display name's digits match too (a row that
+                // reads "7-ELEVEN" is found by "7").
                 let queryDigits = query.filter { $0.isNumber }
                 let amountDigitsMatch = !queryDigits.isEmpty && String(abs(tx.amountCents)).contains(queryDigits)
-                let merchantDigitsMatch = !queryDigits.isEmpty && tx.merchant.filter { $0.isNumber }.contains(queryDigits)
+                let merchantDigitsMatch = !queryDigits.isEmpty && (tx.merchant.filter { $0.isNumber }.contains(queryDigits)
+                    || (displayNames[tx.id]?.filter { $0.isNumber }.contains(queryDigits) ?? false))
                 guard merchantMatch || dateMatch || amountMatch || amountDigitsMatch || merchantDigitsMatch else { return false }
             }
             return true

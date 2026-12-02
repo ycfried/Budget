@@ -241,6 +241,15 @@ public final class FundsViewModel: ObservableObject {
     /// do today — never an error state, never a blank feed.
     @Published public var merchantRules: [MerchantRule] = []
 
+    /// Confirmed merchant aliases for this household (owner,
+    /// Dec 2, 2026 — display follows aliases): the other half of
+    /// the feeds' name resolution — a merged bank row reads under
+    /// its rule's display name through the alias. Loaded
+    /// alongside the rules in `loadMerchantRules`, best-effort
+    /// the same way: a failed read leaves the list empty and the
+    /// feeds show their direct-rule names, as before.
+    @Published public var merchantAliases: [MerchantAlias] = []
+
     /// Recurring expenses for this household (build 67, owner Nov
     /// 23, 2026): the tagged expenses — one row per transaction
     /// tagged as an Expense. Loaded best-effort, like the merchant
@@ -758,12 +767,22 @@ public final class FundsViewModel: ObservableObject {
     /// feeds proceed with no rules (raw names, as today).
     private func loadMerchantRules() async {
         do {
-            merchantRules = try await context.client.postgrest.merchantRules(householdId: context.householdId)
+            async let rulesLoad = context.client.postgrest.merchantRules(householdId: context.householdId)
+            async let aliasesLoad = context.client.postgrest.merchantAliases(householdId: context.householdId)
+            merchantRules = try await rulesLoad
             // The icon resolver reads the rules synchronously
             // (the rule's icon survives a rename — owner, Dec 1,
             // 2026, merchant icons), so hand them over as soon
             // as they land.
             TransactionIconLookup.setRuleIconRules(merchantRules)
+            // The aliases ride the same load (owner, Dec 2, 2026
+            // — display follows aliases): one round trip for
+            // both, and the two can never drift apart. A failed
+            // aliases read leaves the previous list, like the
+            // rules below.
+            if let aliases = try? await aliasesLoad {
+                merchantAliases = aliases
+            }
         } catch {
             merchantRules = []
         }

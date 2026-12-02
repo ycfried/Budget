@@ -343,6 +343,20 @@ public final class TransactionsViewModel {
     /// the same map Home builds in `refresh()`). Nil suffixes fall
     /// back to the merchant icon.
     public private(set) var institutionBySuffix: [String: String] = [:]
+    /// Merchant rules + confirmed aliases for DISPLAY names
+    /// (owner, Dec 2, 2026 — display follows aliases): the list,
+    /// Trash, export, and Actions sheet resolve row titles
+    /// through these, so a merged bank row reads under its rule's
+    /// display name. Best-effort, like the institution map —
+    /// loaded detached behind the list (see refreshRuleIcons /
+    /// loadMerchantAliases); empty until they land, and the rows
+    /// then re-render with the resolved names. A failed load
+    /// leaves the previous lists, and the rows read the stored
+    /// merchant, as before. Either list changing clears the shown
+    /// cache — a search can match a row only through its resolved
+    /// display name, so the match set must be recomputed.
+    public private(set) var merchantRules: [MerchantRule] = [] { didSet { shownCache = nil } }
+    public private(set) var merchantAliases: [MerchantAlias] = [] { didSet { shownCache = nil } }
 
     public var filters = TransactionFilters() { didSet { shownCache = nil } }
     /// Bumped whenever the search box must clear with the filters
@@ -535,7 +549,7 @@ public final class TransactionsViewModel {
     /// rows, so a duplicate cannot double-count on screen either.
     public var shownTransactions: [Transaction] {
         if let cached = shownCache { return cached }
-        let result = TransactionDedupe.byHash(filters.apply(to: loadedPage))
+        let result = TransactionDedupe.byHash(filters.apply(to: loadedPage, displayNames: displayNameMap(for: loadedPage)))
         shownCache = result
         return result
     }
@@ -843,6 +857,7 @@ public final class TransactionsViewModel {
                     await self.loadInstitutionMap()
                     await self.loadEventFunds()
                     await self.loadSplits()
+                    await self.loadMerchantAliases()
                     await self.refreshRuleIcons()
                 }
             } catch let error as OnBudgetError {
@@ -989,9 +1004,9 @@ public final class TransactionsViewModel {
         var hasMore = hasMore
         var pagesFetched = 0
         var emptyBatches = 0
-        while TransactionDedupe.byHash(filters.apply(to: rows)).count < pageSize, hasMore, pagesFetched < 8, emptyBatches < 2 {
+        while TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows))).count < pageSize, hasMore, pagesFetched < 8, emptyBatches < 2 {
             guard !Task.isCancelled else { return (rows, hasMore) }
-            let before = TransactionDedupe.byHash(filters.apply(to: rows)).count
+            let before = TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows))).count
             let batch = await fetchPageBatch(startOffset: rows.count, batchSize: 4, serverFilters: serverFilters)
             guard !Task.isCancelled else { return (rows, hasMore) }
             if batch.isEmpty { return (rows, hasMore) }
@@ -1001,7 +1016,7 @@ public final class TransactionsViewModel {
                 hasMore = page.hasMore
                 if !page.hasMore { break }
             }
-            if TransactionDedupe.byHash(filters.apply(to: rows)).count == before {
+            if TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows))).count == before {
                 emptyBatches += 1
             } else {
                 emptyBatches = 0
@@ -1264,6 +1279,29 @@ public final class TransactionsViewModel {
         }
     }
 
+    /// Confirmed merchant aliases for DISPLAY names (owner,
+    /// Dec 2, 2026 — display follows aliases): the other half of
+    /// the row-title resolution (see `merchantRules`, loaded by
+    /// refreshRuleIcons). Best-effort and detached like the other
+    /// extras — a failure leaves the previous list, and the rows
+    /// read their direct-rule names, as before.
+    private func loadMerchantAliases() async {
+        if let aliases = try? await client.postgrest.merchantAliases(householdId: householdId) {
+            self.merchantAliases = aliases
+        }
+    }
+
+    /// Resolved display titles for a set of rows (owner, Dec 2,
+    /// 2026 — display follows aliases): id → the alias-aware row
+    /// title, for search matching in `filters.apply`. Built from
+    /// the currently loaded rules + aliases; a row with neither
+    /// resolves to its stored merchant, as before.
+    private func displayNameMap(for rows: [Transaction]) -> [UUID: String] {
+        Dictionary(uniqueKeysWithValues: rows.map {
+            ($0.id, TransactionFormatting.rowTitle(for: $0, rules: merchantRules, aliases: merchantAliases))
+        })
+    }
+
     /// Refresh the icon resolver's server lists and look up icons
     /// for merchants on the loaded page that have none (owner,
     /// Dec 1, 2026 — merchant icons). Best-effort and detached
@@ -1279,6 +1317,11 @@ public final class TransactionsViewModel {
     /// then the row shows the monogram, never a delay.
     private func refreshRuleIcons() async {
         if let rules = try? await client.postgrest.merchantRules(householdId: householdId) {
+            // The display names resolve through these too (owner,
+            // Dec 2, 2026 — display follows aliases): reuse this
+            // fetch for the row titles instead of a second rules
+            // round trip.
+            self.merchantRules = rules
             TransactionIconLookup.setRuleIconRules(rules)
         }
         await TransactionIconLookup.refreshServerIconLists(client: client)
@@ -1311,7 +1354,7 @@ public final class TransactionsViewModel {
         case .all:
             return all
         case .filtered:
-            return filters.apply(to: all)
+            return filters.apply(to: all, displayNames: displayNameMap(for: all))
         }
     }
 

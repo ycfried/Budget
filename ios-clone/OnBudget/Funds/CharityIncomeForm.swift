@@ -890,6 +890,7 @@ public struct CharityIncomeHistory: View {
                         FundTransactionRow(
                             tx,
                             merchantRules: viewModel.merchantRules,
+                            merchantAliases: viewModel.merchantAliases,
                             fundName: viewModel.fundName,
                             isAdmin: viewModel.context.isAdmin,
                             isDeleting: viewModel.busyAction == "delete-fund-tx",
@@ -919,7 +920,7 @@ public struct CharityIncomeHistory: View {
         return FundsActivityRow {
             HStack(spacing: 4) {
                 Text(TransactionFormatting.displayMerchant(
-                    MerchantDisplayName.displayName(for: row.sourceLabel, rules: viewModel.merchantRules)
+                    MerchantDisplayName.displayName(for: row.sourceLabel, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases)
                 ))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
@@ -1210,6 +1211,7 @@ public struct FundTopupsHistory: View {
                         FundTransactionRow(
                             tx,
                             merchantRules: viewModel.merchantRules,
+                            merchantAliases: viewModel.merchantAliases,
                             fundName: viewModel.fundName,
                             isAdmin: viewModel.context.isAdmin,
                             isDeleting: viewModel.busyAction == "delete-fund-tx",

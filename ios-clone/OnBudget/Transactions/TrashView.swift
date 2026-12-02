@@ -112,7 +112,7 @@ public struct TrashView: View {
                                             plaidLogoURL: transaction.plaidLogoURL
                                         )
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(TransactionFormatting.displayMerchant(transaction.merchant))
+                                            Text(TransactionFormatting.rowTitle(for: transaction, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases))
                                                 .font(.system(size: 16, weight: .bold))
                                                 .foregroundStyle(DesignTokens.ink)
                                                 .lineLimit(1)

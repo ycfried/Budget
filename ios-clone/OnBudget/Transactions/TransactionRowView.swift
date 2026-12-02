@@ -71,6 +71,13 @@ public struct TransactionRowView: View {
     /// split row is never wholly Tzedaka, since both parts are
     /// > 0); the expanded detail lists the parts.
     let splitParts: [SplitAllocation]?
+    /// Merchant rules + confirmed aliases for the row title
+    /// (owner, Dec 2, 2026 — display follows aliases): a merged
+    /// bank row reads under its rule's display name, not the raw
+    /// bank name. Empty until the view model's detached load
+    /// lands; the title then re-renders with the resolved name.
+    let merchantRules: [MerchantRule]
+    let merchantAliases: [MerchantAlias]
     let onToggle: () -> Void
     let onActions: () -> Void
 
@@ -84,6 +91,8 @@ public struct TransactionRowView: View {
         isPendingDuplicate: Bool = false,
         eventFundName: String? = nil,
         splitParts: [SplitAllocation]? = nil,
+        merchantRules: [MerchantRule] = [],
+        merchantAliases: [MerchantAlias] = [],
         onToggle: @escaping () -> Void,
         onActions: @escaping () -> Void
     ) {
@@ -96,6 +105,8 @@ public struct TransactionRowView: View {
         self.isPendingDuplicate = isPendingDuplicate
         self.eventFundName = eventFundName
         self.splitParts = splitParts
+        self.merchantRules = merchantRules
+        self.merchantAliases = merchantAliases
         self.onToggle = onToggle
         self.onActions = onActions
     }
@@ -197,7 +208,7 @@ public struct TransactionRowView: View {
                         // detail panel.
                         HStack(spacing: Self.headerRowGap) {
                             TransactionFormatting.highlightedSearchText(
-                                TransactionFormatting.rowTitle(for: transaction),
+                                TransactionFormatting.rowTitle(for: transaction, rules: merchantRules, aliases: merchantAliases),
                                 query: searchQuery
                             )
                                 .font(.system(size: 16, weight: .bold))
@@ -338,7 +349,7 @@ public struct TransactionRowView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(
-                "\(TransactionFormatting.rowTitle(for: transaction)) \(amount.text) \(TransactionFormatting.displayDay(transaction.date)) \(isRefunded ? "Refunded" : TransactionFormatting.stateWord(for: transaction)) — show detail"
+                "\(TransactionFormatting.rowTitle(for: transaction, rules: merchantRules, aliases: merchantAliases)) \(amount.text) \(TransactionFormatting.displayDay(transaction.date)) \(isRefunded ? "Refunded" : TransactionFormatting.stateWord(for: transaction)) — show detail"
             )
             .accessibilityIdentifier("transaction.row")
 

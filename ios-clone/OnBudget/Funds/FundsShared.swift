@@ -840,6 +840,12 @@ public struct FundTransactionRow: View {
     /// Empty by default — then the row shows the raw name,
     /// Title-Cased, exactly as before this change.
     public let merchantRules: [MerchantRule]
+    /// Confirmed merchant aliases (FundsViewModel.merchantAliases,
+    /// owner Dec 2, 2026 — display follows aliases): a merged
+    /// bank row reads under its rule's display name through the
+    /// alias. Empty by default — then the row resolves through
+    /// the rules only, as before.
+    public let merchantAliases: [MerchantAlias]
     /// The Extra Fund's CURRENT display name (build 43, owner Nov
     /// 17, 2026 — item 16): the "covered by …" line reads it, so a
     /// renamed fund never shows the stale default. Nil falls back
@@ -863,9 +869,10 @@ public struct FundTransactionRow: View {
     @State private var deleteReason = ""
     @State private var deleteReasonError: String?
 
-    public init(_ transaction: Transaction, merchantRules: [MerchantRule] = [], fundName: String? = nil, isAdmin: Bool = false, isDeleting: Bool = false, onDelete: ((Transaction, String) async -> Void)? = nil) {
+    public init(_ transaction: Transaction, merchantRules: [MerchantRule] = [], merchantAliases: [MerchantAlias] = [], fundName: String? = nil, isAdmin: Bool = false, isDeleting: Bool = false, onDelete: ((Transaction, String) async -> Void)? = nil) {
         self.transaction = transaction
         self.merchantRules = merchantRules
+        self.merchantAliases = merchantAliases
         self.fundName = fundName
         self.isAdmin = isAdmin
         self.isDeleting = isDeleting
@@ -877,7 +884,7 @@ public struct FundTransactionRow: View {
         FundsActivityRow {
             HStack(spacing: 4) {
                 Text(TransactionFormatting.displayMerchant(
-                    MerchantDisplayName.displayName(for: transaction.merchant, rules: merchantRules)
+                    MerchantDisplayName.displayName(for: transaction.merchant, rules: merchantRules, aliases: merchantAliases)
                 ))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
