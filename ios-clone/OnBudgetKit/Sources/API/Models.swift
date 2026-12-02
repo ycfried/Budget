@@ -2075,6 +2075,26 @@ public enum ExpenseFrequency: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// The order grouped lists render in: the canonical order
+    /// below first, then every case not listed there, in enum
+    /// order — so a frequency added to the enum later still
+    /// appears (at the end) instead of silently vanishing from
+    /// grouped lists (audit follow-up, Dec 2, 2026).
+    public static var groupedOrder: [ExpenseFrequency] {
+        orderedFrequencies(
+            known: [.yearly, .monthly, .quarterly, .weekly, .oneTime],
+            all: allCases
+        )
+    }
+
+    /// The canonical order first, then every case not in it, in
+    /// enum order. Pure so the append path is directly testable
+    /// without adding a real frequency.
+    static func orderedFrequencies(known: [ExpenseFrequency], all: [ExpenseFrequency]) -> [ExpenseFrequency] {
+        let seen = Set(known)
+        return known + all.filter { !seen.contains($0) }
+    }
+
     /// Grouped for the Recurring Expenses list (owner, Dec 2, 2026 —
     /// "sort out expenses by yearly.. monthly etc."): longest
     /// period first — Yearly, Monthly, Quarterly, Weekly, One-Time —
@@ -2082,10 +2102,9 @@ public enum ExpenseFrequency: String, Codable, CaseIterable, Sendable {
     /// rows are returned. Order only — the totals sum all rows
     /// regardless, so Monthly Total and Weekly Impact are unchanged.
     public static func grouped(_ expenses: [RecurringExpense]) -> [(frequency: ExpenseFrequency, expenses: [RecurringExpense])] {
-        let order: [ExpenseFrequency] = [.yearly, .monthly, .quarterly, .weekly, .oneTime]
         var byFrequency: [ExpenseFrequency: [RecurringExpense]] = [:]
         for expense in expenses { byFrequency[expense.frequency, default: []].append(expense) }
-        return order.compactMap { frequency in
+        return groupedOrder.compactMap { frequency in
             guard var rows = byFrequency[frequency], !rows.isEmpty else { return nil }
             rows.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             return (frequency, rows)

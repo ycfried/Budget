@@ -55,6 +55,42 @@ final class CalculatorFixesTests: XCTestCase {
         XCTAssertEqual(groups[0].expenses.map(\.name), ["SOLO"])
     }
 
+    // MARK: - Audit follow-up, Dec 2, 2026: grouped order is
+    // derived, never hardcoded — a frequency added to the enum
+    // later must still appear instead of silently vanishing.
+
+    func testGroupedOrderCoversEveryCase() {
+        // Every case in the enum is in the render order, exactly
+        // once — no case can vanish from grouped lists.
+        XCTAssertEqual(Set(ExpenseFrequency.groupedOrder), Set(ExpenseFrequency.allCases))
+        XCTAssertEqual(ExpenseFrequency.groupedOrder.count, ExpenseFrequency.allCases.count)
+    }
+
+    func testGroupedOrderKeepsCanonicalOrderFirst() {
+        // The owner's order is unchanged for the known cases.
+        XCTAssertEqual(
+            ExpenseFrequency.groupedOrder,
+            [.yearly, .monthly, .quarterly, .weekly, .oneTime]
+        )
+    }
+
+    func testOrderedFrequenciesAppendsUnlistedCases() {
+        // The append path, without adding a real frequency: a
+        // case missing from the known order lands at the end, in
+        // enum order, instead of vanishing.
+        XCTAssertEqual(
+            ExpenseFrequency.orderedFrequencies(
+                known: [.yearly, .monthly],
+                all: [.weekly, .monthly, .yearly, .quarterly, .oneTime]
+            ),
+            [.yearly, .monthly, .weekly, .quarterly, .oneTime]
+        )
+        XCTAssertEqual(
+            ExpenseFrequency.orderedFrequencies(known: [], all: [.oneTime, .yearly]),
+            [.oneTime, .yearly]
+        )
+    }
+
     // MARK: - Item 2: first-keystroke wipe
 
     func testWipeReplacesPrefilledAmountOnFirstDigit() {

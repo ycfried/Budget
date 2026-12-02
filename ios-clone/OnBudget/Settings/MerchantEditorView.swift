@@ -352,9 +352,34 @@ final class MerchantEditorViewModel: ObservableObject {
             // row's rule id; from a transaction, by the row's own
             // card suffix (the scoped entry covering it wins, else
             // the all-accounts one).
-            let matches = entries.filter {
+            let directMatches = entries.filter {
                 MerchantDisplayName.key($0.bankName) == MerchantDisplayName.key(bankName)
                     || MerchantDisplayName.key($0.displayName) == MerchantDisplayName.key(bankName)
+            }
+            // Alias tier (owner, Dec 2, 2026 — audit follow-up):
+            // a merged bank row keeps the BANK spelling (COMCAST)
+            // while its rule was taught from the EMAIL spelling
+            // (COMCAST XFINITY → XFINITY), so no entry matches
+            // the row's own spelling directly. When the direct
+            // matches hold no rule, try the alias counterpart
+            // spelling(s) — the entry they find is the one to
+            // edit, never a new rule. Direct matches always win;
+            // a ruled alias match beats the row's own "No rule
+            // yet" entry, mirroring
+            // MerchantDisplayName.matchingRule.
+            let matches: [MerchantEntry]
+            if directMatches.contains(where: { $0.hasRule }) {
+                matches = directMatches
+            } else {
+                let counterpartKeys = Set(
+                    MerchantDisplayName.counterpartSpellings(for: bankName, aliases: aliases)
+                        .map(MerchantDisplayName.key)
+                )
+                let aliasMatches = entries.filter {
+                    counterpartKeys.contains(MerchantDisplayName.key($0.bankName))
+                        || counterpartKeys.contains(MerchantDisplayName.key($0.displayName))
+                }
+                matches = aliasMatches.contains(where: { $0.hasRule }) ? aliasMatches : directMatches
             }
             if let targetRuleId {
                 entry = matches.first { $0.backingRule?.id == targetRuleId } ?? matches.first
@@ -652,7 +677,26 @@ final class MerchantEditorViewModel: ObservableObject {
             // the loaded one) — the overload SETS it, so
             // passing null would wipe a stored domain.
             if let ruleId = entry?.backingRule?.id ?? createdRuleId {
-                let pattern = matchType == "includes" ? words : bankName
+                // The pattern for an exact rule is the rule's own
+                // pattern, not the row's spelling (owner, Dec 2,
+                // 2026 — audit follow-up): the editor can open
+                // from a renamed row (CLEANING LADY, rule pattern
+                // ELBA MORALES SOLANO) or from an alias
+                // counterpart (COMCAST, rule pattern COMCAST
+                // XFINITY) — saving with the row's spelling would
+                // rewrite the pattern and break future rows with
+                // the original spelling. Only a match change away
+                // from exact re-points the pattern at the row's
+                // spelling; the user never edits the pattern
+                // directly for an exact rule.
+                let pattern: String
+                if matchType == "includes" {
+                    pattern = words
+                } else if loadedMatch == "exact", let existingPattern = entry?.backingRule?.patternText {
+                    pattern = existingPattern
+                } else {
+                    pattern = bankName
+                }
                 try await client.rpcs.updateMerchantRule(
                     pRuleId: ruleId,
                     pDisplayName: display,
