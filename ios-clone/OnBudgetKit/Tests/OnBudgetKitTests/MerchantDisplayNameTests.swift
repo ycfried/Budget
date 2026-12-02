@@ -218,4 +218,63 @@ final class MerchantDisplayNameTests: XCTestCase {
         XCTAssertEqual(MerchantDisplayName.displayName(for: "TOIREMORG", rules: rules, aliases: []), "Toiremorg")
         XCTAssertEqual(MerchantDisplayName.displayName(for: "WALMART", rules: rules), "WALMART")
     }
+
+    // MARK: - Audit follow-up, Dec 2, 2026: counterpart
+    // spellings for the editor's backing-rule lookup. The editor
+    // opens from a row wearing the BANK spelling (COMCAST) while
+    // its rule was taught from the EMAIL spelling (COMCAST
+    // XFINITY) — the lookup tries these counterparts so it edits
+    // the existing rule instead of teaching a new one.
+
+    func testCounterpartSpellingsBothDirections() {
+        let aliases = [alias(nameA: "COMCAST", nameB: "COMCAST XFINITY")]
+        XCTAssertEqual(
+            MerchantDisplayName.counterpartSpellings(for: "COMCAST", aliases: aliases),
+            ["COMCAST XFINITY"]
+        )
+        XCTAssertEqual(
+            MerchantDisplayName.counterpartSpellings(for: "COMCAST XFINITY", aliases: aliases),
+            ["COMCAST"]
+        )
+    }
+
+    func testCounterpartSpellingsSquashInsensitive() {
+        // Punctuation and case differences on either side do not
+        // break the lookup, exactly like the alias tier.
+        let aliases = [alias(nameA: "Comcast", nameB: "Comcast Xfinity")]
+        XCTAssertEqual(
+            MerchantDisplayName.counterpartSpellings(for: "COMCAST", aliases: aliases),
+            ["Comcast Xfinity"]
+        )
+        XCTAssertEqual(
+            MerchantDisplayName.counterpartSpellings(for: "comcast.", aliases: aliases),
+            ["Comcast Xfinity"]
+        )
+    }
+
+    func testCounterpartSpellingsEmptyWithoutAlias() {
+        let aliases = [alias(nameA: "COMCAST", nameB: "COMCAST XFINITY")]
+        XCTAssertTrue(
+            MerchantDisplayName.counterpartSpellings(for: "WALMART", aliases: aliases).isEmpty
+        )
+        XCTAssertTrue(
+            MerchantDisplayName.counterpartSpellings(for: "COMCAST", aliases: []).isEmpty
+        )
+        XCTAssertTrue(
+            MerchantDisplayName.counterpartSpellings(for: "", aliases: aliases).isEmpty
+        )
+    }
+
+    func testCounterpartSpellingsCollectsEveryPair() {
+        // A merchant in two pairs yields both counterparts, in
+        // pair order — the lookup tries each.
+        let aliases = [
+            alias(nameA: "MERCHANT", nameB: "ALPHA STORE"),
+            alias(nameA: "MERCHANT", nameB: "BETA PRIME"),
+        ]
+        XCTAssertEqual(
+            MerchantDisplayName.counterpartSpellings(for: "MERCHANT", aliases: aliases),
+            ["ALPHA STORE", "BETA PRIME"]
+        )
+    }
 }

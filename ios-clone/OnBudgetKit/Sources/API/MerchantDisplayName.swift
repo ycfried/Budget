@@ -60,6 +60,30 @@ public enum MerchantDisplayName {
         matchingRule(for: merchant, rules: rules, aliases: aliases)?.displayName ?? merchant
     }
 
+    /// The alias counterpart spellings of a merchant — the OTHER
+    /// side of every confirmed alias pair the merchant is one
+    /// side of (squash-compared, one hop only). The editor's
+    /// backing-rule lookup tries these when no entry matches the
+    /// row's own spelling (owner, Dec 2, 2026 — audit follow-up:
+    /// a COMCAST row's rule was taught from COMCAST XFINITY, so
+    /// the entry to edit is the XFINITY one, never a new rule).
+    public static func counterpartSpellings(for merchant: String, aliases: [MerchantAlias]) -> [String] {
+        let merchantSquash = squash(merchant)
+        guard !merchantSquash.isEmpty else { return [] }
+        var out: [String] = []
+        for alias in aliases {
+            let aSquash = squash(alias.nameA)
+            let bSquash = squash(alias.nameB)
+            guard !aSquash.isEmpty, !bSquash.isEmpty else { continue }
+            if aSquash == merchantSquash {
+                out.append(alias.nameB)
+            } else if bSquash == merchantSquash {
+                out.append(alias.nameA)
+            }
+        }
+        return out
+    }
+
     /// The rule that `displayName` would use for a merchant (build
     /// 47 — the rename popup pre-fills from it: the stored display
     /// name, match type and bank name). Nil when no rule matches.
@@ -81,20 +105,8 @@ public enum MerchantDisplayName {
             return direct.rule
         }
         var best: (rule: MerchantRule, tier: Int, len: Int)?
-        for alias in aliases {
-            let aSquash = squash(alias.nameA)
-            let bSquash = squash(alias.nameB)
-            guard !aSquash.isEmpty, !bSquash.isEmpty else { continue }
-            let counterpart: String?
-            if aSquash == merchantSquash {
-                counterpart = alias.nameB
-            } else if bSquash == merchantSquash {
-                counterpart = alias.nameA
-            } else {
-                continue
-            }
-            guard let other = counterpart,
-                  let candidate = bestDirectMatch(merchantKey: key(other), merchantSquash: squash(other), rules: rules) else { continue }
+        for counterpart in counterpartSpellings(for: merchant, aliases: aliases) {
+            guard let candidate = bestDirectMatch(merchantKey: key(counterpart), merchantSquash: squash(counterpart), rules: rules) else { continue }
             if best == nil || candidate.tier < best!.tier || (candidate.tier == best!.tier && candidate.len > best!.len) {
                 best = candidate
             }
