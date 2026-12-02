@@ -923,7 +923,7 @@ public struct PostgrestClient {
     public func eventFunds(householdId: UUID) async throws -> [EventFund] {
         try await fetch(PostgrestQuery(
             table: "event_funds",
-            columns: "id,household_id,name,amount_cents,duration_type,duration_days,starts_on,ends_on,status,created_at",
+            columns: "id,household_id,name,amount_cents,duration_type,duration_days,starts_on,ends_on,status,created_at,kind",
             filters: [.householdId(householdId)],
             orders: [PostgrestOrder("created_at", ascending: false)]
         ))

@@ -1187,9 +1187,11 @@ public struct FundTopupsHistory: View {
         }
     }
 
-    /// Minimal overview (amount only); the full split detail —
-    /// date, covered owed back, added to fund, owed back after,
-    /// note — expands on tap.
+    /// Minimal overview (amount only); the full detail —
+    /// date, added to fund, note — expands on tap. Old rows
+    /// (confirmed before the Dec 1, 2026 F-01 removal of the
+    /// shortfall-first split) keep their recorded split in the
+    /// detail: it is honest history.
     private func topupRow(_ row: FundTopup) -> some View {
         // The top-up is money into the fund: green with a "+"
         // prefix under the shared kind rule (inflowDisplay) — but
@@ -1224,7 +1226,7 @@ public struct FundTopupsHistory: View {
                         Task { await viewModel.confirmTopup(row) }
                     }
                 } else {
-                    Text("\(row.createdAt.map { MoneyFormat.displayDay($0) } ?? "") · \(MoneyFormat.formatCents(row.shortfallCoveredCents)) covered owed back · \(MoneyFormat.formatCents(row.fundAddedCents)) added to fund · Owed back after \(MoneyFormat.formatCents(row.shortfallAfterCents))")
+                    Text(topupDetailText(row))
                     if !row.note.isEmpty {
                         Text(row.note)
                     }
@@ -1233,6 +1235,19 @@ public struct FundTopupsHistory: View {
             .font(.system(size: 14))
             .foregroundStyle(DesignTokens.muted)
         }
+    }
+
+    /// The confirmed top-up's detail line: date + what was added
+    /// to the fund. Owner, Dec 1, 2026 (F-01): new top-ups never
+    /// cover a shortfall — the split is gone — so the detail shows
+    /// only what was added. Old rows keep their recorded split.
+    private func topupDetailText(_ row: FundTopup) -> String {
+        let date = row.createdAt.map { MoneyFormat.displayDay($0) } ?? ""
+        let added = "\(MoneyFormat.formatCents(row.fundAddedCents)) added to fund"
+        if row.shortfallCoveredCents > 0 {
+            return "\(date) · \(MoneyFormat.formatCents(row.shortfallCoveredCents)) covered owed back · \(added) · Owed back after \(MoneyFormat.formatCents(row.shortfallAfterCents))"
+        }
+        return "\(date) · \(added)"
     }
 
     /// A fund-ledger 'allocation' (build 40, Nov 16, 2026): money

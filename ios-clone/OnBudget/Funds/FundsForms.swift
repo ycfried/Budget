@@ -165,11 +165,14 @@ public struct AddMoneyForm: View {
 
 // MARK: - Pay Carried Debt from Extra Fund (admin only, build 29)
 //
-// Mirrors the fund-spending form: amount + note + confirmation dialog, and the
-// same "Fund Is Short" typed-reason override sheet when the Extra
-// Fund does not cover the amount. The server refuses an amount over
-// the remaining debt (never silently partial) and returns the debt
-// left after the payment.
+// Mirrors the fund-spending form: amount + note + confirmation dialog.
+// The server refuses an amount over the remaining debt (never
+// silently partial) and returns the debt left after the payment.
+// Owner, Dec 1, 2026 (Savings is a spending fund): paying from
+// Savings is a cap reduction — it refuses when the amount exceeds
+// the REMAINING cap (Cap − Spent). The old "Fund Is Short"
+// typed-reason override sheet is gone: it would let a payment
+// exceed the remaining cap, which the guard forbids.
 
 public struct PayDebtForm: View {
     @ObservedObject public var viewModel: FundsViewModel
@@ -184,8 +187,6 @@ public struct PayDebtForm: View {
     @State private var note = ""
     @State private var fieldError: String?
     @State private var showConfirm = false
-    @State private var showOverride = false
-    @State private var overrideReason = ""
     @State private var pendingCents: Int?
     /// Which field holds the keyboard (owner, Nov 30, 2026 —
     /// whole-app audit): the amount field is a decimal pad with
@@ -241,6 +242,15 @@ public struct PayDebtForm: View {
                         fieldError = "That is more than the \(MoneyFormat.formatCents(debt)) debt left."
                         return
                     }
+                    // Owner, Dec 1, 2026: Pay from Savings refuses
+                    // when the amount exceeds the remaining cap
+                    // (Cap − Spent) — checked here for immediate
+                    // feedback, and again in the view model before
+                    // the RPC runs.
+                    if cents > viewModel.savingsRemainingCents {
+                        fieldError = "That is more than the \(MoneyFormat.formatCents(viewModel.savingsRemainingCents)) left in \(fundName)."
+                        return
+                    }
                     fieldError = nil
                     pendingCents = cents
                     showConfirm = true
@@ -257,23 +267,12 @@ public struct PayDebtForm: View {
             isPresented: $showConfirm
         ) {
             Button(TitleCase.apply(to: "Pay \(debtName)")) {
-                Task { await record(overrideReason: nil) }
+                Task { await record() }
             }
             Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
         } message: {
             if let pendingCents {
                 Text(previewText ?? "Pay \(MoneyFormat.formatCents(pendingCents)) toward the carried debt?")
-            }
-        }
-        .alert("Fund Is Short", isPresented: $showOverride) {
-            TextField("Reason for overriding", text: $overrideReason)
-            Button(TitleCase.apply(to: "Pay Anyway")) {
-                Task { await record(overrideReason: overrideReason.trimmingCharacters(in: .whitespaces)) }
-            }
-            Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
-        } message: {
-            if let pendingCents {
-                Text("The fund does not cover \(MoneyFormat.formatCents(pendingCents)). Pay it anyway with a typed reason — it will be logged.")
             }
         }
         .toolbar {
@@ -291,20 +290,20 @@ public struct PayDebtForm: View {
         }
     }
 
-    private func record(overrideReason: String?) async {
+    private func record() async {
         guard let cents = pendingCents else { return }
         do {
-            _ = try await viewModel.payDebtFromFund(amountCents: cents, note: note.trimmingCharacters(in: .whitespaces), overrideReason: overrideReason)
+            // No override reason, ever: Pay from Savings refuses
+            // when the amount exceeds the remaining cap (owner,
+            // Dec 1, 2026) — the override path would defeat that
+            // guard, so every failure is a plain alert.
+            _ = try await viewModel.payDebtFromFund(amountCents: cents, note: note.trimmingCharacters(in: .whitespaces), overrideReason: nil)
             amountText = ""
             note = ""
             pendingCents = nil
         } catch let error as OnBudgetError {
-            if case .insufficientFund = error, overrideReason == nil {
-                showOverride = true
-            } else {
-                viewModel.alertTitle = "Could Not Pay \(debtName)"
-                viewModel.alertMessage = error.displayMessage
-            }
+            viewModel.alertTitle = "Could Not Pay \(debtName)"
+            viewModel.alertMessage = error.displayMessage
         } catch {
             viewModel.alertTitle = "Could Not Pay \(debtName)"
             viewModel.alertMessage = OnBudgetError.displayMessage(for: error)
@@ -577,390 +576,6 @@ public struct DebtManagementSheet: View {
                 }
             }
         }
-    }
-}
-
-// MARK: - Ask for Fund Money (all roles — spec §9.3)
-//
-// "The admin approves or declines each request." Below the form:
-// the fund-request queue (max 50, newest first), each row expandable
-// to detail; pending requests show admin-only Approve / Decline.
-
-public struct AskFundForm: View {
-    @ObservedObject public var viewModel: FundsViewModel
-    /// Closes the form back to the Funds list (owned by FundsView).
-    public var onClose: () -> Void = {}
-    @State private var amountText = ""
-    @State private var note = ""
-    @State private var fieldError: String?
-    /// Which field holds the keyboard (owner, Nov 30, 2026 —
-    /// whole-app audit): the amount field is a decimal pad with
-    /// no return key, so the keyboard toolbar's Done button is
-    /// the way out. One Bool covers every field in this form —
-    /// Done resigns whichever holds it.
-    @FocusState private var keyboardFocused: Bool
-
-    public init(viewModel: FundsViewModel, onClose: @escaping () -> Void = {}) {
-        self.viewModel = viewModel
-        self.onClose = onClose
-    }
-
-    private var amountCents: Int? { MoneyFormat.parseDollarsStrict(amountText) }
-
-    public var body: some View {
-        VStack(spacing: 16) {
-            FundsCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    FundsHeading("Ask for Fund Money")
-                    FundsMuted("The admin approves or declines each request.")
-                    FundsMoneyField("Amount", text: $amountText, focus: $keyboardFocused)
-                    VStack(alignment: .leading, spacing: 4) {
-                        FieldLabel("Note")
-                        FundsTextField("", text: $note, focus: $keyboardFocused)
-                    }
-                    if let fieldError {
-                        FundsErrorBox(fieldError)
-                    }
-                    // Build 70, item 5 (owner, Nov 24, 2026):
-                    // the Cancel button is gone — the back button
-                    // above the form closes it without saving, so
-                    // Cancel was a redundant way out.
-                    FundsPrimaryButton("Send Request", isBusy: viewModel.busyAction == "request") {
-                        guard let cents = amountCents, cents > 0 else {
-                            fieldError = "Enter a valid amount."
-                            return
-                        }
-                        fieldError = nil
-                        Task {
-                            // Clear only on success — on failure
-                            // the typed input stays beside the
-                            // error (F-P1-4).
-                            if await viewModel.createFundRequest(
-                                amountCents: cents,
-                                note: note.trimmingCharacters(in: .whitespaces),
-                                transactionId: nil
-                            ) {
-                                amountText = ""
-                                note = ""
-                            }
-                        }
-                    }
-                }
-            }
-            FundRequestQueue(viewModel: viewModel)
-        }
-        .toolbar {
-            // Keyboard Done (owner, Nov 13, 2026 — the Filters
-            // rule): the amount field is a decimal pad with no
-            // return key — this button resigns whichever field
-            // holds it, so Send Request is never stuck behind the
-            // keyboard with no way out.
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") { keyboardFocused = false }
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(DesignTokens.primary)
-            }
-        }
-    }
-}
-
-public struct FundRequestQueue: View {
-    @ObservedObject public var viewModel: FundsViewModel
-    @State private var expandedId: UUID?
-    @State private var approving: FundRequest?
-    @State private var approveAmountText = ""
-    @State private var approveError: String?
-    @State private var showOverride = false
-    @State private var overrideReason = ""
-    @State private var declining: FundRequest?
-
-    public init(viewModel: FundsViewModel) {
-        self.viewModel = viewModel
-    }
-
-    /// Skeleton request rows that fill the visible page (owner,
-    /// Nov 26, 2026 — skeletons must fill the whole visible page,
-    /// not a fixed three). A request row is 29pt tall and the
-    /// list starts ~450pt down the sheet (the Ask form above it).
-    private var fundRequestsSkeletonRowCount: Int {
-        SkeletonFill.rows(rowHeight: 29, above: 450)
-    }
-
-    public var body: some View {
-        FundsCard {
-            VStack(alignment: .leading, spacing: 12) {
-                FundsHeading("Fund Requests")
-                if let error = viewModel.fundRequestsError {
-                    FundsErrorBox(error)
-                } else if !viewModel.fundRequestsReady {
-                    // Loading mandate (owner, Nov 26, 2026): the
-                    // requests are a supporting load, not in the
-                    // page gate — the Ask form can open before
-                    // they land, and the old body flashed "No fund
-                    // requests yet." and then grew rows. Skeleton
-                    // rows shaped like request rows hold the space.
-                    // Enough rows to fill the visible page (owner,
-                    // Nov 26, 2026 — skeletons must fill the whole
-                    // visible page, not a fixed three); a request
-                    // row is 29pt tall and the list starts ~450pt
-                    // down the sheet (the Ask form above it).
-                    ForEach(0..<fundRequestsSkeletonRowCount, id: \.self) { index in
-                        HStack {
-                            SkeletonBlock(width: 200, height: 16)
-                            Spacer()
-                            SkeletonBlock(width: 24, height: 16)
-                        }
-                        .padding(.vertical, 6)
-                        if index < fundRequestsSkeletonRowCount - 1 {
-                            Divider()
-                        }
-                    }
-                } else if viewModel.fundRequests.isEmpty {
-                    FundsMuted("No fund requests yet.")
-                } else {
-                    ForEach(viewModel.fundRequests) { request in
-                        fundRequestRow(request)
-                        if request.id != viewModel.fundRequests.last?.id {
-                            Divider()
-                        }
-                    }
-                    // The fetch caps at 50 (PostgrestClient); say so
-                    // when the cap binds (F-P2-8).
-                    if viewModel.fundRequests.count >= 50 {
-                        FundsMuted("Showing the latest 50 fund requests.")
-                    }
-                }
-            }
-        }
-        // Build 43 (owner, Nov 17, 2026 — item 17): full-screen
-        // cover, not a detent sheet — popups are always full size.
-        .fullScreenCover(item: $approving) { request in
-            ApproveRequestSheet(
-                request: request,
-                amountText: $approveAmountText,
-                error: approveError,
-                onApprove: { Task { await approveTapped(overrideReason: nil) } },
-                onCancel: { approving = nil; approveError = nil }
-            )
-                // iPad width (owner, Nov 12, 2026): same treatment
-                // as the Weekly Budget sheet — 600pt width in the
-                // regular size class, in a full-screen cover.
-        }
-        .appConfirmDialog(
-            isPresented: $showOverride,
-            title: "Fund Is Short",
-            message: MoneyFormat.parseDollarsStrict(approveAmountText).map { "The fund does not cover \(MoneyFormat.formatCents($0)). You can still approve with a typed reason — it will be logged." } ?? "",
-            primaryTitle: "Approve Anyway",
-            extra: AnyView(
-                TextField("Reason for overriding", text: $overrideReason)
-                    .foregroundColor(DesignTokens.ink)
-                    .padding(.horizontal, 14)
-                    .frame(height: 48, alignment: .leading)
-                    .background(DesignTokens.fieldBackground)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-            ),
-            onPrimary: {
-                Task { await approveTapped(overrideReason: overrideReason.trimmingCharacters(in: .whitespaces)) }
-            }
-        )
-        // Build 37 (owner, Nov 16, 2026): a CENTRED dialog, not a
-        // confirmationDialog — on iPad a confirmationDialog is a
-        // popover anchored at the top of the screen (same fix as the
-        // Clear Debt confirm). Build 74: the app-styled choice
-        // dialog (AppConfirmDialog) — the system alert rendered
-        // both buttons blue.
-        .appConfirmDialog(
-            isPresented: Binding(
-                get: { declining != nil },
-                set: { if !$0 { declining = nil } }
-            ),
-            title: "Decline Request",
-            message: "Decline this fund request?",
-            primaryTitle: "Decline",
-            onPrimary: {
-                if let declining {
-                    Task { await viewModel.declineRequest(declining) }
-                }
-            }
-        )
-    }
-
-    private func statusLabel(_ request: FundRequest) -> String {
-        if request.status == "split" {
-            return "Split — \(MoneyFormat.formatCents(request.remainderCents)) remaining"
-        }
-        // Title Case, never ALL-CAPS (F-P2-5).
-        switch request.status {
-        case "pending": return "Pending"
-        case "approved": return "Approved"
-        case "declined": return "Declined"
-        default: return request.status.capitalized
-        }
-    }
-
-    private func statusSentence(_ request: FundRequest) -> String {
-        switch request.status {
-        case "pending":
-            return "Waiting on the admin decision. You can track it here — its status changes when the admin approves or declines it."
-        case "approved":
-            return "Approved — the fund balance above already reflects it."
-        case "split":
-            return "Split approval — see the approved and remaining amounts above."
-        default:
-            return "Declined by the admin."
-        }
-    }
-
-    @ViewBuilder
-    private func fundRequestRow(_ request: FundRequest) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                expandedId = expandedId == request.id ? nil : request.id
-            } label: {
-                HStack {
-                    Text("\(MoneyFormat.formatCents(request.amountCents)) · \(statusLabel(request)) · \(request.note)")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(DesignTokens.ink)
-                        .multilineTextAlignment(.leading)
-                    Spacer()
-                    // Build 74 (B11): SF Symbol chevron, not the
-                    // "⌃"/"⌄" text glyphs.
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .rotationEffect(.degrees(expandedId == request.id ? 180 : 0))
-                }
-                // Whole-row tap target (owner, Nov 15, 2026 app-wide
-                // pass): the empty space between the text and the
-                // chevron responds too, not just the glyphs.
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if expandedId == request.id {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Requested: \(MoneyFormat.formatCents(request.amountCents)) · Status: \(statusLabel(request))")
-                    // Build 74 (B19): never a "…" while loading —
-                    // the line hides until the summary loads.
-                    if let summary = viewModel.fundSummary {
-                        Text("Fund available now: \(MoneyFormat.formatCents(summary.availableCents))")
-                    }
-                    if let approved = request.approvedCents {
-                        if request.status == "split" {
-                            Text("Approved: \(MoneyFormat.formatCents(approved)) of \(MoneyFormat.formatCents(request.amountCents)) requested — \(MoneyFormat.formatCents(request.remainderCents)) is still unapproved and needs a new request.")
-                        } else {
-                            Text("Approved: \(MoneyFormat.formatCents(approved)) (in full).")
-                        }
-                    }
-                    Text("Note: \(request.note.isEmpty ? "—" : request.note)")
-                    Text("Requested: \(MoneyFormat.fmtDateTime(request.createdAt))")
-                    Text(statusSentence(request))
-                }
-                .font(.system(size: 14))
-                .foregroundStyle(DesignTokens.muted)
-                if viewModel.context.isAdmin && request.status == "pending" {
-                    HStack(spacing: 12) {
-                        FundsSmallPrimaryButton("Approve", isBusy: viewModel.busyAction != nil) {
-                            approveAmountText = String(format: "%.2f", Double(request.amountCents) / 100.0)
-                            approveError = nil
-                            approving = request
-                        }
-                        FundsQuietButton("Decline", isBusy: viewModel.busyAction != nil) {
-                            declining = request
-                        }
-                    }
-                }
-            }
-            if let approveError, approving?.id == request.id {
-                FundsErrorBox(approveError)
-            }
-        }
-    }
-
-    private func approveTapped(overrideReason: String?) async {
-        guard let request = approving else { return }
-        guard let cents = MoneyFormat.parseDollarsStrict(approveAmountText), cents > 0 else {
-            approveError = "Invalid amount — enter a positive amount."
-            return
-        }
-        guard cents <= request.amountCents else {
-            approveError = "Too much — you cannot approve more than the requested \(MoneyFormat.formatCents(request.amountCents))."
-            return
-        }
-        do {
-            try await viewModel.approveRequest(request, amountCents: cents, overrideReason: overrideReason)
-            approving = nil
-            approveAmountText = ""
-        } catch let error as OnBudgetError {
-            if case .insufficientFund = error, overrideReason == nil {
-                showOverride = true
-            } else {
-                approveError = error.displayMessage
-            }
-        } catch {
-            approveError = OnBudgetError.displayMessage(for: error)
-        }
-    }
-}
-
-// MARK: - Approve sheet (spec §9.3)
-//
-// "Approve from the Fund": "Approve how much of this $X request?
-// Enter less for a split approval." Amount prefilled with the full
-// amount. ≤0 or non-numeric → "Invalid amount"; > requested → "Too much".
-
-public struct ApproveRequestSheet: View {
-    public let request: FundRequest
-    @Binding public var amountText: String
-    public let error: String?
-    public let onApprove: () -> Void
-    public let onCancel: () -> Void
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-
-    public init(
-        request: FundRequest,
-        amountText: Binding<String>,
-        error: String?,
-        onApprove: @escaping () -> Void,
-        onCancel: @escaping () -> Void
-    ) {
-        self.request = request
-        self._amountText = amountText
-        self.error = error
-        self.onApprove = onApprove
-        self.onCancel = onCancel
-    }
-
-    public var body: some View {
-        // No NavigationStack root (owner, Nov 14, 2026 — same
-        // sheet-sizing rule as the Actions sheet): a NavigationStack
-        // reports an unbounded ideal height, so the fitted sheet
-        // rendered tall and mostly empty. Plain VStack + SheetHeader
-        // keeps the content at the top of the full-screen popup.
-        VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(title: TitleCase.apply(to: "Approve from the Fund"), onClose: onCancel)
-            FundsMuted("Approve how much of this \(MoneyFormat.formatCents(request.amountCents)) request? Enter less for a split approval.")
-            FundsMoneyField("Amount", text: $amountText)
-            if let error {
-                FundsErrorBox(error)
-            }
-            // Build 70, item 5 (owner, Nov 24, 2026): the Cancel
-            // button is gone — the SheetHeader X + swipe-right
-            // dismiss without approving, so Cancel was a third
-            // redundant way out.
-            FundsPrimaryButton("Approve", action: onApprove)
-            // Build 43 (owner, Nov 17, 2026 — item 18): the
-            // trailing Spacer top-anchors the content in the
-            // full-screen cover — without it the short form
-            // centres itself vertically in the full screen.
-            Spacer()
-        }
-        .padding()
-        // iPad width (owner, Nov 12, 2026): 600pt in the regular
-        // size class, full-width on iPhone — same treatment as the
-        // Weekly Budget sheet.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
     }
 }
 

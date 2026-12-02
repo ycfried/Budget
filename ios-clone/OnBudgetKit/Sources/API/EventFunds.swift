@@ -24,12 +24,21 @@ import Foundation
 // spending — engine.mjs linkedRefundSpendingPortionCents).
 
 /// One row of `event_funds` (supabase/event-funds.sql).
+///
+/// Savings (owner, Dec 1, 2026 — Savings is a spending fund): the
+/// household's permanent Savings fund is ONE MORE event_funds row,
+/// marked `kind == "savings"` (supabase/savings-as-spending-fund.sql).
+/// It is lifetime, never ends, and its cap is the fund ledger — the
+/// row's amount_cents is informational only. It must never render
+/// in the event-fund lists (Home / Funds); it renders as the Savings
+/// card and first in the Spending Fund picker. See `isSavings`.
 public struct EventFund: Equatable, Codable, Identifiable, Sendable {
     public let id: UUID
     public let householdId: UUID
     public let name: String
     /// The cap, in cents — a separate amount the user puts in, NOT
-    /// taken from the weekly allowance.
+    /// taken from the weekly allowance. For the Savings fund this is
+    /// informational only: the ledger is the book.
     public let amountCents: Int
     /// 'lifetime' | 'days' | 'week' | 'month' | 'dates'.
     public let durationType: String
@@ -40,12 +49,17 @@ public struct EventFund: Equatable, Codable, Identifiable, Sendable {
     /// 'active' | 'ended'.
     public let status: String
     public let createdAt: String?
+    /// 'event' | 'savings' (migration default 'event'). The Savings
+    /// fund is the one permanent ledger-backed fund; every other
+    /// row is an ordinary event fund.
+    public let kind: String
 
     public init(
         id: UUID, householdId: UUID, name: String, amountCents: Int,
         durationType: String, durationDays: Int? = nil,
         startsOn: String, endsOn: String? = nil,
-        status: String = "active", createdAt: String? = nil
+        status: String = "active", createdAt: String? = nil,
+        kind: String = "event"
     ) {
         self.id = id
         self.householdId = householdId
@@ -57,10 +71,11 @@ public struct EventFund: Equatable, Codable, Identifiable, Sendable {
         self.endsOn = endsOn
         self.status = status
         self.createdAt = createdAt
+        self.kind = kind
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, status
+        case id, name, status, kind
         case householdId = "household_id"
         case amountCents = "amount_cents"
         case durationType = "duration_type"
@@ -69,6 +84,27 @@ public struct EventFund: Equatable, Codable, Identifiable, Sendable {
         case endsOn = "ends_on"
         case createdAt = "created_at"
     }
+
+    /// Tolerant decode: `kind` arrived with the Savings migration
+    /// (Dec 1, 2026) — a row decoded without it (an older cached
+    /// response, a test fixture) is an ordinary event fund.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        householdId = try container.decode(UUID.self, forKey: .householdId)
+        name = try container.decode(String.self, forKey: .name)
+        amountCents = try container.decode(Int.self, forKey: .amountCents)
+        durationType = try container.decode(String.self, forKey: .durationType)
+        durationDays = try container.decodeIfPresent(Int.self, forKey: .durationDays)
+        startsOn = try container.decode(String.self, forKey: .startsOn)
+        endsOn = try container.decodeIfPresent(String.self, forKey: .endsOn)
+        status = try container.decode(String.self, forKey: .status)
+        createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? "event"
+    }
+
+    /// True for the permanent ledger-backed Savings fund.
+    public var isSavings: Bool { kind == "savings" }
 
     /// True while the fund is live: status 'active' and the end date
     /// (when there is one) has not passed. `today` is a `YYYY-MM-DD`

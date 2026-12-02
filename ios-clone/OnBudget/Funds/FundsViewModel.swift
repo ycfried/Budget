@@ -70,13 +70,11 @@ public final class FundsViewModel: ObservableObject {
     /// flash "No … yet" and then grow rows.
     /// - expensesReady: the tagged recurring expenses.
     /// - savingsReady: the past savings records.
-    /// - fundRequestsReady: the fund-request queue.
     /// - calculatorDataReady: transactions + expenses + shared
     ///   Calculator income together — everything the Weekly
     ///   Budget Calculator and the tag-a-charge picker read.
     @Published public var expensesReady = false
     @Published public var savingsReady = false
-    @Published public var fundRequestsReady = false
     @Published public var calculatorDataReady = false
     /// Which action is in flight (per-row busy state + double-tap guard).
     @Published public var busyAction: String?
@@ -136,11 +134,6 @@ public final class FundsViewModel: ObservableObject {
     /// Rule rows the audit log recorded ("Debt repayment rule changed").
     @Published public var debtRuleAudit: [AuditLogEntry] = []
     @Published public var debtError: String?
-
-    // MARK: - Fund requests
-
-    @Published public var fundRequests: [FundRequest] = []
-    @Published public var fundRequestsError: String?
 
     // MARK: - Savings (read-only)
 
@@ -248,10 +241,42 @@ public final class FundsViewModel: ObservableObject {
     /// The funds that are live right now (active + not past their
     /// end date). Ended funds and date-expired funds do not show
     /// as cards — their tagged purchases stay as they were, out of
-    /// weekly spending, but the card itself is gone.
+    /// weekly spending, but the card itself is gone. The Savings
+    /// fund is NOT here: it is not an event fund and never renders
+    /// in the event-fund lists — it has its own card, and the
+    /// picker offers it first.
     public var activeEventFunds: [EventFund] {
         let today = TransactionFormatting.nyTodayString()
-        return eventFunds.filter { $0.isActive(asOf: today) }
+        return eventFunds.filter { !$0.isSavings && $0.isActive(asOf: today) }
+    }
+
+    /// The permanent ledger-backed Savings fund (owner, Dec 1,
+    /// 2026 — Savings is a spending fund): the one `kind ==
+    /// "savings"` row, when the migration has created it.
+    public var savingsFund: EventFund? {
+        eventFunds.first(where: \.isSavings)
+    }
+
+    /// The Savings card's Cap: the fund ledger sum (Available).
+    /// The event_funds row's amount_cents is informational only —
+    /// the ledger is the book.
+    public var savingsCapCents: Int {
+        fundSummary?.availableCents ?? 0
+    }
+
+    /// What Savings has spent: its tagged charges, minus refunds
+    /// linked to those charges (refunds restore the cap).
+    public var savingsSpentCents: Int {
+        guard let fund = savingsFund else { return 0 }
+        return eventFundSpentCents(fund)
+    }
+
+    /// The Savings card's Remaining: Cap minus Spent. It CAN go
+    /// negative — tagging beyond the cap is allowed (owner, Dec 1,
+    /// 2026) — so this deliberately does NOT floor at zero the
+    /// way `EventFund.leftCents` does.
+    public var savingsRemainingCents: Int {
+        savingsCapCents - savingsSpentCents
     }
 
     /// What one fund has spent, from the loaded whole-history
@@ -440,7 +465,6 @@ public final class FundsViewModel: ObservableObject {
         // The four card loads + the supporting loads, all at once.
         async let fundLoad: Void = loadFund()
         async let topupsLoad: Void = loadTopups()
-        async let requestsLoad: Void = loadRequests()
         async let savingsLoad: Void = loadSavings()
         async let allowanceLoad: Void = loadAllowance()
         async let weeklyTopupsLoad: Void = loadWeeklyBudgetTopups()
@@ -476,7 +500,6 @@ public final class FundsViewModel: ObservableObject {
         await calculatorIncomeLoad
         cardsReady = true
         // The supporting loads finish in their own time.
-        await requestsLoad
         await savingsLoad
         await reviewLoad
         await merchantRulesLoad
@@ -963,17 +986,6 @@ public final class FundsViewModel: ObservableObject {
         }
     }
 
-    private func loadRequests() async {
-        defer { fundRequestsReady = true }
-        do {
-            fundRequests = try await context.client.postgrest.fundRequests(householdId: context.householdId)
-            fundRequestsError = nil
-        } catch {
-            fundRequests = []
-            fundRequestsError = "Could not load fund requests. Try again."
-        }
-    }
-
     private func loadSavings() async {
         defer { savingsReady = true }
         do {
@@ -1358,9 +1370,11 @@ public final class FundsViewModel: ObservableObject {
 
     // MARK: - Add Money (top-up, admin only)
 
-    /// Shortfall-first top-up via `add_fund_money`. The server split is
-    /// authoritative; the client preview is informational only. The
-    /// client key is reused across retries of the same attempt.
+    /// Top-up via `add_fund_money` (Dec 1, 2026 — F-01: the
+    /// shortfall-first split is gone; a top-up simply raises the
+    /// cap, the whole amount lands in the fund). The server result
+    /// is authoritative; the client preview is informational only.
+    /// The client key is reused across retries of the same attempt.
     /// Returns true only when the save committed, so the form can
     /// clear and close on success — a failed save must leave the
     /// typed input in place (F-P1-3/F-P1-4).
@@ -1383,18 +1397,11 @@ public final class FundsViewModel: ObservableObject {
     /// top-ups lived only on a separate "Pending Top-Ups" row —
     /// so a $650 pending top-up left Pending at $0.00 and Total at
     /// $0.00. Pending top-ups are real money on its way into the
-    /// fund, so they belong in Pending (and therefore in Total),
-    /// exactly as the owner reads the card. The separate row is
-    /// gone — it would double-present the same $650.
+    /// fund, so they belong in Pending, exactly as the owner reads
+    /// the card. The separate row is gone — it would double-present
+    /// the same $650.
     public var savingsPendingCents: Int {
         (fundSummary?.pendingIncludingHeldCents ?? 0) + pendingTopupsCents
-    }
-
-    /// The Savings card's Total figure (build 42): Available +
-    /// Pending as defined above — so a $650 pending top-up with
-    /// $0 Available reads Total $650.00.
-    public var savingsTotalCents: Int {
-        (fundSummary?.availableCents ?? 0) + savingsPendingCents
     }
 
     public func addTopup(amountCents: Int, note: String, confirmed: Bool) async -> Bool {
@@ -1414,7 +1421,7 @@ public final class FundsViewModel: ObservableObject {
             if result.status == "pending" {
                 succeed("Top-up saved as pending: \(MoneyFormat.formatCents(result.amountCents)).")
             } else {
-                succeed("Top-up saved: \(MoneyFormat.formatCents(result.shortfallCoveredCents)) covered owed back, \(MoneyFormat.formatCents(result.fundAddedCents)) added to fund.")
+                succeed("Top-up saved: \(MoneyFormat.formatCents(result.fundAddedCents)) added to fund.")
             }
             await refresh()
             return true
@@ -1424,17 +1431,17 @@ public final class FundsViewModel: ObservableObject {
         }
     }
 
-    /// Confirm a pending top-up in checking (build 41): the
-    /// shortfall-first split runs against the current shortfall, so
-    /// the split may differ from the preview shown at save time.
-    /// Admin-only (the history feed is admin-only already).
+    /// Confirm a pending top-up in checking (build 41): the full
+    /// amount lands in the fund (F-01 — no shortfall-first split
+    /// any more). Admin-only (the history feed is admin-only
+    /// already).
     public func confirmTopup(_ row: FundTopup) async -> Bool {
         guard let id = row.id, busyAction == nil else { return false }
         busyAction = "confirm-topup"
         defer { busyAction = nil }
         do {
             let result = try await context.client.rpcs.confirmFundTopup(pTopupId: id)
-            succeed("Top-up confirmed: \(MoneyFormat.formatCents(result.shortfallCoveredCents)) covered owed back, \(MoneyFormat.formatCents(result.fundAddedCents)) added to fund.")
+            succeed("Top-up confirmed: \(MoneyFormat.formatCents(result.fundAddedCents)) added to fund.")
             await refresh()
             return true
         } catch {
@@ -1443,192 +1450,30 @@ public final class FundsViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Use Fund Money (admin only)
-
-    /// Direct fund spend via `allocate_fund`. On "insufficient fund"
-    /// the caller offers the typed-reason override path and retries
-    /// with `overrideReason` — this method surfaces the
-    /// `.insufficientFund` case to the caller instead of alerting, so
-    /// the view can present that sheet (live.js:4677-4684).
-    public func allocateFund(amountCents: Int, note: String, overrideReason: String?) async throws {
-        try await context.client.rpcs.allocateFund(
-            pHouseholdId: context.householdId,
-            pAmountCents: amountCents,
-            pNote: note,
-            pOverrideReason: overrideReason
-        )
-        succeed("Fund spending recorded.")
-        await refresh()
-    }
-
-    // MARK: - Remove from Savings + Designate as Savings (build 42, owner Nov 17, 2026)
+    // MARK: - Remove from Savings (owner, Dec 1, 2026 — Savings is a spending fund)
     //
-    // The Savings spending waterfall — Available → Pending →
-    // Carried Debt — behind "Remove from Savings" and behind
-    // designating a charge as Savings. All three steps use existing
-    // RPCs only (no new server surface):
-    //   1. Available: `allocate_fund` (positive amount → a negative
-    //      'allocation' ledger entry; no override, so it can never
-    //      take Available below $0).
-    //   2. Pending: `confirm_fund_topup` on pending top-ups, oldest
-    //      first, then `allocate_fund` for what actually landed in
-    //      Available. "Pending" here is the REALIZABLE pending
-    //      money — pending top-ups. Pending surplus releases cannot
-    //      be pulled forward with any existing RPC (week-close
-    //      releases them on schedule), so they are NOT spendable
-    //      here; a spend larger than Available + pending top-ups
-    //      falls through to debt. Confirming a top-up runs the
-    //      standing shortfall-first split against the CURRENT
-    //      shortfall, so if money is owed back, part (or all) of a
-    //      confirmed top-up covers the shortfall first and only the
-    //      remainder becomes spendable — the still-unfunded rest
-    //      keeps falling through to the next top-up, then to debt.
-    //      A top-up is confirmed whole (there is no partial-confirm
-    //      RPC); any confirmed money left over after the spend stays
-    //      in Available.
-    //   3. Carried debt: `add_debt` for whatever is still unfunded
-    //      — the remainder is recorded as carried debt, audited,
-    //      and shows on the Debt card; the fund itself is never
-    //      taken below $0.
-    // Partial coverage splits across the steps in order (Available
-    // $50 of a $100 spend: $50 from Available, $50 from Pending;
-    // if both are exhausted, the remainder goes to carried debt).
-    // There is no rollback: if a later step fails, the earlier
-    // steps have already moved money, so the outcome carries the
-    // partial split and the caller reports it alongside the error.
-    // The waterfall refuses to run when the fund balance or the
-    // pending top-ups failed to load — with unknown balances it
-    // must not silently route a spend to debt.
+    // Take Money Out is a CAP reduction, not a waterfall: one
+    // `allocate_fund` call writes a negative ledger entry, which
+    // lowers the cap (Available). It refuses when the amount
+    // exceeds the REMAINING cap (Cap − Spent) — tagging beyond the
+    // cap is allowed, so Remaining can be below Available, and
+    // money that is already spent cannot be taken out. There is
+    // no Pending step and no debt step any more (the old
+    // Available → Pending → Carried Debt waterfall is gone with
+    // the shortfall-first split, F-01). The RPC still guards on
+    // Available with an override path; this method never passes an
+    // override, and the Remaining guard here is stricter than the
+    // RPC's whenever Spent > 0. "Designate as Savings" and the
+    // member fund-request path are gone with it: money enters the
+    // fund through top-ups and surplus releases only, and a
+    // purchase leaves weekly spending by tagging it to Savings
+    // in the Actions sheet's Spending Fund picker.
 
-    /// One Savings spend, split by source.
-    public struct SavingsSpendOutcome {
-        public let fromAvailableCents: Int
-        public let fromPendingCents: Int
-        public let toDebtCents: Int
-        /// The failure that stopped the waterfall, if any. Earlier
-        /// steps already moved money — there is no rollback — so
-        /// the caller reports the partial split with this error.
-        public let error: Error?
-        public var completed: Bool { error == nil }
-        public var totalCents: Int { fromAvailableCents + fromPendingCents + toDebtCents }
-    }
-
-    /// The waterfall itself: spends `amountCents` from Savings in
-    /// Available → Pending → Carried Debt order. `note` is the
-    /// ledger / debt-adjustment note. Returns the split (and the
-    /// stopping error, if any) — never toasts or alerts; the
-    /// callers do that, so the same core serves both the button
-    /// and the transaction designation.
-    private func spendFromSavings(amountCents: Int, note: String) async -> SavingsSpendOutcome {
-        var fromAvailable = 0
-        var fromPending = 0
-        var toDebt = 0
-        var remainder = amountCents
-        func outcome(_ error: Error?) -> SavingsSpendOutcome {
-            SavingsSpendOutcome(
-                fromAvailableCents: fromAvailable,
-                fromPendingCents: fromPending,
-                toDebtCents: toDebt,
-                error: error
-            )
-        }
-        // Unknown balances must not route a spend to debt by
-        // default: a failed fund load reads as $0 Available, and a
-        // failed top-ups load reads as $0 Pending.
-        guard fundSummary != nil else {
-            return outcome(OnBudgetError.validationFailed("Could not load the \(fundName) balance. Try again."))
-        }
-        // 1. Available.
-        let takeAvailable = min(remainder, max(0, fundSummary?.availableCents ?? 0))
-        if takeAvailable > 0 {
-            do {
-                try await context.client.rpcs.allocateFund(
-                    pHouseholdId: context.householdId,
-                    pAmountCents: takeAvailable,
-                    pNote: note,
-                    pOverrideReason: nil
-                )
-                fromAvailable = takeAvailable
-                remainder -= takeAvailable
-            } catch {
-                return outcome(error)
-            }
-        }
-        // 2. Pending top-ups, oldest first.
-        if remainder > 0 {
-            guard topupsError == nil else {
-                return outcome(OnBudgetError.validationFailed("Could not load pending top-ups. Try again."))
-            }
-            let pending = topups.filter { $0.isPending }.sorted { ($0.createdAt ?? "") < ($1.createdAt ?? "") }
-            for topup in pending {
-                guard remainder > 0 else { break }
-                guard let id = topup.id else { continue }
-                do {
-                    let result = try await context.client.rpcs.confirmFundTopup(pTopupId: id)
-                    // Only what actually landed in Available (after
-                    // the shortfall-first split) is spendable here.
-                    let take = min(remainder, result.fundAddedCents)
-                    if take > 0 {
-                        try await context.client.rpcs.allocateFund(
-                            pHouseholdId: context.householdId,
-                            pAmountCents: take,
-                            pNote: note,
-                            pOverrideReason: nil
-                        )
-                        fromPending += take
-                        remainder -= take
-                    }
-                } catch {
-                    return outcome(error)
-                }
-            }
-        }
-        // 3. Carried debt for whatever is still unfunded.
-        if remainder > 0 {
-            do {
-                _ = try await context.client.rpcs.addDebt(
-                    pHouseholdId: context.householdId, pAmountCents: remainder, pNote: note
-                )
-                toDebt = remainder
-                remainder = 0
-            } catch {
-                return outcome(error)
-            }
-        }
-        return outcome(nil)
-    }
-
-    /// The split as a plain suffix for toasts (" ($50.00 from
-    /// Available, $50.00 from Pending)" — empty when the whole
-    /// spend came from Available, the unremarkable case).
-    private func savingsSplitSuffix(_ outcome: SavingsSpendOutcome) -> String {
-        var parts: [String] = []
-        if outcome.fromAvailableCents > 0 {
-            parts.append("\(MoneyFormat.formatCents(outcome.fromAvailableCents)) from Available")
-        }
-        if outcome.fromPendingCents > 0 {
-            parts.append("\(MoneyFormat.formatCents(outcome.fromPendingCents)) from Pending")
-        }
-        if outcome.toDebtCents > 0 {
-            parts.append("\(MoneyFormat.formatCents(outcome.toDebtCents)) added to carried debt")
-        }
-        guard parts.count > 1 || outcome.toDebtCents > 0 || outcome.fromPendingCents > 0 else { return "" }
-        return " (\(parts.joined(separator: ", ")))"
-    }
-
-    /// What already moved before a waterfall failure, in plain
-    /// language for the alert ("Removed $50.00 of $100.00 before
-    /// it stopped. …") — empty when nothing moved.
-    private func partialSavingsMessage(_ outcome: SavingsSpendOutcome, amountCents: Int) -> String {
-        guard outcome.totalCents > 0 else { return "" }
-        return "Removed \(MoneyFormat.formatCents(outcome.totalCents)) of \(MoneyFormat.formatCents(amountCents)) before it stopped\(savingsSplitSuffix(outcome)). The completed part is recorded — check the \(fundName) Activity feed. "
-    }
-
-    /// "Remove from Savings" (build 42): the Savings card's single
-    /// remove button. Admin only; the waterfall splits the amount
-    /// across Available → Pending → Carried Debt. Returns true
-    /// only when the whole amount is accounted for, so the caller
-    /// clears the typed input on success only (F-P1-4).
+    /// "Remove from Savings" (Take Money Out): the Savings card's
+    /// single remove button. Admin only; refuses when the amount
+    /// exceeds the remaining cap. Returns true only when the whole
+    /// amount was removed, so the caller clears the typed input
+    /// on success only (F-P1-4).
     public func removeFromSavings(amountCents: Int, note: String) async -> Bool {
         guard context.isAdmin else {
             alertTitle = "Admin Only"
@@ -1643,184 +1488,58 @@ public final class FundsViewModel: ObservableObject {
         guard busyAction == nil else { return false }
         busyAction = "remove-from-savings"
         defer { busyAction = nil }
+        // Unknown balances must not move money by default: the
+        // Savings row has to be known (its tagged spend) and the
+        // fund summary has to have loaded.
+        guard savingsFund != nil, fundSummary != nil else {
+            alertTitle = "Could Not Remove From \(fundName)"
+            alertMessage = "Could not load the \(fundName) balance. Try again."
+            return false
+        }
+        let remaining = savingsRemainingCents
+        guard amountCents <= remaining else {
+            alertTitle = "Could Not Remove From \(fundName)"
+            if remaining <= 0 {
+                alertMessage = "Nothing is left in \(fundName) — \(MoneyFormat.formatCents(savingsSpentCents)) is already spent against the cap."
+            } else {
+                alertMessage = "Only \(MoneyFormat.formatCents(remaining)) is left in \(fundName) — \(MoneyFormat.formatCents(savingsSpentCents)) is already spent against the cap."
+            }
+            return false
+        }
         let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let ledgerNote = cleanNote.isEmpty ? "Removed from \(fundName)" : "Removed from \(fundName) — \(cleanNote)"
-        let outcome = await spendFromSavings(amountCents: amountCents, note: ledgerNote)
-        if let error = outcome.error {
+        do {
+            // The RPC guards on Available with an override path;
+            // no override is ever passed here — the Remaining guard
+            // above already refused anything past what is left.
+            try await context.client.rpcs.allocateFund(
+                pHouseholdId: context.householdId,
+                pAmountCents: amountCents,
+                pNote: ledgerNote,
+                pOverrideReason: nil
+            )
+        } catch let error as OnBudgetError {
+            // The RPC's own Available guard can still fire (a
+            // concurrent spend between the check and the call):
+            // surface it as a plain refusal, never the override
+            // path — Take Money Out never overrides.
             alertTitle = "Could Not Remove From \(fundName)"
-            alertMessage = partialSavingsMessage(outcome, amountCents: amountCents) + userMessage(for: error)
+            if case .insufficientFund = error {
+                alertMessage = "Only \(MoneyFormat.formatCents(savingsRemainingCents)) is left in \(fundName)."
+            } else {
+                alertMessage = userMessage(for: error)
+            }
+            await refresh()
+            return false
+        } catch {
+            alertTitle = "Could Not Remove From \(fundName)"
+            alertMessage = userMessage(for: error)
             await refresh()
             return false
         }
-        succeed("Removed \(MoneyFormat.formatCents(amountCents)) from \(fundName)\(savingsSplitSuffix(outcome)).")
+        succeed("Removed \(MoneyFormat.formatCents(amountCents)) from \(fundName).")
         await refresh()
         return true
-    }
-
-    /// Designate a transaction as a Savings transaction (build 42,
-    /// owner Nov 17, 2026). Admin only. Two directions, both
-    /// immediate (no pending state) and both written to the fund
-    /// ledger / history so they appear in the Savings Activity &
-    /// Transactions feed:
-    ///   (1) Money-in (income / refund / cashback): `add_fund_money`
-    ///       with the toggle ON (confirmed) — the money is already
-    ///       in checking, so it counts at once. The client key is
-    ///       derived from the transaction id, so retrying the same
-    ///       designation replays the stored split instead of
-    ///       double-crediting; a replayed result reports the row as
-    ///       already designated. The standing shortfall-first split
-    ///       applies: if money is owed back, that part covers the
-    ///       shortfall first and only the rest raises Available.
-    ///       `allocate_fund` cannot express this direction — it
-    ///       only ever writes a NEGATIVE ledger entry.
-    ///   (2) Charge: the waterfall (`spendFromSavings`) — Available
-    ///       first, then Pending top-ups, then carried debt.
-    /// The transaction row itself is NOT changed: no existing RPC
-    /// both moves fund money and links it to a transaction
-    /// (`allocate_fund` takes no transaction id), so the row keeps
-    /// its kind — a designated charge still counts toward weekly
-    /// spending (compute-week subtracts only
-    /// `fund_allocation_cents`, which this does not set). Taking
-    /// it out of weekly spending is a separate decision: reclassify
-    /// to fund_charge, or cover it through the fund-request approval
-    /// path (`approve_and_allocate`, which sets
-    /// `fund_allocation_cents`).
-    /// Returns a success message for the caller's toast, or nil on
-    /// failure (with `alertTitle` / `alertMessage` set, for the
-    /// caller to surface — the Actions sheet owns the visible
-    /// alert). The fund move has no idempotency key on the charge
-    /// path, so a second designation of the same charge would move
-    /// the money again; the sheet closes on success, so the action
-    /// cannot be tapped twice for one row in practice.
-    public func designateTransactionAsSavings(_ transaction: Transaction) async -> String? {
-        guard context.isAdmin else {
-            alertTitle = "Admin Only"
-            alertMessage = "Only the admin can designate transactions as \(fundName)."
-            return nil
-        }
-        let cents = abs(transaction.amountCents)
-        guard cents > 0 else {
-            alertTitle = "Could Not Designate as \(fundName)"
-            alertMessage = "This transaction has no amount to designate."
-            return nil
-        }
-        guard transaction.state != .reversed && !transaction.isInTrash else {
-            alertTitle = "Could Not Designate as \(fundName)"
-            alertMessage = "A reversed or trashed transaction cannot be designated as \(fundName)."
-            return nil
-        }
-        guard busyAction == nil else { return nil }
-        busyAction = "designate-savings"
-        defer { busyAction = nil }
-        // Fresh fund figures: the waterfall splits on live balances
-        // and the pending top-ups list.
-        await refresh()
-        let merchant = TransactionFormatting.displayMerchant(transaction.merchant)
-        let ledgerNote = "\(fundName): \(merchant) — \(transaction.date)"
-        if transaction.kind.isMoneyIn {
-            do {
-                let result = try await context.client.rpcs.addFundMoney(
-                    pHouseholdId: context.householdId,
-                    pAmountCents: cents,
-                    pNote: ledgerNote,
-                    pClientKey: "designate-savings-\(transaction.id.uuidString)",
-                    pConfirmed: true
-                )
-                if result.replayed {
-                    alertTitle = "Already Designated"
-                    alertMessage = "This transaction was already designated as \(fundName)."
-                    return nil
-                }
-                await refresh()
-                if result.shortfallCoveredCents > 0 {
-                    return "Designated as \(fundName): \(MoneyFormat.formatCents(cents)) in — \(MoneyFormat.formatCents(result.shortfallCoveredCents)) covered owed back, \(MoneyFormat.formatCents(result.fundAddedCents)) added to \(fundName) Available."
-                }
-                return "Designated as \(fundName): \(MoneyFormat.formatCents(cents)) added to \(fundName) Available."
-            } catch {
-                fail(title: "Could Not Designate as \(fundName)", error: error)
-                return nil
-            }
-        }
-        guard transaction.kind == .charge else {
-            alertTitle = "Does Not Qualify"
-            alertMessage = "Only a charge or money-in can be designated as \(fundName)."
-            return nil
-        }
-        let outcome = await spendFromSavings(amountCents: cents, note: ledgerNote)
-        if let error = outcome.error {
-            alertTitle = "Could Not Designate as \(fundName)"
-            alertMessage = partialSavingsMessage(outcome, amountCents: cents) + userMessage(for: error)
-            await refresh()
-            return nil
-        }
-        await refresh()
-        return "Designated as \(fundName): \(MoneyFormat.formatCents(cents)) out of \(fundName)\(savingsSplitSuffix(outcome))."
-    }
-
-    // MARK: - Ask for Fund Money (all roles)
-
-    /// Inserts a pending `fund_requests` row; audits
-    /// "<fund> request created" with the fund's CURRENT display
-    /// name (build 43, item 16 — composed at action time, so a
-    /// renamed fund reads with its new name; old rows stay as
-    /// recorded). Best-effort — a blocked audit insert must not
-    /// fail the request itself.
-    /// Returns true only when the request was sent, so the caller
-    /// clears the typed input on success only (F-P1-4).
-    public func createFundRequest(amountCents: Int, note: String, transactionId: UUID?) async -> Bool {
-        var succeeded = false
-        await guarded("request", title: "Could Not Send Request") {
-            let requestId = try await context.client.postgrest.createFundRequest(
-                householdId: context.householdId,
-                requestedBy: context.userId,
-                amountCents: amountCents,
-                note: note,
-                transactionId: transactionId
-            )
-            do {
-                let name = (try? await context.client.getUser())?.displayName ?? "Household member"
-                try await context.client.postgrest.appendAudit(AuditLogInsert(
-                    householdId: context.householdId,
-                    actor: context.userId,
-                    actorName: name,
-                    action: "\(fundName) request created",
-                    detail: "\(MoneyFormat.formatCents(amountCents)) requested."
-                ))
-            } catch {
-                // Audit is best-effort only.
-            }
-            // Fund-request notification (Nov 16, 2026): the server
-            // re-reads the request, verifies it is still pending,
-            // and notifies the admins (excluding the requester).
-            await notifyPush([
-                "type": "fund_request",
-                "household_id": context.householdId.uuidString,
-                "request_id": requestId.uuidString,
-            ])
-            succeeded = true
-            succeed("Request sent.")
-            await refresh()
-        }
-        return succeeded
-    }
-
-    /// Approve (in full or as a split) via `approve_and_allocate`.
-    /// Throws `.insufficientFund` so the view can offer the
-    /// typed-reason override retry (live.js:1256-1262).
-    public func approveRequest(_ request: FundRequest, amountCents: Int, overrideReason: String?) async throws {
-        try await context.client.rpcs.approveAndAllocate(
-            pRequestId: request.id,
-            pAmountCents: amountCents,
-            pOverrideReason: overrideReason
-        )
-        await refresh()
-    }
-
-    public func declineRequest(_ request: FundRequest) async {
-        await guarded("decline-\(request.id.uuidString)", title: "Could Not Decline") {
-            try await context.client.rpcs.declineFundRequest(pRequestId: request.id)
-            await refresh()
-        }
     }
 
     // MARK: - Charity Income & Rate (admin only)
@@ -2536,12 +2255,24 @@ public final class FundsViewModel: ObservableObject {
     }
 
     /// Pay debt from the Extra Fund via `pay_debt_from_fund`.
-    /// Returns the remaining debt in cents. Throws `.insufficientFund`
-    /// so the view can offer the typed-reason override retry, like
-    /// `allocateFund` — the form surfaces that sheet instead of
-    /// alerting. Refused when the amount exceeds the remaining debt
-    /// (never silently partial).
+    /// Returns the remaining debt in cents. Owner, Dec 1, 2026
+    /// (Savings is a spending fund): paying from Savings is a cap
+    /// reduction — it refuses when the amount exceeds the REMAINING
+    /// cap (Cap − Spent), with a plain validation error the form
+    /// shows as an alert (no override offer: the override path
+    /// would let a payment exceed the remaining cap). Refused when
+    /// the amount exceeds the remaining debt (never silently
+    /// partial). The RPC's own Available guard can still throw
+    /// `.insufficientFund` on a concurrent spend; the form treats
+    /// every failure as a plain alert.
     public func payDebtFromFund(amountCents: Int, note: String, overrideReason: String?) async throws -> Int {
+        let remainingCap = savingsRemainingCents
+        guard amountCents <= remainingCap else {
+            if remainingCap <= 0 {
+                throw OnBudgetError.validationFailed("Nothing is left in \(fundName) — \(MoneyFormat.formatCents(savingsSpentCents)) is already spent against the cap.")
+            }
+            throw OnBudgetError.validationFailed("Only \(MoneyFormat.formatCents(remainingCap)) is left in \(fundName) — \(MoneyFormat.formatCents(savingsSpentCents)) is already spent against the cap.")
+        }
         let remaining = try await context.client.rpcs.payDebtFromFund(
             pHouseholdId: context.householdId,
             pAmountCents: amountCents,

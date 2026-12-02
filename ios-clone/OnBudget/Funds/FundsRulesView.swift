@@ -6,12 +6,9 @@ import OnBudgetKit
 // The old shared "Funds & Charity Rules" card is split by fund —
 // the page reads as three fund sections now, and each fund's own
 // pieces sit under its card:
-// - Extra Fund: a shortfall is shown as a labelled "Shortfall"
-//   row in the card's own detail, only when one exists (owner,
-//   Nov 15, 2026 — build 33: the old "Nothing owed back right
-//   now." sentence was confusing — "owed back" is internal
-//   machinery — and when nothing is owed the $0.00 face already
-//   says the fund is empty, so nothing shows at all).
+// - Extra Fund: the card reads Cap / Spent / Remaining / Pending
+//   (owner, Dec 1, 2026 — Savings is a spending fund; the old
+//   "Shortfall" row is gone with the shortfall-first split, F-01).
 // - Charity: the Default Charity Rate editor lives under the
 //   Charity card; How It Works opens from the ⓘ next to the label
 //   (owner, Nov 15, 2026 — no longer an expandable row, and no
@@ -21,8 +18,8 @@ import OnBudgetKit
 // - Spending (build 30): the Weekly Allowance editor + Temporary
 //   Allowance block live under the Spending card (moved from the
 //   Settings Budget card — ALL fund settings live on the Funds page).
-// Nothing was removed: the rate editor, the shortfall line, and
-// the three How It Works blocks are the same content, just re-homed.
+// Nothing was removed: the rate editor and the three How It
+// Works blocks are the same content, just re-homed.
 //
 // Owner rules, Nov 3, 2026 (R12 + R13, HANDOFF.md):
 // - Charity: 10% of money actually received + manually entered
@@ -34,10 +31,9 @@ import OnBudgetKit
 //   via `correct_charity_income`, in the income form).
 // - Per-entry rate override REPLACES the default for that entry
 //   only; it never stacks on top of it.
-// - Extra Fund top-ups cover what the fund owes back FIRST; the
-//   remainder increases spendable Available (the Add Money form
-//   previews that split before saving; the server split is
-//   authoritative).
+// - Extra Fund top-ups simply raise the cap (owner, Dec 1, 2026 —
+//   F-01: the old shortfall-first split is gone; a top-up adds
+//   the full amount to the fund).
 //
 // The rate editor lives in CharityRateSection and nowhere else:
 // the income form shows the current default rate but does not edit
@@ -322,7 +318,7 @@ public struct HowItWorksContent: View {
             )
             ruleBlock(
                 title: "\(extraFundName) Top-Ups",
-                text: "Money added covers what the fund owes back first, then the rest increases spendable Available. The Add Money form shows that split before you save."
+                text: "Money added goes straight into the fund — it raises the cap by the full amount. Tagging a purchase to \(extraFundName) counts it against the cap instead of weekly spending."
             )
         }
     }

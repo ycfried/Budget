@@ -15,11 +15,11 @@ import OnBudgetKit
 ///   the math, in the brief's order — Purchase, Income, Tzedaka,
 ///   Edit Merchant (build 64, F-41 — out of "More", at the end
 ///   of this group). Build 64 (F-33) splits the old seven-row
-///   Group 1: the two fund actions live in their own "Savings"
-///   section below it (Cover with Savings, Add to Savings),
-///   and Exclude + Delete sit below that, Delete last below its
-///   own rule, in its own block — the actions are unchanged,
-///   only the grouping.
+///   Group 1: Exclude + Delete sit below it, Delete last below
+///   its own rule, in its own block — the actions are unchanged,
+///   only the grouping. Savings has no actions here any more
+///   (owner, Dec 1, 2026 — Savings is a spending fund: tag the
+///   row in the Spending Fund picker below instead).
 ///   Build 63 (Lean): the group renders as a flat list with no
 ///   "How It Counts" header, and Delete sits last below its own
 ///   rule, in its own block — the actions are unchanged, only
@@ -34,10 +34,9 @@ import OnBudgetKit
 /// the same"): every row is colour-coded from the transaction
 /// colour code with an SF Symbol in a tinted chip, so each option
 /// is easy to spot at a glance — Purchase ink, Income deep blue,
-/// Tzedaka primary blue, Exclude grey, Delete red, and the two
-/// fund actions share one muted slate family so they read as a
-/// pair. The label names the category; the subline says what it
-/// does (owner: "The word should just name the category").
+/// Tzedaka primary blue, Exclude grey, Delete red. The label
+/// names the category; the subline says what it does (owner:
+/// "The word should just name the category").
 /// - Group 2, "More", collapsed by default behind a "More"
 ///   disclosure row that expands inline: Transfer, Refund,
 ///   Payment, Cashback. Fund Charge is gone (owner, Dec 1, 2026 —
@@ -53,13 +52,12 @@ import OnBudgetKit
 /// Subtitles STAY (owner, Nov 21, 2026 — they help many users).
 /// "Tzedaka" IS the Tzedaka reclassify (there is no second
 /// Tzedaka row; build 62 dropped the "Mark as" prefix — the label
-/// is just the fund name, the subline says what it does), and
-/// "Cover with Savings" (ask the fund to cover this charge) and
-/// "Add to Savings" (count this amount toward the fund) are
-/// different functions, so each appears exactly once, clearly
-/// labelled, not literally merged. A refund row keeps
-/// "Link to Purchase" in Group 1 (it was a TOP action; dropping it
-/// would break refund linking).
+/// is just the fund name, the subline says what it does). A refund
+/// row keeps "Link to Purchase" in Group 1 (it was a TOP action;
+/// dropping it would break refund linking). Savings is tagged in
+/// the Spending Fund picker below the actions (owner, Dec 1,
+/// 2026 — Savings is a spending fund now; the old "Cover with
+/// Savings" / "Add to Savings" actions are gone).
 ///
 /// Which actions appear is decided by the `actionGroups` table —
 /// the clone uses this exact table (relaxed Nov 8, 2026: Charity
@@ -69,26 +67,23 @@ import OnBudgetKit
 /// build-52 table, reorganised into the two groups (Transfer moves
 /// from TOP to "More" for every kind):
 ///
-/// | kind | Admin — Group 1 ("How It Counts" + "Savings" + rest) | Admin — Group 2 (More) | Member |
-/// | charge | Purchase (current), Income, Tzedaka, Expense, Split, Edit Merchant; Exclude, Delete; Savings: Cover with Savings, Add to Savings | Transfer, Refund, Payment, Cashback | Purchase (current); Savings: Cover with Savings |
-/// | refund | Refund (current), Link to Purchase, Purchase, Income, Edit Merchant; Exclude, Delete; Savings: Add to Savings | Transfer, Payment, Cashback | — (no actions) |
-/// | transfer, payment | current kind, Purchase, Income, Expense, Edit Merchant; Exclude, Delete; Savings: Add to Savings where offered | the other kinds | — |
-/// | cashback | Cashback (current), Purchase, Income, Expense, Edit Merchant; Exclude, Delete; Savings: Add to Savings | Transfer, Refund, Payment | — |
-/// | fund_charge (stale rows only) | Fund Charge (current), Purchase, Income, Expense, Edit Merchant; Exclude, Delete; Savings: Add to Savings where offered | Transfer, Refund, Payment, Cashback | — |
+/// | kind | Admin — Group 1 ("How It Counts" + rest) | Admin — Group 2 (More) | Member |
+/// | charge | Purchase (current), Income, Tzedaka, Expense, Split, Edit Merchant; Exclude, Delete | Transfer, Refund, Payment, Cashback | Purchase (current) |
+/// | refund | Refund (current), Link to Purchase, Purchase, Income, Edit Merchant; Exclude, Delete | Transfer, Payment, Cashback | — (no actions) |
+/// | transfer, payment | current kind, Purchase, Income, Expense, Edit Merchant; Exclude, Delete | the other kinds | — |
+/// | cashback | Cashback (current), Purchase, Income, Expense, Edit Merchant; Exclude, Delete | Transfer, Refund, Payment | — |
+/// | fund_charge (stale rows only) | Fund Charge (current), Purchase, Income, Expense, Edit Merchant; Exclude, Delete | Transfer, Refund, Payment, Cashback | — |
 /// | charity | Tzedaka (current), Purchase, Income, Edit Merchant, Exclude, Delete | — (no More group) | — |
-/// | income | Income (current), Purchase, Edit Merchant; Exclude, Delete; Savings: Add to Savings | Transfer, Refund, Payment, Cashback | — |
-/// | other | Other (current), Purchase, Income, Expense, Edit Merchant; Exclude, Delete; Savings: Add to Savings | Transfer, Refund, Payment, Cashback | — |
+/// | income | Income (current), Purchase, Edit Merchant; Exclude, Delete | Transfer, Refund, Payment, Cashback | — |
+/// | other | Other (current), Purchase, Income, Expense, Edit Merchant; Exclude, Delete | Transfer, Refund, Payment, Cashback | — |
 ///
 /// Owner, Dec 1, 2026 (Counts-as + expense ordering): the order
 /// is the owner's principle — everyday reclassifications first,
 /// then the basic actions (Split, Edit Merchant, Exclude,
 /// Delete), then everything extra (the "More" kinds, event-fund
-/// tagging, the Savings actions — Savings LAST). `grouped()`
+/// tagging — Savings first in the picker). `grouped()`
 /// renders the sections in that order; Delete stays last in its
 /// own Remove block.
-///
-/// "Add to Savings" only appears when `canDesignateAsSavings`
-/// (admin, non-zero, live row, charge/income/refund/cashback).
 ///
 /// Sheet header: X close (top-left symbol) on the list flow, back
 /// chevron on a sub-flow, title centred (owner, Nov 14, 2026 — the
@@ -113,7 +108,6 @@ public struct TransactionActionsSheet: View {
     enum Flow: Equatable {
         case list
         case charityConfirm
-        case extraFund
         case linkCandidates
         case unlinkConfirm
         case reclassifyReason(TransactionKind)
@@ -125,11 +119,6 @@ public struct TransactionActionsSheet: View {
         /// Delete → Trash (`exclude_transaction`, restorable),
         /// but labelled for its intent.
         case excludeConfirm
-        /// Build 42 (owner, Nov 17, 2026): designate this row as a
-        /// Savings transaction — money-in adds to Savings Available,
-        /// a charge subtracts from it (Available → Pending →
-        /// carried debt).
-        case savingsConfirm
         /// Split this purchase between Spending and Tzedaka
         /// (owner, Dec 1, 2026): the editor, not a confirm.
         case split
@@ -137,16 +126,11 @@ public struct TransactionActionsSheet: View {
 
     enum ActionKind: Hashable {
         case charity
-        case extraFund
         case linkRefund
         /// Reclassify directly to a kind — the reclassify kinds
         /// sit in this sheet (build 52), so there is no
         /// "Other" bucket and no separate reclassify page.
         case reclassifyTo(TransactionKind)
-        /// Build 42: count this amount toward the fund. A
-        /// different function from "Use Extra Fund" (a coverage
-        /// request), so it is its own action, not a merge.
-        case designateSavings
         /// Build 50: take the row out of the spending math
         /// without reclassifying it.
         case exclude
@@ -195,15 +179,13 @@ public struct TransactionActionsSheet: View {
     @Bindable var viewModel: TransactionsViewModel
     let onDismiss: () -> Void
     /// Custom fund names (build 37 — fund rename, owner Nov 16,
-    /// 2026): the household's `fund_names` map, so the Tzedaka /
-    /// Cover with Savings action labels use the renamed fund's
-    /// name. [:] means the defaults.
+    /// 2026): the household's `fund_names` map, so the Tzedaka
+    /// action label uses the renamed fund's name. [:] means the
+    /// defaults.
     let fundNames: [String: String]
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var flow: Flow = .list
-    @State private var extraFundAmount: String = ""
-    @State private var extraFundError: String?
     @State private var reclassifyReason: String = ""
     @State private var reclassifyReasonError: String?
     @State private var deleteReason: String = ""
@@ -277,10 +259,9 @@ public struct TransactionActionsSheet: View {
         self.onDismiss = onDismiss
     }
 
-    /// The charity / Extra Fund display names (build 37 — fund
-    /// rename): the custom name when stored, else the default.
+    /// The charity display name (build 37 — fund rename): the
+    /// custom name when stored, else the default.
     private var charityName: String { FundSectionID.charity.displayName(customNames: fundNames) }
-    private var extraFundName: String { FundSectionID.fund.displayName(customNames: fundNames) }
 
     // MARK: - Action table (build 54 — two groups, no "Other")
 
@@ -296,27 +277,6 @@ public struct TransactionActionsSheet: View {
             self.label = label
             self.isMore = isMore
             self.actions = actions
-        }
-    }
-
-    /// Whether "Add to <Extra Fund>" is offered for this row
-    /// (build 42, owner Nov 17, 2026): admin only, a charge or a
-    /// money-in kind (income / refund / cashback), a non-zero
-    /// amount, and a live row — never a reversed or trashed one.
-    /// Members never see it (owner rule, Nov 13, 2026: the sheet
-    /// never renders a row that cannot work). Build 54 (owner, Nov
-    /// 21, 2026): it lives in Group 1 ("How It Counts") of this
-    /// sheet, next to the other math-driving actions, and routes
-    /// to .savingsConfirm. It is a DIFFERENT function from "Cover
-    /// with Savings" (a coverage request), so each appears exactly
-    /// once, clearly labelled.
-    private var canDesignateAsSavings: Bool {
-        guard isAdmin else { return false }
-        guard transaction.amountCents != 0 else { return false }
-        guard transaction.state != .reversed && !transaction.isInTrash else { return false }
-        switch transaction.kind {
-        case .charge, .income, .refund, .cashback: return true
-        default: return false
         }
     }
 
@@ -420,11 +380,9 @@ public struct TransactionActionsSheet: View {
 
     /// Build 64 (F-33/F-41): split the old Group 1 into its
     /// sections — "How It Counts" (the math-driving reclassifies
-    /// and Link), "Savings" (Cover with Savings + Add to
-    /// Savings — the two fund actions no longer sit adjacent
-    /// inside one seven-row group), and "Remove" (Exclude +
-    /// Delete, build 75 — their own subheader, so the destructive
-    /// rows read as their own group instead of a continuation).
+    /// and Link) and "Remove" (Exclude + Delete, build 75 —
+    /// their own subheader, so the destructive rows read as
+    /// their own group instead of a continuation).
     /// The split is by action id, so the per-kind tables
     /// in `actionGroups` stay as they were; only the grouping
     /// changes. A group with a label renders a small section
@@ -438,22 +396,17 @@ public struct TransactionActionsSheet: View {
     /// sections render in the owner's order — everyday
     /// reclassifications first, then the basic actions (Split,
     /// Edit Merchant, Exclude, Delete), then everything extra
-    /// (the "More" kinds, event-fund tagging, the Savings
-    /// actions — Savings LAST). The Savings section sits after
-    /// the Spending Fund picker: it is an extra, not a basic
-    /// action — and Delete still sits last in its own Remove
-    /// block, below its own rule.
+    /// (the "More" kinds, event-fund tagging — Savings first
+    /// in the picker). `grouped()` renders the sections in
+    /// that order; Delete stays last in its own Remove block.
     private func grouped(_ group1: [SheetAction], more: [SheetAction]) -> [ActionGroup] {
-        let savingsIds: Set<ActionKind> = [.extraFund, .designateSavings]
         let restIds: Set<ActionKind> = [.exclude, .delete]
-        let counting = group1.filter { !savingsIds.contains($0.id) && !restIds.contains($0.id) }
-        let savings = group1.filter { savingsIds.contains($0.id) }
+        let counting = group1.filter { !restIds.contains($0.id) }
         let rest = group1.filter { restIds.contains($0.id) }
         var groups: [ActionGroup] = []
         if !counting.isEmpty { groups.append(ActionGroup(label: nil, actions: counting)) }
         if !rest.isEmpty { groups.append(ActionGroup(label: "Remove", actions: rest)) }
         if !more.isEmpty { groups.append(ActionGroup(label: nil, actions: more, isMore: true)) }
-        if !savings.isEmpty { groups.append(ActionGroup(label: "Savings", actions: savings)) }
         return groups
     }
 
@@ -467,24 +420,13 @@ public struct TransactionActionsSheet: View {
             : "Moves this row to the Trash"
         // Build 69 (owner, Nov 24, 2026): every Actions sheet
         // option is one neutral ink — only Delete stands out, in
-        // the standard destructive red. (Rename, Exclude, Cover
-        // with Savings and Add to Savings were muted/slate before;
-        // Tzedaka was primary blue; Link to Purchase was deep
-        // blue — all ink now.)
+        // the standard destructive red. (Rename and Exclude were
+        // muted/slate before; Tzedaka was primary blue; Link to
+        // Purchase was deep blue — all ink now.)
         let rename = SheetAction(id: .rename, label: "Edit Merchant", subline: "Name, icon, and payment method", colorHex: DesignTokens.inkHex, icon: "pencil")
         let delete = SheetAction(id: .delete, label: "Delete", subline: deleteSubline, colorHex: DesignTokens.errorTextHex, icon: "trash")
         let exclude = SheetAction(id: .exclude, label: "Exclude", subline: "Takes it out of the spending math", colorHex: DesignTokens.inkHex, icon: "eye.slash")
-        // Build 54 (owner, Nov 21, 2026): the owner renamed "Pay
-        // from Savings" to "Cover with Savings" (build 53 used
-        // "Pay from Savings" for audit item 8). "Cover with
-        // Savings" spends from the fund for this purchase; "Add
-        // to Savings" moves this money into the fund — the two
-        // labels say their direction, so they no longer read as
-        // the same thing. Build 62: the two fund actions share
-        // one muted slate family so they read as a pair.
-        let extraFund = SheetAction(id: .extraFund, label: "Cover with \(extraFundName)", subline: "Takes this amount out of Savings", colorHex: DesignTokens.inkHex, icon: "shield")
         let charity = SheetAction(id: .charity, label: charityName, subline: charitySubline, colorHex: DesignTokens.inkHex, icon: "heart")
-        let designate = SheetAction(id: .designateSavings, label: "Add to \(extraFundName)", subline: "Puts this amount into Savings", colorHex: DesignTokens.inkHex, icon: "plus.circle")
 
         /// A reclassify row for a kind — nil when it IS the row's
         /// current kind (reclassifying to what it already is is
@@ -537,8 +479,6 @@ public struct TransactionActionsSheet: View {
                 // part of the purchase counts as Tzedaka — so it
                 // sits in Group 1 with the other counting rows.
                 if let split = splitAction { group1.append(split) }
-                group1.append(extraFund)
-                if canDesignateAsSavings { group1.append(designate) }
                 group1.append(exclude)
                 group1.append(delete)
                 let group2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
@@ -546,7 +486,7 @@ public struct TransactionActionsSheet: View {
             }
             // Owner rule (Nov 13, 2026): no disabled rows — a
             // member simply does not see the Tzedaka action.
-            return grouped([current(), extraFund], more: [])
+            return grouped([current()], more: [])
         case .expense:
             // Build 67: a row already tagged as an Expense — the
             // current category is Expense (marked), and it can be
@@ -570,7 +510,6 @@ public struct TransactionActionsSheet: View {
             let link = SheetAction(id: .linkRefund, label: "Link to Purchase", subline: linkSubline, colorHex: DesignTokens.inkHex, icon: "link")
             var group1 = [current(), link]
             group1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
-            if canDesignateAsSavings { group1.append(designate) }
             group1.append(exclude)
             group1.append(delete)
             let group2 = [reclassify(.transfer), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
@@ -579,7 +518,6 @@ public struct TransactionActionsSheet: View {
             guard isAdmin else { return [] }
             var group1 = [current()]
             group1 += [reclassify(.charge), reclassify(.income), reclassify(.expense)].compactMap { $0 }
-            if canDesignateAsSavings { group1.append(designate) }
             group1.append(exclude)
             group1.append(delete)
             let group2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
@@ -593,7 +531,6 @@ public struct TransactionActionsSheet: View {
             guard isAdmin else { return [] }
             var fundChargeGroup1 = [current()]
             fundChargeGroup1 += [reclassify(.charge), reclassify(.income), reclassify(.expense)].compactMap { $0 }
-            if canDesignateAsSavings { fundChargeGroup1.append(designate) }
             fundChargeGroup1.append(exclude)
             fundChargeGroup1.append(delete)
             let fundChargeGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
@@ -620,7 +557,6 @@ public struct TransactionActionsSheet: View {
             // the current kind). No Expense here: an expense is
             // money out, and an income row is money in.
             incomeGroup1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
-            if canDesignateAsSavings { incomeGroup1.append(designate) }
             incomeGroup1.append(exclude)
             incomeGroup1.append(delete)
             let incomeGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
@@ -632,7 +568,6 @@ public struct TransactionActionsSheet: View {
             // Expense is offered here (unlike Income, where money
             // in can never be an expense).
             otherGroup1 += [reclassify(.charge), reclassify(.income), reclassify(.expense)].compactMap { $0 }
-            if canDesignateAsSavings { otherGroup1.append(designate) }
             otherGroup1.append(exclude)
             otherGroup1.append(delete)
             let otherGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
@@ -650,14 +585,15 @@ public struct TransactionActionsSheet: View {
     /// Event funds (owner, Nov 28, 2026 — core): a purchase can be
     /// tagged to an active event fund from this sheet — admin only,
     /// charge rows only, live rows only. The section shows whenever
-    /// there is an active fund to pick, or the row is already
-    /// tagged (so it can be moved back to regular spending even
-    /// after its fund ended — the fund list then offers only the
-    /// "Regular Spending" row).
+    /// there is a fund to pick, or the row is already tagged (so
+    /// it can be moved back to regular spending even after its
+    /// fund ended — the fund list then offers only the "Regular
+    /// Spending" row). Savings is first in the picker (owner,
+    /// Dec 1, 2026 — Savings is a spending fund now).
     private var showEventFundSection: Bool {
         guard transaction.kind == .charge, isAdmin,
               transaction.state != .reversed, !transaction.isInTrash else { return false }
-        return !viewModel.activeEventFunds.isEmpty || transaction.eventFundId != nil
+        return !viewModel.pickerEventFunds.isEmpty || transaction.eventFundId != nil
     }
 
     /// One event-fund row in the section below: the fund name, what
@@ -768,9 +704,9 @@ public struct TransactionActionsSheet: View {
     }
 
     /// The "Event Fund" section of the list flow (see
-    /// `showEventFundSection`): the active funds first, then
-    /// "Regular Spending" when the row is tagged. Its own small
-    /// muted header, like the "Savings" section — it reads as its
+    /// `showEventFundSection`): Savings first, then the active
+    /// event funds, then "Regular Spending" when the row is
+    /// tagged. Its own small muted header — it reads as its
     /// own group instead of a continuation of the counting rows.
     @ViewBuilder
     private var eventFundSection: some View {
@@ -780,7 +716,7 @@ public struct TransactionActionsSheet: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(DesignTokens.muted)
                 VStack(spacing: 0) {
-                    let funds = viewModel.activeEventFunds
+                    let funds = viewModel.pickerEventFunds
                     ForEach(funds) { fund in
                         eventFundRow(fund: fund, isCurrent: transaction.eventFundId == fund.id)
                         if fund.id != funds.last?.id || transaction.eventFundId != nil {
@@ -1032,13 +968,11 @@ public struct TransactionActionsSheet: View {
                 switch flow {
                 case .list: listContent
                 case .charityConfirm: charityConfirmContent
-                case .extraFund: extraFundContent
                 case .linkCandidates: linkCandidatesContent
                 case .unlinkConfirm: unlinkConfirmContent
                 case .reclassifyReason(let kind): reclassifyReasonContent(kind: kind)
                 case .deleteConfirm: deleteConfirmContent
                 case .excludeConfirm: excludeConfirmContent
-                case .savingsConfirm: savingsConfirmContent
                 case .split: splitContent
                 }
             }
@@ -1123,8 +1057,7 @@ public struct TransactionActionsSheet: View {
         // T-P2-1: the failure alert lives on this sheet, not on the
         // Transactions parent — an alert attached behind a presented
         // sheet never surfaces, so failures from markAsCharity,
-        // reclassify, delete, designate-as-Savings and
-        // link/unlinkRefund were invisible.
+        // reclassify, delete and link/unlinkRefund were invisible.
         .alert(
             viewModel.alertTitle ?? "Something Went Wrong",
             isPresented: $viewModel.showAlert,
@@ -1166,7 +1099,6 @@ public struct TransactionActionsSheet: View {
         switch flow {
         case .list: return "Actions"
         case .charityConfirm: return "Mark as \(charityName) Gift"
-        case .extraFund: return "Cover with \(extraFundName)"
         case .linkCandidates: return "Link Refund to Purchase"
         case .unlinkConfirm: return "Unlink Refund"
         case .reclassifyReason:
@@ -1176,9 +1108,6 @@ public struct TransactionActionsSheet: View {
             // Expense" title any more.
             return "Reclassify Transaction"
         case .excludeConfirm: return "Exclude Transaction"
-        // Build 64 (F-29): was "Designate as …" — the old name;
-        // the action is "Add to …", so the confirm title matches it.
-        case .savingsConfirm: return "Add to \(extraFundName)"
         case .deleteConfirm:
             return transaction.source == .manual ? "Delete Transaction" : "Move to Trash"
         case .split:
@@ -1189,10 +1118,8 @@ public struct TransactionActionsSheet: View {
     // MARK: - List
 
     /// One group of actions — the More disclosure or a labelled
-    /// flat group (counting, Remove, Savings). Extracted from
-    /// `listContent` (owner, Dec 1, 2026): the Savings group
-    /// renders after the Spending Fund section, so the groups
-    /// render in two passes and share this one renderer.
+    /// flat group (counting, Remove). Extracted from
+    /// `listContent` (owner, Dec 1, 2026).
     @ViewBuilder
     private func groupView(_ group: ActionGroup) -> some View {
         if group.isMore {
@@ -1233,16 +1160,16 @@ public struct TransactionActionsSheet: View {
             // action reads as separate from the rest. The
             // actions themselves are unchanged — only the
             // look changes.
-            // Build 64 (F-33): the one exception is the
-            // "Savings" section — it carries a small muted
-            // header, so the two fund actions read as
-            // their own group instead of a continuation of
-            // the counting rows. The counting group keeps
-            // the flat build-63 look with no header.
-            // Build 75: a labelled group (Savings / Remove)
-            // keeps its header tight to its rows (6pt) —
-            // the old 16pt (the list's own spacing) left a
-            // dead gap under the subheader.
+            // Build 64 (F-33): the one exception is a labelled
+            // group (Remove) — it carries a small muted header,
+            // so the destructive rows read as their own group
+            // instead of a continuation of the counting rows.
+            // The counting group keeps the flat build-63 look
+            // with no header.
+            // Build 75: a labelled group (Remove) keeps its
+            // header tight to its rows (6pt) — the old 16pt
+            // (the list's own spacing) left a dead gap under
+            // the subheader.
             let mainActions = group.actions.filter { $0.id != .delete }
             let deleteActions = group.actions.filter { $0.id == .delete }
             VStack(alignment: .leading, spacing: 6) {
@@ -1281,15 +1208,9 @@ public struct TransactionActionsSheet: View {
             // that expands inline. The sheet opens showing only
             // Group 1 + the More row.
             // Owner, Dec 1, 2026 — order: counting → Remove →
-            // More → Spending Fund → Savings (Savings LAST). The
-            // groups render in two passes through `groupView` so
-            // the fund section sits between More and Savings
-            // without duplicating any rendering.
+            // More → Spending Fund (Savings first in the picker).
             ForEach(actionGroups.indices, id: \.self) { groupIndex in
-                let group = actionGroups[groupIndex]
-                if group.label != "Savings" {
-                    groupView(group)
-                }
+                groupView(actionGroups[groupIndex])
             }
             if showsNonCountingNote {
                 Text("Doesn't count toward weekly spending.")
@@ -1301,14 +1222,6 @@ public struct TransactionActionsSheet: View {
             // section — tagging a purchase is a counting choice,
             // and it sits next to the other math-driving actions.
             eventFundSection
-            // Savings last (owner, Dec 1, 2026): the fund actions
-            // sit below the Spending Fund picker, not above it.
-            ForEach(actionGroups.indices, id: \.self) { groupIndex in
-                let group = actionGroups[groupIndex]
-                if group.label == "Savings" {
-                    groupView(group)
-                }
-            }
         }
         .coordinateSpace(name: "actionsListContent")
         .background(
@@ -1483,9 +1396,6 @@ public struct TransactionActionsSheet: View {
         switch action {
         case .charity:
             flow = .charityConfirm
-        case .extraFund:
-            extraFundAmount = String(format: "%.2f", Double(transaction.amountCents) / 100.0)
-            flow = .extraFund
         case .linkRefund:
             if transaction.originalPurchaseId != nil {
                 flow = .unlinkConfirm
@@ -1537,8 +1447,6 @@ public struct TransactionActionsSheet: View {
             } else {
                 flow = .reclassifyReason(kind)
             }
-        case .designateSavings:
-            flow = .savingsConfirm
         case .split:
             // Pre-fill from the existing split when there is one
             // (the Tzedaka part is the entered amount, Spending
@@ -1657,88 +1565,6 @@ public struct TransactionActionsSheet: View {
             return "This moves the whole transaction out of weekly spending. It counts as charity given once it posts. If only part of it was a gift, do not mark it here: part-gifts are not supported yet."
         }
         return "This moves the whole transaction out of weekly spending and counts it as charity given. If only part of it was a gift, do not mark it here: part-gifts are not supported yet."
-    }
-
-    // MARK: - Designate as Savings (build 42, owner Nov 17, 2026)
-
-    /// A FundsViewModel for the designate call: the sheet only owns
-    /// a TransactionsViewModel, so one is built here from the same
-    /// client / household / role. It loads fresh fund figures inside
-    /// `designateTransactionAsSavings` before it splits anything.
-    /// Nil when there is no signed-in user id to build the context
-    /// from — the action is then refused, never attempted half-built.
-    /// (The shell also owns a FundsViewModel for Review; it is not
-    /// reachable from this sheet, and this throwaway instance is
-    /// enough — the call refreshes its own figures and the Funds
-    /// tab re-reads on its next refresh.)
-    private func makeFundsViewModel() -> FundsViewModel? {
-        guard let userId = viewModel.currentUserId else { return nil }
-        // Build 43 (owner, Nov 17, 2026 — item 16): the throwaway
-        // instance gets the sheet's fund names, so its toasts and
-        // alerts read with the fund's CURRENT display name.
-        let fundsViewModel = FundsViewModel(context: FundsContext(
-            client: viewModel.client,
-            householdId: viewModel.householdId,
-            role: isAdmin ? .admin : .member,
-            userId: userId
-        ))
-        fundsViewModel.fundNames = fundNames
-        return fundsViewModel
-    }
-
-    private var savingsConfirmContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            summaryHeader
-            Text(savingsMessage)
-                .font(.system(size: 15))
-                .foregroundStyle(DesignTokens.ink)
-            // Build 70, item 5 (owner, Nov 24, 2026): the Cancel
-            // button is gone — the header back chevron + swipe-
-            // right return to the list, so Cancel duplicated them.
-            // Build 64 (F-29): same rename as the confirm
-            // title above — the button must read "Add to …",
-            // not the old "Designate as …".
-            Button {
-                Task {
-                    isWorking = true
-                    guard let fundsViewModel = makeFundsViewModel() else {
-                        isWorking = false
-                        viewModel.showAlert(title: "Could Not Add to \(extraFundName)", message: "Could not load your household. Try again.")
-                        return
-                    }
-                    let message = await fundsViewModel.designateTransactionAsSavings(transaction)
-                    isWorking = false
-                    if let message {
-                        viewModel.showConfirmation(message, kind: .success)
-                        onDismiss()
-                    } else {
-                        viewModel.showAlert(
-                            title: fundsViewModel.alertTitle ?? "Could Not Add to \(extraFundName)",
-                            message: fundsViewModel.alertMessage ?? "Could not add this transaction to the fund. Try again."
-                        )
-                    }
-                }
-            } label: {
-                // Owner, Dec 1, 2026 (button hard rule): the label
-                // carries the fund name, so it must stay on one
-                // line — it shrinks a little for a long name
-                // instead of wrapping or clipping.
-                Text("Add to \(extraFundName)")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(isWorking)
-        }
-    }
-
-    private var savingsMessage: String {
-        let amount = TransactionFormatting.amountDisplay(for: transaction).text
-        let merchant = TransactionFormatting.displayMerchant(transaction.merchant)
-        if transaction.kind.isMoneyIn {
-            return "This adds \(amount) to the \(extraFundName) Available balance — “\(merchant)” is already in checking, so it counts immediately, with no pending state. If money is owed back, the fund's shortfall is covered first and the rest is added to Available."
-        }
-        return "This takes \(amount) out of the \(extraFundName) Available balance for “\(merchant)”. If Available runs out, the rest comes from Pending top-ups, then adds to carried debt. The transaction row itself stays a charge — it still counts toward weekly spending; only the fund balance moves."
     }
 
     // MARK: - Split purchase (owner, Dec 1, 2026)
@@ -1861,48 +1687,6 @@ public struct TransactionActionsSheet: View {
                 .foregroundStyle(DesignTokens.errorText)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
-        }
-    }
-
-    // MARK: - Extra Fund
-
-    private var extraFundContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            summaryHeader
-            Text("Ask the admin to cover “\(TransactionFormatting.displayMerchant(transaction.merchant))” (\(TransactionFormatting.amountDisplay(for: transaction).text)) from the \(extraFundName)?")
-                .font(.system(size: 15))
-                .foregroundStyle(DesignTokens.ink)
-            VStack(alignment: .leading, spacing: 6) {
-                FieldLabel("Amount", required: true)
-                DollarTextField(text: $extraFundAmount, minHeight: 48)
-            }
-            if let extraFundError {
-                SoftErrorBox(extraFundError)
-            }
-            // Build 70, item 5 (owner, Nov 24, 2026): the Cancel
-            // button is gone — the header back chevron + swipe-
-            // right return to the list, so Cancel duplicated them.
-            Button("Send Request") {
-                Task {
-                    guard let cents = TransactionFormatting.parseDollarsStrict(extraFundAmount),
-                          cents > 0 else {
-                        extraFundError = "Enter a positive amount."
-                        return
-                    }
-                    // T-P2-6: a request can never exceed the
-                    // charge it covers.
-                    guard cents <= transaction.amountCents else {
-                        extraFundError = "The request can't be more than the charge (\(TransactionFormatting.amountDisplay(for: transaction).text))."
-                        return
-                    }
-                    isWorking = true
-                    let ok = await viewModel.requestExtraFund(for: transaction, amountCents: cents)
-                    isWorking = false
-                    if ok { onDismiss() }
-                }
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(isWorking)
         }
     }
 

@@ -23,7 +23,6 @@ import OnBudgetKit
 ///   or `forceRestoreTransaction(txnId:)` for a bank-dropped row
 ///   with no snapshot, only after the Trash confirm popup
 ///   (build 44, change 2).
-/// - Extra Fund request: `client.postgrest.createFundRequest(...)`.
 /// - Manual purchase: `client.postgrest.insertTransactions([ManualTransactionInsert])`.
 /// - Donation: `client.rpcs.recordCharityGift(...)` (8-arg, idempotent
 ///   via `p_client_key`; dedupe hash carries a fresh nonce per submit).
@@ -74,9 +73,30 @@ public final class TransactionsViewModel {
 
     /// The funds that are live right now (active + not past their
     /// end date) — the only ones a purchase can be tagged to.
+    /// The Savings fund is NOT here: it is not an event fund and
+    /// never renders in the event-fund lists — it has its own
+    /// card, and the picker offers it first (see
+    /// `pickerEventFunds`).
     public var activeEventFunds: [EventFund] {
         let today = TransactionFormatting.nyTodayString()
-        return eventFunds.filter { $0.isActive(asOf: today) }
+        return eventFunds.filter { !$0.isSavings && $0.isActive(asOf: today) }
+    }
+
+    /// The permanent ledger-backed Savings fund (owner, Dec 1,
+    /// 2026 — Savings is a spending fund): the one `kind ==
+    /// "savings"` row, when the migration has created it.
+    public var savingsFund: EventFund? {
+        eventFunds.first(where: \.isSavings)
+    }
+
+    /// The funds the Actions sheet's Spending Fund picker offers:
+    /// Savings first, then the active event funds. Admin-only and
+    /// charge-only at the sheet (see `showEventFundSection`).
+    public var pickerEventFunds: [EventFund] {
+        var funds: [EventFund] = []
+        if let savings = savingsFund { funds.append(savings) }
+        funds.append(contentsOf: activeEventFunds)
+        return funds
     }
 
     /// The name of the event fund a row is tagged to, when it is.
@@ -1786,57 +1806,6 @@ public final class TransactionsViewModel {
             return false
         } catch {
             fail(title: "Could Not Remove Expense", message: OnBudgetError.displayMessage(for: error))
-            return false
-        }
-    }
-
-    /// Extra Fund request for a charge (live.js:3834-3861). Refuses
-    /// charity rows and non-charges with the web's exact wording,
-    /// and any amount above the charge itself (T-P2-6 — the fund
-    /// covers a charge, never more than it).
-    public func requestExtraFund(for transaction: Transaction, amountCents: Int) async -> Bool {
-        if transaction.kind == .charity {
-            showAlert(title: "Does Not Qualify", message: "\(charityName) gifts cannot be covered by the \(fundName).")
-            return false
-        }
-        if transaction.kind != .charge {
-            showAlert(
-                title: "Does Not Qualify",
-                message: "Only a charge can be covered by the \(fundName). This row does not count toward weekly spending, so there is nothing for the fund to cover."
-            )
-            return false
-        }
-        guard amountCents <= transaction.amountCents else {
-            showAlert(
-                title: "Could Not Send Request",
-                message: "The request can't be more than the charge (\(TransactionFormatting.amountDisplay(for: transaction).text))."
-            )
-            return false
-        }
-        guard let requester = currentUserId else {
-            showAlert(title: "Could Not Send Request", message: "Could not send this request. Try again.")
-            return false
-        }
-        do {
-            _ = try await client.postgrest.createFundRequest(
-                householdId: householdId,
-                requestedBy: requester,
-                amountCents: amountCents,
-                note: "",
-                transactionId: transaction.id
-            )
-            await appendAudit(
-                action: "\(fundName) request created",
-                detail: "Requested \(TransactionFormatting.formatCents(amountCents)) for \(TransactionFormatting.displayMerchant(transaction.merchant))."
-            )
-            confirm("\(fundName) request sent.", kind: .success)
-            await reloadAfterMutation()
-            return true
-        } catch let error as OnBudgetError {
-            fail(title: "Could Not Send Request", message: error.displayMessage)
-            return false
-        } catch {
-            fail(title: "Could Not Send Request", message: OnBudgetError.displayMessage(for: error))
             return false
         }
     }

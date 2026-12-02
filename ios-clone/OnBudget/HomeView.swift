@@ -19,7 +19,7 @@
 // shows "N/A" — never a bare dash — when transactions fail to load.
 // Fund + Charity cards: stacked, Charity above Extra Fund, both
 // full-width, expand downward IN PLACE, one-open-at-a-time, with
-// the expand detail (Available / Pending / Total) and NO action
+// the expand detail (Cap / Spent / Remaining / Pending) and NO action
 // buttons on Home (actions belong on the Funds page). Both cards
 // are BIGGER and outlined (owner, Nov 12, 2026, corrected ~2:02 PM
 // the same day — NOT a wash: Charity green #16a34a outline, Extra
@@ -130,8 +130,18 @@ public final class HomeViewModel: ObservableObject {
     /// previous list, never fails Home. Spent per fund, from the
     /// fund's tagged charges minus their linked refunds
     /// (EventFund.spentCents) — the same figures as the Funds card.
+    /// The Savings fund is NOT here: it is not an event fund and
+    /// never renders in the event-fund list — it has its own card
+    /// (see `savingsSpentCents`).
     @Published public var activeEventFunds: [EventFund] = []
     @Published public var eventFundSpentCents: [UUID: Int] = [:]
+    /// What the Savings fund has spent (owner, Dec 1, 2026 —
+    /// Savings is a spending fund): its tagged charges minus
+    /// refunds linked to those charges. Loaded with the event
+    /// funds above — the Savings row is fetched the same way, it
+    /// just never joins `activeEventFunds`. The Savings card's
+    /// Remaining is the ledger Cap minus this.
+    @Published public var savingsSpentCents: Int = 0
     /// Every event fund's name by id (active or ended) — the
     /// recent rows' "· Fund" labels resolve through this (owner,
     /// Dec 1, 2026): a row tagged to an ended fund still names
@@ -393,7 +403,7 @@ public final class HomeViewModel: ObservableObject {
         }
         // Pending top-ups (build 43, owner Nov 17, 2026): saved but
         // not yet confirmed in checking — folded into the expanded
-        // Savings Pending/Total rows below (see fundRows), matching
+        // Savings Pending row below (see fundRows), matching
         // FundsViewModel.savingsPendingCents. Separate task so its
         // failure never cancels the ledger fetches.
         let fundTopupsTask = Task<Int, Error> {
@@ -431,18 +441,27 @@ public final class HomeViewModel: ObservableObject {
         // not tagged, so spent needs both (EventFund.spentCents).
         // One small fetch when no fund is active; best-effort like
         // the Plaid map (a failed fetch leaves the previous list).
-        let eventFundsTask = Task<(pairs: [(fund: EventFund, spentCents: Int)], allFunds: [EventFund]), Error> {
+        // Owner, Dec 1, 2026 (Savings is a spending fund): the
+        // Savings row is fetched the same way for its Spent figure,
+        // but it never joins the active list — it has its own card.
+        let eventFundsTask = Task<(pairs: [(fund: EventFund, spentCents: Int)], allFunds: [EventFund], savingsSpentCents: Int), Error> {
             let funds = try await client.postgrest.eventFunds(householdId: householdId)
             let today = TransactionFormatting.nyTodayString()
-            let active = funds.filter { $0.isActive(asOf: today) }
-            guard !active.isEmpty else { return (pairs: [], allFunds: funds) }
+            let active = funds.filter { !$0.isSavings && $0.isActive(asOf: today) }
+            let savings = funds.first(where: \.isSavings)
+            guard !active.isEmpty || savings != nil else { return (pairs: [], allFunds: funds, savingsSpentCents: 0) }
             let refunds = try await client.postgrest.refundRows(householdId: householdId)
             var result: [(fund: EventFund, spentCents: Int)] = []
             for fund in active {
                 let tagged = try await client.postgrest.eventFundTransactions(fundId: fund.id)
                 result.append((fund, EventFund.spentCents(transactions: tagged + refunds, fundId: fund.id)))
             }
-            return (pairs: result, allFunds: funds)
+            var savingsSpent = 0
+            if let savings {
+                let tagged = try await client.postgrest.eventFundTransactions(fundId: savings.id)
+                savingsSpent = EventFund.spentCents(transactions: tagged + refunds, fundId: savings.id)
+            }
+            return (pairs: result, allFunds: funds, savingsSpentCents: savingsSpent)
         }
 
         // Collect every result FIRST, then assign all sections
@@ -650,6 +669,7 @@ public final class HomeViewModel: ObservableObject {
             activeEventFunds = loaded.pairs.map(\.fund)
             eventFundSpentCents = Dictionary(uniqueKeysWithValues: loaded.pairs.map { ($0.fund.id, $0.spentCents) })
             eventFundNamesById = Dictionary(uniqueKeysWithValues: loaded.allFunds.map { ($0.id, $0.name) })
+            savingsSpentCents = loaded.savingsSpentCents
             // Remember how many active funds there are, so the
             // Home loading skeleton can show one card skeleton per
             // fund (owner, Nov 29, 2026 — the skeleton must mirror
@@ -3044,21 +3064,19 @@ private struct HomeCardSkeletonBody: View {
             } else if case .loaded(let summary) = viewModel.fund {
                 // Home expansions show rows only, no action buttons.
                 // Row labels are Title Case (owner rule, Nov 4, 2026).
-                // Build 43 (owner, Nov 17, 2026): the first row is
-                // just "Available" — "Spendable Available" was too
-                // long and truncated in the half-width card. The
-                // in-code web-parity exemption for these rows was
-                // wrong and is removed (audit H-P2-1).
-                statRow(
-                    label: "Available",
-                    value: MoneyFormat.signedString(cents: summary.availableCents))
-                // Build 43 (owner, Nov 17, 2026 — "Doesn't show the
-                // pending amounts"): Pending/Total fold in pending
+                // Owner, Dec 1, 2026 (Savings is a spending fund):
+                // the rows read Cap / Spent / Remaining / Pending —
+                // the same figures as the Funds card. Remaining is
+                // Cap minus Spent and can go negative (tagging beyond
+                // the cap is allowed). Pending folds in pending
                 // top-ups, matching FundsViewModel.savingsPendingCents
-                // — a $650 pending top-up reads Pending $650.00 and
-                // Total $650.00 here, not $0.00.
+                // — a $650 pending top-up reads Pending $650.00 here.
+                statRow(
+                    label: "Cap",
+                    value: MoneyFormat.signedString(cents: summary.availableCents))
+                statRow(label: "Spent", value: MoneyFormat.string(cents: viewModel.savingsSpentCents))
+                statRow(label: "Remaining", value: MoneyFormat.signedString(cents: summary.availableCents - viewModel.savingsSpentCents))
                 statRow(label: "Pending", value: MoneyFormat.string(cents: summary.pendingIncludingHeldCents + viewModel.pendingTopupsCents))
-                statRow(label: "Total", value: MoneyFormat.string(cents: summary.totalCents + viewModel.pendingTopupsCents))
             }
         }
     }
@@ -3352,9 +3370,12 @@ private struct HomeCardSkeletonBody: View {
         }
     }
 
+    /// Owner, Dec 1, 2026 (Savings is a spending fund): the face
+    /// is what is left to spend — Remaining (Cap minus Spent),
+    /// not Available.
     private var fundFaceText: String {
         switch viewModel.fund {
-        case .loaded(let summary): return MoneyFormat.signedString(cents: summary.availableCents)
+        case .loaded(let summary): return MoneyFormat.signedString(cents: summary.availableCents - viewModel.savingsSpentCents)
         case .failed, .loading: return ""
         }
     }
@@ -3383,9 +3404,9 @@ private struct HomeCardSkeletonBody: View {
         case .loaded(let summary):
             let pending = summary.pendingIncludingHeldCents + viewModel.pendingTopupsCents
             if pending > 0 {
-                return "\(name), \(MoneyFormat.string(cents: summary.availableCents)) available, \(MoneyFormat.string(cents: pending)) pending, show breakdown"
+                return "\(name), \(MoneyFormat.string(cents: summary.availableCents - viewModel.savingsSpentCents)) left, \(MoneyFormat.string(cents: pending)) pending, show breakdown"
             }
-            return "\(name), \(MoneyFormat.string(cents: summary.availableCents)) available, show breakdown"
+            return "\(name), \(MoneyFormat.string(cents: summary.availableCents - viewModel.savingsSpentCents)) left, show breakdown"
         case .failed:
             return "\(name), could not load balances, show breakdown"
         case .loading:
@@ -4093,6 +4114,7 @@ public struct WeeklySheet: View {
                 WeeklyBudgetCalculatorSheet(
                     householdId: householdId,
                     charityName: FundSectionID.charity.displayName(customNames: appState.fundNames),
+                    fundName: FundSectionID.fund.displayName(customNames: appState.fundNames),
                     viewModel: fundsViewModel,
                     appState: appState,
                     onClose: { showCalculator = false }

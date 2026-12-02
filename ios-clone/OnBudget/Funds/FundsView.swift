@@ -16,9 +16,10 @@ import OnBudgetKit
 // Activity — sits below it on plain white, so each fund reads as
 // one group, not a card
 // with loose rows hanging below it. Spending (Weekly
-// Allowance editor + Temporary Allowance), Extra Fund (shortfall
-// row, Activity), Charity (rate editor + Activity), Carried Debt
-// (rule editor, Activity) — then standalone Review.
+// Allowance editor + Temporary Allowance), Extra Fund (Cap /
+// Spent / Remaining / Pending, Activity), Charity (rate editor
+// + Activity), Carried Debt (rule editor, Activity) — then
+// standalone Review.
 //
 // Forms: one at a time; the sections below the cards hide while a
 // form is open. Back returns to the Funds list (swipe-right closes
@@ -35,7 +36,6 @@ import OnBudgetKit
 
 public enum FundsForm: Equatable {
     case add
-    case ask
     case income
     /// Temporary Allowance — opened from the Spending section,
     /// presented as a form, never duplicated in Settings.
@@ -320,8 +320,6 @@ public struct FundsView: View {
                     switch form {
                     case .add:
                         AddMoneyForm(viewModel: viewModel, fundName: FundSectionID.fund.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
-                    case .ask:
-                        AskFundForm(viewModel: viewModel, onClose: { openForm = nil })
                     case .income:
                         CharityIncomeForm(viewModel: viewModel, fundName: FundSectionID.charity.displayName(customNames: appState.fundNames), correcting: $correctingIncome, onClose: { openForm = nil })
                     case .temp:
@@ -727,24 +725,22 @@ public struct FundsView: View {
     }
 
     /// The balance the open form acts on, kept visible above the
-    /// form while it is open (F-P2-12): Use Fund / Ask show current
-    /// Available; Add Money keeps its split preview in the form AND
-    /// the current Available here; Charity Income shows charity
-    /// Available; Temporary Allowance shows the current base.
+    /// form while it is open (F-P2-12): Add Money keeps its split
+    /// preview in the form AND the current Cap / Remaining here;
+    /// Charity Income shows charity Available; Temporary Allowance
+    /// shows the current base.
     /// Build 77 (owner, Nov 25, 2026): the loading skeleton
     /// blocks are larger (200x20, was 160x16) — the small
     /// boxes read as too small while loading.
     @ViewBuilder
     private func formBalanceStrip(for form: FundsForm) -> some View {
         switch form {
-        case .add, .ask:
+        case .add:
             FundsCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    if let summary = viewModel.fundSummary {
-                        FundsBreakdownRow("Available", value: MoneyFormat.formatCents(summary.availableCents), isNegative: summary.availableCents < 0)
-                        if summary.shortfallCents > 0 {
-                            FundsBreakdownRow("Owed back", value: MoneyFormat.formatCents(summary.shortfallCents))
-                        }
+                    if viewModel.fundSummary != nil {
+                        FundsBreakdownRow("Cap", value: MoneyFormat.formatCents(viewModel.savingsCapCents), isNegative: viewModel.savingsCapCents < 0)
+                        FundsBreakdownRow("Remaining", value: MoneyFormat.formatCents(viewModel.savingsRemainingCents), isNegative: viewModel.savingsRemainingCents < 0)
                     } else if let error = viewModel.fundError {
                         FundsErrorBox(error)
                     } else {
@@ -1148,6 +1144,7 @@ public struct FundsView: View {
                         WeeklyBudgetCalculatorSheet(
                             householdId: viewModel.context.householdId,
                             charityName: FundSectionID.charity.displayName(customNames: appState.fundNames),
+                            fundName: FundSectionID.fund.displayName(customNames: appState.fundNames),
                             viewModel: viewModel,
                             appState: appState,
                             onClose: { showCalculator = false }
@@ -1245,16 +1242,26 @@ public struct FundsView: View {
                 FundsDetailSkeleton()
             } else if let error = viewModel.fundError {
                 FundsErrorBox(error)
-            } else if let summary = viewModel.fundSummary {
+            } else if viewModel.fundSummary != nil {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 12) {
-                        // Build 43 (owner, Nov 17, 2026): just
-                        // "Available" — the "Spendable" qualifier
-                        // added nothing the card does not already say.
+                        // Owner, Dec 1, 2026 (Savings is a
+                        // spending fund): the card reads Cap /
+                        // Spent / Remaining / Pending. Cap is the
+                        // ledger sum — the size of the pot.
+                        // Remaining is Cap minus Spent and CAN go
+                        // negative (tagging beyond the cap is
+                        // allowed), so it is not floored at zero.
                         FundsBreakdownRow(
-                            "Available",
-                            value: MoneyFormat.formatCents(summary.availableCents),
-                            isNegative: summary.availableCents < 0
+                            "Cap",
+                            value: MoneyFormat.formatCents(viewModel.savingsCapCents),
+                            isNegative: viewModel.savingsCapCents < 0
+                        )
+                        FundsBreakdownRow("Spent", value: MoneyFormat.formatCents(viewModel.savingsSpentCents))
+                        FundsBreakdownRow(
+                            "Remaining",
+                            value: MoneyFormat.formatCents(viewModel.savingsRemainingCents),
+                            isNegative: viewModel.savingsRemainingCents < 0
                         )
                         // Pending (build 42, owner Nov 17, 2026 —
                         // the $650 live bug): pending releases +
@@ -1262,20 +1269,10 @@ public struct FundsView: View {
                         // (`savingsPendingCents`). Pending top-ups
                         // used to sit only on a separate
                         // "Pending Top-Ups" row, so Pending read
-                        // $0.00 (and Total $0.00) while $650 was
-                        // on its way in. The separate row is gone
-                        // — it would double-present the same money.
+                        // $0.00 while $650 was on its way in. The
+                        // separate row is gone — it would
+                        // double-present the same money.
                         FundsBreakdownRow("Pending", value: MoneyFormat.formatCents(viewModel.savingsPendingCents))
-                        FundsBreakdownRow("Total", value: MoneyFormat.formatCents(viewModel.savingsTotalCents))
-                        // A shortfall is a labelled number, only
-                        // when one exists (owner, Nov 15, 2026 —
-                        // build 33: the old "Nothing owed back
-                        // right now." sentence was confusing, and
-                        // when nothing is owed the $0.00 face
-                        // already says the fund is empty).
-                        if summary.shortfallCents > 0 {
-                            FundsBreakdownRow("Shortfall", value: MoneyFormat.formatCents(summary.shortfallCents))
-                        }
                     }
                     // Two buttons, full width, primary first,
                     // grey tertiary second (the two-button-row
@@ -1290,10 +1287,11 @@ public struct FundsView: View {
                     // fund, no transaction row) and the pale middle
                     // button of a three-button row is gone with
                     // them. The button opens the remove sheet,
-                    // which spends Available first, then Pending
-                    // top-ups, then carried debt (the build-42
-                    // waterfall) — it does NOT cap the amount at
-                    // Available the way the old cash-spent sheet did.
+                    // which lowers the cap by the amount — and
+                    // refuses when the amount exceeds what is left
+                    // (owner, Dec 1, 2026 — Savings is a spending
+                    // fund; the old Available → Pending → debt
+                    // waterfall is gone).
                     if isAdmin {
                         VStack(alignment: .leading, spacing: 12) {
                             FundsPrimaryButton("Add Money") { openForm = .add }
@@ -1331,24 +1329,26 @@ public struct FundsView: View {
 
     /// Face text is only rendered when loaded: loading shows the
     /// shimmer amount block, failure the static grey block — never
-    /// a "Loading…" line or a bare "—" in amount type.
+    /// a "Loading…" line or a bare "—" in amount type. Owner,
+    /// Dec 1, 2026 (Savings is a spending fund): the face is what
+    /// is left to spend — Remaining, not Available.
     private var fundFaceText: String {
-        guard let summary = viewModel.fundSummary else {
+        guard viewModel.fundSummary != nil else {
             return ""
         }
-        return MoneyFormat.formatCents(summary.availableCents)
+        return MoneyFormat.formatCents(viewModel.savingsRemainingCents)
     }
 
     private var fundAccessibilityLabel: String {
         let name = FundSectionID.fund.displayName(customNames: appState.fundNames)
-        guard let summary = viewModel.fundSummary else {
+        guard viewModel.fundSummary != nil else {
             return "\(name), could not load balances, show breakdown"
         }
-        let word = isAdmin ? "available to use" : "available to request"
+        let word = isAdmin ? "left to spend" : "left"
         if viewModel.savingsPendingCents > 0 {
-            return "\(name), \(MoneyFormat.formatCents(summary.availableCents)) \(word), \(MoneyFormat.formatCents(viewModel.savingsPendingCents)) pending, show breakdown"
+            return "\(name), \(MoneyFormat.formatCents(viewModel.savingsRemainingCents)) \(word), \(MoneyFormat.formatCents(viewModel.savingsPendingCents)) pending, show breakdown"
         }
-        return "\(name), \(MoneyFormat.formatCents(summary.availableCents)) \(word), show breakdown"
+        return "\(name), \(MoneyFormat.formatCents(viewModel.savingsRemainingCents)) \(word), show breakdown"
     }
 
     // MARK: - Charity card (§9.1)
@@ -2061,21 +2061,17 @@ public struct FundsView: View {
 // MARK: - Remove from Savings sheet (build 42, owner Nov 17, 2026)
 //
 // The Savings card's single remove button opens this sheet: an
-// amount field + a note + Record/Cancel, in the rename sheet's
-// style (iPad 600pt centred, 17pt). It replaces the old Record
-// Cash Spent sheet (deleted in build 42): that sheet's validation
-// rejected any amount over Available, which would make the
-// build-42 waterfall unreachable. This sheet validates only that
-// the amount is above $0.00 — the waterfall spends Available
-// first, then Pending top-ups, then carried debt — and the
-// explainer line says so up front, with the live figures beside
-// it. Validation lives here: empty / zero / negative shows a
-// plain-language error INSIDE the sheet and the sheet stays open
-// (the field keeps the typed input). On success the sheet closes,
-// the field clears, and the balance updates everywhere. No
+// amount field + a note, in the rename sheet's style (iPad 600pt
+// centred, 17pt). It replaces the old Record Cash Spent sheet
+// (deleted in build 42). Owner, Dec 1, 2026 (Savings is a spending
+// fund): Take Money Out lowers the cap and refuses when the amount
+// exceeds what is left — the old Available → Pending → debt
+// waterfall is gone. Validation lives here: empty / zero / negative
+// shows a plain-language error INSIDE the sheet and the sheet stays
+// open (the field keeps the typed input). On success the sheet
+// closes, the field clears, and the balance updates everywhere. No
 // transaction row is created: the spend is a fund_ledger
-// 'allocation' (and, when it reaches debt, a debt adjustment),
-// and both appear in the Savings / Debt Activity feeds.
+// 'allocation', and it appears in the Savings Activity feed.
 
 public struct RemoveFromSavingsSheet: View {
     @ObservedObject public var viewModel: FundsViewModel
@@ -2084,10 +2080,12 @@ public struct RemoveFromSavingsSheet: View {
     @State private var amountText = ""
     @State private var noteText = ""
     @State private var removeError: String?
-    /// The ⓘ beside the live figures opens the waterfall
-    /// explanation (build 43, owner Nov 17, 2026 — long
-    /// explanations live behind ⓘ, not inline).
-    @State private var showWaterfallInfo = false
+    /// The ⓘ beside the live figures opens the cap explanation
+    /// (build 43, owner Nov 17, 2026 — long explanations live
+    /// behind ⓘ, not inline). Owner, Dec 1, 2026: Take Money Out
+    /// is a cap reduction that refuses past Remaining — the old
+    /// waterfall explanation is gone with it.
+    @State private var showCapInfo = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(viewModel: FundsViewModel, fundName: String, onClose: @escaping () -> Void = {}) {
@@ -2096,23 +2094,24 @@ public struct RemoveFromSavingsSheet: View {
         self.onClose = onClose
     }
 
-    /// The live balances the waterfall splits on (client-side
+    /// The live figures the cap reduction guards on (client-side
     /// display only — the view model re-reads them server-side
     /// when it runs).
-    private var availableCents: Int? { viewModel.fundSummary?.availableCents }
-    private var pendingCents: Int { viewModel.savingsPendingCents }
+    private var capCents: Int? { viewModel.fundSummary == nil ? nil : viewModel.savingsCapCents }
+    private var spentCents: Int { viewModel.savingsSpentCents }
+    private var remainingCents: Int { viewModel.savingsRemainingCents }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(title: TitleCase.apply(to: "Remove from \(fundName)"), onClose: onClose)
-            if let availableCents {
+            if let capCents {
                 // Build 43 (owner, Nov 17, 2026 — long explanations
                 // behind ⓘ): the live figures stay visible; the
-                // waterfall explanation lives behind the info icon.
+                // cap explanation lives behind the info icon.
                 HStack(spacing: 8) {
-                    FundsMuted("Available: \(MoneyFormat.formatCents(availableCents)) · Pending: \(MoneyFormat.formatCents(pendingCents)).")
+                    FundsMuted("Cap: \(MoneyFormat.formatCents(capCents)) · Spent: \(MoneyFormat.formatCents(spentCents)) · Remaining: \(MoneyFormat.formatCents(remainingCents)).")
                     Button {
-                        showWaterfallInfo = true
+                        showCapInfo = true
                     } label: {
                         Image(systemName: "info.circle")
                             .font(.system(size: 17, weight: .semibold))
@@ -2157,12 +2156,12 @@ public struct RemoveFromSavingsSheet: View {
         // size class, full-width on iPhone — same treatment as the
         // rename sheet.
         .frame(width: horizontalSizeClass == .regular ? 600 : nil)
-        // Build 43 (owner, Nov 17, 2026): the waterfall explanation
-        // behind the ⓘ above — how the amount is taken, in full.
-        .alert(TitleCase.apply(to: "Remove from \(fundName)"), isPresented: $showWaterfallInfo) {
+        // Build 43 (owner, Nov 17, 2026): the cap explanation
+        // behind the ⓘ above — what taking money out does, in full.
+        .alert(TitleCase.apply(to: "Remove from \(fundName)"), isPresented: $showCapInfo) {
             Button("OK") {}
         } message: {
-            Text("The amount comes off Available first, then Pending, then the rest adds to carried debt. No transaction row is created.")
+            Text("The amount lowers the cap. It refuses when there is not enough left — money already spent against the cap cannot be taken out. No transaction row is created.")
         }
     }
 
@@ -2982,6 +2981,10 @@ public struct WeeklyBudgetCalculatorSheet: View {
     /// Nov 17, 2026 — item 16): the "Expected <fund>" section
     /// reads it, never a hardcoded "Charity".
     public let charityName: String
+    /// The Savings fund's CURRENT display name (owner, Dec 1,
+    /// 2026 — Savings is a spending fund): the "Save Each Week"
+    /// section reads it, never a hardcoded "Savings".
+    public let fundName: String
     /// The Funds view model (build 69 — the Calculator's "Add
     /// Recurring Expense" option and its shared income): the
     /// Calculator reads its expenses AND its income LIVE from it,
@@ -3043,7 +3046,7 @@ public struct WeeklyBudgetCalculatorSheet: View {
         // inputs scroll within it.
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(title: TitleCase.apply(to: "Weekly Allowance Calculator"), onClose: onClose)
-            WeeklyBudgetCalculatorContent(householdId: householdId, charityName: charityName, viewModel: viewModel, tour: appState.tour)
+            WeeklyBudgetCalculatorContent(householdId: householdId, charityName: charityName, fundName: fundName, viewModel: viewModel, tour: appState.tour)
         }
         .padding()
         .background(DesignTokens.background)
@@ -3085,6 +3088,10 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// Nov 17, 2026 — item 16): the "Expected <fund>" section
     /// reads it, never a hardcoded "Charity".
     public let charityName: String
+    /// The Savings fund's CURRENT display name (owner, Dec 1,
+    /// 2026 — Savings is a spending fund): the "Save Each Week"
+    /// section reads it, never a hardcoded "Savings".
+    public let fundName: String
     /// The Funds view model (build 69): the Calculator reads its
     /// expenses AND its income LIVE from it — so an expense or
     /// income added here shows at once — and the "Add Recurring
@@ -3146,6 +3153,11 @@ public struct WeeklyBudgetCalculatorContent: View {
         viewModel.calculatorIncome
     }
     @State private var charityText = ""
+    /// The Save Each Week $ field's text (owner, Dec 1, 2026 —
+    /// Savings is a spending fund): how much to set aside for
+    /// Savings each week. It comes off the suggested allowance
+    /// after the lifestyle holdback. Empty means $0.
+    @State private var weeklySavingsText = ""
     /// The Tzedaka Custom % field's text (owner, Nov 25, 2026):
     /// what the user typed while the % field is focused. When it
     /// is not focused the field shows the % the $ represents
@@ -3196,6 +3208,7 @@ public struct WeeklyBudgetCalculatorContent: View {
         let defaults = UserDefaults.standard
         let prefix = "hb-budget-calc-\(householdId.uuidString)-"
         self._charityText = State(initialValue: defaults.string(forKey: prefix + "charity") ?? "")
+        self._weeklySavingsText = State(initialValue: defaults.string(forKey: prefix + "weekly-savings") ?? "")
         if let raw = defaults.string(forKey: prefix + "lifestyle"),
            let saved = LifestyleHoldback(rawValue: raw) {
             self._lifestyle = State(initialValue: saved)
@@ -3222,6 +3235,7 @@ public struct WeeklyBudgetCalculatorContent: View {
         // old local entries once). Only the other inputs still
         // live per device (see the note in `save()`).
         charityText = defaults.string(forKey: key("charity")) ?? ""
+        weeklySavingsText = defaults.string(forKey: key("weekly-savings")) ?? ""
         if let raw = defaults.string(forKey: key("lifestyle")),
            let saved = LifestyleHoldback(rawValue: raw) {
             lifestyle = saved
@@ -3238,10 +3252,11 @@ public struct WeeklyBudgetCalculatorContent: View {
         // Build 69: income is NOT written here anymore — it lives
         // in the shared household store and each add/remove writes
         // through the view model at once. The other inputs (charity
-        // %, lifestyle, holdback, household size) still save per
-        // device — sharing them is a follow-up, not this build
-        // (see supabase/calculator-income.sql).
+        // %, lifestyle, holdback, household size, weekly savings)
+        // still save per device — sharing them is a follow-up, not
+        // this build (see supabase/calculator-income.sql).
         defaults.set(charityText, forKey: key("charity"))
+        defaults.set(weeklySavingsText, forKey: key("weekly-savings"))
         defaults.set(lifestyle.rawValue, forKey: key("lifestyle"))
         defaults.set(customHoldbackText, forKey: key("custom-holdback"))
         defaults.set(householdSize, forKey: key("household-size"))
@@ -3252,8 +3267,10 @@ public struct WeeklyBudgetCalculatorContent: View {
     // (monthly income − expected charity − recurring charges)
     // spread over the year's 52 weeks (monthly × 12/52) = weekly
     // amount before lifestyle; the lifestyle holdback is then
-    // kept back. (The old ÷ 4.33 divisor read $36.95/wk for
-    // $160/mo instead of $36.92 — owner, Nov 26, 2026.)
+    // kept back; then the weekly Savings set-aside comes off
+    // (owner, Dec 1, 2026 — Savings is a spending fund). (The old
+    // ÷ 4.33 divisor read $36.95/wk for $160/mo instead of $36.92
+    // — owner, Nov 26, 2026.)
     // Household-size scaling
     // (assumption, build 43 — the V2 plan says size scales "only
     // the variable week-to-week part" without giving the factor):
@@ -3303,8 +3320,12 @@ public struct WeeklyBudgetCalculatorContent: View {
         Int((Double(monthlyRemainderCents) * 12.0 / 52.0).rounded())
     }
 
+    private var weeklySavingsCents: Int {
+        MoneyFormat.parseDollarsStrict(weeklySavingsText) ?? 0
+    }
+
     private var suggestedWeeklyCents: Int {
-        Int((Double(weeklyBeforeHoldbackCents) * (1.0 - holdbackPercent / 100.0)).rounded())
+        Int((Double(weeklyBeforeHoldbackCents) * (1.0 - holdbackPercent / 100.0)).rounded()) - weeklySavingsCents
     }
 
     private var perPersonCents: Int {
@@ -3425,6 +3446,8 @@ public struct WeeklyBudgetCalculatorContent: View {
                                 // the Expected Tzedaka section.
                                 .tourAnchor(.calcCharity, tour: tour)
                                 .id(TourAnchor.calcCharity)
+                            Divider()
+                            savingsSection
                         }
                     }
                     // Owner, Nov 26, 2026 (Calculator item 1): the
@@ -3464,13 +3487,14 @@ public struct WeeklyBudgetCalculatorContent: View {
             Task { await viewModel.ensureCalculatorDataLoaded() }
         }
         .onChange(of: charityText) { _, _ in save() }
+        .onChange(of: weeklySavingsText) { _, _ in save() }
         .onChange(of: lifestyle) { _, _ in save() }
         .onChange(of: customHoldbackText) { _, _ in save() }
         .onChange(of: householdSize) { _, _ in save() }
         .alert(TitleCase.apply(to: "Weekly Allowance Calculator"), isPresented: $showFormulaInfo) {
             Button("OK") {}
         } message: {
-            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the lifestyle holdback is kept back. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
+            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the lifestyle holdback is kept back, then the amount you save each week comes off. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
         }
     }
 
@@ -3503,8 +3527,9 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// no Divider between them — mirroring the loaded card),
     /// then Expected Income and Recurring Expenses each in their
     /// own card (mirroring the loaded cards, Calculator item 2),
-    /// then Expected Tzedaka — so the sheet holds its shape until
-    /// the data lands and the whole Calculator reveals at once. The row
+    /// then Expected Tzedaka, then Save Each Week — so the sheet
+    /// holds its shape until the data lands and the whole
+    /// Calculator reveals at once. The row
     /// counts vary once loaded (one household has no income rows,
     /// another has five), so the skeleton carries enough rows per
     /// list to fill the visible page (owner, Nov 26, 2026 —
@@ -3558,6 +3583,11 @@ public struct WeeklyBudgetCalculatorContent: View {
             VStack(alignment: .leading, spacing: 12) {
                 SkeletonBlock(width: 160, height: 22)
                 SkeletonBlock(height: 52)
+                SkeletonBlock(height: 48)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 12) {
+                SkeletonBlock(width: 140, height: 22)
                 SkeletonBlock(height: 48)
             }
         }
@@ -4213,6 +4243,24 @@ public struct WeeklyBudgetCalculatorContent: View {
             // Entering the % field: start from the % the current
             // $ represents, so the user edits that, not stale text.
             if focused { customCharityPercentText = derivedCharityPercentText() }
+        }
+    }
+
+    /// Save Each Week (owner, Dec 1, 2026 — Savings is a spending
+    /// fund): how much to set aside for Savings each week. It comes
+    /// off the suggested allowance AFTER the lifestyle holdback,
+    /// and feeds the Savings fund — the planned weekly set-aside.
+    /// Empty means $0 (no set-aside). It is a plan, not a move:
+    /// the money itself moves through top-ups and surplus releases.
+    private var savingsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Save Each Week")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(DesignTokens.ink)
+            DollarTextField(text: $weeklySavingsText, placeholder: "0.00", maxWidth: .infinity, minHeight: 48)
+            if weeklySavingsCents > 0 {
+                FundsMuted("\(MoneyFormat.formatCents(weeklySavingsCents)) comes off the suggested allowance each week and goes to \(fundName).")
+            }
         }
     }
 
