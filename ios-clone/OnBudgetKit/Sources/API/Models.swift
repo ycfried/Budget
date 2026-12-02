@@ -833,12 +833,7 @@ private struct WeekResultFlat: Decodable {
     let debtPaymentCents: Int?
     let chargesCents: Int
     let availableCents: Int
-    // Default 0: the synthesized decoder then tolerates an old
-    // server payload that omits this key (the wrapped path decodes
-    // WeekResultFlat directly — `fromEnvelope` below already did
-    // decodeIfPresent, but the synthesized init did not, and the
-    // wrapped-fixture test caught it).
-    let weeklySetAsideCents: Int = 0
+    let weeklySetAsideCents: Int
     let weekLocked: Bool
     let pendingRefundExcludedCents: Int
     let unlinkedExcessCents: Int
@@ -856,6 +851,29 @@ private struct WeekResultFlat: Decodable {
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
+    }
+
+    /// Custom decoder (not synthesized): the wrapped path decodes
+    /// WeekResultFlat directly, and the synthesized init hard-decodes
+    /// every non-optional field — an old-server payload omitting
+    /// `weekly_set_aside_cents` then threw keyNotFound (the
+    /// wrapped-fixture test caught it). Mirror `fromEnvelope`
+    /// below: the same four fields tolerate absence with the same
+    /// defaults, everything else decodes as before.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.weekStart = try container.decode(String.self, forKey: .weekStart)
+        self.baseAvailableCents = try container.decode(Int.self, forKey: .baseAvailableCents)
+        self.tempCents = try container.decode(Int.self, forKey: .tempCents)
+        self.overrideCents = try container.decodeIfPresent(Int.self, forKey: .overrideCents)
+        self.carriedDebtCents = try container.decode(Int.self, forKey: .carriedDebtCents)
+        self.debtPaymentCents = try container.decodeIfPresent(Int.self, forKey: .debtPaymentCents)
+        self.chargesCents = try container.decode(Int.self, forKey: .chargesCents)
+        self.availableCents = try container.decode(Int.self, forKey: .availableCents)
+        self.weeklySetAsideCents = try container.decodeIfPresent(Int.self, forKey: .weeklySetAsideCents) ?? 0
+        self.weekLocked = try container.decodeIfPresent(Bool.self, forKey: .weekLocked) ?? false
+        self.pendingRefundExcludedCents = try container.decodeIfPresent(Int.self, forKey: .pendingRefundExcludedCents) ?? 0
+        self.unlinkedExcessCents = try container.decodeIfPresent(Int.self, forKey: .unlinkedExcessCents) ?? 0
     }
 
     /// Decode the flat fields out of an envelope container (same raw
