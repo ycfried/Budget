@@ -148,9 +148,22 @@ begin
 end;
 $$;
 
+-- Dec 2, 2026: record_charity_income gains p_create_transaction
+-- (default false). When true (Record Income form only), the income
+-- also creates its transactions row (kind 'income', negative
+-- amount) in the same call, and the new charity_income row links
+-- to it. The Add to Charity path (100% rate, source "Manual add")
+-- does not pass the flag, so it keeps writing charity only.
+-- The 6-arg overload is dropped first: CREATE OR REPLACE with a
+-- new signature would leave the old overload live (same trap as
+-- the 7-arg record_charity_gift, R4-BE-1). Existing 6-arg callers
+-- (incl. the frozen web app) keep working — the 7th parameter
+-- has a default.
+drop function if exists public.record_charity_income(uuid, integer, date, text, integer, text);
 create or replace function public.record_charity_income(
   p_household_id uuid, p_amount_cents integer, p_income_date date,
-  p_source_label text, p_rate_bp integer, p_note text)
+  p_source_label text, p_rate_bp integer, p_note text,
+  p_create_transaction boolean default false)
 returns jsonb
 language plpgsql
 security definer
@@ -160,6 +173,7 @@ declare
   v_rate integer;
   v_label text;
   v_id uuid;
+  v_tx_id uuid;
   v_committed bigint;
 begin
   if auth.uid() is null then raise exception 'not authenticated'; end if;
@@ -178,16 +192,32 @@ begin
   -- P2-B14: bigint product — the int4 product overflows above
   -- ~$21.5k income at the 10% default rate (see file header).
   v_committed := (p_amount_cents::bigint * v_rate + 5000) / 10000;
+  if coalesce(p_create_transaction, false) then
+    -- The transaction row IS the income: kind 'income', negative
+    -- amount (income is stored negative), source manual,
+    -- provisional. This insert does NOT re-accrue charity: the
+    -- sync trigger (trg_sync_charity_on_reclassify) fires on
+    -- UPDATE only, and this RPC writes the charity row directly.
+    -- The random-suffix hash means two real identical incomes
+    -- never collide (no unique constraint on dedupe_hash, by
+    -- design — see the dedupe note in the repo).
+    insert into public.transactions
+      (household_id, date, merchant, amount_cents, kind, source, state, card_suffix, dedupe_hash, excluded)
+    values (p_household_id, p_income_date, v_label, -p_amount_cents, 'income', 'manual', 'provisional', '0000',
+            'manual-' || gen_random_uuid()::text, false)
+    returning id into v_tx_id;
+  end if;
   insert into public.charity_income
-    (household_id, source_label, amount_cents, income_date, rate_bp, note, created_by)
+    (household_id, source_label, amount_cents, income_date, rate_bp, note, created_by, transaction_id)
   values (p_household_id, v_label, p_amount_cents, p_income_date, v_rate,
-          left(btrim(coalesce(p_note, '')), 120), auth.uid())
+          left(btrim(coalesce(p_note, '')), 120), auth.uid(), v_tx_id)
   returning id into v_id;
   insert into public.audit_log (household_id, actor, actor_name, action, detail)
   values (p_household_id, auth.uid(), 'admin', 'Charity income recorded',
           'Income ' || v_label || ' ' || p_amount_cents::text || ' cents on ' || p_income_date::text
           || ' at ' || v_rate::text || ' basis points commits ' || v_committed::text || ' cents to charity.');
-  return jsonb_build_object('income_id', v_id, 'rate_bp', v_rate, 'committed_cents', v_committed);
+  return jsonb_build_object('income_id', v_id, 'rate_bp', v_rate, 'committed_cents', v_committed,
+                             'transaction_id', v_tx_id);
 end;
 $$;
 
@@ -218,18 +248,48 @@ begin
                    and user_id = auth.uid() and role = 'admin') then
     raise exception 'admin only';
   end if;
-  -- Append-only correction: the old row stays, marked reversed.
-  update public.charity_income set status = 'reversed' where id = p_income_id;
   v_rate := coalesce(p_rate_bp, v_old.rate_bp);
   v_label := nullif(btrim(coalesce(p_source_label, '')), '');
   if v_label is null then v_label := v_old.source_label; end if;
+  -- Dec 2, 2026: a linked transaction (created by
+  -- record_charity_income with p_create_transaction) is corrected
+  -- with the income, in the same call — otherwise the correction
+  -- would leave a stale transaction row behind. The UPDATE fires
+  -- the sync trigger (trg_sync_charity_on_reclassify), whose
+  -- re-derive branch reverses the old active accrual and inserts
+  -- an auto-accrued row at the ORIGINAL rate — so the active slot
+  -- for this transaction is cleared right after (whichever row
+  -- holds it now: the trigger's auto row, or the old row when the
+  -- trigger did not fire, e.g. a merchant-only correction).
+  -- Clearing the slot first means the replacement insert below
+  -- can never hit the partial-unique index on
+  -- (household_id, transaction_id) WHERE status = 'active'.
+  -- The kind = 'income' guard is defensive: an active accrual
+  -- implies the row is still income (reclassification away from
+  -- income reverses the accrual first), so a non-income row is
+  -- never rewritten here.
+  if v_old.transaction_id is not null then
+    update public.transactions
+       set amount_cents = -p_amount_cents,
+           date = p_income_date,
+           merchant = v_label
+     where id = v_old.transaction_id
+       and kind = 'income';
+    update public.charity_income
+       set status = 'reversed'
+     where household_id = v_old.household_id
+       and transaction_id = v_old.transaction_id
+       and status = 'active';
+  end if;
+  -- Append-only correction: the old row stays, marked reversed.
+  update public.charity_income set status = 'reversed' where id = p_income_id;
   -- P2-B14: bigint product — the int4 product overflows above
   -- ~$21.5k income at the 10% default rate (see file header).
   v_committed := (p_amount_cents::bigint * v_rate + 5000) / 10000;
   insert into public.charity_income
-    (household_id, source_label, amount_cents, income_date, rate_bp, replaces_id, note, created_by)
+    (household_id, source_label, amount_cents, income_date, rate_bp, replaces_id, note, created_by, transaction_id)
   values (v_old.household_id, v_label, p_amount_cents, p_income_date, v_rate, p_income_id,
-          left(btrim(coalesce(p_note, '')), 120), auth.uid())
+          left(btrim(coalesce(p_note, '')), 120), auth.uid(), v_old.transaction_id)
   returning id into v_id;
   insert into public.audit_log (household_id, actor, actor_name, action, detail)
   values (v_old.household_id, auth.uid(), 'admin', 'Charity income corrected',
@@ -363,8 +423,8 @@ end;
 $$;
 revoke execute on function public.set_charity_default_rate(uuid, integer) from public;
 grant execute on function public.set_charity_default_rate(uuid, integer) to authenticated;
-revoke execute on function public.record_charity_income(uuid, integer, date, text, integer, text) from public;
-grant execute on function public.record_charity_income(uuid, integer, date, text, integer, text) to authenticated;
+revoke execute on function public.record_charity_income(uuid, integer, date, text, integer, text, boolean) from public;
+grant execute on function public.record_charity_income(uuid, integer, date, text, integer, text, boolean) to authenticated;
 revoke execute on function public.correct_charity_income(uuid, integer, date, text, integer, text) from public;
 grant execute on function public.correct_charity_income(uuid, integer, date, text, integer, text) to authenticated;
 revoke execute on function public.record_charity_gift(uuid, text, integer, date, text, text, text, text) from public;
