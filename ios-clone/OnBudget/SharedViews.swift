@@ -60,7 +60,7 @@ public struct TertiaryButtonStyle: ButtonStyle {
 /// of a three-button row — never beside another pale button — and,
 /// since build 52 (owner, Nov 20, 2026), as the full-width
 /// treatment for exactly two buttons that sit below a solid blue
-/// one (Top Up Budget under Calculate; Activity & Transactions
+/// one (Top Up Allowance under Calculate; Activity & Transactions
 /// under Add to Tzedaka). See `FundsPaleButton` (FundsShared) for
 /// the Funds full-width version.
 public struct PaleButtonStyle: ButtonStyle {
@@ -129,6 +129,7 @@ public struct SegmentedPill<Selection: Hashable>: View {
                     Text(option.1)
                         .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? .white : DesignTokens.ink)
+                        .lineLimit(1)
                         .padding(.vertical, 12)
                         .padding(.horizontal, 16)
                         .frame(maxWidth: .infinity)
@@ -212,6 +213,7 @@ public struct PageSelectControl: View {
                     Text(tab.rawValue)
                         .font(.system(size: isPad ? 17 : 16, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? DesignTokens.ink : DesignTokens.segmentInactive)
+                        .lineLimit(1)
                         .padding(.vertical, isPad ? 14 : 12)
                         .padding(.horizontal, isPad ? 24 : 20)
                         .background(
@@ -389,6 +391,7 @@ public struct PinnedPageHeader: View {
                 Text(title)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
+                    .lineLimit(1)
             }
             Spacer()
         }
