@@ -126,16 +126,27 @@ public struct TransactionRowView: View {
     private let iconTextGap: CGFloat = 10
 
     /// Gap between the merchant name, the amount, and the chevron
-    /// in the header's top half.
-    private let headerRowGap: CGFloat = 10
+    /// in the header's top half. Static so the expanded detail
+    /// can share the same geometry (owner, Dec 1, 2026).
+    static let headerRowGap: CGFloat = 10
 
     /// Fixed slot for the expand chevron. The amount and the
     /// date/card share one right edge: the amount is inset by this
     /// slot + headerRowGap, and the date line carries the same
     /// trailing inset, so the right edge is a straight line
     /// (owner, Nov 25, 2026 — the column read ragged because the
-    /// chevron only sat on the amount line).
-    private let chevronSlotWidth: CGFloat = 16
+    /// chevron only sat on the amount line). Static so the
+    /// expanded detail can share the same geometry (owner,
+    /// Dec 1, 2026).
+    static let chevronSlotWidth: CGFloat = 16
+
+    /// Trailing inset for the expanded detail's right-side values
+    /// (owner, Dec 1, 2026): the chevron slot + the header gap —
+    /// the same 26pt the date line carries — so Source / Type /
+    /// Actions end on the price/date column instead of running
+    /// under the chevron. Derived from the two constants above,
+    /// so the header and the detail can't drift apart.
+    static let detailValueTrailingInset: CGFloat = chevronSlotWidth + headerRowGap
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -184,7 +195,7 @@ public struct TransactionRowView: View {
                         // kind is a badge on the bottom line; the
                         // direction + other account live in the
                         // detail panel.
-                        HStack(spacing: headerRowGap) {
+                        HStack(spacing: Self.headerRowGap) {
                             TransactionFormatting.highlightedSearchText(
                                 TransactionFormatting.rowTitle(for: transaction),
                                 query: searchQuery
@@ -216,7 +227,7 @@ public struct TransactionRowView: View {
                                 // the row — the amount and the date line
                                 // share one right edge (see the date's
                                 // trailing inset below).
-                                .frame(width: chevronSlotWidth, alignment: .center)
+                                .frame(width: Self.chevronSlotWidth, alignment: .center)
                                 .rotationEffect(.degrees(isExpanded ? 180 : 0))
                         }
                         .frame(height: iconSize / 2)
@@ -292,7 +303,7 @@ public struct TransactionRowView: View {
                                 // 2026): the date's right edge lines up
                                 // with the amount's, so the column's
                                 // right edge is a straight line.
-                                .padding(.trailing, chevronSlotWidth + headerRowGap)
+                                .padding(.trailing, Self.detailValueTrailingInset)
                         }
                         .frame(height: iconSize / 2)
                     }
@@ -450,7 +461,12 @@ public struct TransactionDetailView: View {
             // not as a button floating in the panel.
             if hasActions {
                 Button(action: onActions) {
-                    HStack {
+                    // Same geometry as the header's top half (owner,
+                    // Dec 1, 2026): "Actions" ends on the price/date
+                    // column and the chevron sits in the fixed slot
+                    // under the header's chevron, instead of the
+                    // whole "Actions ›" running under it.
+                    HStack(spacing: TransactionRowView.headerRowGap) {
                         Text("Edit")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(DesignTokens.actionSlate)
@@ -458,9 +474,11 @@ public struct TransactionDetailView: View {
                         Text("Actions")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
+                            .lineLimit(1)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
+                            .frame(width: TransactionRowView.chevronSlotWidth, alignment: .center)
                     }
                     .padding(.vertical, 9)
                     .contentShape(Rectangle())
@@ -481,6 +499,12 @@ public struct TransactionDetailView: View {
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(DesignTokens.ink)
                 .multilineTextAlignment(.trailing)
+                // Same column as the header price/date (owner,
+                // Dec 1, 2026): inset by the chevron slot + gap,
+                // one line only — a long value truncates, never
+                // wraps or pushes past the column.
+                .lineLimit(1)
+                .padding(.trailing, TransactionRowView.detailValueTrailingInset)
         }
         .padding(.vertical, 9)
     }
@@ -494,6 +518,12 @@ public struct TransactionDetailView: View {
                 .foregroundStyle(DesignTokens.actionSlate)
             Spacer()
             value()
+                // Same column as the header price/date (owner,
+                // Dec 1, 2026): inset by the chevron slot + gap,
+                // one line only — a long value truncates, never
+                // wraps or pushes past the column.
+                .lineLimit(1)
+                .padding(.trailing, TransactionRowView.detailValueTrailingInset)
         }
         .padding(.vertical, 9)
     }
