@@ -649,6 +649,29 @@ public struct SpendingAllowanceSection: View {
         return pending != saved
     }
 
+    /// The live portion line (owner, Dec 2, 2026): at the moment of
+    /// setting, it must be unmistakable that the set-aside is a
+    /// portion OF the allowance, never on top of it — so the line
+    /// shows the resulting spendable figure, live from the typed
+    /// values of both fields (falling back to the saved values
+    /// while a field is empty or invalid). Debt is NOT deducted
+    /// here: the owner reads it as "$400 left to spend" before
+    /// the debt payment, same as today. When the set-aside
+    /// exceeds the allowance the line says so instead of showing
+    /// a negative figure.
+    private var setAsidePortionLine: String? {
+        let base = pendingCents ?? savedBase
+        let setAside = setAsideCents ?? savedSetAside
+        guard let base, let setAside else { return nil }
+        if setAside > base {
+            return "Of your \(MoneyFormat.formatCents(base)) allowance, \(MoneyFormat.formatCents(setAside)) goes to \(viewModel.fundName) — that's \(MoneyFormat.formatCents(setAside - base)) more than the allowance."
+        }
+        if setAside > 0 {
+            return "Of your \(MoneyFormat.formatCents(base)) allowance, \(MoneyFormat.formatCents(setAside)) goes to \(viewModel.fundName) — \(MoneyFormat.formatCents(base - setAside)) left to spend each week."
+        }
+        return "Nothing is set aside — the full \(MoneyFormat.formatCents(base)) is left to spend each week."
+    }
+
     private var pendingCents: Int? {
         MoneyFormat.parseDollarsStrict(allowanceText)
     }
@@ -865,10 +888,19 @@ public struct SpendingAllowanceSection: View {
                 }
                 .frame(minHeight: 52)
             }
-            if setAsideDiffers {
-                FundsMuted("Comes off the weekly allowance each week and goes to \(viewModel.fundName).")
-            } else if setAsideCents == nil {
+            // The live portion line (owner, Dec 2, 2026) replaces
+            // the old "Comes off the weekly allowance…" helper: it
+            // shows the same fact with the actual numbers, live
+            // from both fields, so it is clear at the moment of
+            // setting that the set-aside is a portion OF the
+            // allowance. It stays visible even when the fields
+            // match the saved values — that is the point. The
+            // invalid-amount line still wins while the field is
+            // empty or unparseable.
+            if setAsideCents == nil {
                 FundsMuted("Enter a valid amount (empty is not 0).")
+            } else if let line = setAsidePortionLine {
+                FundsMuted(line)
             }
             if let setAsideError {
                 FundsErrorBox(setAsideError)
