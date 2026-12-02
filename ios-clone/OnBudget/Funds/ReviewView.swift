@@ -38,6 +38,11 @@ public struct ReviewView: View {
     /// 2026): same pattern as Decided Payments.
     @State private var decidedSplitRefundExpanded = false
     @State private var decidedSplitRefundShownCount = 20
+    /// The rule the conflict card's tap opened in the merchant
+    /// editor (build 140 — conflicting rules): nil when no
+    /// editor is open. The editor gets transaction: nil and the
+    /// rule's id as its target, so it opens that exact rule.
+    @State private var editingConflictRule: MerchantRule?
     /// Resolved Duplicates starts COLLAPSED (build 52): the list
     /// dominated the page and every row repeated the same line.
     @State private var resolvedExpanded = false
@@ -53,9 +58,9 @@ public struct ReviewView: View {
     /// count.)
     private var allClear: Bool {
         viewModel.restorations.isEmpty && viewModel.heldRefunds.isEmpty
-            && viewModel.pendingDuplicates.isEmpty && viewModel.pendingP2PReview.isEmpty && viewModel.pendingSplitRefundReview.isEmpty && viewModel.merchantPairCandidates.isEmpty && !viewModel.hasUnlinkedRefunds
+            && viewModel.pendingDuplicates.isEmpty && viewModel.pendingP2PReview.isEmpty && viewModel.pendingSplitRefundReview.isEmpty && viewModel.merchantPairCandidates.isEmpty && viewModel.ruleConflicts.isEmpty && !viewModel.hasUnlinkedRefunds
             && viewModel.restorationsError == nil && viewModel.heldError == nil
-            && viewModel.duplicatesError == nil && viewModel.p2pReviewError == nil && viewModel.splitRefundReviewError == nil && viewModel.merchantPairsError == nil && viewModel.refundLinksError == nil
+            && viewModel.duplicatesError == nil && viewModel.p2pReviewError == nil && viewModel.splitRefundReviewError == nil && viewModel.merchantPairsError == nil && viewModel.ruleConflictsError == nil && viewModel.refundLinksError == nil
     }
 
     public var body: some View {
@@ -73,6 +78,7 @@ public struct ReviewView: View {
                 // Restorations last.
                 duplicatesSection
                 merchantPairsSection
+                ruleConflictsSection
                 p2pReviewSection
                 decidedP2PSection
                 splitRefundReviewSection
@@ -81,6 +87,19 @@ public struct ReviewView: View {
                 refundLinksSection
                 restorationsSection
             }
+        }
+        .sheet(item: $editingConflictRule) { rule in
+            MerchantEditorView(viewModel: MerchantEditorViewModel(
+                client: viewModel.context.client,
+                householdId: viewModel.context.householdId,
+                bankName: rule.sourceMerchant ?? rule.patternText,
+                transaction: nil,
+                fromTransaction: false,
+                targetRuleId: rule.id,
+                showToast: { message, kind in viewModel.toast = Toast(message: message, kind: kind) },
+                onSaved: { Task { await viewModel.refresh() } },
+                onRemoved: { Task { await viewModel.refresh() } }
+            ))
         }
     }
 
@@ -293,6 +312,45 @@ public struct ReviewView: View {
                         },
                         onSeparate: {
                             Task { await viewModel.separateMerchantPair(candidate) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // MARK: 1c — Conflicting Merchant Rules
+
+    /// Two rules that can match the same merchant but disagree
+    /// (build 140, owner Dec 2, 2026 — TOIREM / TOIREMORG): one
+    /// rule's pattern contains the other's, and they stamp a
+    /// different name or kind. The app only ever suggests — the
+    /// pair sits here for a human call: Keep Both, or tap a rule
+    /// to fix it in the editor. NEVER auto-merges or auto-deletes.
+    /// Sits right after Possibly Same Merchant — it is the same
+    /// kind of one-tap review. No Show More: a conflicting pair
+    /// is rare, so the list stays short.
+    private var ruleConflictsSection: some View {
+        ReviewSectionCard(
+            icon: "exclamationmark.triangle",
+            title: "Conflicting Merchant Rules",
+            count: viewModel.ruleConflicts.count
+        ) {
+            if let error = viewModel.ruleConflictsError {
+                FundsErrorBox(error)
+            } else if viewModel.ruleConflicts.isEmpty {
+                FundsMuted("No rules that disagree about the same merchant.")
+            } else {
+                ForEach(viewModel.ruleConflicts) { conflict in
+                    MerchantRuleConflictCard(
+                        conflict: conflict,
+                        ruleA: viewModel.merchantRules.first { $0.id == conflict.ruleAId },
+                        ruleB: viewModel.merchantRules.first { $0.id == conflict.ruleBId },
+                        onKeepBoth: {
+                            Task { await viewModel.resolveRuleConflict(conflict) }
+                        },
+                        onEditRule: { rule in
+                            editingConflictRule = rule
                         }
                     )
                 }
@@ -923,6 +981,105 @@ public struct MerchantPairCard: View {
                 }
                 .buttonStyle(OutlineButtonStyle())
             }
+        }
+        .padding(12)
+        .background(DesignTokens.inset)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// One "Conflicting Merchant Rules" pair (build 140, owner Dec 2,
+/// 2026 — TOIREM / TOIREMORG): two rules that can match the same
+/// merchant but disagree on the name or the kind, the reason the
+/// server flagged them, and the human's call — "Keep Both" when
+/// both rules are wanted, or tap a rule to fix it in the editor.
+/// The app only ever suggests — never auto-merges, never
+/// auto-deletes a rule.
+public struct MerchantRuleConflictCard: View {
+    public let conflict: MerchantRuleConflict
+    public let ruleA: MerchantRule?
+    public let ruleB: MerchantRule?
+    public let onKeepBoth: () -> Void
+    public let onEditRule: (MerchantRule) -> Void
+
+    public init(conflict: MerchantRuleConflict, ruleA: MerchantRule?, ruleB: MerchantRule?, onKeepBoth: @escaping () -> Void, onEditRule: @escaping (MerchantRule) -> Void) {
+        self.conflict = conflict
+        self.ruleA = ruleA
+        self.ruleB = ruleB
+        self.onKeepBoth = onKeepBoth
+        self.onEditRule = onEditRule
+    }
+
+    /// One rule as a line: "TOIREM" — Shows as TOIREM · Counts as
+    /// Charity · Includes. A rule whose row is gone (deleted
+    /// after the flag was raised) reads as removed, not blank.
+    private func ruleLine(for rule: MerchantRule?) -> String {
+        guard let rule else { return "Rule removed" }
+        var parts: [String] = ["Shows as \(TransactionFormatting.displayMerchant(rule.displayName))"]
+        if let kind = rule.fixedKind {
+            parts.append("Counts as \(kind.capitalized)")
+        }
+        parts.append(rule.matchType == "includes" ? "Includes" : "Exact")
+        return "\"\(rule.patternText)\" — \(parts.joined(separator: " · "))"
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Each rule is its own tappable row — tap to fix it in
+            // the editor. A removed rule is plain text, not a tap.
+            if let ruleA {
+                Button { onEditRule(ruleA) } label: {
+                    HStack(spacing: 10) {
+                        TransactionIconView(merchant: ruleA.displayName, size: 32)
+                        Text(ruleLine(for: ruleA))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
+                            .multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text(ruleLine(for: nil))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+            if let ruleB {
+                Button { onEditRule(ruleB) } label: {
+                    HStack(spacing: 10) {
+                        TransactionIconView(merchant: ruleB.displayName, size: 32)
+                        Text(ruleLine(for: ruleB))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
+                            .multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text(ruleLine(for: nil))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+            Text(conflict.reason)
+                .font(.system(size: 14))
+                .foregroundStyle(DesignTokens.muted)
+            Button {
+                onKeepBoth()
+            } label: {
+                Text("Keep Both")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(PrimaryButtonStyle())
         }
         .padding(12)
         .background(DesignTokens.inset)
