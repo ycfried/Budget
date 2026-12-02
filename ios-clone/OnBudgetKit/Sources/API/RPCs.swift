@@ -556,6 +556,22 @@ extension RPCClient {
         ])
     }
 
+    /// `reverse_fund_topup` (`savings-as-spending-fund.sql` §d,
+    /// owner Dec 2, 2026 — "Should also be able to delete/reverse
+    /// these.."): flips a top-up row to 'reversed' (append-only —
+    /// the row stays as history, never hard-deleted). Admin-only.
+    /// A pending top-up never moved money, so the flip is the
+    /// whole reversal; a confirmed top-up takes its money back out
+    /// of the fund with a compensating ledger row, and the RPC
+    /// refuses ('insufficient fund') when that would take the
+    /// balance negative. Re-reversing returns the stored split
+    /// (idempotent). Same return keys as `confirm_fund_topup`.
+    public func reverseFundTopup(pTopupId: UUID) async throws -> AddFundMoneyResult {
+        try await call(name: "reverse_fund_topup", params: [
+            "p_topup_id": pTopupId.uuidString,
+        ])
+    }
+
     /// `update_fund_shortfall(household_id, shortfall_cents)`
     /// (`update-fund-shortfall.sql:55-71`). Admin only; the shortfall
     /// must be non-negative. NOTE: the live UI never calls this — the

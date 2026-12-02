@@ -1511,6 +1511,70 @@ public final class FundsViewModel: ObservableObject {
         }
     }
 
+    /// Reverse a top-up (owner, Dec 2, 2026 — "Should also be able
+    /// to delete/reverse these.."): admin only; the row flips to
+    /// 'reversed' (append-only — the row stays as history, never
+    /// hard-deleted). A pending top-up never moved money, so the
+    /// flip is the whole reversal. A confirmed top-up takes its
+    /// money back out of the fund — the RPC refuses when the
+    /// balance would go negative, and the Remaining guard here
+    /// refuses first when the money is already spent (same rule
+    /// as Take Money Out: spent money cannot be taken out).
+    /// Returns true only when the whole reversal landed.
+    public func reverseTopup(_ row: FundTopup) async -> Bool {
+        guard let id = row.id, claimBusyKey("reverse-topup") else { return false }
+        defer { releaseBusyKey("reverse-topup") }
+        guard context.isAdmin else {
+            alertTitle = "Admin Only"
+            alertMessage = "Only the admin can reverse a top-up."
+            return false
+        }
+        if !row.isPending, !row.isReversed {
+            guard savingsFund != nil, fundSummary != nil else {
+                alertTitle = "Could Not Reverse Top-Up"
+                alertMessage = "Could not load the \(fundName) balance. Try again."
+                return false
+            }
+            let remaining = savingsRemainingCents
+            guard row.fundAddedCents <= remaining else {
+                alertTitle = "Could Not Reverse Top-Up"
+                if remaining <= 0 {
+                    alertMessage = "Nothing is left in \(fundName) — \(MoneyFormat.formatCents(savingsSpentCents)) is already spent against the cap."
+                } else {
+                    alertMessage = "Only \(MoneyFormat.formatCents(remaining)) is left in \(fundName) — \(MoneyFormat.formatCents(savingsSpentCents)) is already spent against the cap."
+                }
+                return false
+            }
+        }
+        do {
+            let result = try await context.client.rpcs.reverseFundTopup(pTopupId: id)
+            if result.replayed {
+                succeed("Top-up was already reversed.")
+            } else if row.isPending {
+                succeed("Top-up reversed — it was pending, so no money moved.")
+            } else {
+                succeed("Top-up reversed: \(MoneyFormat.formatCents(result.fundAddedCents)) taken out of the fund.")
+            }
+            await refresh()
+            return true
+        } catch let error as OnBudgetError {
+            // The RPC's own Available guard can still fire (a
+            // concurrent spend between the check and the call):
+            // surface it as a plain refusal, never an override.
+            if case .insufficientFund = error {
+                alertTitle = "Could Not Reverse Top-Up"
+                alertMessage = "Only \(MoneyFormat.formatCents(savingsRemainingCents)) is left in \(fundName)."
+                await refresh()
+                return false
+            }
+            fail(title: "Could Not Reverse Top-Up", error: error)
+            return false
+        } catch {
+            fail(title: "Could Not Reverse Top-Up", error: error)
+            return false
+        }
+    }
+
     // MARK: - Remove from Savings (owner, Dec 1, 2026 — Savings is a spending fund)
     //
     // Take Money Out is a CAP reduction, not a waterfall: one
