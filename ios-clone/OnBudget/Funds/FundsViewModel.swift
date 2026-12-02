@@ -28,7 +28,8 @@ public final class FundsViewModel: ObservableObject {
 
     /// Called after a mutation that can change week math succeeds
     /// (duplicate merge, refund link/release, split-refund
-    /// decision, expense tag/remove, fund delete, restore —
+    /// decision, expense tag/remove, fund delete, restore, debt
+    /// payment/clear/add/set, allowance-to-fund transfer —
     /// owner, Dec 2, 2026: "It should recompute whenever a
     /// change happens, no?"). The shell / owning view wires it to
     /// `AppViewModel.requestWeekRecompute()`; nil in previews /
@@ -2497,6 +2498,9 @@ public final class FundsViewModel: ObservableObject {
             pOverrideReason: overrideReason
         )
         succeed("\(debtName) payment recorded — \(MoneyFormat.formatCents(remaining)) left.")
+        // A debt payment moves the stored closes (the walk nets
+        // payments against the debt chain), so it recomputes.
+        onWeekMathChanged?()
         await refresh()
         return remaining
     }
@@ -2530,6 +2534,9 @@ public final class FundsViewModel: ObservableObject {
             pAvailableCents: available
         )
         succeed("\(debtName) payment recorded — \(MoneyFormat.formatCents(remaining)) left.")
+        // A debt payment moves the stored closes (the walk nets
+        // payments against the debt chain), so it recomputes.
+        onWeekMathChanged?()
         await refresh()
         return remaining
     }
@@ -2557,6 +2564,9 @@ public final class FundsViewModel: ObservableObject {
             pAvailableCents: available
         )
         succeed("\(MoneyFormat.formatCents(amountCents)) added to \(fundName) — \(MoneyFormat.formatCents(remainingAvailable)) left this week.")
+        // Moving allowance out of the week changes what the week
+        // close counts as unspent, so it recomputes.
+        onWeekMathChanged?()
         await refresh()
         return remainingAvailable
     }
@@ -2583,6 +2593,9 @@ public final class FundsViewModel: ObservableObject {
             } else {
                 succeed("Cleared \(MoneyFormat.formatCents(cleared)) — \(MoneyFormat.formatCents(remaining)) of carried debt left.")
             }
+            // Clearing debt moves the stored closes, so it
+            // recomputes.
+            onWeekMathChanged?()
             await refresh()
             return true
         } catch {
@@ -2604,6 +2617,10 @@ public final class FundsViewModel: ObservableObject {
                 pHouseholdId: context.householdId, pAmountCents: amountCents, pNote: note
             )
             succeed("\(debtName) increased by \(MoneyFormat.formatCents(amountCents)) — now \(MoneyFormat.formatCents(balance)).")
+            // A manual debt adjustment moves the stored closes
+            // (the walk nets adjustments into the debt chain), so
+            // it recomputes.
+            onWeekMathChanged?()
             await refresh()
             return true
         } catch {
@@ -2626,6 +2643,10 @@ public final class FundsViewModel: ObservableObject {
                 pHouseholdId: context.householdId, pAmountCents: amountCents, pNote: note
             )
             succeed("\(debtName) set to \(MoneyFormat.formatCents(balance)).")
+            // A manual debt adjustment moves the stored closes
+            // (the walk nets adjustments into the debt chain), so
+            // it recomputes.
+            onWeekMathChanged?()
             await refresh()
             return true
         } catch {
