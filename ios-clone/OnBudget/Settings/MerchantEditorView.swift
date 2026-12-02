@@ -130,6 +130,15 @@ final class MerchantEditorViewModel: ObservableObject {
     @Published var availableSuffixes: [String] = []
     @Published var formError: String?
     @Published var isSaving = false
+    /// Toasts that must be seen while the editor is open render
+    /// inside the sheet itself (owner, Dec 1, 2026 — the shell
+    /// toast sits underneath a presented sheet, so an error fired
+    /// while the editor is open renders behind the sheet's
+    /// dimming and cannot be seen; the Filters sheet solved the
+    /// same thing with an in-sheet overlay). Success toasts that
+    /// land after the sheet tears down ("Saved.", "Rule
+    /// removed.") keep the injected shell path.
+    @Published var toast: Toast?
     @Published var showRemoveConfirm = false
 
     /// Icon upload state.
@@ -490,6 +499,13 @@ final class MerchantEditorViewModel: ObservableObject {
         }
     }
 
+    /// Stay-open toasts — errors, and successes where the form
+    /// stays open (icon picked/uploaded/removed, spelling
+    /// removed) — render in the sheet, never the shell.
+    private func showInSheetToast(_ message: String, _ kind: ToastStyle.Kind) {
+        toast = Toast(message: message, kind: kind)
+    }
+
     // MARK: - Save
 
     /// Save the editor. Returns true only when the save committed
@@ -523,7 +539,7 @@ final class MerchantEditorViewModel: ObservableObject {
         let websiteText = website.trimmingCharacters(in: .whitespacesAndNewlines)
         if !websiteText.isEmpty, domainFromWebsite(websiteText) == nil {
             formError = "That website doesn't look like a site address."
-            showToast("That website doesn't look like a site address.", .error)
+            showInSheetToast("That website doesn't look like a site address.", .error)
             return false
         }
         let iconValue = effectiveIconDomain
@@ -538,7 +554,7 @@ final class MerchantEditorViewModel: ObservableObject {
         if let iconValue, iconValue.contains("."), iconValue != loadedIconDomain {
             guard await websiteHasFavicon(iconValue) else {
                 formError = "That site has no icon we can use — check the address, or clear it to save without an icon."
-                showToast("That site has no icon we can use.", .error)
+                showInSheetToast("That site has no icon we can use.", .error)
                 return false
             }
         }
@@ -563,7 +579,7 @@ final class MerchantEditorViewModel: ObservableObject {
             && methodValue == loadedMethod
             && !scopeChanged
             && iconValue == loadedIconDomain {
-            showToast("Nothing changed.", .error)
+            showInSheetToast("Nothing changed.", .error)
             return false
         }
         if entry?.hasRule != true
@@ -573,7 +589,7 @@ final class MerchantEditorViewModel: ObservableObject {
             && methodValue == nil
             && scopeSuffixes == nil
             && iconValue == nil {
-            showToast("Nothing changed.", .error)
+            showInSheetToast("Nothing changed.", .error)
             return false
         }
         formError = nil
@@ -616,17 +632,27 @@ final class MerchantEditorViewModel: ObservableObject {
                 // persisted (owner, Dec 1, 2026 — the missing
                 // save toast is why the icon bug went unnoticed).
                 guard await verifySaved(ruleId: rule.id, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
-                    showToast("Saved, but the icon didn't stick. Try again.", .error)
+                    showInSheetToast("Saved, but the icon didn't stick. Try again.", .error)
                     return false
                 }
                 showSavedToast("Saved.")
             } else if fromTransaction {
                 // No rule yet, opened from a transaction: teach
                 // the rule from the row and rename every matching
-                // row. The RPC returns the renamed count — 0 is a
-                // failed save, not a success.
+                // row. The RPC returns the renamed count — the
+                // count of rows whose merchant/kind actually
+                // changed. 0 means the rename matched nothing
+                // ONLY when the display name differs from the
+                // bank name; when the name is unchanged (an
+                // icon-only change — owner, Dec 1, 2026: "You
+                // should be able to change icon only.."), 0 is
+                // expected — the row already wears the name — and
+                // the save proceeds to the follow-up update below.
+                // (The rule itself was already created by the
+                // RPC's upsert, so the failure was purely the
+                // app's reading of the count.)
                 guard let transactionId else {
-                    showToast("Couldn't rename without the transaction. Try again.", .error)
+                    showInSheetToast("Couldn't rename without the transaction. Try again.", .error)
                     return false
                 }
                 let renamed = try await client.rpcs.renameTransactionAndApplyRule(
@@ -636,8 +662,8 @@ final class MerchantEditorViewModel: ObservableObject {
                     pMatchType: matchType,
                     pPattern: matchType == "includes" ? words : nil
                 )
-                guard renamed > 0 else {
-                    showToast("Nothing matched — check the words to match.", .error)
+                guard renamed > 0 || MerchantDisplayName.key(display) == MerchantDisplayName.key(bankName) else {
+                    showInSheetToast("Nothing matched — check the words to match.", .error)
                     return false
                 }
                 // A chosen payment method, scope, icon or expense
@@ -663,17 +689,17 @@ final class MerchantEditorViewModel: ObservableObject {
                                 pExpenseFrequency: frequencyValue
                             )
                         } catch {
-                            showToast("Name saved, but the payment method, scope, icon or frequency didn't stick. Try again.", .error)
+                            showInSheetToast("Name saved, but the payment method, scope, icon or frequency didn't stick. Try again.", .error)
                             return false
                         }
                     }
                 }
                 guard await verifySaved(ruleId: nil, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
-                    showToast("Saved, but the icon didn't stick. Try again.", .error)
+                    showInSheetToast("Saved, but the icon didn't stick. Try again.", .error)
                     return false
                 }
                 showSavedToast(
-                    renamed == 1 ? "Renamed 1 transaction." : "Renamed \(renamed) transactions."
+                    renamed == 0 ? "Saved." : (renamed == 1 ? "Renamed 1 transaction." : "Renamed \(renamed) transactions.")
                 )
             } else {
                 // No rule yet, opened from the Merchants page:
@@ -693,7 +719,7 @@ final class MerchantEditorViewModel: ObservableObject {
                     pExpenseFrequency: frequencyValue
                 )
                 guard await verifySaved(ruleId: createdId, display: display, method: methodValue, scope: scopeSuffixes, icon: iconValue) else {
-                    showToast("Saved, but the icon didn't stick. Try again.", .error)
+                    showInSheetToast("Saved, but the icon didn't stick. Try again.", .error)
                     return false
                 }
                 showSavedToast("Saved.")
@@ -701,7 +727,7 @@ final class MerchantEditorViewModel: ObservableObject {
             onSaved()
             return true
         } catch {
-            showToast(OnBudgetError.displayMessage(for: error), .error)
+            showInSheetToast(OnBudgetError.displayMessage(for: error), .error)
             return false
         }
     }
@@ -747,7 +773,7 @@ final class MerchantEditorViewModel: ObservableObject {
             onRemoved()
             return true
         } catch {
-            showToast(OnBudgetError.displayMessage(for: error), .error)
+            showInSheetToast(OnBudgetError.displayMessage(for: error), .error)
             return false
         }
     }
@@ -769,10 +795,10 @@ final class MerchantEditorViewModel: ObservableObject {
                     pNameB: nameB
                 )
             }
-            showToast("\(TransactionFormatting.displayMerchant(spelling.text)) is its own merchant again.", .success)
+            showInSheetToast("\(TransactionFormatting.displayMerchant(spelling.text)) is its own merchant again.", .success)
             await load()
         } catch {
-            showToast(OnBudgetError.displayMessage(for: error), .error)
+            showInSheetToast(OnBudgetError.displayMessage(for: error), .error)
         }
     }
 
@@ -793,7 +819,7 @@ final class MerchantEditorViewModel: ObservableObject {
         TransactionIconLookup.recordPickedIconDomain(domain, forMerchant: bankName)
         iconDomain = domain
         website = domain
-        showToast("Icon updated.", .success)
+        showInSheetToast("Icon updated.", .success)
         refreshIconLists()
     }
 
@@ -814,12 +840,12 @@ final class MerchantEditorViewModel: ObservableObject {
             return
         }
         guard let slug = TransactionIconLookup.iconSlug(for: merchant) else {
-            showToast("Couldn't make an icon key for this merchant.", .error)
+            showInSheetToast("Couldn't make an icon key for this merchant.", .error)
             return
         }
         let key = TransactionIconLookup.customIconKey(for: merchant)
         if TransactionIconLookup.customIconDomains().contains(where: { $0.value == slug && $0.key != key }) {
-            showToast("That icon key is already used by another merchant.", .error)
+            showInSheetToast("That icon key is already used by another merchant.", .error)
             return
         }
         iconUploadTarget = IconUploadTarget(merchant: merchant, domain: slug, isSlug: true)
@@ -832,14 +858,14 @@ final class MerchantEditorViewModel: ObservableObject {
         iconPickerItem = nil
         guard let data = try? await item.loadTransferable(type: Data.self),
               let png = iconPNGData(from: data) else {
-            showToast("Couldn't read that image. Try another.", .error)
+            showInSheetToast("Couldn't read that image. Try another.", .error)
             return
         }
         isUploadingIcon = true
         defer { isUploadingIcon = false }
         let ok = await FaviconImageLoader.uploadIcon(data: png, domain: target.domain)
         guard ok else {
-            showToast("Couldn't upload the icon. Try again.", .error)
+            showInSheetToast("Couldn't upload the icon. Try again.", .error)
             return
         }
         if target.isSlug {
@@ -858,7 +884,7 @@ final class MerchantEditorViewModel: ObservableObject {
         // the slug onto the rule, where it survives a rename.
         iconDomain = target.domain
         website = ""
-        showToast(target.isSlug ? "Icon uploaded." : "Icon updated.", .success)
+        showInSheetToast(target.isSlug ? "Icon uploaded." : "Icon updated.", .success)
         refreshIconLists()
     }
 
@@ -874,12 +900,12 @@ final class MerchantEditorViewModel: ObservableObject {
             TransactionIconLookup.clearPickedIconDomain(forMerchant: bankName)
             iconDomain = nil
             website = ""
-            showToast("Icon removed.", .success)
+            showInSheetToast("Icon removed.", .success)
             refreshIconLists()
             return
         }
         guard let domain = TransactionIconLookup.merchantDomain(for: bankName) else {
-            showToast("That merchant has no icon to remove.", .error)
+            showInSheetToast("That merchant has no icon to remove.", .error)
             return
         }
         // A rule-taught real domain (Website field, or a pick
@@ -901,7 +927,7 @@ final class MerchantEditorViewModel: ObservableObject {
             if let googleURL = TransactionIconLookup.faviconURL(forDomain: domain) {
                 FaviconImageLoader.shared.evict(url: googleURL)
             }
-            showToast("Icon removed.", .success)
+            showInSheetToast("Icon removed.", .success)
             refreshIconLists()
             return
         }
@@ -911,7 +937,7 @@ final class MerchantEditorViewModel: ObservableObject {
         defer { isUploadingIcon = false }
         let deleted = await FaviconImageLoader.deleteIcon(domain: domain)
         guard deleted else {
-            showToast("Couldn't remove the icon. Try again.", .error)
+            showInSheetToast("Couldn't remove the icon. Try again.", .error)
             return
         }
         TransactionIconLookup.recordRemovedIconDomain(domain)
@@ -921,7 +947,7 @@ final class MerchantEditorViewModel: ObservableObject {
         TransactionIconLookup.recordNeedsIcon(bankName)
         iconDomain = nil
         website = ""
-        showToast("Icon removed.", .success)
+        showInSheetToast("Icon removed.", .success)
         refreshIconLists()
     }
 
@@ -1051,6 +1077,7 @@ struct MerchantEditorView: View {
         // is load-gated (see editorSheetSizing above).
         .frame(width: horizontalSizeClass == .regular ? 560 : nil)
         .editorSheetSizing(contentLoaded: !viewModel.isLoading && viewModel.loadError == nil, horizontalSizeClass: horizontalSizeClass)
+        .toastOverlay($viewModel.toast)
         // The rule data may already be loaded — the Actions
         // sheet prefetches it when it opens (owner, Dec 1,
         // 2026 — the merchant editor opened blank on first
