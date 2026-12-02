@@ -787,17 +787,23 @@ extension RPCClient {
     }
 
     /// `record_charity_income(p_household_id, p_amount_cents,
-    /// p_income_date, p_source_label, p_rate_bp, p_note)`
-    /// (`r13-charity.sql:151-190`). Admin only; amount positive;
+    /// p_income_date, p_source_label, p_rate_bp, p_note,
+    /// p_create_transaction)`
+    /// (`r13-charity.sql:163-222`). Admin only; amount positive;
     /// date ≥ 2026-11-01; rate 0–10000 bp (nil = household default).
     /// Returns the income id, the rate applied, and the committed cents.
+    /// p_create_transaction (Dec 2, 2026): when true, the income also
+    /// creates its transactions row (kind 'income') in the same call
+    /// and the charity row links to it — Record Income only. Add to
+    /// Charity leaves it false, so it keeps writing charity only.
     public func recordCharityIncome(
         pHouseholdId: UUID,
         pAmountCents: Int,
         pIncomeDate: String,
         pSourceLabel: String,
         pRateBp: Int?,
-        pNote: String
+        pNote: String,
+        pCreateTransaction: Bool = false
     ) async throws -> CharityIncomeResult {
         var params: [String: Any] = [
             "p_household_id": pHouseholdId.uuidString,
@@ -805,6 +811,7 @@ extension RPCClient {
             "p_income_date": pIncomeDate,
             "p_source_label": pSourceLabel,
             "p_note": pNote,
+            "p_create_transaction": pCreateTransaction,
         ]
         params["p_rate_bp"] = pRateBp ?? NSNull()
         return try await call(name: "record_charity_income", params: params)
