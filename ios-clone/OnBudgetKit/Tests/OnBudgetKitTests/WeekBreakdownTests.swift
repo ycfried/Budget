@@ -1,0 +1,268 @@
+import XCTest
+@testable import OnBudgetKit
+
+/// Week breakdown (owner, Dec 2, 2026): the owner wants to check
+/// the week math himself in the app — one screen showing how a
+/// week added up (start − payment − clears + overspent = end).
+/// These tests pin the derivation against the live household's
+/// real figures, Dec 2, 2026:
+///   Current week Nov 29: start $236.57, rule %100 pays $236.57,
+///     spent $206.53 of a $400 allowance → overspent $43.10,
+///     ends $43.10 (the Home card's −$43.10 Available, same
+///     $43.10 as new debt).
+///   Last week Nov 22: start $1,110.93, clear $1,127.96, counted
+///     spending $476.57 (charges $636.57 minus the $160
+///     Tidewater expense) → overspent $76.57, ends $76.57; with
+///     the Tidewater row as a charge, spending $636.57 →
+///     overspent $236.57, ends $236.57 (the recomputed close).
+final class WeekBreakdownTests: XCTestCase {
+    private let householdId = UUID(uuidString: "647d1f23-606f-43af-92e5-1de2f1f34377")!
+
+    private func close(weekStart: String, outgoingDebtCents: Int, createdAt: String) -> WeekClose {
+        WeekClose(
+            id: UUID(), householdId: householdId, weekStart: weekStart,
+            surplusCents: 0, outgoingDebtCents: outgoingDebtCents, outgoingCreditCents: 0,
+            baseAllowanceCents: 40000, tempIncreaseCents: 0, lateAdjustmentCents: 0,
+            debtPaymentCents: nil, createdAt: createdAt
+        )
+    }
+
+    private func payment(amountCents: Int, source: String, weekStart: String, createdAt: String) -> DebtPayment {
+        DebtPayment(
+            id: UUID(), householdId: householdId, amountCents: amountCents,
+            source: source, weekStart: weekStart, note: "", createdAt: createdAt
+        )
+    }
+
+    private func week(
+        weekStart: String, baseAvailableCents: Int, tempCents: Int,
+        carriedDebtCents: Int, chargesCents: Int, availableCents: Int,
+        debtPaymentCents: Int?, weeklySetAsideCents: Int = 0
+    ) -> WeekResult {
+        WeekResult(
+            weekStart: weekStart, baseAvailableCents: baseAvailableCents, tempCents: tempCents,
+            carriedDebtCents: carriedDebtCents, chargesCents: chargesCents, availableCents: availableCents,
+            weekLocked: false, pendingRefundExcludedCents: 0, unlinkedExcessCents: 0,
+            debtPaymentCents: debtPaymentCents, weeklySetAsideCents: weeklySetAsideCents
+        )
+    }
+
+    private func linesDict(_ breakdown: WeekBreakdown) -> [String: Int] {
+        Dictionary(uniqueKeysWithValues: breakdown.lines.map { ($0.label, $0.amountCents) })
+    }
+
+    /// Current week, live Dec 2, 2026: the %100 rule pays the
+    /// whole $236.57, $206.53 spent of the $163.43 left after the
+    /// payment → $43.10 overspent → the week ends at $43.10.
+    func testCurrentWeekLiveHousehold() {
+        let result = week(
+            weekStart: "2026-11-29", baseAvailableCents: 16343, tempCents: 0,
+            carriedDebtCents: 23657, chargesCents: 20653, availableCents: -4310,
+            debtPaymentCents: 23657
+        )
+        let breakdown = WeekBreakdownBuilder.currentWeek(
+            week: result, startCents: 23657, payments: [], adjustments: []
+        )
+        XCTAssertNotNil(breakdown)
+        let lines = linesDict(breakdown!)
+        XCTAssertEqual(lines["Debt at Start of Week"], 23657)
+        XCTAssertEqual(lines["This Week's Payment"], -23657)
+        XCTAssertEqual(lines["Spending So Far"], 20653)
+        XCTAssertEqual(lines["Base Allowance"], 40000)
+        XCTAssertEqual(lines["Overspent"], 4310)
+        XCTAssertEqual(lines["Debt at End of Week"], 4310)
+        XCTAssertEqual(breakdown!.endCents, 4310)
+        XCTAssertNil(lines["Cleared by Hand"])
+        XCTAssertNil(lines["Debt After Payments"])
+    }
+
+    /// Last week as it closed Nov 29: the $1,127.96 clear wiped
+    /// the $1,110.93, the rule was Off ($0 payment), counted
+    /// spending $476.57 (Tidewater as an expense) → overspent
+    /// $76.57 → ends $76.57.
+    func testCurrentWeekNov22TidewaterAsExpense() {
+        let result = week(
+            weekStart: "2026-11-22", baseAvailableCents: 40000, tempCents: 0,
+            carriedDebtCents: 0, chargesCents: 47657, availableCents: -7657,
+            debtPaymentCents: 0
+        )
+        let payments = [
+            payment(amountCents: 112796, source: "clear", weekStart: "2026-11-22", createdAt: "2026-11-25 13:35:54.858652+00"),
+        ]
+        let breakdown = WeekBreakdownBuilder.currentWeek(
+            week: result, startCents: 111093, payments: payments, adjustments: []
+        )
+        XCTAssertNotNil(breakdown)
+        let lines = linesDict(breakdown!)
+        XCTAssertEqual(lines["Debt at Start of Week"], 111093)
+        XCTAssertEqual(lines["Cleared by Hand"], -112796)
+        XCTAssertEqual(lines["Debt After Payments"], 0)
+        XCTAssertEqual(lines["This Week's Payment"], 0)
+        XCTAssertEqual(lines["Spending So Far"], 47657)
+        XCTAssertEqual(lines["Overspent"], 7657)
+        XCTAssertEqual(lines["Debt at End of Week"], 7657)
+    }
+
+    /// The same week with the Tidewater row as a charge: spending
+    /// $636.57 → overspent $236.57 → ends $236.57. The same
+    /// inputs, the same builder — only the row's kind changed.
+    func testCurrentWeekNov22TidewaterAsCharge() {
+        let result = week(
+            weekStart: "2026-11-22", baseAvailableCents: 40000, tempCents: 0,
+            carriedDebtCents: 0, chargesCents: 63657, availableCents: -23657,
+            debtPaymentCents: 0
+        )
+        let payments = [
+            payment(amountCents: 112796, source: "clear", weekStart: "2026-11-22", createdAt: "2026-11-25 13:35:54.858652+00"),
+        ]
+        let breakdown = WeekBreakdownBuilder.currentWeek(
+            week: result, startCents: 111093, payments: payments, adjustments: []
+        )
+        XCTAssertNotNil(breakdown)
+        let lines = linesDict(breakdown!)
+        XCTAssertEqual(lines["Spending So Far"], 63657)
+        XCTAssertEqual(lines["Overspent"], 23657)
+        XCTAssertEqual(lines["Debt at End of Week"], 23657)
+    }
+
+    /// The $50 fixed rule the owner had on the card: payment
+    /// $50, $206.53 spent of the $350 left → no overspend →
+    /// ends $186.57 (the card's "Remaining After This Week").
+    func testCurrentWeekFixedFiftyRule() {
+        let result = week(
+            weekStart: "2026-11-29", baseAvailableCents: 35000, tempCents: 0,
+            carriedDebtCents: 23657, chargesCents: 20653, availableCents: 14347,
+            debtPaymentCents: 5000
+        )
+        let breakdown = WeekBreakdownBuilder.currentWeek(
+            week: result, startCents: 23657, payments: [], adjustments: []
+        )
+        XCTAssertNotNil(breakdown)
+        let lines = linesDict(breakdown!)
+        XCTAssertEqual(lines["This Week's Payment"], -5000)
+        XCTAssertEqual(lines["Overspent"], 0)
+        XCTAssertEqual(lines["Debt at End of Week"], 18657)
+    }
+
+    /// A temporary increase covers the overspend first: $500
+    /// spent of $400 with a $100 temp → no new debt.
+    func testCurrentWeekTempCoversOverspend() {
+        let result = week(
+            weekStart: "2026-11-29", baseAvailableCents: 40000, tempCents: 10000,
+            carriedDebtCents: 0, chargesCents: 50000, availableCents: 0,
+            debtPaymentCents: 0
+        )
+        let breakdown = WeekBreakdownBuilder.currentWeek(
+            week: result, startCents: 0, payments: [], adjustments: []
+        )
+        XCTAssertNotNil(breakdown)
+        let lines = linesDict(breakdown!)
+        XCTAssertEqual(lines["Temporary Increase"], 10000)
+        XCTAssertEqual(lines["Overspent"], 0)
+        XCTAssertEqual(lines["Debt at End of Week"], 0)
+    }
+
+    /// The set-aside is recovered into the base: baseAvailable
+    /// $300 = $400 base − $50 payment − $50 set-aside, so the
+    /// Base Allowance line still reads $400.
+    func testCurrentWeekSetAsideRecoveredIntoBase() {
+        let result = week(
+            weekStart: "2026-11-29", baseAvailableCents: 30000, tempCents: 0,
+            carriedDebtCents: 20000, chargesCents: 10000, availableCents: 20000,
+            debtPaymentCents: 5000, weeklySetAsideCents: 5000
+        )
+        let breakdown = WeekBreakdownBuilder.currentWeek(
+            week: result, startCents: 20000, payments: [], adjustments: []
+        )
+        XCTAssertNotNil(breakdown)
+        let lines = linesDict(breakdown!)
+        XCTAssertEqual(lines["Base Allowance"], 40000)
+        XCTAssertEqual(lines["Set Aside for Extra Spending"], 5000)
+        XCTAssertEqual(lines["Debt at End of Week"], 15000)
+    }
+
+    /// Old server (no debt payment in the response): no
+    /// current-week block rather than a wrong one.
+    func testCurrentWeekNilWithoutPayment() {
+        let result = week(
+            weekStart: "2026-11-29", baseAvailableCents: 16343, tempCents: 0,
+            carriedDebtCents: 23657, chargesCents: 20653, availableCents: -4310,
+            debtPaymentCents: nil
+        )
+        XCTAssertNil(WeekBreakdownBuilder.currentWeek(
+            week: result, startCents: 23657, payments: [], adjustments: []
+        ))
+    }
+
+    /// Past weeks from the live stored closes (Dec 2, 2026):
+    /// Nov 22 ends $236.57 (recomputed), Nov 15 ends $1,110.93,
+    /// Nov 8 ends $3,878.17, Nov 1 ends $4,058.16. No payment
+    /// entry anywhere (all four closes predate the stored
+    /// payment) and no spending line (not exactly derivable
+    /// without a stored payment).
+    func testPastWeeksLiveHousehold() {
+        let closes = [
+            close(weekStart: "2026-11-22", outgoingDebtCents: 23657, createdAt: "2026-11-29 10:42:47.62306+00"),
+            close(weekStart: "2026-11-15", outgoingDebtCents: 111093, createdAt: "2026-11-22 12:11:58.229044+00"),
+            close(weekStart: "2026-11-08", outgoingDebtCents: 387817, createdAt: "2026-11-15 12:01:11.666838+00"),
+            close(weekStart: "2026-11-01", outgoingDebtCents: 405816, createdAt: "2026-11-08 05:59:10.05102+00"),
+        ]
+        let payments = [
+            payment(amountCents: 112796, source: "clear", weekStart: "2026-11-22", createdAt: "2026-11-25 13:35:54.858652+00"),
+            payment(amountCents: 298824, source: "clear", weekStart: "2026-11-15", createdAt: "2026-11-16 16:37:46.621162+00"),
+            payment(amountCents: 12999, source: "surplus", weekStart: "2026-11-08", createdAt: "2026-11-15 18:58:07.362463+00"),
+        ]
+        let weeks = WeekBreakdownBuilder.pastWeeks(closes: closes, payments: payments, adjustments: [])
+        XCTAssertEqual(weeks.map(\.weekStart), ["2026-11-22", "2026-11-15", "2026-11-08", "2026-11-01"])
+
+        let nov22 = linesDict(weeks[0])
+        XCTAssertEqual(nov22["Debt at Start of Week"], 111093)
+        XCTAssertEqual(nov22["Cleared by Hand"], -112796)
+        XCTAssertEqual(nov22["Debt After Payments"], 0)
+        XCTAssertEqual(nov22["Overspent"], 23657)
+        XCTAssertEqual(nov22["Debt at End of Week"], 23657)
+        XCTAssertNil(nov22["This Week's Payment"])
+        XCTAssertNil(nov22["Spending So Far"])
+
+        let nov15 = linesDict(weeks[1])
+        XCTAssertEqual(nov15["Debt at Start of Week"], 387817)
+        XCTAssertEqual(nov15["Cleared by Hand"], -298824)
+        XCTAssertEqual(nov15["Debt After Payments"], 88993)
+        XCTAssertEqual(nov15["Overspent"], 22100)
+        XCTAssertEqual(nov15["Debt at End of Week"], 111093)
+
+        let nov08 = linesDict(weeks[2])
+        XCTAssertEqual(nov08["Debt at Start of Week"], 405816)
+        XCTAssertEqual(nov08["Surplus Paid toward Debt"], -12999)
+        XCTAssertNil(nov08["Overspent"])
+        XCTAssertEqual(nov08["Debt at End of Week"], 387817)
+
+        let nov01 = linesDict(weeks[3])
+        XCTAssertEqual(nov01["Debt at Start of Week"], 0)
+        XCTAssertEqual(nov01["Overspent"], 405816)
+        XCTAssertEqual(nov01["Debt at End of Week"], 405816)
+    }
+
+    /// A past week with a stored payment and an overspend:
+    /// spending is recovered exactly (base − payment + overspend
+    /// + temp) and the lines add up.
+    func testPastWeekSpendingRecoveredWhenPaymentStored() {
+        let weekClose = WeekClose(
+            id: UUID(), householdId: householdId, weekStart: "2026-11-22",
+            surplusCents: 0, outgoingDebtCents: 20000, outgoingCreditCents: 0,
+            baseAllowanceCents: 40000, tempIncreaseCents: 5000, lateAdjustmentCents: 0,
+            debtPaymentCents: 5000, createdAt: "2026-11-29 10:42:47.62306+00"
+        )
+        let prior = close(weekStart: "2026-11-15", outgoingDebtCents: 10000, createdAt: "2026-11-22 12:11:58.229044+00")
+        let weeks = WeekBreakdownBuilder.pastWeeks(closes: [weekClose, prior], payments: [], adjustments: [])
+        XCTAssertEqual(weeks.count, 2)
+        let lines = linesDict(weeks[0])
+        XCTAssertEqual(lines["Debt at Start of Week"], 10000)
+        XCTAssertEqual(lines["This Week's Payment"], -5000)
+        XCTAssertEqual(lines["Spending So Far"], 55000)
+        XCTAssertEqual(lines["Base Allowance"], 40000)
+        XCTAssertEqual(lines["Temporary Increase"], 5000)
+        XCTAssertEqual(lines["Overspent"], 15000)
+        XCTAssertEqual(lines["Debt at End of Week"], 20000)
+    }
+}

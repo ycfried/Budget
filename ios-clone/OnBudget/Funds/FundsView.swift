@@ -53,12 +53,16 @@ public enum FundsMoreSection: Equatable {
     case fundActivity
     case charityActivity
     case debtActivity
+    /// Week Breakdown (owner, Dec 2, 2026): the debt card's
+    /// check-the-math section — how each week added up.
+    case debtBreakdown
 
     var accessibilityID: String {
         switch self {
         case .fundActivity: return "funds.activityButton.fund"
         case .charityActivity: return "funds.activityButton.charity"
         case .debtActivity: return "funds.activityButton.debt"
+        case .debtBreakdown: return "funds.breakdownButton.debt"
         }
     }
 }
@@ -1725,6 +1729,13 @@ public struct FundsView: View {
                     }
                     Divider()
                     debtActivitySection
+                    // Week Breakdown (owner, Dec 2, 2026): the
+                    // check-the-math section — how each week added
+                    // up — after Activity, last in the card, so
+                    // the established order (Balances → Rule →
+                    // Actions → Activity) does not move.
+                    Divider()
+                    debtBreakdownSection
                 }
             } else {
                 FundsDetailSkeleton()
@@ -2011,6 +2022,23 @@ public struct FundsView: View {
                     debtName: FundSectionID.debt.displayName(customNames: appState.fundNames)
                 )
             }
+        }
+    }
+
+    private var debtBreakdownSection: some View {
+        // ONE breakdown header (owner, Dec 2, 2026): the current
+        // week's math first, then one expandable row per closed
+        // week — the same fundsSectionRow as Activity &
+        // Transactions, so the card gains a section, not a new
+        // pattern. The section is last in the card, after
+        // Activity, so the established order does not move.
+        fundsSectionRow(
+            title: "Week Breakdown",
+            section: .debtBreakdown,
+            isAdminOnly: false,
+            hPad: 0
+        ) {
+            WeekBreakdownView(viewModel: viewModel)
         }
     }
 
@@ -2563,6 +2591,150 @@ public struct DebtActivityView: View {
 // household's real figures). Every row is tappable: a week row
 // opens that week's breakdown (spent, budget, refund, overspend /
 // surplus); a payment/adjustment row opens the payment detail.
+
+/// Week Breakdown (owner, Dec 2, 2026): how each week added up,
+/// so the owner can check the math himself instead of asking Muse
+/// — the current week's live lines first, then one expandable row
+/// per closed week. The lines come from WeekBreakdownBuilder
+/// (OnBudgetKit): the current week from compute-week, past weeks
+/// from the stored closes. Nothing here is hardcoded and nothing
+/// is recomputed from today's transactions.
+public struct WeekBreakdownView: View {
+    @ObservedObject public var viewModel: FundsViewModel
+    @State private var expandedWeekStart: String?
+
+    public init(viewModel: FundsViewModel) {
+        self.viewModel = viewModel
+    }
+
+    private var current: WeekBreakdown? {
+        guard let week = viewModel.debtWeek else { return nil }
+        return WeekBreakdownBuilder.currentWeek(
+            week: week, startCents: viewModel.debtWeekStartCents,
+            payments: viewModel.debtPayments, adjustments: viewModel.debtAdjustments
+        )
+    }
+
+    private var past: [WeekBreakdown] {
+        WeekBreakdownBuilder.pastWeeks(
+            closes: viewModel.debtHistory,
+            payments: viewModel.debtPayments,
+            adjustments: viewModel.debtAdjustments
+        )
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let current {
+                // The current week reads as its own block: the
+                // title up top, the lines below it, and the
+                // projected note — the week has not closed yet, so
+                // the end figure is a projection.
+                Text("This Week")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                breakdownCard(current)
+                FundsMuted("Projected — the week has not closed yet.")
+            }
+            if !past.isEmpty {
+                Text("Past Weeks")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                VStack(spacing: 0) {
+                    ForEach(Array(past.enumerated()), id: \.element.id) { index, week in
+                        pastWeekRow(week)
+                        if index < past.count - 1 { Divider() }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(DesignTokens.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(DesignTokens.border, lineWidth: 1)
+                )
+            }
+            if current == nil && past.isEmpty {
+                FundsMuted("No weeks to break down yet.")
+            }
+        }
+    }
+
+    /// One week's lines in the detail sheet's bordered card: the
+    /// title up top, then the rows with hairline dividers. The
+    /// sign does the work, both in ink like the ledger —
+    /// deductions read negative, additions positive, so the rows
+    /// visibly add up to the end figure.
+    private func breakdownCard(_ breakdown: WeekBreakdown) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(breakdown.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                Spacer()
+            }
+            .padding(.vertical, 10)
+            ForEach(Array(breakdown.lines.enumerated()), id: \.offset) { _, line in
+                SheetActionDivider()
+                FundsBreakdownRow(line.label, value: valueText(line))
+                    .padding(.vertical, 10)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(DesignTokens.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
+    }
+
+    /// One closed week: the title + end figure on the row,
+    /// whole-row tap to expand the lines in place (owner rule,
+    /// Nov 11, 2026 — the entire row is the toggle; the chevron
+    /// is only a hint).
+    private func pastWeekRow(_ week: WeekBreakdown) -> some View {
+        let isExpanded = expandedWeekStart == week.weekStart
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                expandedWeekStart = isExpanded ? nil : week.weekStart
+            } label: {
+                HStack(spacing: 10) {
+                    Text(week.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Spacer()
+                    Text(MoneyFormat.formatCents(week.endCents))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                }
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(week.title), ends \(MoneyFormat.formatCents(week.endCents))")
+            if isExpanded {
+                ForEach(Array(week.lines.enumerated()), id: \.offset) { _, line in
+                    SheetActionDivider()
+                    FundsBreakdownRow(line.label, value: valueText(line))
+                        .padding(.vertical, 10)
+                }
+            }
+        }
+    }
+
+    private func valueText(_ line: WeekBreakdownLine) -> String {
+        if line.amountCents < 0 { return MoneyFormat.formatCents(line.amountCents) }
+        if line.signed && line.amountCents > 0 { return "+\(MoneyFormat.formatCents(line.amountCents))" }
+        return MoneyFormat.formatCents(line.amountCents)
+    }
+}
 
 public struct DebtLedgerView: View {
     @ObservedObject public var viewModel: FundsViewModel
