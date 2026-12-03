@@ -9,8 +9,10 @@
 --   (2) "Add from Allowance" on the Extra Spending card: a ONE-TIME
 --       allowance -> fund transfer. Unlike the weekly set-aside
 --       (which lands in the fund at the week close), a one-time
---       transfer credits the fund IMMEDIATELY and drops this week's
---       Available immediately.
+--       transfer credits the fund IMMEDIATELY — and it counts toward
+--       the weekly set-aside target (Model B, Dec 3, 2026): it drops
+--       this week's Available only by the part above the target when
+--       the set-aside is on, or by the full amount when it is off.
 --
 -- The two new mutations are week-math mutations, so they are counted
 -- in the same three places the other payment sources are — no fourth
@@ -246,15 +248,19 @@ grant execute on function public.pay_debt_from_allowance(uuid, integer, text, in
 -- Spending fund (admin only). The fund_ledger row (kind
 -- 'allowance_transfer', positive, this week) credits the fund
 -- IMMEDIATELY — FundSummary.available is the sum of all ledger
--- rows, so no other balance change is needed — and compute-week
--- deducts it from this week's Available immediately. Unlike the
--- weekly set-aside (which lands at the week close), there is no
--- week-close credit step: the row IS the credit. The transfer is
--- refused when it exceeds this week's Available (never driving
--- Available negative). The week-close walk nets it out of the
--- week's earned surplus, so the same dollar never ALSO flows to
--- the fund as surplus at the close. Returns the remaining
--- Available for this week, in cents.
+-- rows, so no other balance change is needed. The transfer counts
+-- toward the weekly set-aside target (Model B, Dec 3, 2026 — N-F1):
+-- it drops this week's Available only by the part above the target
+-- when the set-aside is on (a transfer inside the target moves no
+-- Available at all — the top-up shrinks by the same amount), or by
+-- the full amount when the set-aside is off. Unlike the weekly
+-- set-aside (which lands at the week close), there is no week-close
+-- credit step: the row IS the credit. The transfer is refused when
+-- it exceeds this week's Available (never driving Available
+-- negative). The week-close walk nets it out of the week's earned
+-- surplus, so the same dollar never ALSO flows to the fund as
+-- surplus at the close. Returns the remaining Available for this
+-- week, in cents.
 create or replace function public.transfer_allowance_to_fund(
   p_household_id uuid, p_amount_cents integer, p_note text, p_available_cents integer)
 returns integer
@@ -266,6 +272,11 @@ declare
   v_now date := (now() at time zone 'America/New_York')::date;
   v_cur_week date := v_now - extract(dow from v_now)::int;
   v_capacity integer;
+  v_moved integer;
+  v_target integer;
+  v_mode text;
+  v_live_target integer;
+  v_live_mode text;
 begin
   if auth.uid() is null then raise exception 'not authenticated'; end if;
   if p_amount_cents is null or p_amount_cents <= 0 then raise exception 'amount must be positive'; end if;
@@ -289,7 +300,42 @@ begin
   insert into public.audit_log (household_id, actor, actor_name, action, detail)
   values (p_household_id, auth.uid(), 'admin', 'Allowance transferred to Extra Spending',
           'Transferred ' || p_amount_cents::text || ' cents from this week''s allowance to the Extra Spending fund.');
-  return p_available_cents - p_amount_cents;
+  -- N-F1 (Dec 3, 2026): return the recomputed Model B Available,
+  -- not p_available - amount. Under Model B a transfer counts
+  -- toward the weekly set-aside target, so Available drops only by
+  -- the part of the transfer above the target: the deduction is
+  -- max(target, moved) + debt-from-allowance, so the drop is
+  -- max(target, moved_new) - max(target, moved_old). When the mode
+  -- is off the deduction is just the outflows, so the drop is the
+  -- full amount. p_available_cents is the Available BEFORE this
+  -- transfer (compute-week, with moved_old); v_moved below already
+  -- includes this transfer (inserted above).
+  select coalesce(sum(amount_cents), 0) into v_moved
+    from public.fund_ledger
+   where household_id = p_household_id
+     and kind = 'allowance_transfer' and week_start = v_cur_week;
+  -- Target/mode: this week's snapshot row wins when present (same
+  -- precedence as compute-week), else the live household values.
+  -- A no-row SELECT INTO nulls the variables, so the live read is
+  -- FOUND-guarded, and a NULL snapshot column falls back to live
+  -- exactly as compute-week does (snapshot value wins only when
+  -- non-null).
+  select s.set_aside_cents, s.mode into v_target, v_mode
+    from public.set_aside_week_snapshots s
+   where s.household_id = p_household_id and s.week_start = v_cur_week;
+  if not found or v_target is null or v_mode is null then
+    select h.weekly_set_aside_cents, h.weekly_set_aside_mode into v_live_target, v_live_mode
+      from public.households h where h.id = p_household_id;
+    if v_target is null then v_target := v_live_target; end if;
+    if v_mode is null then v_mode := v_live_mode; end if;
+  end if;
+  if coalesce(v_mode, 'on') = 'on' then
+    return p_available_cents
+      - (greatest(coalesce(v_target, 0), v_moved)
+         - greatest(coalesce(v_target, 0), v_moved - p_amount_cents));
+  else
+    return p_available_cents - p_amount_cents;
+  end if;
 end;
 $$;
 revoke execute on function public.transfer_allowance_to_fund(uuid, integer, text, integer) from public;
