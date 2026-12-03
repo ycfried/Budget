@@ -1659,6 +1659,19 @@ public struct ToastOverlayModifier: ViewModifier {
     /// the toast it just created, whatever order the button action
     /// and the gesture callback run in.
     @State private var toastIdAtPress: UUID?
+    /// Whether the current touch has snapshotted yet — separate
+    /// from the id itself. `toastIdAtPress == nil` conflates
+    /// "haven't snapshotted" with "snapshotted and there was no
+    /// toast", so a later onChanged during the SAME touch (any
+    /// finger movement after the Save tap created the toast)
+    /// recorded the new toast's id and onEnded dismissed the toast
+    /// the tap just made (~0.25s on screen, owner video Dec 3,
+    /// 2026 — FIX 8c). The snapshot happens exactly once per touch,
+    /// on the first onChanged; a creating tap can never dismiss
+    /// the toast it just made. The toast stays the full 4s unless
+    /// the user deliberately taps it — a tap that STARTED with the
+    /// toast already showing.
+    @State private var didSnapshotPress = false
     public init(toast: Binding<Toast?>, enabled: Bool = true) {
         self._toast = toast
         self.enabled = enabled
@@ -1668,10 +1681,13 @@ public struct ToastOverlayModifier: ViewModifier {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
-                        if toastIdAtPress == nil { toastIdAtPress = toast?.id }
+                        if !didSnapshotPress {
+                            didSnapshotPress = true
+                            toastIdAtPress = toast?.id
+                        }
                     }
                     .onEnded { _ in
-                        defer { toastIdAtPress = nil }
+                        defer { toastIdAtPress = nil; didSnapshotPress = false }
                         if let pressed = toastIdAtPress, toast?.id == pressed {
                             toast = nil
                         }

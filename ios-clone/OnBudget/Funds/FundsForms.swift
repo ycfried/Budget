@@ -272,7 +272,7 @@ public struct PayDebtForm: View {
             Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
         } message: {
             if let pendingCents {
-                Text(previewText ?? "Pay \(MoneyFormat.formatCents(pendingCents)) toward the carried debt?")
+                Text(confirmText ?? previewText ?? "Pay \(MoneyFormat.formatCents(pendingCents)) toward the carried debt?")
             }
         }
         .toolbar {
@@ -349,13 +349,37 @@ public struct PayDebtFromAllowanceForm: View {
 
     private var availableCents: Int? { viewModel.debtWeek?.availableCents }
 
+    /// What's already been moved out of this week's allowance —
+    /// the same figure the Weekly sheet's "From Allowance" row
+    /// sums (owner, Dec 3, 2026 — FIX 9): the amount is ADDITIONAL,
+    /// so the form shows the running total before the user picks
+    /// a new amount. Both destinations (debt payments and one-time
+    /// Extra Spending transfers) share this total — there is no
+    /// per-destination split in WeekResult, so the line says
+    /// "from this week's allowance" and never pretends otherwise.
+    private var alreadyMovedCents: Int { viewModel.debtWeek?.allowanceOutCents ?? 0 }
+
     /// The preview line: what leaves the week's allowance and what
     /// the debt becomes. Client-side only — the server's remaining
     /// debt (returned by the RPC) is authoritative.
     private var previewText: String? {
         guard let cents = amountCents, cents > 0,
               let debt = viewModel.debtBalanceCents else { return nil }
-        return "\(MoneyFormat.formatCents(cents)) leaves this week's allowance, debt becomes \(MoneyFormat.formatCents(max(0, debt - cents)))."
+        let base = "\(MoneyFormat.formatCents(cents)) more leaves this week's allowance, debt becomes \(MoneyFormat.formatCents(max(0, debt - cents)))"
+        if alreadyMovedCents > 0 {
+            return base + " (already moved \(MoneyFormat.formatCents(alreadyMovedCents)) this week)."
+        }
+        return base + "."
+    }
+
+    /// The confirm line: the amount is ADDITIONAL — "$X more" on
+    /// top of what already moved out of this week's allowance
+    /// (owner, Dec 3, 2026 — FIX 9). The total is the week's
+    /// allowance-out after this tap, the same figure the Weekly
+    /// sheet's "From Allowance" row sums.
+    private var confirmText: String? {
+        guard let pending = pendingCents, pending > 0 else { return nil }
+        return "Pay \(MoneyFormat.formatCents(pending)) more toward \(debtName)? \(MoneyFormat.formatCents(alreadyMovedCents + pending)) total this week."
     }
 
     public var body: some View {
@@ -366,7 +390,10 @@ public struct PayDebtFromAllowanceForm: View {
                 if let availableCents {
                     FundsMuted("This week's allowance: \(MoneyFormat.formatCents(availableCents)).")
                 }
-                FundsMoneyField("Amount", text: $amountText, focus: $keyboardFocused)
+                if alreadyMovedCents > 0 {
+                    FundsMuted("Already moved \(MoneyFormat.formatCents(alreadyMovedCents)) from this week's allowance.")
+                }
+                FundsMoneyField("Additional amount", text: $amountText, focus: $keyboardFocused)
                 VStack(alignment: .leading, spacing: 4) {
                     FieldLabel("Note")
                     FundsTextField("", text: $note, focus: $keyboardFocused)
@@ -474,12 +501,36 @@ public struct AddFromAllowanceForm: View {
 
     private var availableCents: Int? { viewModel.debtWeek?.availableCents }
 
+    /// What's already been moved out of this week's allowance —
+    /// the same figure the Weekly sheet's "From Allowance" row
+    /// sums (owner, Dec 3, 2026 — FIX 9): the amount is ADDITIONAL,
+    /// so the form shows the running total before the user picks
+    /// a new amount. Both destinations (debt payments and one-time
+    /// Extra Spending transfers) share this total — there is no
+    /// per-destination split in WeekResult, so the line says
+    /// "from this week's allowance" and never pretends otherwise.
+    private var alreadyMovedCents: Int { viewModel.debtWeek?.allowanceOutCents ?? 0 }
+
     /// The preview line: what leaves the week's allowance and what
     /// the fund gains. Client-side only — the server's remaining
     /// Available (returned by the RPC) is authoritative.
     private var previewText: String? {
         guard let cents = amountCents, cents > 0 else { return nil }
-        return "\(MoneyFormat.formatCents(cents)) leaves this week's allowance, \(fundName) gains \(MoneyFormat.formatCents(cents))."
+        let base = "\(MoneyFormat.formatCents(cents)) more leaves this week's allowance, \(fundName) gains \(MoneyFormat.formatCents(cents))"
+        if alreadyMovedCents > 0 {
+            return base + " (already moved \(MoneyFormat.formatCents(alreadyMovedCents)) this week)."
+        }
+        return base + "."
+    }
+
+    /// The confirm line: the amount is ADDITIONAL — "$X more" on
+    /// top of what already moved out of this week's allowance
+    /// (owner, Dec 3, 2026 — FIX 9). The total is the week's
+    /// allowance-out after this tap, the same figure the Weekly
+    /// sheet's "From Allowance" row sums.
+    private var confirmText: String? {
+        guard let pending = pendingCents, pending > 0 else { return nil }
+        return "Add \(MoneyFormat.formatCents(pending)) more to \(fundName)? \(MoneyFormat.formatCents(alreadyMovedCents + pending)) total this week."
     }
 
     public var body: some View {
@@ -490,7 +541,10 @@ public struct AddFromAllowanceForm: View {
                 if let availableCents {
                     FundsMuted("This week's allowance: \(MoneyFormat.formatCents(availableCents)).")
                 }
-                FundsMoneyField("Amount", text: $amountText, focus: $keyboardFocused)
+                if alreadyMovedCents > 0 {
+                    FundsMuted("Already moved \(MoneyFormat.formatCents(alreadyMovedCents)) from this week's allowance.")
+                }
+                FundsMoneyField("Additional amount", text: $amountText, focus: $keyboardFocused)
                 VStack(alignment: .leading, spacing: 4) {
                     FieldLabel("Note")
                     FundsTextField("", text: $note, focus: $keyboardFocused)
@@ -526,7 +580,7 @@ public struct AddFromAllowanceForm: View {
             Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
         } message: {
             if let pendingCents {
-                Text(previewText ?? "Add \(MoneyFormat.formatCents(pendingCents)) to \(fundName)?")
+                Text(confirmText ?? previewText ?? "Add \(MoneyFormat.formatCents(pendingCents)) to \(fundName)?")
             }
         }
         .toolbar {

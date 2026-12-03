@@ -68,6 +68,13 @@ public enum ToastStyle {
     /// 2026 — dark theme): the same soft tints as the hex spec
     /// above, darkened in Dark Mode. The hex-string API above
     /// stays (kit tests pin it); screens must use this one.
+    /// EXCEPT the error kind (owner, Dec 3, 2026 — FIX 8a): the
+    /// darkened Dark Mode pair (#2d1215 / #f87171) reads as a dark
+    /// maroon pill on a dark sheet and was hard to read (CLEANING
+    /// LADY video) — never a dark pill on a dark sheet. The error
+    /// toast is the light soft-red box + dark red text in BOTH
+    /// modes, per the standing error style. Success and info keep
+    /// their darkened pairs.
     public static func background(for kind: Kind) -> SwiftUI.Color {
         switch kind {
         case .info:
@@ -75,12 +82,14 @@ public enum ToastStyle {
         case .success:
             return DesignTokens.toastSuccessBackground
         case .error:
-            return DesignTokens.errorBackground
+            return Color(hex: DesignTokens.errorBackgroundHex)
         }
     }
 
     /// Toast text as an adaptive colour (owner, Nov 29, 2026 —
-    /// dark theme): same rule as `background(for:)`.
+    /// dark theme): same rule as `background(for:)`, including the
+    /// FIX 8a error exception above — dark red text on the light
+    /// soft-red box in both modes.
     public static func text(for kind: Kind) -> SwiftUI.Color {
         switch kind {
         case .info:
@@ -88,7 +97,7 @@ public enum ToastStyle {
         case .success:
             return DesignTokens.toastSuccessText
         case .error:
-            return DesignTokens.errorText
+            return Color(hex: DesignTokens.errorTextHex)
         }
     }
 #endif

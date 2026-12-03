@@ -639,21 +639,13 @@ final class MerchantEditorViewModel: ObservableObject {
             showInSheetToast("Pick how often — an expense rule needs a frequency.", .error)
             return false
         }
-        // Nothing changed: a red toast, never a green success
-        // toast, never silence (naming rule point 7 + the
-        // owner, Nov 30, 2026 red-toast rule). The form stays open.
-        if entry?.hasRule == true
-            && MerchantDisplayName.key(display) == MerchantDisplayName.key(loadedDisplay)
-            && matchType == loadedMatch
-            && (matchType == "includes" ? MerchantDisplayName.key(words) == MerchantDisplayName.key(loadedWords) : true)
-            && fixedKind == loadedKind
-            && expenseFrequency == loadedFrequency
-            && methodValue == loadedMethod
-            && !scopeChanged
-            && iconValue == loadedIconDomain {
-            showInSheetToast("Nothing changed.", .error)
-            return false
-        }
+        // Nothing changed (no rule yet): a red toast, never a
+        // green success toast, never silence (naming rule point 7
+        // + the owner, Nov 30, 2026 red-toast rule). The form
+        // stays open. The rule-backed no-change case lives inside
+        // the do block below (owner, Dec 3, 2026 — FIX 8b) — it
+        // needs an RPC to check whether the rule's rows already
+        // carry it, so it cannot short-circuit here.
         if entry?.hasRule != true
             && MerchantDisplayName.key(display) == MerchantDisplayName.key(bankName)
             && matchType == "exact"
@@ -681,7 +673,96 @@ final class MerchantEditorViewModel: ObservableObject {
             || (matchType == "includes" && MerchantDisplayName.key(words) != MerchantDisplayName.key(loadedWords))
         let kindChanged = fixedKind != nil
             && (fixedKind != loadedKind || scopeChanged || matchChanged || entry?.hasRule != true)
+        // The pattern the update (and the FIX 8b repair) writes
+        // for an existing rule. For an exact rule it is the rule's
+        // own pattern, not the row's spelling (owner, Dec 2, 2026
+        // — audit follow-up): the editor can open from a renamed
+        // row (CLEANING LADY, rule pattern ELBA MORALES SOLANO)
+        // or from an alias counterpart (COMCAST, rule pattern
+        // COMCAST XFINITY) — saving with the row's spelling would
+        // rewrite the pattern and break future rows with the
+        // original spelling. Only a match change away from exact
+        // re-points the pattern, and then at the merchant's TRUE
+        // bank name — never the display name rows wear (owner,
+        // Dec 2, 2026 — the editor saga root cause: the display
+        // name as pattern is how the duplicate exact "TRANSFER TO
+        // SAVINGS" rule got created). The user never edits the
+        // pattern directly for an exact rule.
+        let pattern: String
+        if matchType == "includes" {
+            pattern = words
+        } else if loadedMatch == "exact", let existingPattern = entry?.backingRule?.patternText {
+            pattern = existingPattern
+        } else {
+            pattern = trueBankName
+        }
         do {
+            // Nothing changed — but only when the rule's rows
+            // already carry it too (owner, Dec 3, 2026 — FIX 8b):
+            // a no-change save used to short-circuit before any
+            // RPC ran, so re-saving the CLEANING LADY editor to
+            // stamp the Zelle method did nothing and the row kept
+            // p2p_method NULL. When the form is unchanged but some
+            // covered rows do not carry the rule's merchant, kind
+            // or method, Save still runs the re-apply (the update
+            // below — the server re-applies the rule to matching
+            // rows on every update) and toasts honestly on the
+            // outcome: "Updated N transactions." only when rows
+            // actually changed, "Nothing changed." (red toast,
+            // never green, never silence — the owner, Nov 30, 2026
+            // red-toast rule) only when the form AND the rows
+            // already match. The form stays open on the no-change
+            // path. Kinds may have changed, so the week math is
+            // refreshed even though the form itself did not.
+            if entry?.hasRule == true
+                && MerchantDisplayName.key(display) == MerchantDisplayName.key(loadedDisplay)
+                && matchType == loadedMatch
+                && (matchType == "includes" ? MerchantDisplayName.key(words) == MerchantDisplayName.key(loadedWords) : true)
+                && fixedKind == loadedKind
+                && expenseFrequency == loadedFrequency
+                && methodValue == loadedMethod
+                && !scopeChanged
+                && iconValue == loadedIconDomain,
+               let rule = entry?.backingRule {
+                let before = try await uncoveredRowCount(for: rule)
+                guard before > 0 else {
+                    showInSheetToast("Nothing changed.", .error)
+                    return false
+                }
+                // The update is a no-op on the rule itself (the
+                // form is unchanged) — its purpose is the
+                // server-side re-apply it triggers.
+                try await client.rpcs.updateMerchantRule(
+                    pRuleId: rule.id,
+                    pDisplayName: display,
+                    pFixedKind: fixedKind,
+                    pMatchType: matchType,
+                    pPattern: pattern,
+                    pP2PMethod: methodValue,
+                    pScopeSuffixes: scopeSuffixes,
+                    pIconDomain: iconValue,
+                    pExpenseFrequency: frequencyValue
+                )
+                // The re-apply stamps only rows that differ, so
+                // the honest count is before minus after — the
+                // rows that actually changed. 0 means the server
+                // stamped nothing (its sign guards differ from
+                // the pre-read), so it is "Nothing changed", not
+                // a success.
+                let after = try await uncoveredRowCount(for: rule)
+                let stamped = before - after
+                guard stamped > 0 else {
+                    showInSheetToast("Nothing changed.", .error)
+                    return false
+                }
+                showSavedToast(stamped == 1 ? "Updated 1 transaction." : "Updated \(stamped) transactions.")
+                onWeekMathChanged?()
+                // The repair is done — do NOT fall through to the
+                // update branch below (it would re-run the update
+                // and overwrite this toast with "Saved.").
+                onSaved()
+                return true
+            }
             // A rule for this merchant already exists — either
             // loaded at open, or taught by this session's rename
             // (createdRuleId, Dec 2, 2026 — the Elba/Zelle save:
@@ -705,31 +786,6 @@ final class MerchantEditorViewModel: ObservableObject {
             // the loaded one) — the overload SETS it, so
             // passing null would wipe a stored domain.
             if let ruleId = entry?.backingRule?.id ?? createdRuleId {
-                // The pattern for an exact rule is the rule's own
-                // pattern, not the row's spelling (owner, Dec 2,
-                // 2026 — audit follow-up): the editor can open
-                // from a renamed row (CLEANING LADY, rule pattern
-                // ELBA MORALES SOLANO) or from an alias
-                // counterpart (COMCAST, rule pattern COMCAST
-                // XFINITY) — saving with the row's spelling would
-                // rewrite the pattern and break future rows with
-                // the original spelling. Only a match change away
-                // from exact re-points the pattern, and then at
-                // the merchant's TRUE bank name — never the
-                // display name rows wear (owner, Dec 2, 2026 —
-                // the editor saga root cause: the display name
-                // as pattern is how the duplicate exact
-                // "TRANSFER TO SAVINGS" rule got created). The
-                // user never edits the pattern directly for an
-                // exact rule.
-                let pattern: String
-                if matchType == "includes" {
-                    pattern = words
-                } else if loadedMatch == "exact", let existingPattern = entry?.backingRule?.patternText {
-                    pattern = existingPattern
-                } else {
-                    pattern = trueBankName
-                }
                 try await client.rpcs.updateMerchantRule(
                     pRuleId: ruleId,
                     pDisplayName: display,
@@ -860,6 +916,77 @@ final class MerchantEditorViewModel: ObservableObject {
             showInSheetToast(OnBudgetError.displayMessage(for: error), .error)
             return false
         }
+    }
+
+    /// The rule's covered rows that don't yet carry it (owner,
+    /// Dec 3, 2026 — FIX 8b): rows wearing the display name or
+    /// the true bank name whose merchant, kind, or P2P method
+    /// differs from the rule. Mirrors the server re-apply's match
+    /// + write guards (scope, kind sign guards) so the count is
+    /// the number the re-apply will stamp for the rows the app
+    /// can see — a lower bound: rows wearing a spelling variant
+    /// the server matches by key/squash are stamped too but not
+    /// counted here (the fetch is by exact merchant string, the
+    /// apply by key/squash). The pattern itself is never a fetch
+    /// key: for an includes rule it is a stem (e.g. "AMAZON"),
+    /// never a row's merchant.
+    private func uncoveredRowCount(for rule: MerchantRule) async throws -> Int {
+        struct CoveredRow: Decodable {
+            let merchant: String
+            let kind: String?
+            let p2pMethod: String?
+            let amountCents: Int
+            let cardSuffix: String?
+            enum CodingKeys: String, CodingKey {
+                case merchant
+                case kind
+                case p2pMethod = "p2p_method"
+                case amountCents = "amount_cents"
+                case cardSuffix = "card_suffix"
+            }
+        }
+        var names = [rule.displayName]
+        if trueBankName != rule.displayName { names.append(trueBankName) }
+        let rows: [CoveredRow] = try await client.postgrest.fetchAllPages(PostgrestQuery(
+            table: "transactions",
+            columns: "merchant,kind,p2p_method,amount_cents,card_suffix",
+            filters: [.householdId(householdId), .or(names.map { .equal("merchant", $0) })]
+        ))
+        return rows.filter { row in
+            // Outside the rule's scope: not covered, so never
+            // uncovered. A NULL suffix is outside a scoped rule
+            // (the server's btrim(NULL) never equals a scope
+            // entry).
+            if let scope = rule.scopeSuffixes, !scope.isEmpty {
+                guard let suffix = row.cardSuffix?.trimmingCharacters(in: .whitespaces),
+                      scope.contains(suffix) else { return false }
+            }
+            // The merchant the row wears, not the display name
+            // the rule stamps.
+            if row.merchant != rule.displayName { return true }
+            // The kind, with the server's sign guards: a
+            // money-out kind stamps only a positive row, a
+            // money-in kind only a negative one — a row whose
+            // sign forbids the stamp keeps its kind, so it is
+            // not uncovered on kind. Transfer and any other
+            // kind have no sign guard.
+            if let kind = rule.fixedKind, row.kind != kind {
+                let moneyOut: Set<String> = ["charge", "charity", "fund_charge", "expense"]
+                let moneyIn: Set<String> = ["refund", "payment", "cashback", "income"]
+                let stamps: Bool
+                if moneyOut.contains(kind) { stamps = row.amountCents > 0 }
+                else if moneyIn.contains(kind) { stamps = row.amountCents < 0 }
+                else { stamps = true }
+                if stamps { return true }
+            }
+            // The P2P method. 'not_p2p' is no method to stamp —
+            // the row never stores it — so it never makes a row
+            // uncovered.
+            if let method = rule.p2pMethod, method != "not_p2p", row.p2pMethod != method {
+                return true
+            }
+            return false
+        }.count
     }
 
     /// The part of a save the re-read found missing, for the
