@@ -274,14 +274,17 @@ public struct HouseholdView: View {
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("household.inviteCode")
                 // Same 48pt field as the sign-in fields (build 68,
-                // item 7/13): exactly 48pt tall, 14pt horizontal
-                // padding — the old minHeight + 12pt vertical
-                // padding rendered a taller, flatter box.
-                .padding(.horizontal, 14)
+                // item 7/13): exactly 48pt tall, 14pt leading
+                // padding — the trailing 36pt is permanently
+                // reserved for the clear × (audit, Dec 1, 2026),
+                // so typed text never runs underneath it.
+                .padding(.leading, 14)
+                .padding(.trailing, 36)
                 .frame(height: 48, alignment: .leading)
-                .background(DesignTokens.surface)
+                .background(DesignTokens.fieldBackground)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                .fieldClearButton(text: $joinCode, label: "Clear invite code")
                 .onChange(of: joinCode) { message = nil }
 
             // Build 74: the old grey-fill tertiary read as a flat
@@ -455,12 +458,17 @@ public struct HouseholdNamePanel: View {
                     if newValue.count > 80 { householdName = String(newValue.prefix(80)) }
                 }
                 // Same 48pt field as the sign-in fields (build 74):
-                // exactly 48pt tall, 14pt horizontal padding.
-                .padding(.horizontal, 14)
+                // exactly 48pt tall, 14pt leading padding — the
+                // trailing 36pt is permanently reserved for the
+                // clear × (audit, Dec 1, 2026), so typed text never
+                // runs underneath it.
+                .padding(.leading, 14)
+                .padding(.trailing, 36)
                 .frame(height: 48, alignment: .leading)
                 .background(DesignTokens.fieldBackground)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                .fieldClearButton(text: $householdName, label: "Clear household name")
             if let localError { ErrorBox(localError) }
             Button(busy ? "Creating…" : "Create Household") { Task { await create() } }
                 .buttonStyle(PrimaryButtonStyle())

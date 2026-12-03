@@ -535,6 +535,45 @@ struct HistoryDateFilterCard: View {
 
 }
 
+/// Shared clear-× for text fields (audit, Dec 1, 2026): a small × in a
+/// grey circle at the trailing end INSIDE the field, visible only when
+/// the field is non-empty — one tap erases the whole field. It is an
+/// overlay, so it never takes layout space; callers reserve the
+/// trailing space permanently (36pt trailing padding instead of 14pt),
+/// so typed text never runs underneath the ×. Password fields do NOT
+/// get one — the eye (show/hide) toggle already lives at the trailing
+/// end. Same behaviour as AuthViews' private ClearButtonModifier, but
+/// shared so Profile, household and nickname fields get it too.
+struct FieldClearButtonModifier: ViewModifier {
+    @Binding var text: String
+    var label: String
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .trailing) {
+                if !text.isEmpty {
+                    Button {
+                        text = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(label)
+                }
+            }
+    }
+}
+
+extension View {
+    func fieldClearButton(text: Binding<String>, label: String) -> some View {
+        modifier(FieldClearButtonModifier(text: text, label: label))
+    }
+}
+
 /// A labelled field, sized to what it can hold — money inputs are
 /// capped, not full-width (owner card-sizing rule).
 struct LabeledField: View {
@@ -586,9 +625,13 @@ struct LabeledField: View {
         // they always adapt as a pair.
         .foregroundColor(DesignTokens.ink)
         .font(.system(size: 17))
-        // Build 68 (item 7/13): 14pt horizontal padding, 12pt
-        // radius, 48pt minimum height — the shared field standard.
-        .padding(.horizontal, 14)
+        // Build 68 (item 7/13): 14pt leading padding, 36pt trailing
+        // padding (permanently reserved for the clear ×, audit Dec 1,
+        // 2026 — typed text never runs underneath it and never shifts
+        // when the × appears or disappears), 12pt radius, 48pt
+        // minimum height — the shared field standard.
+        .padding(.leading, 14)
+        .padding(.trailing, 36)
         .frame(maxWidth: maxWidth, minHeight: 48, alignment: .leading)
         .background(DesignTokens.fieldBackground)
         .overlay(
@@ -596,10 +639,20 @@ struct LabeledField: View {
                 .stroke(DesignTokens.border, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        if let focused {
-            base.focused(focused)
+        // Audit, Dec 1, 2026: the clear × on plain-text fields
+        // (name / email / household name). Secure fields keep no
+        // clear button — a masked value must not be one tap from
+        // gone with no way to check it first.
+        if isSecure {
+            if let focused {
+                base.focused(focused)
+            } else {
+                base
+            }
+        } else if let focused {
+            base.fieldClearButton(text: $text, label: "Clear \(label)").focused(focused)
         } else {
-            base
+            base.fieldClearButton(text: $text, label: "Clear \(label)")
         }
     }
 }

@@ -1,23 +1,21 @@
--- remove-household-member.sql — admin removes another member (Nov 8, 2026).
--- Owner-found bug, Nov 8, ~7:42 PM: the admin could NOT remove other
--- household members from the app — the Members page had no remove
--- control at all, so a stale test account with data access could not
--- be removed. This is launch-blocking: an admin must be able to
--- remove a member.
+-- remove-household-member.sql — owner removes another member.
 --
--- APPLIED LIVE Nov 8, 2026 (PR #57, merged 8:26 PM; R4-BE-2,
--- Nov 9, 2026 — the "PREPARED ONLY" header this file carried
--- before is stale). Whole file, once, in the Supabase SQL editor.
--- Do NOT re-apply blindly: re-apply only if a live probe shows the
--- live body has drifted from this file, and reconcile first.
+-- LIVE BEHAVIOUR (verified Dec 1, 2026 via pg_get_functiondef):
+-- OWNER-ONLY — the caller must be the household's creator
+-- (`households.owner_id = auth.uid()`, 'owner only' refusal); an
+-- admin who is not the owner cannot remove anyone. This file's
+-- earlier header (admin-only + "cannot remove the last admin")
+-- describes the Nov 8, 2026 version and is STALE: the live
+-- function dropped the last-admin guard with the Nov 11, 2026
+-- roles decision (only the owner removes members, and the owner
+-- is always admin-capable). Do NOT re-apply this file to "fix"
+-- the drift — the live body is the authority; reconcile this
+-- file to it instead.
 --
--- What remove_household_member(p_user_id uuid) does:
---   * Admin-only, caller's own household only (same pattern as the
---     other admin RPCs: auth.uid() check, household_members
---     role = 'admin' check, revoke from public, grant to
---     authenticated).
+-- What remove_household_member(p_user_id uuid) does (live):
+--   * Owner-only, caller's own household only (auth.uid() check,
+--     owner check, revoke from public, grant to authenticated).
 --   * Refuses: removing yourself ("you cannot remove yourself"),
---     removing the last admin ("cannot remove the last admin"),
 --     removing someone who is not a member of your household.
 --   * Deletes ONLY the household_members row. It does NOT delete
 --     the removed user's auth account and does NOT delete their data
@@ -102,12 +100,12 @@ grant execute on function public.remove_household_member(uuid) to authenticated;
 --   -- expected: remove_household_member(uuid)
 --   select pg_get_functiondef(oid) from pg_proc
 --     where proname = 'remove_household_member';
---   -- expected: 'admin only', 'you cannot remove yourself',
---   -- 'cannot remove the last admin', 'not a member of your household',
---   -- 'Member removed' audit insert, delete from household_members only.
+--   -- expected: 'owner only', 'you cannot remove yourself',
+--   -- 'not a member of your household', 'Member removed' audit
+--   -- insert, delete from household_members only.
 -- Live behaviour proof (synthetic household only, never the real one):
--- create a synthetic household with an admin + a member, call the RPC
--- as the admin for the member, and check: the member row is gone, the
--- audit row exists, the member's auth user still exists, and their
--- data rows are untouched. Then the refusal cases: self-removal,
--- last-admin removal, non-member, non-admin caller — each must raise.
+-- create a synthetic household with an owner + an admin + a member,
+-- call the RPC as the owner for the member, and check: the member row
+-- is gone, the audit row exists, the member's auth user still exists,
+-- and their data rows are untouched. Then the refusal cases:
+-- self-removal, non-member, non-owner (admin) caller — each must raise.

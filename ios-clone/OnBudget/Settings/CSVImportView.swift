@@ -155,10 +155,17 @@ final class CSVImportViewModel: ObservableObject {
         }
         let rows = newRows
         guard !rows.isEmpty else {
-            toast.show("Nothing new to import.")
+            // Audit, Dec 1, 2026: a tap that imports nothing is a
+            // no-op — it shows a RED toast, never green, never
+            // silence (standing rule). The Confirm button itself
+            // is never disabled for this (no greyed-out buttons).
+            toast.showError("Nothing new to import.")
             return
         }
-        guard !isImporting else { return }
+        guard !isImporting else {
+            toast.showError("Import already in progress.")
+            return
+        }
         isImporting = true
         defer { isImporting = false }
         let inserts = rows.map { row in
@@ -336,6 +343,10 @@ struct CSVImportView: View {
                     Text("\(index + 1). \(preview.row.date) · \(preview.row.merchant) · \(amountText) · ••\(preview.row.suffix) — \(preview.isDuplicate ? "Duplicate, will be skipped" : "New")")
                         .font(.subheadline)
                         .foregroundStyle(preview.isDuplicate ? DesignTokens.muted : DesignTokens.ink)
+                        // Audit, Dec 1, 2026: one line, never
+                        // wrapped — a long merchant name wrapped
+                        // the row to two lines on a narrow phone.
+                        .lineLimit(1)
                 }
             }
 
@@ -354,10 +365,12 @@ struct CSVImportView: View {
                     Task { await viewModel.confirmImport() }
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(viewModel.newRows.isEmpty || viewModel.isImporting)
-                // Build 74 (B7): dimmed to 0.6 while disabled (the
-                // Funds pattern) so it never reads as tappable.
-                .opacity(viewModel.newRows.isEmpty || viewModel.isImporting ? 0.6 : 1.0)
+                // Audit, Dec 1, 2026: NEVER disabled (standing
+                // rule — no greyed-out buttons, only buttons that
+                // work). With no new rows the tap answers with a
+                // red "Nothing new to import." toast instead of a
+                // dead button; while importing it answers that an
+                // import is already in progress.
             }
         }
         .sheet(isPresented: $viewModel.showPicker) {
