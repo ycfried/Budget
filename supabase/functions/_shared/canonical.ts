@@ -458,9 +458,14 @@ export async function hmacSha256Hex(secret: string, message: string): Promise<st
 //   squash = key with ALL non-alphanumerics removed, so
 //            'TENYADKALLAHGEMACH' matches 'TENYAD KALLAH GEMACH'.
 // Priority: exact-key match beats includes, which beats squash-exact;
-// within a tier the longest pattern wins, then the earliest rule.
-// Display names are stored UPPER, like every transactions.merchant
-// value; clients title-case on render (as they already do).
+// within a tier a scoped rule (non-empty scope_suffixes matching this
+// card) beats an unscoped rule (M-P13, Dec 3, 2026 — same rule as
+// supabase/merchant-rule-scope.sql and the app's client matcher:
+// match tier, then scope tier, then pattern length, then earliest
+// rule); within a tier and scope the longest pattern wins, then the
+// earliest rule. Display names are stored UPPER, like every
+// transactions.merchant value; clients title-case on render (as
+// they already do).
 // Fixed kinds: a rule's fixed kind auto-applies to matching NEW
 // transactions (and to rows a rename applies to) — EXCEPT the sign
 // guard below: a money-out kind (charge/charity/fund_charge/
@@ -540,6 +545,7 @@ export function matchMerchantRule(
   if (!key) return null;
   let best: MerchantRule | null = null;
   let bestTier = 99;
+  let bestScoped = false;
   let bestLen = -1;
   for (const r of rules ?? []) {
     if (!ruleScopeApplies(r, cardSuffix)) continue;
@@ -551,9 +557,22 @@ export function matchMerchantRule(
     else if (r.pattern_squash && merchantRuleSquash(r.pattern_key) === squash) tier = 2;
     else if (merchantRuleSquash(r.pattern_key) === squash) tier = 2;
     if (tier < 0) continue;
-    if (tier < bestTier || (tier === bestTier && pk.length > bestLen)) {
+    // M-P13 (Dec 3, 2026): scoped beats unscoped within a tier.
+    // ruleScopeApplies above already guarantees a scoped rule here
+    // matches this card, so `scoped` only distinguishes scoped vs
+    // unscoped — it never lets a scoped rule win on another card.
+    // Length still breaks ties within the same tier + scope; a
+    // length tie keeps the earliest rule (callers load created_at
+    // ascending), matching the SQL created_at asc tie-break.
+    const scoped = !!(r.scope_suffixes && r.scope_suffixes.length > 0);
+    if (
+      tier < bestTier ||
+      (tier === bestTier && scoped && !bestScoped) ||
+      (tier === bestTier && scoped === bestScoped && pk.length > bestLen)
+    ) {
       best = r;
       bestTier = tier;
+      bestScoped = scoped;
       bestLen = pk.length;
     }
   }
