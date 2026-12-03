@@ -58,16 +58,17 @@
 --                              resolve_duplicate_candidate (guarded); NOT
 --                              duplicated inside carry_merge_state.
 --   Deliberately NOT carried:
---     kind — EXCEPT the expense case (Dec 1, 2026): an email row
---            tagged kind='expense' (rule or manual) folding into a
+--     kind — EXCEPT the expense case (Dec 1, 2026) and the charity
+--            case (Dec 2, 2026): an email row tagged kind='expense'
+--            or kind='charity' (rule or manual) folding into a
 --            charge bank row is the SAME purchase, so the kept row
---            takes kind='expense' (see the expense block inside
+--            takes that kind (see the expense / charity blocks inside
 --            carry_merge_state). Every OTHER kind mismatch still
 --            refuses the merge upstream (bank_email_merge_check) —
---            a direct reclassification (reclassify_transaction /
---            mark_transaction_charity) makes the kinds differ and the
---            auto-merge correctly refuses (ambiguity -> human review);
---            the manual merge keeps the canonical row's kind.
+--            a direct reclassification to any other kind makes the
+--            kinds differ and the auto-merge refuses (ambiguity ->
+--            human review); the manual merge keeps the canonical
+--            row's kind.
 --     merchant / amount / date / card_suffix / dedupe_hash / ids —
 --            identity fields; the kept row is canonical by definition.
 --     state / excluded — the merge itself manages these.
@@ -104,6 +105,17 @@
 -- record when the folded row is an expense and the kept row is a
 -- charge. The kind-allowance itself lives in bank_email_merge_check
 -- (supabase/all-banks-expense-aware-merge.sql).
+--
+-- CHARITY-AWARE EXTENSION (Dec 2, 2026 — owner: "These should be auto
+-- merge?"): carry_merge_state also carries kind='charity' when the
+-- folded row was marked as a charity gift (mark_transaction_charity)
+-- and the kept row is a plain charge — same shape as expense, so the
+-- marking is not lost with the fold. The kind-allowance lives in
+-- bank_email_merge_check alongside expense. NOTE on refund links:
+-- as with expense, once the kept row becomes kind='charity' it is no
+-- longer a charge/fund_charge target, so merge_bank_email_pair's
+-- guard unlinks (rather than re-points) refunds that pointed at the
+-- folded row — consistent with tag_transaction_expense.
 --
 -- APPLY: via the Supabase dashboard SQL editor or the supabase_sql
 -- helper, then run the backfill (section 3) and verify the Mackenzie
@@ -177,6 +189,18 @@ begin
   if v_fold.kind = 'expense' and v_keep.kind = 'charge' then
     update public.transactions set kind = 'expense' where id = p_keep_id;
     v_carried := array_append(v_carried, 'kind=expense');
+  end if;
+  -- Charity (Dec 2, 2026 — charity-aware merge): same shape as
+  -- expense. The folded row may be a charity gift (marked via
+  -- mark_transaction_charity) while the kept row is a plain charge
+  -- for the SAME purchase. Only the charity case crosses kinds
+  -- (bank_email_merge_check enforces that upstream). The kept row
+  -- takes kind='charity' so the gift is not lost with the fold.
+  -- Kept-row-wins: if the kept row already carries its own kind
+  -- (charity, expense, or anything else), it is untouched.
+  if v_fold.kind = 'charity' and v_keep.kind = 'charge' then
+    update public.transactions set kind = 'charity' where id = p_keep_id;
+    v_carried := array_append(v_carried, 'kind=charity');
   end if;
   select count(*) into v_n from public.recurring_expenses where transaction_id = p_keep_id;
   if v_n = 0 then
