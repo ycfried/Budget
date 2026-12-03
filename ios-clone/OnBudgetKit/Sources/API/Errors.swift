@@ -151,7 +151,7 @@ public enum OnBudgetError: Error, Equatable, LocalizedError {
     public var displayMessage: String {
         switch self {
         case .networkOffline, .timedOut, .sessionExpired,
-             .forbidden, .adminOnly, .weekLocked, .insufficientFund,
+             .forbidden, .adminOnly, .weekLocked, .closedWeek, .insufficientFund,
              .cannotRestore, .heldRefundAlreadyResolved, .rateLimited,
              .notFound, .validationFailed, .invalidCredentials:
             return userMessage
@@ -176,7 +176,7 @@ public enum OnBudgetError: Error, Equatable, LocalizedError {
             return true
         case .serverError(let status, _):
             return status >= 500
-        case .sessionExpired, .forbidden, .adminOnly, .weekLocked,
+        case .sessionExpired, .forbidden, .adminOnly, .weekLocked, .closedWeek,
              .insufficientFund, .cannotRestore, .heldRefundAlreadyResolved,
              .rateLimited, .notFound, .validationFailed, .invalidCredentials,
              .decodingError, .unknown:
