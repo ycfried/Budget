@@ -617,8 +617,12 @@ Deno.serve(async (req) => {
       return {
         // F-32 (build 64): a NULL household base means "unset" — the
         // $375 default applies until the admin sets a value.
+        // Dec 3, 2026 (E-F7): temp 0 IS genuine — a 0 temp means "no
+        // temp increase", unlike base 0 which is never valid (see the
+        // Dec 2 note above). A snapshot temp of 0 wins over a
+        // later-added live temp; base keeps the !== 0 guard.
         B: snapB != null && snapB !== 0 ? snapB : overrideByWeek.has(ws) ? overrideByWeek.get(ws)! : household.base_allowance_cents ?? 37500,
-        T: snapT != null && snapT !== 0 ? snapT : overrideByWeek.has(ws) ? 0 : tempSum(ws),
+        T: snapT != null ? snapT : overrideByWeek.has(ws) ? 0 : tempSum(ws),
       };
     };
 
@@ -1391,7 +1395,7 @@ Deno.serve(async (req) => {
             if (inc.heldCents > 0) {
               const heldRes = await supabaseAdmin.from('held_refunds').insert({
                 household_id: householdId, refund_transaction_id: refund.id,
-                purchase_transaction_id: purchaseId, held_cents: inc.heldCents, status: 'pending',
+                purchase_transaction_id: purchaseId, held_cents: inc.heldCents, status: 'held',
               });
               if (heldRes.error && !isUniqueViolation(heldRes.error)) {
                 check(heldRes, 'held_refunds insert');

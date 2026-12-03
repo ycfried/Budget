@@ -649,7 +649,11 @@ Deno.serve(async (req) => {
       // F-32 (build 64): a NULL household base means "unset" — the
       // $375 default applies until the admin sets a value.
       : household.base_allowance_cents ?? 37500;
-    const T = thisClose && thisClose.temp_increase_cents != null && thisClose.temp_increase_cents !== 0
+    // Dec 3, 2026 (E-F7): temp 0 IS genuine — a 0 temp means "no
+    // temp increase", unlike base 0 which is never valid. A snapshot
+    // temp of 0 must win over a later-added live temp, or the week
+    // recomputes with a temp it never had. Base keeps the !== 0 guard.
+    const T = thisClose && thisClose.temp_increase_cents != null
       ? thisClose.temp_increase_cents
       : overrideCents != null
       ? 0
