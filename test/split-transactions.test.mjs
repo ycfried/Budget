@@ -109,7 +109,12 @@ test('split: migration creates both tables with the contract shape', () => {
 test('split: migration defines the three RPCs with the contract signatures', () => {
   assert.ok(migration.includes('function public.set_transaction_split(p_transaction_id uuid, p_parts jsonb)'), 'set_transaction_split');
   assert.ok(migration.includes('function public.get_transaction_split(p_transaction_id uuid)'), 'get_transaction_split');
-  assert.ok(migration.includes('function public.decide_split_refund_review(p_review_item_id uuid, p_destination text)'), 'decide_split_refund_review');
+  // R-P8 (Dec 3, 2026, PR #154): decide_split_refund_review was
+  // reformatted to uppercase CREATE OR REPLACE FUNCTION + $function$
+  // when it went admin-only — match case-insensitively so the pin
+  // guards the signature, not the casing.
+  assert.match(migration, /function public\.decide_split_refund_review\(p_review_item_id uuid, p_destination text\)/i, 'decide_split_refund_review');
+  assert.ok(migration.includes("where household_id = v_item.household_id and user_id = auth.uid() and role = 'admin'"), 'decide is admin-only (R-P8)');
   assert.ok(migration.includes('security definer'), 'SECURITY DEFINER RPCs');
   assert.ok(migration.includes("grant execute on function public.set_transaction_split(uuid, jsonb) to authenticated"), 'set grant');
   assert.ok(migration.includes("grant execute on function public.get_transaction_split(uuid) to authenticated"), 'get grant');
