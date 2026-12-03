@@ -367,8 +367,16 @@ grant execute on function public.merge_bank_email_pair(uuid, uuid, text) to serv
 -- definition (which already had the Nov 20 / Build 68 refund-link guard
 -- the repo file lacked) + the carry call in the merge branch. The
 -- separate branch is unchanged. Everything else is unchanged from live.
+-- Closed-Week Guard (Dec 3, 2026, v1): gains p_confirm_closed_week
+-- boolean DEFAULT false (old 4-arg form dropped first — CREATE OR
+-- REPLACE cannot change a signature, and leaving the old form would
+-- let 4-arg calls bypass the guard). The guard applies to the MERGE
+-- branch only: merging excludes the duplicate row and can carry a
+-- kind onto the kept row, so either row's week can move. 'Separate'
+-- changes no transaction rows and is never guarded.
+drop function if exists public.resolve_duplicate_candidate(uuid, text, text, boolean);
 create or replace function public.resolve_duplicate_candidate(
-  p_candidate_id uuid, p_action text, p_note text, p_remember_alias boolean default false)
+  p_candidate_id uuid, p_action text, p_note text, p_remember_alias boolean default false, p_confirm_closed_week boolean default false)
 returns void
 language plpgsql
 security definer
@@ -399,6 +407,17 @@ begin
   end if;
   v_note := nullif(btrim(coalesce(p_note, '')), '');
   if p_action = 'merge' then
+    -- Closed-Week Guard (Dec 3, 2026, v1): merging excludes the
+    -- duplicate row (removing it from its week's math) and can carry
+    -- user-applied state onto the kept row, so EITHER row's week can
+    -- move. Guard on either week being closed (earliest closed week
+    -- reported); needs the caller's explicit confirmation
+    -- (see closed-week-guard.sql). Before the first write, so a
+    -- refused merge changes nothing.
+    perform public.guard_closed_weeks(v_cand.household_id,
+      v_dup.date - extract(dow from v_dup.date)::int,
+      v_canon.date - extract(dow from v_canon.date)::int,
+      p_confirm_closed_week);
     update transactions set excluded = true, state = 'excluded',
       pre_exclusion_state = case
         when v_dup.state <> 'excluded' then v_dup.state
@@ -473,8 +492,8 @@ begin
   raise exception 'unknown action: % (expected merge or separate)', p_action;
 end;
 $$;
-revoke execute on function public.resolve_duplicate_candidate(uuid, text, text, boolean) from public;
-grant execute on function public.resolve_duplicate_candidate(uuid, text, text, boolean) to authenticated;
+revoke execute on function public.resolve_duplicate_candidate(uuid, text, text, boolean, boolean) from public;
+grant execute on function public.resolve_duplicate_candidate(uuid, text, text, boolean, boolean) to authenticated;
 
 -- 4. Backfill: apply the carry to every ALREADY-folded Bank+Email pair
 -- (duplicate_candidates status='merged', canonical is the plaid row,

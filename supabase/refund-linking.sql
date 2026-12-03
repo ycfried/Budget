@@ -251,7 +251,11 @@ grant execute on function public.link_refunds_to_purchase(uuid) to service_role;
 -- equality and the 90-day window are the admin's judgment, not checked.
 -- Returns the purchase id. Raises on any failed check.
 -- ---------------------------------------------------------------------
-create or replace function public.link_refund(p_refund_id uuid, p_purchase_id uuid)
+-- Closed-Week Guard (Dec 3, 2026, v1): signature change — drop the
+-- old 2-arg form first (CREATE OR REPLACE cannot change a signature,
+-- and leaving the old form would let 2-arg calls bypass the guard).
+drop function if exists public.link_refund(uuid, uuid);
+create or replace function public.link_refund(p_refund_id uuid, p_purchase_id uuid, p_confirm_closed_week boolean default false)
 returns uuid
 language plpgsql
 security definer
@@ -261,6 +265,8 @@ declare
   v_ref transactions%rowtype;
   v_pur transactions%rowtype;
   v_linked_total integer;
+  v_ref_week date;
+  v_pur_week date;
 begin
   if auth.uid() is null then raise exception 'not authenticated'; end if;
   select * into v_ref from transactions where id = p_refund_id;
@@ -302,12 +308,22 @@ begin
   if abs(v_ref.amount_cents) + v_linked_total > v_pur.amount_cents then
     raise exception 'refund is more than the purchase has left to refund';
   end if;
+  -- Closed-Week Guard (Dec 3, 2026, v1): linking moves the refund
+  -- from netting against its own week's charges to restoring the
+  -- purchase's week, so BOTH weeks' math can move. Guard on either
+  -- week being closed (earliest closed week reported); needs the
+  -- caller's explicit confirmation (see closed-week-guard.sql).
+  -- Placed after the fit checks, so a link that cannot happen anyway
+  -- still reports its own reason.
+  v_ref_week := v_ref.date - extract(dow from v_ref.date)::int;
+  v_pur_week := v_pur.date - extract(dow from v_pur.date)::int;
+  perform public.guard_closed_weeks(v_ref.household_id, v_ref_week, v_pur_week, p_confirm_closed_week);
   update transactions set original_purchase_id = p_purchase_id where id = p_refund_id;
   return p_purchase_id;
 end;
 $$;
-revoke execute on function public.link_refund(uuid, uuid) from public;
-grant execute on function public.link_refund(uuid, uuid) to authenticated;
+revoke execute on function public.link_refund(uuid, uuid, boolean) from public;
+grant execute on function public.link_refund(uuid, uuid, boolean) to authenticated;
 
 -- ---------------------------------------------------------------------
 -- unlink_refund(p_refund_id) — admin-only manual unlink. Refuses when
@@ -316,7 +332,10 @@ grant execute on function public.link_refund(uuid, uuid) to authenticated;
 -- HELD held_refunds row exists for it (P2-N14 — unlinking would
 -- orphan the held row).
 -- ---------------------------------------------------------------------
-create or replace function public.unlink_refund(p_refund_id uuid)
+-- Closed-Week Guard (Dec 3, 2026, v1): signature change — drop the
+-- old 1-arg form first (same reason as link_refund above).
+drop function if exists public.unlink_refund(uuid);
+create or replace function public.unlink_refund(p_refund_id uuid, p_confirm_closed_week boolean default false)
 returns void
 language plpgsql
 security definer
@@ -324,6 +343,8 @@ set search_path = public
 as $$
 declare
   v_ref transactions%rowtype;
+  v_ref_week date;
+  v_pur_week date;
 begin
   if auth.uid() is null then raise exception 'not authenticated'; end if;
   select * into v_ref from transactions where id = p_refund_id;
@@ -350,8 +371,20 @@ begin
   if exists (select 1 from held_refunds where refund_transaction_id = p_refund_id and status = 'held') then
     raise exception 'this refund has a held amount — resolve the held refund first';
   end if;
+  -- Closed-Week Guard (Dec 3, 2026, v1): unlinking returns the refund
+  -- to netting against its own week's charges and removes the
+  -- restoration from the purchase's week, so BOTH weeks' math can
+  -- move. Guard on either week being closed (earliest closed week
+  -- reported); needs the caller's explicit confirmation
+  -- (see closed-week-guard.sql). The purchase week is NULL when the
+  -- linked purchase row is gone — the guard then covers the refund's
+  -- week alone.
+  v_ref_week := v_ref.date - extract(dow from v_ref.date)::int;
+  select (date - extract(dow from date)::int) into v_pur_week
+    from transactions where id = v_ref.original_purchase_id;
+  perform public.guard_closed_weeks(v_ref.household_id, v_ref_week, v_pur_week, p_confirm_closed_week);
   update transactions set original_purchase_id = null where id = p_refund_id;
 end;
 $$;
-revoke execute on function public.unlink_refund(uuid) from public;
-grant execute on function public.unlink_refund(uuid) to authenticated;
+revoke execute on function public.unlink_refund(uuid, boolean) from public;
+grant execute on function public.unlink_refund(uuid, boolean) to authenticated;
