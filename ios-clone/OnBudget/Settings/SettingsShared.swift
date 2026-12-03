@@ -107,7 +107,7 @@ func settingsErrorMessage(_ error: Error) -> String {
          .cannotRestore, .heldRefundAlreadyResolved, .rateLimited,
          .notFound, .validationFailed, .invalidCredentials:
         return budgetError.userMessage
-    case .networkError, .serverError, .decodingError, .unknown:
+    case .networkError, .serverError, .decodingError, .unknown, .closedWeek:
         return "Could not complete that. Try again."
     }
 }
