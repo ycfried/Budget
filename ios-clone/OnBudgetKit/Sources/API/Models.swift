@@ -1284,6 +1284,36 @@ public struct WeekClose: Equatable, Codable, Sendable {
     }
 }
 
+/// One row of `set_aside_week_snapshots` (Dec 3, 2026 — FD-A8):
+/// the weekly set-aside target + mode in effect when that week
+/// opened, frozen by week-close. The Week Breakdown reads the
+/// target from here to recover a closed week's spending exactly
+/// (the set-aside is not stored on `week_closes` itself).
+public struct SetAsideWeekSnapshot: Equatable, Codable, Sendable {
+    public let householdId: UUID
+    public let weekStart: String
+    public let setAsideCents: Int
+    public let mode: String
+
+    enum CodingKeys: String, CodingKey {
+        case householdId = "household_id"
+        case weekStart = "week_start"
+        case setAsideCents = "set_aside_cents"
+        case mode
+    }
+
+    public init(householdId: UUID, weekStart: String, setAsideCents: Int, mode: String) {
+        self.householdId = householdId
+        self.weekStart = weekStart
+        self.setAsideCents = setAsideCents
+        self.mode = mode
+    }
+
+    /// The effective target for the week: the stored amount when
+    /// the mode was on, 0 when it was off.
+    public var effectiveTargetCents: Int { mode == "on" ? max(0, setAsideCents) : 0 }
+}
+
 /// One row of `surplus_releases` (live.js:2173-2175).
 public struct SurplusRelease: Equatable, Codable {
     public let id: UUID?

@@ -242,6 +242,23 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     @Published public var debtWeek: WeekResult?
     /// Closed weeks, newest first — "Where it came from".
     @Published public var debtHistory: [WeekClose] = []
+    /// The set-aside target + mode in effect when each week opened
+    /// (Dec 3, 2026 — FD-A8): the Week Breakdown recovers a closed
+    /// week's spending from its snapshot target. Fault-tolerant —
+    /// a failed read (old server, no table) is an empty list and
+    /// the breakdown falls back to the pre-FD-A8 recovery.
+    @Published public var setAsideSnapshots: [SetAsideWeekSnapshot] = []
+
+    /// Effective set-aside target per week start (Dec 3, 2026 —
+    /// FD-A8): the snapshot's amount when the mode was on, 0 when
+    /// it was off or no snapshot exists (weeks that closed before
+    /// the feature had no set-aside deduction).
+    public var setAsideTargetByWeek: [String: Int] {
+        Dictionary(
+            setAsideSnapshots.map { ($0.weekStart, $0.effectiveTargetCents) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
     /// Rule rows the audit log recorded ("Debt repayment rule changed").
     @Published public var debtRuleAudit: [AuditLogEntry] = []
     @Published public var debtError: String?
@@ -1581,6 +1598,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             async let adjustments = context.client.postgrest.debtAdjustments(householdId: context.householdId)
             async let history = context.client.postgrest.weekCloses(householdId: context.householdId)
             async let audit = context.client.postgrest.auditLogPage(householdId: context.householdId, limit: 100)
+            async let snapshots = context.client.postgrest.setAsideWeekSnapshots(householdId: context.householdId)
             debtWeek = try await week
             debtError = nil
             do { debtRule = try await rule ?? .default } catch { debtRule = nil }
@@ -1589,6 +1607,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             do {
                 debtHistory = try await history.sorted { $0.weekStart > $1.weekStart }
             } catch { debtHistory = [] }
+            do { setAsideSnapshots = try await snapshots } catch { setAsideSnapshots = [] }
             do {
                 debtRuleAudit = try await audit.rows.filter { $0.action == "Debt repayment rule changed" }
             } catch { debtRuleAudit = [] }
@@ -1598,6 +1617,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             debtPayments = []
             debtAdjustments = []
             debtHistory = []
+            setAsideSnapshots = []
             debtRuleAudit = []
             debtError = "Could not load debt. Try again."
             return

@@ -1186,12 +1186,46 @@ public struct FundsView: View {
                         if let payment = viewModel.debtWeek?.debtPaymentCents, payment > 0 {
                             FundsBreakdownRow("Less \(FundSectionID.debt.displayName(customNames: appState.fundNames)) Payment", value: "−\(MoneyFormat.formatCents(payment))")
                         }
-                        // Weekly set-aside (owner, Dec 2, 2026 —
-                        // spec §3.9): the Total is already net of
-                        // it (compute-week), so it appears here as
-                        // a deduction — otherwise Base + Top Ups −
-                        // Debt would not add up to Total.
-                        if let setAside = viewModel.weeklySetAsideCents, setAside > 0 {
+                        // Weekly set-aside, Model B (Dec 3, 2026 —
+                        // FD-A2, mirroring WeekResult.sheetRows):
+                        // the Total is already net of the set-aside
+                        // AND of the allowance outflows (compute-week
+                        // deducts both from baseAvailable), so the
+                        // rows must show the same split or they do
+                        // not add up to it. The Set Aside row is the
+                        // total deduction max(target, moved) — the
+                        // target in the common case, the moved amount
+                        // when the moves pass it — with the
+                        // already-moved amount noted INSIDE it, never
+                        // a second deduction; the From Allowance row
+                        // shows only the manual debt payments
+                        // (allowanceOut − transfers). Mode OFF reads
+                        // target 0, so the moves are plain From
+                        // Allowance outflows. The old-server fallback
+                        // (no transfers figure) is the Model A rows:
+                        // stored target + the whole allowance-out.
+                        if let week = viewModel.debtWeek {
+                            if let transfers = week.allowanceToFundCents, week.weeklySetAsideCents > 0 {
+                                let moved = min(max(transfers, 0), week.allowanceOutCents)
+                                let deduction = max(week.weeklySetAsideCents, moved)
+                                FundsBreakdownRow(
+                                    "Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))",
+                                    value: "−\(MoneyFormat.formatCents(deduction))",
+                                    detail: moved > 0 ? "\(MoneyFormat.formatCents(moved)) already moved" : nil
+                                )
+                                let debtManual = week.allowanceOutCents - moved
+                                if debtManual > 0 {
+                                    FundsBreakdownRow("From Allowance", value: "−\(MoneyFormat.formatCents(debtManual))")
+                                }
+                            } else {
+                                if week.weeklySetAsideCents > 0 {
+                                    FundsBreakdownRow("Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))", value: "−\(MoneyFormat.formatCents(week.weeklySetAsideCents))")
+                                }
+                                if week.allowanceOutCents > 0 {
+                                    FundsBreakdownRow("From Allowance", value: "−\(MoneyFormat.formatCents(week.allowanceOutCents))")
+                                }
+                            }
+                        } else if let setAside = viewModel.weeklySetAsideCents, setAside > 0 {
                             FundsBreakdownRow("Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))", value: "−\(MoneyFormat.formatCents(setAside))")
                         }
                         if let total = spendingTotalCents {
@@ -2701,7 +2735,15 @@ public struct WeekBreakdownView: View {
         WeekBreakdownBuilder.pastWeeks(
             closes: viewModel.debtHistory,
             payments: viewModel.debtPayments,
-            adjustments: viewModel.debtAdjustments
+            adjustments: viewModel.debtAdjustments,
+            // Dec 3, 2026 — FD-A8: the snapshot targets + the fund
+            // ledger (manual transfers + the current week's
+            // set-aside credit) let the builder recover a closed
+            // week's spending exactly on set-aside weeks, instead
+            // of omitting the line.
+            setAsideTargetByWeek: viewModel.setAsideTargetByWeek,
+            fundLedger: viewModel.fundLedger,
+            currentWeekStart: viewModel.debtWeek?.weekStart
         )
     }
 
