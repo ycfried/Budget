@@ -458,8 +458,10 @@ public struct ManualTransactionInsert: Equatable, Codable {
     /// longer swallow the second one as a duplicate. The nonce is
     /// part of the hash only; it is never sent as its own field.
     /// (Defaulted so the synthesized Codable init — whose
-    /// CodingKeys omit it — still compiles; the memberwise init
-    /// always sets a fresh one.)
+    /// CodingKeys omit it — still compiles. The default itself
+    /// mints a fresh UUID per instance, so the custom init below
+    /// must NOT assign it again — a `let` with a default may only
+    /// be initialized once — it just reads it into the hash.)
     public let nonce: String = UUID().uuidString
 
     public init(householdId: UUID, date: String, merchant: String, amountCents: Int, cardSuffix: String) {
@@ -470,8 +472,7 @@ public struct ManualTransactionInsert: Equatable, Codable {
         self.merchant = merchant.trimmingCharacters(in: .whitespaces).uppercased()
         self.amountCents = amountCents
         self.cardSuffix = cardSuffix
-        self.nonce = UUID().uuidString
-        self.dedupeHash = SHA256.hex("\(date)|\(self.merchant)|\(amountCents)|\(cardSuffix)|\(nonce)")
+        self.dedupeHash = SHA256.hex("\(date)|\(self.merchant)|\(amountCents)|\(cardSuffix)|\(self.nonce)")
     }
 
     enum CodingKeys: String, CodingKey {
@@ -503,7 +504,8 @@ public struct CSVTransactionInsert: Equatable, Codable {
     /// does not use this hash — it compares the deterministic
     /// `dedupeKey` — so re-importing the same file is still
     /// flagged Duplicate in the preview. Defaulted for the same
-    /// synthesized-Codable reason as the manual insert's nonce.)
+    /// synthesized-Codable reason as the manual insert's nonce,
+    /// and likewise never re-assigned in init.)
     public let nonce: String = UUID().uuidString
 
     public init(householdId: UUID, date: String, merchant: String, amountCents: Int, cardSuffix: String, kind: String) {
@@ -513,8 +515,7 @@ public struct CSVTransactionInsert: Equatable, Codable {
         self.amountCents = amountCents
         self.cardSuffix = cardSuffix
         self.kind = kind
-        self.nonce = UUID().uuidString
-        self.dedupeHash = SHA256.hex("\(date)|\(merchant.uppercased())|\(amountCents)|\(cardSuffix)|\(nonce)")
+        self.dedupeHash = SHA256.hex("\(date)|\(merchant.uppercased())|\(amountCents)|\(cardSuffix)|\(self.nonce)")
     }
 
     enum CodingKeys: String, CodingKey {
