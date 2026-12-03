@@ -161,15 +161,23 @@ Deno.serve(async (req) => {
 
     const { data: household, error: hhErr } = await supabase
       .from('households')
-      .select('base_allowance_cents, fund_shortfall_cents, weekly_set_aside_cents, created_at')
+      .select('base_allowance_cents, fund_shortfall_cents, weekly_set_aside_cents, weekly_set_aside_mode, created_at')
       .eq('id', householdId)
       .single();
     if (hhErr || !household) return json({ error: 'household not found' }, 404);
-    // Weekly set-aside (owner, Dec 1, 2026 — §3.9): a fixed weekly
-    // amount carved from the allowance and credited to the Extra
-    // Spending fund when the new week opens. Zero means no
-    // set-aside — the walk below is then exactly the old walk.
-    const setAsideCents = Math.max(0, household.weekly_set_aside_cents ?? 0);
+    // Weekly set-aside, Model B (owner, Dec 3, 2026 — set-aside redesign):
+    // the set-aside is the WEEKLY TARGET going to Extra Spending; manual
+    // "Add from Allowance" transfers count toward it. The amount + mode in
+    // effect when a week STARTED is locked for that whole week
+    // (set_aside_week_snapshots); a mid-week change only affects the NEXT
+    // week. A snapshot row's absence (pre-redesign week) falls back to the
+    // live household values — the old behaviour. A snapshot amount of 0 is
+    // a genuine $0, NOT "unset" (the table is new; only a missing row or a
+    // NULL column falls back). The mode defaults to 'on' when the column
+    // is not yet migrated. Zero means no set-aside — the walk below is
+    // then exactly the old walk.
+    const liveSetAsideCents = Math.max(0, household.weekly_set_aside_cents ?? 0);
+    const liveSetAsideMode = household.weekly_set_aside_mode ?? 'on';
     // Plaid historical backfill (owner, Nov 29, 2026): the
     // week-math floor is the HOUSEHOLD's start, not the global
     // Nov 1, 2026 — same rule as compute-week (see there). A
@@ -284,6 +292,28 @@ Deno.serve(async (req) => {
     } else {
       closes = closesRes.data ?? [];
     }
+    // Set-aside snapshots (Model B, Dec 3, 2026): one row per week, locking
+    // the amount + mode in effect when that week started. Best-effort: a
+    // missing table (pre-migration) means no snapshots, and every week
+    // falls back to the live household values — the old behaviour.
+    const snapByWeek = new Map<string, { set_aside_cents?: number | null; mode?: string | null }>();
+    const snapRes = await supabase
+      .from('set_aside_week_snapshots')
+      .select('week_start, set_aside_cents, mode')
+      .eq('household_id', householdId);
+    if (!snapRes.error) {
+      for (const s of (snapRes.data ?? [])) snapByWeek.set(s.week_start, s);
+    }
+    // The effective set-aside for a week: its snapshot when one exists
+    // (a NULL column falls back to the live value; a 0 amount is real),
+    // else the live household values.
+    const setAsideForWeek = (ws: string) => {
+      const snap = snapByWeek.get(ws);
+      return {
+        amount: snap?.set_aside_cents != null ? Math.max(0, snap.set_aside_cents) : liveSetAsideCents,
+        mode: snap?.mode ?? liveSetAsideMode,
+      };
+    };
     let releases: any[] = [];
     const relRes = await supabase
       .from('surplus_releases')
@@ -387,6 +417,10 @@ Deno.serve(async (req) => {
         allowanceOutByWeek.set(p.week_start, (allowanceOutByWeek.get(p.week_start) ?? 0) + p.amount_cents);
       }
     }
+    // Model B split (Dec 3, 2026): only the fund transfers count toward
+    // the set-aside target. A manual debt payment from the allowance goes
+    // to the debt fund, never to Extra Spending.
+    const fundTransferByWeek = new Map<string, number>();
     const allowTrRes = await supabase
       .from('fund_ledger')
       .select('week_start, amount_cents')
@@ -395,6 +429,7 @@ Deno.serve(async (req) => {
     if (!allowTrRes.error) {
       for (const r of (allowTrRes.data ?? [])) {
         allowanceOutByWeek.set(r.week_start, (allowanceOutByWeek.get(r.week_start) ?? 0) + r.amount_cents);
+        fundTransferByWeek.set(r.week_start, (fundTransferByWeek.get(r.week_start) ?? 0) + r.amount_cents);
       }
     }
 
@@ -423,6 +458,29 @@ Deno.serve(async (req) => {
     const today = nyTodayString();
     const currentWeekStart = weekStartOf(today);
     const lastCompleted = addDays(currentWeekStart, -7);
+
+    // Lock this week's set-aside (Model B, Dec 3, 2026): the first
+    // week-close run of a week snapshots the live amount + mode as that
+    // week's set-aside, so a mid-week change cannot move the current
+    // week's numbers. Insert-if-absent only — an existing snapshot is
+    // never overwritten. Best-effort: a missing table (pre-migration)
+    // fails silently and the week falls back to live values. This also
+    // covers the deploy transition: the first run after the redesign
+    // locks the current week's live set-aside in place.
+    // Limitation: the lock happens at the first run of the week, not at
+    // Sunday 00:00 exactly — a change made before the week's first run
+    // is captured by the snapshot. In practice the run happens on the
+    // first Home load of the week.
+    await supabaseAdmin.from('set_aside_week_snapshots').upsert(
+      { household_id: householdId, week_start: currentWeekStart, set_aside_cents: liveSetAsideCents, mode: liveSetAsideMode },
+      { onConflict: 'household_id,week_start', ignoreDuplicates: true },
+    );
+    // Mirror the insert in the in-memory map — but only when the week had
+    // no snapshot yet. An existing snapshot is the lock; overwriting it
+    // here with the live values would defeat the future-weeks rule.
+    if (!snapByWeek.has(currentWeekStart)) {
+      snapByWeek.set(currentWeekStart, { set_aside_cents: liveSetAsideCents, mode: liveSetAsideMode });
+    }
 
     const closeByWeek = new Map(closes.map((c: any) => [c.week_start, c]));
     const releaseByWeek = new Map(releases.map((r: any) => [r.week_start, r]));
@@ -806,19 +864,26 @@ Deno.serve(async (req) => {
       const P = debtRuleMissing ? Dws : debtRulePayment(debtRule, B, Dws);
       const result = computeWeek({ B, T, D: Dws, C: Math.max(0, Cnet), P, ...(!debtRuleMissing && debtRule?.mode === 'all' ? { uncappedDebtPayment: true } : {}) });
 
-      // Weekly set-aside (owner, Dec 1, 2026 — §3.9): the set-aside
-      // is the first slice of the week's budget, so the week's
-      // surplus is computed from the allowance NET of it — the same
-      // dollar is never credited twice. Only the week whose close
-      // opens the CURRENT week is netted: older weeks in a catch-up
-      // run are history (their surpluses were already released),
-      // and the set-aside is forward-only — a value set mid-week
-      // takes effect at the next week open. When the week overspent,
-      // earnedSurplus is already 0, so the netting changes nothing
-      // and the set-aside credit below still stands (see there).
+      // Weekly set-aside, Model B (owner, Dec 3, 2026 — §3.9 as redesigned):
+      // the set-aside is the first slice of the week's budget, so the week's
+      // surplus is computed from the allowance NET of it — the same dollar
+      // is never credited twice. Only the week whose close opens the CURRENT
+      // week is netted: older weeks in a catch-up run are history (their
+      // surpluses were already released). The amount netted is the TOP-UP
+      // for the new week — max(0, set-aside - manual transfers already made
+      // to the fund this week) — because a manual transfer already put that
+      // money in the fund, so the surplus only funds the remainder. The
+      // set-aside + mode come from the new week's snapshot (locked when the
+      // week opened), never the live values. When the week overspent,
+      // earnedSurplus is already 0, so the netting changes nothing and the
+      // set-aside credit below still stands (see there).
       const opensCurrentWeek = addDays(ws, 7) === currentWeekStart;
+      const currentSetAside = setAsideForWeek(currentWeekStart);
+      const currentTopUp = currentSetAside.mode === 'on'
+        ? Math.max(0, currentSetAside.amount - (fundTransferByWeek.get(currentWeekStart) ?? 0))
+        : 0;
       const earnedAfterSetAside = opensCurrentWeek
-        ? Math.max(0, result.earnedSurplus - setAsideCents)
+        ? Math.max(0, result.earnedSurplus - currentTopUp)
         : result.earnedSurplus;
 
       // Allowance outflows (owner, Dec 2, 2026 — allowance as a
@@ -908,30 +973,50 @@ Deno.serve(async (req) => {
             'debt_payments surplus delete');
         }
       }
-      // Weekly set-aside credit (owner, Dec 1, 2026 — §3.9): when
-      // this close opens the current week, credit the set-aside to
-      // the fund so it is available to tag against during the new
-      // week. Idempotent: the row is keyed by (household, kind
-      // 'set_aside', week_start) — a re-run finds it and skips, so
-      // the same week is never credited twice. The credit stands
-      // even when the week overspent (surplus $0 above): it was the
-      // week's budget allocation, and the surplus was already net
-      // of it, so the same dollar is never credited twice.
-      if (opensCurrentWeek && setAsideCents > 0) {
+      // Weekly set-aside credit, Model B (owner, Dec 3, 2026 — §3.9 as
+      // redesigned): when this close opens the current week, the fund
+      // holds the week's set-aside TARGET — manual transfers plus the
+      // top-up — so it is available to tag against during the new week.
+      // RECONCILED on every run, not insert-once: a manual transfer made
+      // after the week opened shrinks the top-up (the transfer already
+      // put that money in the fund), so the credit row is updated down
+      // to max(0, set-aside - transfers); a transfer reversed (or a
+      // set-aside raised for a later week) grows it back. The row is
+      // keyed by (household, kind 'set_aside', week_start), so the same
+      // week is never credited twice — the total for the week is always
+      // max(set-aside, transfers), never the sum. When the mode is off
+      // there is no credit (top-up 0). The credit stands even when the
+      // week overspent (surplus $0 above): it was the week's budget
+      // allocation, and the surplus was already net of it, so the same
+      // dollar is never credited twice.
+      // Edge: if purchases were already tagged against a higher cap and
+      // the credit shrinks, the remaining cap can go negative — the tag
+      // guard then refuses NEW tags, and existing tags stay. Honest, and
+      // it self-corrects as the fund recovers.
+      if (opensCurrentWeek) {
         const existingSetAside = await supabaseAdmin.from('fund_ledger')
-          .select('id').eq('household_id', householdId)
+          .select('id, amount_cents').eq('household_id', householdId)
           .eq('kind', 'set_aside').eq('week_start', currentWeekStart)
           .maybeSingle();
         check(existingSetAside, 'fund_ledger set-aside read');
         if (!existingSetAside.data) {
-          check(await supabaseAdmin.from('fund_ledger').insert({
-            household_id: householdId, kind: 'set_aside', amount_cents: setAsideCents,
-            week_start: currentWeekStart, note: `Weekly set-aside for week ${currentWeekStart}`, created_by: user.id,
-          }), 'fund_ledger set-aside insert');
+          if (currentTopUp > 0) {
+            check(await supabaseAdmin.from('fund_ledger').insert({
+              household_id: householdId, kind: 'set_aside', amount_cents: currentTopUp,
+              week_start: currentWeekStart, note: `Weekly set-aside for week ${currentWeekStart}`, created_by: user.id,
+            }), 'fund_ledger set-aside insert');
+            check(await supabaseAdmin.from('audit_log').insert({
+              household_id: householdId, actor: user.id, actor_name: 'admin',
+              action: 'Weekly set-aside credited',
+              detail: `Weekly set-aside ${currentTopUp} cents credited to the Extra Spending fund for week ${currentWeekStart}.`,
+            }), 'audit_log insert');
+          }
+        } else if (existingSetAside.data.amount_cents !== currentTopUp) {
+          check(await supabaseAdmin.from('fund_ledger').update({ amount_cents: currentTopUp }).eq('id', existingSetAside.data.id), 'fund_ledger set-aside update');
           check(await supabaseAdmin.from('audit_log').insert({
             household_id: householdId, actor: user.id, actor_name: 'admin',
-            action: 'Weekly set-aside credited',
-            detail: `Weekly set-aside ${setAsideCents} cents credited to the Extra Spending fund for week ${currentWeekStart}.`,
+            action: 'Weekly set-aside adjusted',
+            detail: `Weekly set-aside for week ${currentWeekStart} adjusted from ${existingSetAside.data.amount_cents} cents to ${currentTopUp} cents (manual transfers count toward the weekly target).`,
           }), 'audit_log insert');
         }
       }

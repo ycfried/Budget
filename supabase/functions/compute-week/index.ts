@@ -225,7 +225,7 @@ Deno.serve(async (req) => {
 
     const { data: household, error: hhErr } = await supabase
       .from('households')
-      .select('base_allowance_cents, weekly_set_aside_cents, created_at')
+      .select('base_allowance_cents, weekly_set_aside_cents, weekly_set_aside_mode, created_at')
       .eq('id', householdId)
       .single();
     if (hhErr || !household) return json({ error: 'household not found' }, 404);
@@ -286,30 +286,71 @@ Deno.serve(async (req) => {
     const closeByWeek = new Map(closes.map((c: any) => [c.week_start, c]));
     const thisClose = closeByWeek.get(weekStart);
 
-    // Weekly set-aside (owner, Dec 2, 2026 — spec §3.9): the week's
-    // spendable Available is the base less this week's debt payment
-    // less the set-aside. A closed week is frozen by its snapshot —
-    // today's set-aside never rewrites it — so only open weeks are
-    // netted. NULL (column not yet migrated) reads as 0: the old
-    // figure. The engine itself is untouched: only the two response
+    // Weekly set-aside, Model B (owner, Dec 3, 2026 — set-aside redesign):
+    // the set-aside is the WEEKLY TARGET going to Extra Spending, not an
+    // extra charge on top of manual moves. Manual "Add from Allowance"
+    // transfers count toward it: the week's total deduction for Extra
+    // Spending is max(set-aside, transfers), and the top-up still to come
+    // at the close is max(0, set-aside - transfers).
+    //
+    // Future weeks only: the amount + mode in effect when the week STARTED
+    // is locked for that whole week (set_aside_week_snapshots, written by
+    // week-close when the week opens). A mid-week change only affects the
+    // NEXT week — it can never push the current week negative. No snapshot
+    // row (pre-redesign week, or the table not yet migrated) falls back to
+    // the live household values. A snapshot amount of 0 is a genuine $0,
+    // NOT "unset": the table is new, so there are no legacy 0 rows — only
+    // a missing row (or a NULL column) falls back. A closed week is frozen
+    // by its own snapshot — today's set-aside never rewrites it — so only
+    // open weeks are netted.
+    //
+    // On/off: mode 'off' means no automatic weekly amount (the amount
+    // stays saved); manual transfers still work and still leave the
+    // allowance. The engine itself is untouched: only the two response
     // fields below are netted, so earnedSurplus / newDebt (which
     // week-close reads from the engine directly) never see the
     // set-aside here — week-close nets the surplus itself (PR #131),
     // exactly once.
-    const setAsideCents = thisClose ? 0 : Math.max(0, household.weekly_set_aside_cents ?? 0);
+    let setAsideSnap: { set_aside_cents?: number | null; mode?: string | null } | null = null;
+    if (!thisClose) {
+      const snapRes = await supabase
+        .from('set_aside_week_snapshots')
+        .select('set_aside_cents, mode')
+        .eq('household_id', householdId)
+        .eq('week_start', weekStart)
+        .maybeSingle();
+      if (!snapRes.error && snapRes.data) setAsideSnap = snapRes.data;
+    }
+    // The mode for this week: snapshot first, live household second,
+    // 'on' when the column is not yet migrated. A closed week reads as
+    // 'off' (its set-aside is 0 below, frozen).
+    const setAsideMode = thisClose
+      ? 'off'
+      : setAsideSnap?.mode ?? household.weekly_set_aside_mode ?? 'on';
+    const setAsideOn = setAsideMode === 'on';
+    // The set-aside TARGET for this week: 0 for a closed week or when the
+    // mode is off; the snapshot amount when the week has one (0 is real);
+    // else the live household amount.
+    const setAsideCents = !setAsideOn
+      ? 0
+      : setAsideSnap?.set_aside_cents != null
+      ? Math.max(0, setAsideSnap.set_aside_cents)
+      : Math.max(0, household.weekly_set_aside_cents ?? 0);
 
     // Allowance outflows this week (owner, Dec 2, 2026 — allowance
     // as a funding source): a manual debt payment from the allowance
     // (debt_payments source 'allowance') and a one-time transfer to
     // the Extra Spending fund (fund_ledger kind
     // 'allowance_transfer') both leave this week's allowance the
-    // moment they are tapped, so they are deducted from the two
-    // response fields below exactly like the set-aside — and only
-    // for open weeks (a closed week is frozen by its snapshot).
-    // The engine itself is untouched, same as the set-aside:
-    // week-close nets the surplus itself, exactly once. A missing
-    // table means 0, the old figure.
-    let allowanceOutCents = 0;
+    // moment they are tapped — and only for open weeks (a closed week
+    // is frozen by its snapshot). The engine itself is untouched,
+    // same as the set-aside: week-close nets the surplus itself,
+    // exactly once. A missing table means 0, the old figure.
+    // Model B split: only the fund transfers count toward the
+    // set-aside target. A manual debt payment goes to the debt fund,
+    // never to Extra Spending, so it never counts toward the target.
+    let fundTransferCents = 0;
+    let debtAllowanceCents = 0;
     if (!thisClose) {
       const allowPayRes = await supabase
         .from('debt_payments')
@@ -318,7 +359,7 @@ Deno.serve(async (req) => {
         .eq('source', 'allowance')
         .eq('week_start', weekStart);
       if (!allowPayRes.error) {
-        allowanceOutCents += (allowPayRes.data ?? []).reduce((s: number, p: any) => s + (p.amount_cents ?? 0), 0);
+        debtAllowanceCents += (allowPayRes.data ?? []).reduce((s: number, p: any) => s + (p.amount_cents ?? 0), 0);
       }
       const allowTrRes = await supabase
         .from('fund_ledger')
@@ -327,9 +368,16 @@ Deno.serve(async (req) => {
         .eq('kind', 'allowance_transfer')
         .eq('week_start', weekStart);
       if (!allowTrRes.error) {
-        allowanceOutCents += (allowTrRes.data ?? []).reduce((s: number, r: any) => s + (r.amount_cents ?? 0), 0);
+        fundTransferCents += (allowTrRes.data ?? []).reduce((s: number, r: any) => s + (r.amount_cents ?? 0), 0);
       }
     }
+    const allowanceOutCents = fundTransferCents + debtAllowanceCents;
+    // Model B deduction: the top-up still to come at the close, plus
+    // what already left the allowance. Total = max(set-aside,
+    // transfers) + debt payments from the allowance when ON; just the
+    // outflows when OFF (the target is already 0 then).
+    const setAsideRemainingCents = setAsideOn ? Math.max(0, setAsideCents - fundTransferCents) : 0;
+    const totalAllowanceDeductionCents = setAsideRemainingCents + allowanceOutCents;
 
     // Temporary increases for the requested week (server-side).
     const { data: temps, error: tempErr } = await supabase
@@ -638,14 +686,21 @@ Deno.serve(async (req) => {
     // is visible instead of silent.
     return json({
       week_start: weekStart,
-      base_available_cents: result.baseAvailable - setAsideCents - allowanceOutCents,
+      base_available_cents: result.baseAvailable - totalAllowanceDeductionCents,
       temp_cents: result.T,
       carried_debt_cents: result.D,
       debt_payment_cents: result.debtPayment,
       charges_cents: result.C,
-      available_cents: result.available - setAsideCents - allowanceOutCents,
+      available_cents: result.available - totalAllowanceDeductionCents,
       weekly_set_aside_cents: setAsideCents,
       allowance_out_cents: allowanceOutCents,
+      // Model B (Dec 3, 2026): the top-up still to come at the close, and
+      // the manual moves already counting toward the target. The app's
+      // Weekly sheet shows ONE set-aside row for the target
+      // (weekly_set_aside_cents) with the already-moved amount
+      // (allowance_to_fund_cents) noted inside it — not a second deduction.
+      set_aside_remaining_cents: setAsideRemainingCents,
+      allowance_to_fund_cents: fundTransferCents,
       week_locked: weekLocked,
       pending_refund_excluded_cents: pendingExcluded,
       unlinked_excess_cents: unlinkedExcessCents,
