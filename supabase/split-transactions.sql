@@ -321,18 +321,18 @@ grant execute on function public.get_transaction_split(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------
 -- 5. decide_split_refund_review(p_review_item_id, p_destination)
--- returns void. Membership-checked (any household member may
--- decide — the contract names membership, not admin), row-locked
+-- returns void. ADMIN-ONLY (R-P8, Dec 3, 2026 — was member-gated;
+-- money decisions follow the app's admin-only pattern), row-locked
 -- (P2-B9 pattern), pending-only. Records the decision; the DECIDED
 -- refund then nets against the chosen destination in the math (see
 -- header netting rule). A decided item is final: no un-decide path.
 -- ---------------------------------------------------------------------
-create or replace function public.decide_split_refund_review(p_review_item_id uuid, p_destination text)
-returns void
-language plpgsql
-security definer
-set search_path = public
-as $$
+CREATE OR REPLACE FUNCTION public.decide_split_refund_review(p_review_item_id uuid, p_destination text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
 declare
   v_item public.split_refund_review_items%rowtype;
 begin
@@ -343,19 +343,23 @@ begin
   select * into v_item from public.split_refund_review_items where id = p_review_item_id for update;
   if not found then raise exception 'review item not found'; end if;
   if v_item.status <> 'pending' then raise exception 'review item is not pending'; end if;
+  -- R-P8 (Dec 3, 2026): deciding a split refund is a money
+  -- decision — admin-only, like the other money decisions
+  -- (resolve_p2p_review_item, resolve_duplicate_candidate).
+  -- Was member-gated only ("not a household member").
   if not exists (select 1 from public.household_members
-                 where household_id = v_item.household_id and user_id = auth.uid()) then
-    raise exception 'not a household member';
+                 where household_id = v_item.household_id and user_id = auth.uid() and role = 'admin') then
+    raise exception 'admin only';
   end if;
   update public.split_refund_review_items
      set status = 'decided', decided_destination = p_destination, decided_at = now()
    where id = p_review_item_id;
   insert into public.audit_log (household_id, actor, actor_name, action, detail)
-    values (v_item.household_id, auth.uid(), 'member', 'Split refund review decided',
+    values (v_item.household_id, auth.uid(), 'admin', 'Split refund review decided',
             'Refund of ' || v_item.amount_cents::text || ' cents decided to come off '
             || p_destination || ' (review item ' || p_review_item_id::text || ').');
 end;
-$$;
+$function$;
 revoke execute on function public.decide_split_refund_review(uuid, text) from public;
 grant execute on function public.decide_split_refund_review(uuid, text) to authenticated;
 

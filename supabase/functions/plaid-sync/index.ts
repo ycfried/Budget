@@ -1023,6 +1023,18 @@ Deno.serve(async (req) => {
     } catch (e) {
       console.error('plaid-sync: identical-charge backstop failed (best-effort):', (e as Error)?.message ?? e);
     }
+    // Stale-provisional sweep (Dec 3, 2026, I-F4b): a Plaid pending
+    // row that never posts and never gets a removed[] signal is a
+    // permanent zombie. The SQL sweeps provisional Plaid rows older
+    // than 30 days with no posted match (and no email corroboration,
+    // pending duplicate, or live linked refund) to reversed. Runs
+    // once per successful sync; best-effort, never fails the sync.
+    try {
+      const { error: sweepErr } = await supabaseAdmin.rpc('sweep_stale_provisional_transactions', { p_household_id: householdId });
+      if (sweepErr) console.error('plaid-sync: stale-provisional sweep failed (best-effort):', sweepErr.message ?? sweepErr);
+    } catch (e) {
+      console.error('plaid-sync: stale-provisional sweep failed (best-effort):', (e as Error)?.message ?? e);
+    }
     await releaseLock?.();
     return json({
       added, updated, reversed, skipped, skipped_by_reason: skipReasons,

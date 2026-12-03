@@ -77,9 +77,15 @@ if (code) {
     if (error) { msg.textContent = 'This reset link could not be used. Request a new one from the sign-in screen.'; msg.classList.add('error'); }
   };
   // A ?code= is single-use: give the app first shot at it, and run the
-  // web exchange 2s later as the fallback (app not installed). The
-  // exchange itself is unchanged.
-  if (appUrl) { setTimeout(exchange, 2000); } else { await exchange(); }
+  // web exchange as the fallback (app not installed) ONLY while this
+  // page is still visible. When the app opens, Safari backgrounds
+  // this page (document.hidden), so a hidden page after 2s means the
+  // app took the code — the web exchange must not fire and race it
+  // (Dec 3, 2026, A-P14: the old unconditional 2s timer raced the
+  // app for the single-use code). A visible page after 2s means the
+  // app is not installed, so exchanging here is safe. The exchange
+  // itself is unchanged.
+  if (appUrl) { setTimeout(() => { if (!document.hidden) void exchange(); }, 2000); } else { await exchange(); }
 }
 const wireToggle = (btnId, inputId) => {
   $(btnId)?.addEventListener('click', (e) => {

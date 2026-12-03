@@ -212,8 +212,28 @@ Deno.serve(async (req) => {
       // needs a manual cleanup (logged loudly below via fail()).
       const { error: retryErr } = await admin
         .from('household_members').delete().eq('user_id', user.id);
-      if (retryErr) return await fail('membership-delete', retryErr.message);
+      if (retryErr) {
+        // A-P26 (Dec 3, 2026): the membership-delete failure branch
+        // used to return without revoking anything — the household
+        // kept a live invite code even though its only member's auth
+        // user is gone. Revoke every invite code first (best-effort,
+        // same as the household-cleanup failure path below) so
+        // nobody can join the orphaned household and read its data.
+        for (const hid of householdIds) {
+          const { error: revokeErr } = await admin.from('households')
+            .update({ invite_code: null }).eq('id', hid);
+          if (revokeErr) console.error('delete-account: invite-code revoke failed for orphaned household', hid, revokeErr.message);
+        }
+        return await fail('membership-delete', retryErr.message);
+      }
     }
+    // A-P27 (Dec 3, 2026): the caller's push tokens die with the
+    // account. Best-effort (a token for a deleted user can never be
+    // targeted again — push-notify builds recipients from current
+    // members — but a stale row would keep the device registered).
+    const { error: delTokErr } = await admin
+      .from('push_tokens').delete().eq('user_id', user.id);
+    if (delTokErr) console.error('delete-account: push-token delete failed (best-effort):', delTokErr.message);
     // Delete any household left with no members. A failure here used
     // to be swallowed; it is now fatal, because leaving an emptied
     // household behind with a live invite code would expose its data

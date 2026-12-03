@@ -127,7 +127,7 @@ begin
   end if;
   return v_count;
 end;
-$function$
+$function$;
 
 -- §2 merge_bank_email_pair: I-F4(a).
 CREATE OR REPLACE FUNCTION public.merge_bank_email_pair(p_bank_id uuid, p_email_id uuid, p_reason text)
@@ -216,7 +216,7 @@ begin
           || ' cents). Email row excluded, not deleted.');
   return p_email_id;
 end;
-$function$
+$function$;
 
 -- §3 resolve_duplicate_candidate: I-F4(a).
 CREATE OR REPLACE FUNCTION public.resolve_duplicate_candidate(p_candidate_id uuid, p_action text, p_note text, p_remember_alias boolean DEFAULT false, p_confirm_closed_week boolean DEFAULT false)
@@ -339,7 +339,7 @@ begin
   end if;
   raise exception 'unknown action: % (expected merge or separate)', p_action;
 end;
-$function$
+$function$;
 
 -- §4 sweep_stale_provisional_transactions (NEW): I-F4(b).
 CREATE OR REPLACE FUNCTION public.sweep_stale_provisional_transactions(p_household_id uuid DEFAULT NULL::uuid, p_days integer DEFAULT 30)
@@ -405,7 +405,7 @@ begin
   get diagnostics v_count = row_count;
   return v_count;
 end;
-$function$
+$function$;
 revoke execute on function public.sweep_stale_provisional_transactions(uuid, integer) from public;
 grant execute on function public.sweep_stale_provisional_transactions(uuid, integer) to service_role;
 
@@ -442,7 +442,7 @@ begin
             'Refund of ' || v_item.amount_cents::text || ' cents decided to come off '
             || p_destination || ' (review item ' || p_review_item_id::text || ').');
 end;
-$function$
+$function$;
 
 -- §6 resolve_p2p_review_item: R-P10.
 CREATE OR REPLACE FUNCTION public.resolve_p2p_review_item(p_item_id uuid, p_method text)
@@ -500,7 +500,7 @@ begin
          resolved_by = auth.uid(), resolved_at = now()
    where id = p_item_id;
 end;
-$function$
+$function$;
 
 -- §7 create_household: A-N3.
 -- NOTE: removing the parameter default requires DROP first
@@ -540,7 +540,7 @@ begin
             'Created via create_household RPC; creator is admin and owner.');
   return new_id;
 end;
-$function$
+$function$;
 revoke execute on function public.create_household(text) from public;
 grant execute on function public.create_household(text) to authenticated;
 
@@ -598,7 +598,7 @@ begin
             'Removed ' || coalesce(v_name, 'a member')
             || ' from the household. They can no longer see the household.');
 end;
-$function$
+$function$;
 
 -- §9 I-F6: plain NON-UNIQUE dedupe_hash index (dedupe-fix.sql
 -- already declares it; it was never applied live). Deliberately NOT

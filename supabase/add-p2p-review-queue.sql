@@ -93,13 +93,12 @@ grant select on public.p2p_review_items to authenticated;
 -- the merchant is never asked about again. A method stamps the row
 -- and teaches future rows; 'not_p2p' teaches "never flag this
 -- merchant" and leaves the row unstamped. Returns void.
-create or replace function public.resolve_p2p_review_item(
-  p_item_id uuid, p_method text)
-returns void
-language plpgsql
-security definer
-set search_path = public
-as $$
+CREATE OR REPLACE FUNCTION public.resolve_p2p_review_item(p_item_id uuid, p_method text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
 declare
   v_item public.p2p_review_items%rowtype;
   v_tx public.transactions%rowtype;
@@ -118,6 +117,13 @@ begin
   end if;
   select * into v_tx from public.transactions where id = v_item.transaction_id;
   if not found then raise exception 'transaction not found'; end if;
+  -- R-P10 (Dec 3, 2026): the transaction must belong to the
+  -- caller's household. The def previously fetched it by id only,
+  -- so a crafted item id could stamp a row in another household
+  -- (and teach a rule there).
+  if v_tx.household_id <> v_item.household_id then
+    raise exception 'transaction belongs to another household';
+  end if;
   -- Teach the rule (pattern = the merchant as stored; exact match;
   -- display name unchanged). A later answer for the same merchant
   -- overwrites the method; other rule fields (fixed kind, rename)
@@ -142,7 +148,7 @@ begin
          resolved_by = auth.uid(), resolved_at = now()
    where id = p_item_id;
 end;
-$$;
+$function$;
 revoke execute on function public.resolve_p2p_review_item(uuid, text) from public;
 grant execute on function public.resolve_p2p_review_item(uuid, text) to authenticated;
 
