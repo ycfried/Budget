@@ -2105,15 +2105,21 @@ public enum ExpenseFrequency: String, Codable, CaseIterable, Sendable {
     /// Grouped for the Recurring Expenses list (owner, Dec 2, 2026 —
     /// "sort out expenses by yearly.. monthly etc."): longest
     /// period first — Yearly, Monthly, Quarterly, Weekly, One-Time —
-    /// and alphabetical by name inside each group. Only groups with
-    /// rows are returned. Order only — the totals sum all rows
-    /// regardless, so Monthly Total and Weekly Impact are unchanged.
+    /// and amount HIGH-TO-LOW inside each group (owner, Dec 2, 2026 —
+    /// FIX 6; the name breaks ties so the order is deterministic).
+    /// Within a group the frequency is shared, so per-occurrence
+    /// order equals weekly order. Only groups with rows are
+    /// returned. Order only — the totals sum all rows regardless,
+    /// so Monthly Total and Weekly Impact are unchanged.
     public static func grouped(_ expenses: [RecurringExpense]) -> [(frequency: ExpenseFrequency, expenses: [RecurringExpense])] {
         var byFrequency: [ExpenseFrequency: [RecurringExpense]] = [:]
         for expense in expenses { byFrequency[expense.frequency, default: []].append(expense) }
         return groupedOrder.compactMap { frequency in
             guard var rows = byFrequency[frequency], !rows.isEmpty else { return nil }
-            rows.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            rows.sort {
+                if $0.amountCents != $1.amountCents { return $0.amountCents > $1.amountCents }
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
             return (frequency, rows)
         }
     }

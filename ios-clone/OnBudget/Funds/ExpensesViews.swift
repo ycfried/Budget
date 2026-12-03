@@ -140,9 +140,13 @@ public struct ExpensesListView: View {
     /// (see the viewModel note above), never the presentation-time
     /// snapshot — the snapshot can predate the expenses load, and
     /// a stale list would never catch up while open. Once loaded
-    /// the two are the same rows.
+    /// the two are the same rows. One-time expenses are excluded
+    /// (owner, Dec 2, 2026 — FIX 6): this is the Recurring
+    /// Expenses list, and one-time rows contribute $0 to the
+    /// Monthly Total and Weekly Impact below, so the totals are
+    /// unchanged — display only.
     private var displayedExpenses: [RecurringExpense] {
-        viewModel.liveExpenses
+        viewModel.liveExpenses.filter { $0.frequency != .oneTime }
     }
 
     /// The monthly cost of all the expenses together — the figure
@@ -217,9 +221,9 @@ public struct ExpensesListView: View {
                             VStack(spacing: 0) {
                                 // Owner, Dec 2, 2026 — the rows are
                                 // grouped by frequency, longest first
-                                // (Yearly, Monthly, Quarterly, Weekly,
-                                // One-Time), alphabetical inside each
-                                // group, with a small header per group —
+                                // (Yearly, Monthly, Quarterly, Weekly),
+                                // amount high-to-low inside each group
+                                // (FIX 6), with a small header per group —
                                 // the yearly row used to sit in the
                                 // middle of the monthlies. Order only:
                                 // the totals above sum all rows.

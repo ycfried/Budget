@@ -3499,6 +3499,23 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// shows here under the field, like the Funds page's
     /// setAsideError — the field is a draft until Apply is tapped.
     @State private var setAsideError: String?
+    /// The weekly Savings plan: how much the user plans to put in
+    /// savings each week (owner, Dec 2, 2026 — FIX 7). PLANNING-ONLY:
+    /// it comes off the suggested allowance like the set-aside, but
+    /// there is no savings pot on the app — no server write, no fund,
+    /// no ledger. The field is a draft; Apply writes the stored
+    /// value (amendment, Dec 2, 2026 — "With an apply button as
+    /// well"). Empty means $0.
+    @State private var savingsPlanText = ""
+    /// The last APPLIED Savings amount, in cents — the stored value
+    /// Apply compares against. Always known (read synchronously
+    /// from UserDefaults at open; missing/empty means $0), unlike
+    /// the set-aside's last-synced value, which is unknown until
+    /// the server answers.
+    @State private var lastAppliedSavingsPlanCents: Int = 0
+    /// The Savings Apply error: an invalid amount or an unchanged
+    /// amount shows here under the field.
+    @State private var savingsPlanError: String?
     /// The ⓘ in the card header opens the formula explanation.
     @State private var showFormulaInfo = false
     /// The ⓘ beside Recurring Expenses opens the tagged-expenses
@@ -3533,6 +3550,12 @@ public struct WeeklyBudgetCalculatorContent: View {
         let prefix = "hb-budget-calc-\(householdId.uuidString)-"
         self._charityText = State(initialValue: defaults.string(forKey: prefix + "charity") ?? "")
         self._weeklySavingsText = State(initialValue: defaults.string(forKey: prefix + "weekly-savings") ?? "")
+        // Weekly Savings plan (owner, Dec 2, 2026 — FIX 7): the
+        // field opens on the last APPLIED value, and the guard
+        // compares against it — missing/empty means $0 planned.
+        let savedSavingsPlan = defaults.string(forKey: prefix + "savings-plan") ?? ""
+        self._savingsPlanText = State(initialValue: savedSavingsPlan)
+        self._lastAppliedSavingsPlanCents = State(initialValue: MoneyFormat.parseDollarsStrict(savedSavingsPlan) ?? 0)
         if let raw = defaults.string(forKey: prefix + "lifestyle"),
            let saved = LifestyleHoldback(rawValue: raw) {
             self._lifestyle = State(initialValue: saved)
@@ -3560,6 +3583,8 @@ public struct WeeklyBudgetCalculatorContent: View {
         // live per device (see the note in `save()`).
         charityText = defaults.string(forKey: key("charity")) ?? ""
         weeklySavingsText = defaults.string(forKey: key("weekly-savings")) ?? ""
+        savingsPlanText = defaults.string(forKey: key("savings-plan")) ?? ""
+        lastAppliedSavingsPlanCents = MoneyFormat.parseDollarsStrict(savingsPlanText) ?? 0
         if let raw = defaults.string(forKey: key("lifestyle")),
            let saved = LifestyleHoldback(rawValue: raw) {
             lifestyle = saved
@@ -3581,6 +3606,10 @@ public struct WeeklyBudgetCalculatorContent: View {
         // this build (see supabase/calculator-income.sql).
         defaults.set(charityText, forKey: key("charity"))
         defaults.set(weeklySavingsText, forKey: key("weekly-savings"))
+        // The Savings plan draft is NOT saved here (owner, Dec 2,
+        // 2026 — FIX 7 amendment): the stored value only changes
+        // on Apply (see savingsPlanSaveTapped), so typing never
+        // persists it — the draft lives in state until Apply.
         defaults.set(lifestyle.rawValue, forKey: key("lifestyle"))
         defaults.set(customHoldbackText, forKey: key("custom-holdback"))
         defaults.set(householdSize, forKey: key("household-size"))
@@ -3626,8 +3655,10 @@ public struct WeeklyBudgetCalculatorContent: View {
     // (monthly income − expected charity − recurring charges)
     // spread over the year's 52 weeks (monthly × 12/52) = weekly
     // amount before lifestyle; the lifestyle holdback is then
-    // kept back; then the weekly Savings set-aside comes off
-    // (owner, Dec 1, 2026 — Savings is a spending fund). (The old
+    // kept back; then the weekly set-aside for Extra Spending and
+    // the planned weekly Savings both come off (owner, Dec 1, 2026
+    // — the set-aside feeds a spending fund; Dec 2, 2026 — FIX 7:
+    // the Savings plan is planning-only, no pot on the app). (The old
     // ÷ 4.33 divisor read $36.95/wk for $160/mo instead of $36.92
     // — owner, Nov 26, 2026.)
     // Household-size scaling
@@ -3640,6 +3671,11 @@ public struct WeeklyBudgetCalculatorContent: View {
     // divided by the household size. If the owner wants size to
     // multiply a single-person baseline instead, that is a one-line
     // change to `suggestedWeeklyCents`.
+    //
+    // The set-aside and the Savings plan (owner, Dec 2, 2026 —
+    // FIX 7): both come off after the holdback — the set-aside
+    // feeds the Extra Spending fund (server, Apply), the Savings
+    // plan is planning-only (per-device, Apply, no pot on the app).
 
     private var monthlyIncomeCents: Int {
         incomeItems.reduce(0) { $0 + $1.monthlyCents }
@@ -3683,8 +3719,16 @@ public struct WeeklyBudgetCalculatorContent: View {
         MoneyFormat.parseDollarsStrict(weeklySavingsText) ?? 0
     }
 
+    /// The planned weekly Savings, in cents (owner, Dec 2, 2026 —
+    /// FIX 7): parsed from the TYPED value, so the suggestion
+    /// previews live as he types — the stored value only changes
+    /// on Apply (amendment). Empty means $0.
+    private var savingsPlanCents: Int {
+        MoneyFormat.parseDollarsStrict(savingsPlanText) ?? 0
+    }
+
     private var suggestedWeeklyCents: Int {
-        Int((Double(weeklyBeforeHoldbackCents) * (1.0 - holdbackPercent / 100.0)).rounded()) - weeklySavingsCents
+        Int((Double(weeklyBeforeHoldbackCents) * (1.0 - holdbackPercent / 100.0)).rounded()) - weeklySavingsCents - savingsPlanCents
     }
 
     private var perPersonCents: Int {
@@ -3807,6 +3851,8 @@ public struct WeeklyBudgetCalculatorContent: View {
                                 .id(TourAnchor.calcCharity)
                             Divider()
                             savingsSection
+                            Divider()
+                            savingsPlanSection
                         }
                     }
                     // Owner, Nov 26, 2026 (Calculator item 1): the
@@ -3857,7 +3903,7 @@ public struct WeeklyBudgetCalculatorContent: View {
         .alert(TitleCase.apply(to: "Weekly Allowance Calculator"), isPresented: $showFormulaInfo) {
             Button("OK") {}
         } message: {
-            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the lifestyle holdback is kept back, then the amount you set aside for \(fundName) each week comes off. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
+            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the lifestyle holdback is kept back, then the amount you set aside for \(fundName) each week comes off, and the amount you plan to save each week. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
         }
     }
 
@@ -4076,16 +4122,21 @@ public struct WeeklyBudgetCalculatorContent: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("About recurring expenses")
             }
-            if liveExpenses.isEmpty {
+            // Owner, Dec 2, 2026 — FIX 6: one-time expenses don't
+            // show here — this is the Recurring Expenses card. They
+            // contribute $0 to the monthly total (monthlyFactor 0),
+            // so excluding them changes no math — display only.
+            let recurringExpenses = liveExpenses.filter { $0.frequency != .oneTime }
+            if recurringExpenses.isEmpty {
                 FundsMuted("No expenses yet — create one below, or tag a transaction as an Expense.")
             } else {
                 // Owner, Dec 2, 2026 — grouped by frequency like
                 // the Recurring Expenses list sheet (ExpensesViews):
-                // longest first (Yearly, Monthly, Quarterly, Weekly,
-                // One-Time), alphabetical inside each group, with a
-                // small header per group. Order only: the Monthly
+                // longest first (Yearly, Monthly, Quarterly, Weekly),
+                // amount high-to-low inside each group (FIX 6), with
+                // a small header per group. Order only: the Monthly
                 // Total below sums all rows.
-                let groups = ExpenseFrequency.grouped(liveExpenses)
+                let groups = ExpenseFrequency.grouped(recurringExpenses)
                 ForEach(groups.indices, id: \.self) { groupIndex in
                     let group = groups[groupIndex]
                     FrequencySectionHeader(group.frequency.displayName)
@@ -4707,6 +4758,62 @@ public struct WeeklyBudgetCalculatorContent: View {
                 setAsideError = "Couldn't save the amount — try again."
             }
         }
+    }
+
+    /// The planned weekly Savings (owner, Dec 2, 2026 — FIX 7,
+    /// with the Apply amendment): money the user plans to SAVE,
+    /// not spend — distinct from the set-aside above, which feeds
+    /// the Extra Spending fund for random spending. Planning-only:
+    /// no server write, no fund. The field is a draft until Apply;
+    /// the suggestion previews live from the typed value. The
+    /// helper line above the field (not a "comes off" line, like
+    /// the set-aside's) and the missing fund keep the two from
+    /// reading as duplicates.
+    private var savingsPlanSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Savings")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(DesignTokens.ink)
+            FundsMuted("How much you want to put in savings each week.")
+            HStack(spacing: 10) {
+                DollarTextField(text: $savingsPlanText, placeholder: "0.00", maxWidth: .infinity, minHeight: 48)
+                FundsEditorPrimaryButton("Apply") {
+                    savingsPlanSaveTapped()
+                }
+                .frame(minHeight: 48)
+            }
+            if let savingsPlanError {
+                FundsErrorBox(savingsPlanError)
+            }
+        }
+    }
+
+    /// Apply for the planned weekly Savings (owner, Dec 2, 2026 —
+    /// FIX 7 amendment): the set-aside's Apply pattern, adapted —
+    /// validate (empty means $0, the Calculator's rule), "already
+    /// the amount" guard against the last APPLIED value, then write
+    /// the stored value to UserDefaults (per-device; never the
+    /// server) and toast. A UserDefaults write has no failure path,
+    /// so the error box covers the validation and unchanged cases.
+    private func savingsPlanSaveTapped() {
+        let trimmed = savingsPlanText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cents: Int
+        if trimmed.isEmpty {
+            cents = 0
+        } else if let parsed = MoneyFormat.parseDollarsStrict(savingsPlanText), parsed >= 0 {
+            cents = parsed
+        } else {
+            savingsPlanError = "Enter a valid amount."
+            return
+        }
+        guard lastAppliedSavingsPlanCents != cents else {
+            savingsPlanError = "That is already the amount you plan to save each week."
+            return
+        }
+        savingsPlanError = nil
+        UserDefaults.standard.set(savingsPlanText, forKey: key("savings-plan"))
+        lastAppliedSavingsPlanCents = cents
+        viewModel.toast = Toast(message: "Savings amount saved.", kind: .success)
     }
 
     private var lifestyleSection: some View {

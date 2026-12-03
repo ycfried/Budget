@@ -16,7 +16,7 @@ final class CalculatorFixesTests: XCTestCase {
 
     // MARK: - Item 1: expenses grouped by frequency
 
-    func testExpensesGroupedYearlyFirstThenMonthlyAlphabetical() {
+    func testExpensesGroupedYearlyFirstThenMonthlyAmountDescending() {
         let rows = [
             expense(name: "BGE", amount: 29200, frequency: .monthly),
             expense(name: "ERIE INSURANCE", amount: 198600, frequency: .yearly),
@@ -27,11 +27,26 @@ final class CalculatorFixesTests: XCTestCase {
         let groups = ExpenseFrequency.grouped(rows)
         XCTAssertEqual(groups.map(\.frequency), [.yearly, .monthly])
         XCTAssertEqual(groups[0].expenses.map(\.name), ["ERIE INSURANCE"])
+        // Owner, Dec 2, 2026 — FIX 6: amount high-to-low inside
+        // each group (was alphabetical).
         XCTAssertEqual(groups[1].expenses.map(\.name),
-                       ["BGE", "MORTGAGE", "T-Mobile", "TIDEWATER PROPERTY MANAGEMENT"])
+                       ["MORTGAGE", "BGE", "TIDEWATER PROPERTY MANAGEMENT", "T-Mobile"])
         // The sort is order-only: the monthly total is unchanged.
         XCTAssertEqual(rows.reduce(0) { $0 + $1.monthlyCents }, 363510)
         XCTAssertEqual(groups.flatMap(\.expenses).reduce(0) { $0 + $1.monthlyCents }, 363510)
+    }
+
+    func testExpensesGroupedSameAmountFallsBackToName() {
+        // The tiebreak: equal amounts in a group stay alphabetical,
+        // so the order is deterministic.
+        let rows = [
+            expense(name: "BETA", amount: 10000, frequency: .monthly),
+            expense(name: "ALPHA", amount: 10000, frequency: .monthly),
+            expense(name: "GAMMA", amount: 20000, frequency: .monthly),
+        ]
+        let groups = ExpenseFrequency.grouped(rows)
+        XCTAssertEqual(groups.map(\.frequency), [.monthly])
+        XCTAssertEqual(groups[0].expenses.map(\.name), ["GAMMA", "ALPHA", "BETA"])
     }
 
     func testExpensesGroupedAllFrequenciesInOrder() {
