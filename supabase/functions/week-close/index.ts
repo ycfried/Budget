@@ -540,12 +540,27 @@ Deno.serve(async (req) => {
       // wins over any later override, so closing a week freezes the
       // override that was in force when it closed, and a later
       // override does not rewrite a closed week.
+      // Dec 2, 2026 (debt-inflation incident): a snapshot of 0 is
+      // NOT a real policy — it is the DEFAULT 0 the snapshot-columns
+      // migration (PR #147) wrote for rows that never had a
+      // snapshot. A 0 snapshot must fall through to override /
+      // household / default exactly like NULL, or the walk
+      // recomputes the week with a $0 allowance and turns every
+      // charge into new debt (live debt $4.34 -> $1,576.72). A
+      // genuine non-zero snapshot still wins. If the household base
+      // itself is genuinely 0 the fallback yields 0 anyway, so the
+      // guard is safe. Snapshot columns must default to NULL, never
+      // 0, so "no snapshot" stays distinguishable from
+      // "intentionally 0" (see
+      // supabase/week-closes-snapshot-zero-backfill.sql).
       const snap = closeByWeek.get(ws);
+      const snapB = snap?.base_allowance_cents;
+      const snapT = snap?.temp_increase_cents;
       return {
         // F-32 (build 64): a NULL household base means "unset" — the
         // $375 default applies until the admin sets a value.
-        B: snap && snap.base_allowance_cents != null ? snap.base_allowance_cents : overrideByWeek.has(ws) ? overrideByWeek.get(ws)! : household.base_allowance_cents ?? 37500,
-        T: snap && snap.temp_increase_cents != null ? snap.temp_increase_cents : overrideByWeek.has(ws) ? 0 : tempSum(ws),
+        B: snapB != null && snapB !== 0 ? snapB : overrideByWeek.has(ws) ? overrideByWeek.get(ws)! : household.base_allowance_cents ?? 37500,
+        T: snapT != null && snapT !== 0 ? snapT : overrideByWeek.has(ws) ? 0 : tempSum(ws),
       };
     };
 
