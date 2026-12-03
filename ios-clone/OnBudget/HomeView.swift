@@ -175,6 +175,13 @@ public final class HomeViewModel: ObservableObject {
     /// when the load finishes.
     private var refreshTask: Task<Void, Never>?
 
+    /// The refresh generation (Dec 3, 2026 — H-N3): bumped at the
+    /// start of every performRefresh. The detached week-close task
+    /// captures the generation it launched under and only assigns
+    /// its re-fetched week when no newer refresh has started since
+    /// — a slow close must never overwrite a fresher week's numbers.
+    private var refreshGeneration = 0
+
     /// True once the dashboard has loaded (or failed) — every
     /// section has left the initial `.loading` state. The boot
     /// preload uses it to know when Home is ready to show.
@@ -315,6 +322,12 @@ public final class HomeViewModel: ObservableObject {
         // Build 140 (Home slow load): the reveal stamps below are
         // timed against this start — see logReady.
         let loadStart = Date()
+        // Dec 3, 2026 — H-N3: the detached week-close task below
+        // captures this generation and only assigns its week when
+        // no newer refresh has started since — a slow close must
+        // never overwrite a fresher week's numbers.
+        refreshGeneration += 1
+        let generation = refreshGeneration
         // Keep last-known values on screen during a refresh (owner,
         // Nov 16, 2026 — build 38): only sections with no value yet
         // show skeletons. A refresh never blanks loaded cards.
@@ -345,6 +358,11 @@ public final class HomeViewModel: ObservableObject {
             if await appState.runWeekCloseIfDue() {
                 do {
                     let result = try await client.functions.computeWeek(householdId: householdId)
+                    // Dec 3, 2026 — H-N3: only the current
+                    // generation may assign the week. A newer
+                    // refresh started while the close ran owns the
+                    // week now; this result is stale.
+                    guard generation == self.refreshGeneration else { return }
                     self.week = .loaded(result)
                 } catch {
                     // Keep the revealed numbers; the next refresh
@@ -902,11 +920,16 @@ public final class HomeViewModel: ObservableObject {
         let key = "plaid.openSyncAt.\(householdId.uuidString)"
         let last = UserDefaults.standard.double(forKey: key)
         if last > 0, Date().timeIntervalSince1970 - last < 900 { return }
-        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
         isSyncing = true
         defer { isSyncing = false }
         do {
             _ = try await client.functions.plaidSyncAllowingPartialFailure(householdId: householdId)
+            // Dec 3, 2026 — H-H8: the 15-min window starts only
+            // once a sync actually ran. The old code stamped the
+            // time BEFORE the sync, so a failed open-sync consumed
+            // the whole window and the next open skipped the retry
+            // for 15 minutes.
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
             await refresh()
         } catch {
             // Silent: the hourly cron is the backstop, and the
@@ -994,13 +1017,24 @@ public final class HomeViewModel: ObservableObject {
             }
         case .partial(let partial):
             // Lead with the failure (audit H-P2-7): the old text
-            // opened "Sync done:" and never said what failed.
-            // The counts still follow, so the partial progress
-            // is not lost.
+            // opened "Sync done:" and never said what failed. The
+            // counts still follow, so the partial progress is not
+            // lost — but only the meaningful count (Dec 3, 2026 —
+            // H-H11): the full "X added, Y updated, Z skipped
+            // across N connected account(s)" list ran past the
+            // toast's one line and truncated, so the counts it
+            // carried were lost anyway. The success path already
+            // dropped the count list (build 65); the partial path
+            // matches it now.
             let names = partial.failedInstitutions.isEmpty
                 ? partial.failedItems.joined(separator: ", ")
                 : partial.failedInstitutions.joined(separator: ", ")
-            bankText = "Couldn't sync \(names): \(partial.result.added) added, \(partial.result.updated) updated, \(partial.result.skipped) skipped across \(partial.result.items) connected account(s)."
+            if partial.result.added > 0 {
+                let newText = partial.result.added == 1 ? "1 new transaction" : "\(partial.result.added) new transactions"
+                bankText = "Couldn't sync \(names): \(newText)."
+            } else {
+                bankText = "Couldn't sync \(names)."
+            }
             bankKind = .error
         }
         if let emailText {
@@ -1252,17 +1286,22 @@ public struct HomeView: View {
     /// tall, and the content above/below it is 20 (top padding)
     /// + above + 16 (gap) + 20 (bottom padding) = above + 56 —
     /// so N = floor((viewport - above - 46) / 54), at least 3.
-    /// Until the first measurement lands, the old device count
-    /// stands (6 / iPad estimate). The count recomputes on
-    /// rotation and whenever the above content changes height
-    /// (e.g. the gmail banner appearing) — and rotating only
-    /// re-slices the already-loaded rows, no refetch. (The old
-    /// fixed 6 on iPhone left empty space on tall phones and
-    /// overflowed on short ones; the old iPad `above: 520` was a
-    /// guess at the above height.)
+    /// Until the first measurement lands, the count is the floor
+    /// (3) — never a guess above it (Dec 3, 2026 — H-H6: the old
+    /// 6-row iPhone fallback / 520pt iPad estimate shrank to 3
+    /// loaded rows after first paint, so the page visibly jumped).
+    /// The count only grows from the floor once measured, and the
+    /// skeleton and the loaded rows share the one count, so they
+    /// never disagree. The count recomputes on rotation and
+    /// whenever the above content changes height (e.g. the gmail
+    /// banner appearing) — and rotating only re-slices the
+    /// already-loaded rows, no refetch. (The old fixed 6 on
+    /// iPhone left empty space on tall phones and overflowed on
+    /// short ones; the old iPad `above: 520` was a guess at the
+    /// above height.)
     private var fittedRowCount: Int {
         guard homeViewportHeight > 0, homeAboveHeight > 0 else {
-            return isIPad ? SkeletonFill.rows(rowHeight: 54, above: 520) : 6
+            return 3
         }
         return max(3, Int((homeViewportHeight - homeAboveHeight - 46) / 54))
     }
@@ -1582,13 +1621,18 @@ public struct HomeView: View {
     private func maybeShowVideoTutorial() {
         guard !ProcessInfo.processInfo.arguments.contains("-uitest-no-video-tutorial") else { return }
         guard appState.videoTutorialPending, !appState.videoTutorialSeen else { return }
-        guard viewModel.week.isLoaded else { return }
+        // Dec 3, 2026 — H-H10: no week-loaded gate. The tutorial
+        // used to require a loaded week, so while the week load
+        // was failing the video never triggered at all — the flag
+        // survived, but a first-run user on a failing load never
+        // saw the tutorial. The video teaches the app, not the
+        // week's numbers, so it shows whenever the other guards
+        // pass.
         guard !appState.showVideoTutorial, !appState.tour.isActive else { return }
         guard appState.selectedTab == .home, appState.householdId != nil else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(800))
             guard appState.videoTutorialPending, !appState.videoTutorialSeen else { return }
-            guard viewModel.week.isLoaded else { return }
             guard !appState.showVideoTutorial, !appState.tour.isActive else { return }
             guard appState.selectedTab == .home else { return }
             appState.showVideoTutorial = true
@@ -4167,7 +4211,13 @@ public struct WeeklySheet: View {
             VStack(spacing: 0) {
                 ForEach(weeklyNumbersRows.indices, id: \.self) { index in
                     let row = weeklyNumbersRows[index]
-                    if index == 0, allowanceInfoSentence != nil {
+                    // Dec 3, 2026 — H-N1: the ⓘ belongs to the
+                    // Allowance row, not row 0. Row 0 is "Base
+                    // Allowance" whenever the sentence exists (the
+                    // sentence is non-nil only when a set-aside is
+                    // set, which forces a Base row first) — the old
+                    // index-0 attachment explained the wrong row.
+                    if row.label == "Allowance", allowanceInfoSentence != nil {
                         HStack(spacing: 4) {
                             sheetRow(label: row.label, value: row.value, detail: row.detail)
                             Button { showingAllowanceInfo = true } label: {

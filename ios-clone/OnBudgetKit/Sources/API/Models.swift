@@ -1167,7 +1167,7 @@ public struct FundDescriptor: Equatable, Hashable, Sendable {
         self.scope = scope
     }
 
-    public static let spending = FundDescriptor(id: "spending", name: "Weekly Budget", kind: .spending)
+    public static let spending = FundDescriptor(id: "spending", name: "Weekly Allowance", kind: .spending)
     public static let debt = FundDescriptor(id: "debt", name: "Carried Debt", kind: .debt)
     public static let charity = FundDescriptor(id: "charity", name: "Charity", kind: .charity)
     public static let extraFund = FundDescriptor(id: "extra-fund", name: "Extra Fund", kind: .savings)

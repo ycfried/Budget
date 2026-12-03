@@ -125,9 +125,31 @@ public enum WeekBreakdownBuilder {
         // carriedDebtCents is the engine's D (Dws) — the debt
         // after this week's clears, already clamped at 0.
         let dws = week.carriedDebtCents
-        // baseAvailableCents is B − payment − set-aside, so B is
-        // recovered by adding both back.
-        let base = week.baseAvailableCents + payment + week.weeklySetAsideCents
+        // Base Allowance, recovered from the server's net figure
+        // (Dec 3, 2026 — H-N2): baseAvailableCents is B − payment
+        // − totalDeduction, where the Model B deduction is
+        // max(target, moved) + debtAllowance when the set-aside is
+        // ON, or the whole allowanceOut when it is OFF. The target
+        // is weeklySetAsideCents (0 when OFF), the moves are
+        // allowanceToFundCents, and the debt-allowance payments
+        // are allowanceOut − moves — all on WeekResult, the same
+        // split the Weekly sheet's rows use. The old
+        // baseAvailable + payment + target recovered B only when
+        // no manual move exceeded the target and no debt payment
+        // came from the allowance. On an older server (no
+        // allowance_to_fund_cents key) the stacked Model A math
+        // applies: target + allowanceOut.
+        let setAsideDeduction: Int
+        let debtAllowance: Int
+        if let transfers = week.allowanceToFundCents {
+            let moved = min(max(transfers, 0), week.allowanceOutCents)
+            setAsideDeduction = max(week.weeklySetAsideCents, moved)
+            debtAllowance = max(0, week.allowanceOutCents - moved)
+        } else {
+            setAsideDeduction = week.weeklySetAsideCents
+            debtAllowance = week.allowanceOutCents
+        }
+        let base = week.baseAvailableCents + payment + setAsideDeduction + debtAllowance
         let charges = week.chargesCents
         let temp = week.tempCents
         let overBase = max(0, charges - (base - payment))
@@ -156,8 +178,15 @@ public enum WeekBreakdownBuilder {
         if temp > 0 {
             lines.append(WeekBreakdownLine(label: "Temporary Increase", amountCents: temp, signed: true))
         }
+        // The set-aside line prints the same total the base was
+        // recovered with (Dec 3, 2026 — H-N2): max(target, moved),
+        // not the target alone — so the lines reconcile in exactly
+        // the cases Model B was built for. Shown only when the
+        // set-aside is on with a target (weeklySetAsideCents > 0);
+        // when it is off, the manual moves are plain allowance
+        // outflows, not a set-aside.
         if week.weeklySetAsideCents > 0 {
-            lines.append(WeekBreakdownLine(label: "Set Aside for Extra Spending", amountCents: week.weeklySetAsideCents))
+            lines.append(WeekBreakdownLine(label: "Set Aside for Extra Spending", amountCents: setAsideDeduction))
         }
         lines.append(WeekBreakdownLine(label: "Overspent", amountCents: newDebt, signed: true))
         lines.append(WeekBreakdownLine(label: "Debt at End of Week", amountCents: end))

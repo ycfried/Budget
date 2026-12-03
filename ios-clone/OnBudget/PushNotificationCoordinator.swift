@@ -18,7 +18,22 @@ public final class PushNotificationCoordinator {
     /// live on Funds (audit, home, Dec 1, 2026).
     public var routeToScreen: ((NotificationScreen, UUID?, String?) -> Void)?
     /// Register (or unregister) a device token with the server.
-    public var registerToken: ((String, Bool) async -> Void)?
+    /// A token that arrives before AppViewModel wires this closure
+    /// is NOT dropped (Dec 3, 2026 — H-H7): it is held in
+    /// `lastDeviceTokenHex` and flushed here the moment the
+    /// closure is set, instead of waiting for the next cold boot.
+    public var registerToken: ((String, Bool) async -> Void)? {
+        didSet {
+            guard let hex = lastDeviceTokenHex, hex != lastRegisteredTokenHex else { return }
+            lastRegisteredTokenHex = hex
+            Task { await registerToken?(hex, false) }
+        }
+    }
+
+    /// The token already sent to the server (if any) — so a token
+    /// is never registered twice across the pre-wire flush and a
+    /// later re-registration.
+    private var lastRegisteredTokenHex: String?
 
     /// The last APNs device token hex, for sign-out unregister.
     public private(set) var lastDeviceTokenHex: String?
@@ -80,6 +95,13 @@ public final class PushNotificationCoordinator {
     public func didRegister(deviceToken: Data) {
         let hex = PushNotifications.deviceTokenHex(deviceToken)
         lastDeviceTokenHex = hex
+        // Dec 3, 2026 — H-H7: when the registration closure is
+        // not wired yet (AppViewModel still booting), the token is
+        // held — NOT marked sent — so the didSet flush above
+        // sends it the moment the closure lands. A token already
+        // sent is never sent twice.
+        guard registerToken != nil, hex != lastRegisteredTokenHex else { return }
+        lastRegisteredTokenHex = hex
         Task { await registerToken?(hex, false) }
     }
 
