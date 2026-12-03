@@ -15,6 +15,7 @@ on:
     paths:
       - 'ios-clone/**'
       - '.github/workflows/ios-clone-compile.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
