@@ -589,14 +589,19 @@ Deno.serve(async (req) => {
     // An override set after a week closed therefore does not change
     // that week; it applies to open and future weeks, and week-close
     // stores the override as the snapshot when it closes the week.
-    const B = thisClose && thisClose.base_allowance_cents != null
+    // Dec 2, 2026 (debt-inflation incident): a snapshot of 0 is NOT
+    // a real policy — it is the DEFAULT 0 the snapshot-columns
+    // migration (PR #147) wrote for rows that never had a snapshot.
+    // A 0 snapshot falls through exactly like NULL (same guard as
+    // week-close weekPolicy); a genuine non-zero snapshot still wins.
+    const B = thisClose && thisClose.base_allowance_cents != null && thisClose.base_allowance_cents !== 0
       ? thisClose.base_allowance_cents
       : overrideCents != null
       ? overrideCents
       // F-32 (build 64): a NULL household base means "unset" — the
       // $375 default applies until the admin sets a value.
       : household.base_allowance_cents ?? 37500;
-    const T = thisClose && thisClose.temp_increase_cents != null
+    const T = thisClose && thisClose.temp_increase_cents != null && thisClose.temp_increase_cents !== 0
       ? thisClose.temp_increase_cents
       : overrideCents != null
       ? 0
