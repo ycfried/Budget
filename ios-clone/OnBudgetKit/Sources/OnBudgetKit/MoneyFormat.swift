@@ -219,7 +219,10 @@ public enum MoneyFormat {
         let startOfWeek = calendar.date(
             from: calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: date)
         ) ?? date
-        return dateString(from: startOfWeek)
+        // The parameter is named `dateString`, which shadows the
+        // static `dateString(from:)` — qualify it, or the call
+        // tries to call the String parameter as a function.
+        return Self.dateString(from: startOfWeek)
     }
 
     /// The Saturday ending the week starting `weekStart`
