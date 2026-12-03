@@ -1003,30 +1003,32 @@ Deno.serve(async (req) => {
       // the credit shrinks, the remaining cap can go negative — the tag
       // guard then refuses NEW tags, and existing tags stay. Honest, and
       // it self-corrects as the fund recovers.
+      // N-F6 (Dec 3, 2026): the credit is a real upsert now
+      // (upsert_set_aside_credit, supabase/
+      // fund-ledger-set-aside-unique.sql), backed by the partial
+      // unique index on (household_id, week_start) WHERE kind =
+      // 'set_aside' — two concurrent runs can no longer both insert.
+      // PostgREST upsert({ onConflict }) cannot express the partial
+      // index's predicate (Postgres 42P10), so the helper carries it.
       if (opensCurrentWeek) {
-        const existingSetAside = await supabaseAdmin.from('fund_ledger')
-          .select('id, amount_cents').eq('household_id', householdId)
-          .eq('kind', 'set_aside').eq('week_start', currentWeekStart)
-          .maybeSingle();
-        check(existingSetAside, 'fund_ledger set-aside read');
-        if (!existingSetAside.data) {
-          if (currentTopUp > 0) {
-            check(await supabaseAdmin.from('fund_ledger').insert({
-              household_id: householdId, kind: 'set_aside', amount_cents: currentTopUp,
-              week_start: currentWeekStart, note: `Weekly set-aside for week ${currentWeekStart}`, created_by: user.id,
-            }), 'fund_ledger set-aside insert');
-            check(await supabaseAdmin.from('audit_log').insert({
-              household_id: householdId, actor: user.id, actor_name: 'admin',
-              action: 'Weekly set-aside credited',
-              detail: `Weekly set-aside ${currentTopUp} cents credited to the Extra Spending fund for week ${currentWeekStart}.`,
-            }), 'audit_log insert');
-          }
-        } else if (existingSetAside.data.amount_cents !== currentTopUp) {
-          check(await supabaseAdmin.from('fund_ledger').update({ amount_cents: currentTopUp }).eq('id', existingSetAside.data.id), 'fund_ledger set-aside update');
+        const setAsideUp = await supabaseAdmin.rpc('upsert_set_aside_credit', {
+          p_household_id: householdId, p_week_start: currentWeekStart,
+          p_amount_cents: currentTopUp,
+          p_note: `Weekly set-aside for week ${currentWeekStart}`, p_created_by: user.id,
+        });
+        check(setAsideUp, 'fund_ledger set-aside upsert');
+        const setAsideRow = (setAsideUp.data ?? [])[0];
+        if (setAsideRow?.action === 'inserted') {
+          check(await supabaseAdmin.from('audit_log').insert({
+            household_id: householdId, actor: user.id, actor_name: 'admin',
+            action: 'Weekly set-aside credited',
+            detail: `Weekly set-aside ${currentTopUp} cents credited to the Extra Spending fund for week ${currentWeekStart}.`,
+          }), 'audit_log insert');
+        } else if (setAsideRow?.action === 'updated') {
           check(await supabaseAdmin.from('audit_log').insert({
             household_id: householdId, actor: user.id, actor_name: 'admin',
             action: 'Weekly set-aside adjusted',
-            detail: `Weekly set-aside for week ${currentWeekStart} adjusted from ${existingSetAside.data.amount_cents} cents to ${currentTopUp} cents (manual transfers count toward the weekly target).`,
+            detail: `Weekly set-aside for week ${currentWeekStart} adjusted${setAsideRow.old_amount_cents != null ? ` from ${setAsideRow.old_amount_cents} cents` : ''} to ${currentTopUp} cents (manual transfers count toward the weekly target).`,
           }), 'audit_log insert');
         }
       }

@@ -56,14 +56,21 @@
 //   the simulation (outgoing debt of the last simulated week).
 //   If later weeks already absorbed the debt, this is $0.
 // - fundCreditCents: refund of a fund purchase credits the fund
-//   directly and does not change surplus. Fund-first ordering for a
-//   SPLIT purchase (part fund, part normal) is owner-confirmed
-//   (Nov 5, 2026 — N1 Option A, fund-first counted once;
-//   MATH_DECISIONS_N1_N2.md; engine.mjs
-//   linkedRefundNormalPortionCents implements the same split in the
-//   walk, so the two agree). The FINAL spec's acceptance cases cover
-//   only fully-fund purchases; the split ordering itself is settled
-//   by that owner decision, not pending confirmation.
+//   directly and does not change surplus. Classification, not
+//   fund-first (owner rule Nov 23, 2026 — F-1, N1): the refund
+//   restores to the CLASSIFICATION of the charge it links to — the
+//   fund-allocated portion (Cover with Savings / fully fund-paid,
+//   fundAllocationCents) credits the fund directly, and the normal
+//   portion reduces the purchase week's charges, exactly as the
+//   walk's linkedRefundSpendingPortionCents computes it (see
+//   engine.mjs). The Dec 1 Spending/Tzedaka SPLIT purchases never
+//   reach this module: their refunds are review-governed —
+//   restoration skips split purchases, and a refund decided to
+//   spending nets via the open-week walk, or here against the
+//   Spending part only when its week is locked (E-F5, Dec 3, 2026).
+//   The FINAL spec's acceptance cases cover only fully-fund
+//   purchases; the classification rule itself is the Nov 23 owner
+//   decision, not pending confirmation.
 // - heldCents: refund amount beyond the original charge. It restores
 //   nothing and is queued for admin review (held_refunds table).
 //
@@ -168,8 +175,10 @@ export function computeRestorationTotal(args) {
 
   const heldCents = Math.max(0, totalRefunded - purchaseAmount);
   const refundableCents = Math.min(totalRefunded, purchaseAmount);
-  // Fund-first ordering for split purchases (owner-confirmed Nov 5,
-  // 2026 — N1 Option A; see the header note).
+  // Classification (owner rule Nov 23, 2026 — F-1, N1; see the header
+  // note): the fund-allocated portion credits the fund directly, the
+  // normal portion reduces the purchase week's charges. Dec 1
+  // Spending/Tzedaka split purchases never reach this function.
   const fundCreditCents = Math.min(refundableCents, fundAllocation);
   const normalRefundCents = refundableCents - fundCreditCents;
 

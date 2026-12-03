@@ -66,8 +66,8 @@ test('MATH-NEW2 (R4): week-close restoration.mjs is byte-identical to root', () 
   assert.equal(deployed, restoration, 'week-close/restoration.mjs must be byte-identical to root restoration.mjs');
   assert.equal(deployed.includes('needs an owner confirmation'), false,
     'the stale "needs an owner confirmation at integration" flag is gone from the deployed copy too');
-  assert.ok(deployed.includes('owner-confirmed Nov 5,'),
-    'the deployed copy records the Nov 5 owner confirmation');
+  assert.ok(deployed.includes('owner rule Nov 23, 2026'),
+    'the deployed copy records the Nov 23 classification rule (E-F8)');
 });
 
 test('P2-M1: the previously-drifted symbols exist in every copy', () => {
@@ -158,15 +158,20 @@ test('P2-M2: no-action — simulateWeeks takes initialDebtCents + optional debtR
 });
 
 // --- P2-M3: stale fund-first flags -----------------------------------------
+// E-F8 (Dec 3, 2026): the header no longer frames split ordering as
+// "fund-first (owner-confirmed Nov 5, N1 Option A)" — the Nov 23
+// classification rule (F-1, N1) supersedes it: a refund restores to
+// the classification of the charge it links to. The pins below guard
+// the NEW wording, not the old one.
 test('P2-M3: restoration.mjs no longer asks for owner confirmation of fund-first ordering', () => {
   assert.equal(restoration.includes('needs an owner confirmation'), false,
     'the stale "needs an owner confirmation at integration" flag is gone');
   assert.equal(restoration.includes('needs owner confirmation'), false,
     'no stale confirmation flag remains anywhere in the file');
-  assert.ok(restoration.includes('owner-confirmed'),
-    'the header records the owner confirmation');
-  assert.ok(restoration.includes('(Nov 5, 2026 — N1 Option A, fund-first counted once;'),
-    'the header names the Nov 5 decision (N1 Option A)');
+  assert.ok(restoration.includes('owner rule Nov 23, 2026'),
+    'the header records the Nov 23 owner rule');
+  assert.ok(restoration.includes('Classification, not'),
+    'the header states the classification rule, not fund-first');
   // The same stale flag lived in a test name (engine.test.mjs) — fixed
   // with the header; guard it here so it cannot come back.
   const engineTest = readFileSync(new URL('../test/engine.test.mjs', import.meta.url), 'utf8');
