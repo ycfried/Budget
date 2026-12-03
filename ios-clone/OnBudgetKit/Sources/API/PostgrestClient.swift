@@ -1296,6 +1296,20 @@ public struct PostgrestClient {
         ))
     }
 
+    /// Decided merchant-rule conflicts (owner, Dec 2, 2026 —
+    /// Review tabs): Keep Both and Merged pairs, newest decided
+    /// first, for the Decided tab. Same shape as
+    /// `resolvedDuplicateCandidates` — the detect RPC only ever
+    /// returns the pending flags.
+    public func resolvedMerchantRuleConflicts(householdId: UUID) async throws -> [MerchantRuleConflict] {
+        try await fetch(PostgrestQuery(
+            table: "merchant_rule_conflicts",
+            columns: "id,household_id,rule_a_id,rule_b_id,reason,status,created_at,resolved_at",
+            filters: [.householdId(householdId), .notEqual("status", "pending")],
+            orders: [PostgrestOrder("resolved_at", ascending: false), PostgrestOrder("created_at", ascending: false)]
+        ))
+    }
+
     /// Pending P2P review items (owner, Nov 30, 2026 — P2P review
     /// queue, layer 2): payments that look like person-to-person
     /// transfers, flagged once at ingest for a human tap. Oldest

@@ -2008,6 +2008,9 @@ public struct MerchantRuleConflict: Equatable, Codable, Identifiable {
     public let reason: String
     public let status: String
     public let createdAt: String?
+    /// When the pair was decided (Keep Both or Merged) — the
+    /// Decided tab's date line. Nil while pending.
+    public let resolvedAt: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -2017,6 +2020,7 @@ public struct MerchantRuleConflict: Equatable, Codable, Identifiable {
         case reason
         case status
         case createdAt = "created_at"
+        case resolvedAt = "resolved_at"
     }
 }
 

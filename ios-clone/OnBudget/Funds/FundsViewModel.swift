@@ -237,6 +237,18 @@ public final class FundsViewModel: ObservableObject {
     /// rule in the editor. Never auto-merges, never auto-deletes.
     @Published public var ruleConflicts: [MerchantRuleConflict] = []
     @Published public var ruleConflictsError: String?
+    /// Decided merchant-rule conflicts (owner, Dec 2, 2026 —
+    /// Review tabs): Keep Both and Merged pairs, newest decided
+    /// first, for the Decided tab. These do NOT count toward the
+    /// Review badge or the all-clear — they are already dealt
+    /// with, like Resolved Duplicates.
+    @Published public var resolvedRuleConflicts: [MerchantRuleConflict] = []
+    @Published public var resolvedRuleConflictsError: String?
+    /// Refunds already linked to a purchase (owner, Dec 2, 2026 —
+    /// Review tabs): read-only history for the Decided tab, newest
+    /// refund first. Built in `loadRefundSuggestions` from the same
+    /// whole-history load as the suggestions — no extra fetch.
+    @Published public var linkedRefunds: [LinkedRefund] = []
     /// Grouped by refund (RefundSuggestions.compute) — one entry per
     /// unlinked refund with suggestions, so the section count and
     /// `reviewCount` count refunds, not (refund, purchase) pairs.
@@ -686,6 +698,8 @@ public final class FundsViewModel: ObservableObject {
             resolvedP2PReviewTransactions = [:]; resolvedDuplicates = []; refundSuggestions = []
             merchantPairCandidates = []; merchantPairsError = nil
             ruleConflicts = []; ruleConflictsError = nil
+            resolvedRuleConflicts = []; resolvedRuleConflictsError = nil
+            linkedRefunds = []
             pendingSplitRefundReview = []; splitRefundReviewTransactions = [:]
             decidedSplitRefundReview = []; decidedSplitRefundReviewTransactions = [:]
             return
@@ -698,6 +712,7 @@ public final class FundsViewModel: ObservableObject {
         async let resolvedP2PLoad: Void = loadResolvedP2PReview()
         async let pairsLoad: Void = loadMerchantPairs()
         async let conflictsLoad: Void = loadRuleConflicts()
+        async let resolvedConflictsLoad: Void = loadResolvedRuleConflicts()
         async let splitRefundLoad: Void = loadSplitRefundReview()
         async let decidedSplitRefundLoad: Void = loadDecidedSplitRefundReview()
         await restorationsLoad
@@ -708,6 +723,7 @@ public final class FundsViewModel: ObservableObject {
         await resolvedP2PLoad
         await pairsLoad
         await conflictsLoad
+        await resolvedConflictsLoad
         await splitRefundLoad
         await decidedSplitRefundLoad
     }
@@ -1300,8 +1316,14 @@ public final class FundsViewModel: ObservableObject {
                 aliases: aliases, dismissals: dismissals, linkedTotals: linkedTotals
             )
             refundLinksError = nil
+            // Linked refunds (owner, Dec 2, 2026 — Review tabs):
+            // the already-linked pairs, from the same load — no
+            // extra fetch. A failed suggestions load clears them
+            // below, like the suggestions themselves.
+            linkedRefunds = LinkedRefunds.compute(transactions: allTransactions)
         } catch {
             refundSuggestions = []
+            linkedRefunds = []
             refundLinksError = "Could not load refund link suggestions. Try again."
         }
     }
@@ -3086,16 +3108,40 @@ public final class FundsViewModel: ObservableObject {
         }
     }
 
+    /// Decided merchant-rule conflicts (owner, Dec 2, 2026 —
+    /// Review tabs): the Keep Both / Merged pairs for the Decided
+    /// tab. A direct table read — the detect RPC only ever
+    /// returns the pending flags. A failure leaves the previous
+    /// list and shows the error box, like the pending load.
+    private func loadResolvedRuleConflicts() async {
+        guard context.isAdmin else {
+            resolvedRuleConflicts = []
+            resolvedRuleConflictsError = nil
+            return
+        }
+        do {
+            resolvedRuleConflicts = try await context.client.postgrest.resolvedMerchantRuleConflicts(
+                householdId: context.householdId)
+            resolvedRuleConflictsError = nil
+        } catch {
+            resolvedRuleConflicts = []
+            resolvedRuleConflictsError = "Could not load decided rule conflicts. Try again."
+        }
+    }
+
     /// "Keep Both" (owner, Dec 2, 2026): the human decided the two
     /// rules are both wanted. Optimistic, like the P2P resolve:
     /// the card leaves at once, a failure puts it back and
     /// answers with a RED toast. Never deletes or merges a rule.
+    /// On success the review refreshes, like the Merge path — so
+    /// the pair shows in the Decided tab at once.
     public func resolveRuleConflict(_ conflict: MerchantRuleConflict) async {
         guard let index = ruleConflicts.firstIndex(where: { $0.id == conflict.id }) else { return }
         ruleConflicts.remove(at: index)
         do {
             try await context.client.rpcs.resolveMerchantRuleConflict(pConflictId: conflict.id)
             succeed("Kept both rules — they won't be flagged again.")
+            await refreshReview(force: true)
         } catch {
             ruleConflicts.insert(conflict, at: index)
             toast = Toast(message: "Could not keep both rules. Try again.", kind: .error)
@@ -3252,6 +3298,33 @@ public final class FundsViewModel: ObservableObject {
             )
             succeed("Refund linked to its purchase.")
             await refreshReview(force: true)
+        }
+    }
+
+    /// Unlink a refund from the Decided tab's Linked Refunds list
+    /// (owner, Dec 2, 2026 — Review tabs): the same
+    /// `unlink_refund` RPC the Transactions Actions sheet already
+    /// calls — admin-only, and the server refuses when the refund
+    /// already restored a week or has a pending held amount, so a
+    /// refusal surfaces verbatim as a red toast and the row comes
+    /// back. On success the refund returns to the Pending tab as
+    /// unlinked, and week math recomputes (an unlinked refund nets
+    /// against the week it is dated in). Optimistic, like Keep
+    /// Both: the row leaves at once, a failure puts it back.
+    public func unlinkLinkedRefund(_ linked: LinkedRefund) async {
+        guard let index = linkedRefunds.firstIndex(where: { $0.id == linked.id }) else { return }
+        let key = "unlink-\(linked.refund.id.uuidString)"
+        guard claimBusyKey(key) else { return }
+        defer { releaseBusyKey(key) }
+        linkedRefunds.remove(at: index)
+        do {
+            try await context.client.rpcs.unlinkRefund(pRefundId: linked.refund.id)
+            succeed("Refund unlinked.")
+            onWeekMathChanged?()
+            await refreshReview(force: true)
+        } catch {
+            linkedRefunds.insert(linked, at: min(index, linkedRefunds.count))
+            toast = Toast(message: userMessage(for: error), kind: .error)
         }
     }
 

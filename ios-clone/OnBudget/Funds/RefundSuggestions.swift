@@ -63,6 +63,48 @@ public struct RefundSuggestion: Equatable, Identifiable {
     }
 }
 
+/// One refund already linked to its purchase (owner, Dec 2, 2026
+/// — Linked Refunds on Review): read-only history for the Decided
+/// tab. The purchase is looked up from the same whole-history load;
+/// a missing purchase (deleted) still shows the refund, with no
+/// purchase line — a linked refund is never hidden.
+public struct LinkedRefund: Equatable, Identifiable {
+    public let refund: Transaction
+    public let purchase: Transaction?
+
+    public var id: UUID { refund.id }
+
+    public init(refund: Transaction, purchase: Transaction?) {
+        self.refund = refund
+        self.purchase = purchase
+    }
+}
+
+public enum LinkedRefunds {
+    /// Linked refunds from the whole-history load, newest refund
+    /// first. A refund counts when it is live (not excluded,
+    /// reversed, or trashed) and carries `originalPurchaseId` —
+    /// the same live-row filter `loadRefundSuggestions` applies to
+    /// unlinked refunds. The purchase is whatever row the link
+    /// points at, even if it has since been excluded — the link is
+    /// history, and the row still says what it was linked to.
+    public static func compute(transactions: [Transaction]) -> [LinkedRefund] {
+        let byId = Dictionary(uniqueKeysWithValues: transactions.map { ($0.id, $0) })
+        return transactions
+            .filter {
+                $0.kind == .refund && $0.originalPurchaseId != nil && !$0.excluded
+                    && $0.state != .excluded && $0.state != .reversed
+            }
+            .sorted {
+                if $0.date != $1.date { return $0.date > $1.date }
+                return $0.id.uuidString < $1.id.uuidString
+            }
+            .map { refund in
+                LinkedRefund(refund: refund, purchase: refund.originalPurchaseId.flatMap { byId[$0] })
+            }
+    }
+}
+
 /// One unlinked refund and all of its candidate purchases, shown as
 /// a single card in Review. The section count and the Review badge
 /// count groups, not pairs.

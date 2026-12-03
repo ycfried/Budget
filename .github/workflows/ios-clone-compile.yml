@@ -56,10 +56,13 @@ jobs:
       # simulator, reusing the build-for-testing products via
       # test-without-building, to keep the added slot time minimal
       # (the rest of the app bundle still only builds).
-      - name: App unit tests - RefundSuggestionTests only
+      # Review tabs, Dec 2, 2026: the LinkedRefundsTests class
+      # rides the same step — same reason, same minimal cost.
+      - name: App unit tests - RefundSuggestionTests and LinkedRefundsTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
             -derivedDataPath ios-clone/CloudResults/DerivedData \
             -only-testing:OnBudgetTests/RefundSuggestionTests \
+            -only-testing:OnBudgetTests/LinkedRefundsTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
