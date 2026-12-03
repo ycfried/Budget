@@ -1944,21 +1944,18 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     public func recordCharityCashGift(amountCents: Int, note: String, silent: Bool = false) async -> Bool {
         var succeeded = false
         await guarded("record-cash-gift", title: "Could Not Record Donation", silent: silent) {
-            let result = try await context.client.rpcs.recordCharityCashGift(
+            _ = try await context.client.rpcs.recordCharityCashGift(
                 pHouseholdId: context.householdId,
                 pAmountCents: amountCents,
                 pGiftDate: MoneyFormat.todayNY(),
                 pNote: note
             )
             await refresh()
-            // The toast's "left to give" must match the Tzedaka
-            // card's Available (build 60: committed − given −
-            // pending). The RPC's own remainingCents is committed
-            // − given only, so it reads high by the pending gifts
-            // whenever any are outstanding — use the refreshed
-            // client summary instead, falling back to the RPC
-            // figure when the summary failed to load.
-            let leftCents = charitySummary?.remainingCents ?? result.remainingCents
+            // Audit (funds, Dec 1, 2026): the toast carries no
+            // "left to give" figure — the old code computed it
+            // from the refreshed summary but never used it (the
+            // RPC's own remainingCents reads high by pending
+            // gifts, so it must not be shown either).
             if !silent {
                 succeed("Recorded a \(MoneyFormat.formatCents(amountCents)) donation.")
             }

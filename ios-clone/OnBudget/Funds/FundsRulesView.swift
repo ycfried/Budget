@@ -1554,7 +1554,11 @@ public struct AdjustWeeklyBudgetSheet: View {
             Text(confirmMessage)
         }
         .alert("Remove Temporary Total", isPresented: $showRemoveConfirm) {
-            Button("Remove") {
+            // Audit (funds, Dec 1, 2026): removal is destructive,
+            // so the confirm carries the destructive role — a plain
+            // system-alert button renders blue, the same colour as
+            // Cancel.
+            Button("Remove", role: .destructive) {
                 Task { await viewModel.removeTemporaryAllowance() }
             }
             Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}

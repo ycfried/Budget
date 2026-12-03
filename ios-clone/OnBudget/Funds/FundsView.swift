@@ -559,7 +559,12 @@ public struct FundsView: View {
             ),
             presenting: endingEventFund
         ) { fund in
-            Button("End Fund") {
+            // Audit (funds, Dec 1, 2026): ending is destructive —
+            // the unspent allowance disappears — so the confirm
+            // carries the destructive role like Delete below it.
+            // A plain system-alert button renders blue, so without
+            // the role both buttons read the same colour.
+            Button("End Fund", role: .destructive) {
                 Task { _ = await viewModel.endEventFund(fund) }
                 endingEventFund = nil
             }
