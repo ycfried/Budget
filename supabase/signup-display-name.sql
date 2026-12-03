@@ -94,21 +94,22 @@ grant execute on function public._caller_display_name() to authenticated;
 -- ---------------------------------------------------------------------
 -- 1a. create_household(p_name) — identical to
 -- supabase/create-household-name.sql except the admin member insert
--- also stores display_name from the caller's metadata.
+-- also stores display_name from the caller's metadata, and (A-N3,
+-- Dec 3, 2026) the name default is gone: empty/blank is refused.
 -- ---------------------------------------------------------------------
 drop function if exists public.create_household();
 drop function if exists public.create_household(text);
-
-create or replace function public.create_household(p_name text default 'Household')
-returns uuid
-language plpgsql
-security definer
-set search_path = public
-as $$
+-- A-N3 (Dec 3, 2026): no default fallback — empty/blank raises
+-- 'household name is required'. See audit-dec03-merchant-ingest-fixes.sql §7.
+CREATE OR REPLACE FUNCTION public.create_household(p_name text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
 declare
   new_id uuid;
   v_name text;
-  v_display_name text;
 begin
   if auth.uid() is null then
     raise exception 'not authenticated';
@@ -116,19 +117,25 @@ begin
   if exists (select 1 from household_members where user_id = auth.uid()) then
     raise exception 'already in a household';
   end if;
-  v_name := left(coalesce(nullif(trim(p_name), ''), 'Household'), 80);
-  v_display_name := public._caller_display_name();
-  insert into households (name, base_allowance_cents, invite_code)
-    values (v_name, 37500, generate_invite_code())
+  -- A-N3 (Dec 3, 2026): household name REQUIRED, no default
+  -- fallback (standing rule). Was: empty/blank defaulted to
+  -- 'Household' server-side; the client was the only enforcement,
+  -- so any direct API caller could create an unnamed household.
+  if p_name is null or btrim(p_name) = '' then
+    raise exception 'household name is required';
+  end if;
+  v_name := left(trim(p_name), 80);
+  insert into households (name, base_allowance_cents, invite_code, owner_id)
+    values (v_name, 37500, generate_invite_code(), auth.uid())
     returning id into new_id;
-  insert into household_members (household_id, user_id, role, display_name)
-    values (new_id, auth.uid(), 'admin', v_display_name);
+  insert into household_members (household_id, user_id, role)
+    values (new_id, auth.uid(), 'admin');
   insert into audit_log (household_id, actor, actor_name, action, detail)
     values (new_id, auth.uid(), 'admin', 'Household created',
-            'Created via create_household RPC; creator is admin.');
+            'Created via create_household RPC; creator is admin and owner.');
   return new_id;
 end;
-$$;
+$function$;
 revoke execute on function public.create_household(text) from public;
 grant execute on function public.create_household(text) to authenticated;
 

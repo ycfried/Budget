@@ -43,7 +43,7 @@ create table if not exists surplus_releases (
 create table if not exists fund_ledger (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references households(id) on delete cascade,
-  kind text not null check (kind in ('release', 'allocation', 'override_allocation', 'adjustment', 'reversal')),
+  kind text not null check (kind in ('release', 'allocation', 'override_allocation', 'adjustment', 'reversal', 'restoration', 'set_aside', 'allowance_transfer')) -- I-F7 (Dec 3, 2026): live allows 8 kinds,
   amount_cents integer not null,
   week_start date,
   request_id uuid references fund_requests(id) on delete set null,

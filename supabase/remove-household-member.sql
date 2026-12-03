@@ -30,17 +30,15 @@
 -- RPC re-checks everything server-side, so a forged call fails
 -- the same way.
 
-create or replace function public.remove_household_member(p_user_id uuid)
-returns void
-language plpgsql
-security definer
-set search_path = public
-as $$
+CREATE OR REPLACE FUNCTION public.remove_household_member(p_user_id uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
 declare
   v_household_id uuid;
-  v_caller_role text;
-  v_target_role text;
-  v_admin_count integer;
+  v_owner_id uuid;
   v_name text;
 begin
   if auth.uid() is null then
@@ -49,50 +47,43 @@ begin
   if p_user_id is null then
     raise exception 'member is required';
   end if;
-  -- Caller must be an admin of their household.
-  select hm.household_id, hm.role into v_household_id, v_caller_role
+  select hm.household_id into v_household_id
     from household_members hm where hm.user_id = auth.uid();
-  if v_household_id is null or v_caller_role <> 'admin' then
-    raise exception 'admin only';
+  if v_household_id is null then
+    raise exception 'not in a household';
   end if;
-  -- An admin cannot remove themselves (their own row never shows a
-  -- Remove button; the server refuses anyway).
+  select h.owner_id into v_owner_id
+    from households h where h.id = v_household_id;
+  if v_owner_id is null or v_owner_id <> auth.uid() then
+    raise exception 'owner only';
+  end if;
   if p_user_id = auth.uid() then
     raise exception 'you cannot remove yourself';
   end if;
-  -- Target must be a member of the caller's household.
-  select hm.role into v_target_role
-    from household_members hm
-   where hm.household_id = v_household_id and hm.user_id = p_user_id;
-  if not found then
+  if not exists (
+    select 1 from household_members hm
+     where hm.household_id = v_household_id and hm.user_id = p_user_id
+  ) then
     raise exception 'that person is not a member of your household';
   end if;
-  -- Never remove the last admin.
-  if v_target_role = 'admin' then
-    select count(*) into v_admin_count
-      from household_members
-     where household_id = v_household_id and role = 'admin';
-    if v_admin_count <= 1 then
-      raise exception 'cannot remove the last admin';
-    end if;
-  end if;
-  -- Name for the audit row: stored display_name, else email prefix.
   select coalesce(nullif(btrim(hm.display_name), ''),
                   split_part(u.email, '@', 1))
     into v_name
     from household_members hm
     join auth.users u on u.id = hm.user_id
    where hm.household_id = v_household_id and hm.user_id = p_user_id;
-  -- Only the membership ends. The auth account and all data rows
-  -- (transactions, fund rows, audit rows) are untouched.
   delete from household_members
    where household_id = v_household_id and user_id = p_user_id;
+  -- A-P27 (Dec 3, 2026): the removed member's push tokens die with
+  -- their membership, so a removed member can never be pushed again
+  -- (and a re-added member re-registers cleanly).
+  delete from public.push_tokens where user_id = p_user_id;
   insert into audit_log (household_id, actor, actor_name, action, detail)
     values (v_household_id, auth.uid(), 'admin', 'Member removed',
             'Removed ' || coalesce(v_name, 'a member')
             || ' from the household. They can no longer see the household.');
 end;
-$$;
+$function$;
 revoke execute on function public.remove_household_member(uuid) from public;
 grant execute on function public.remove_household_member(uuid) to authenticated;
 

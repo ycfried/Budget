@@ -207,6 +207,60 @@ test('parse: TD — GENERIC RULES ONLY, no confirmed TD purchase template exists
   assert.deepEqual(out, { amountCents: 1575, merchant: 'STARBUCKS', cardSuffix: '2222', date: '2026-11-03', bank: 'td', source: 'td_alert', kind: 'purchase', provisional: false });
 });
 
+// --- Non-Amex refunds (Dec 3, 2026, I-F5) ---------------------------
+// Before this fix every non-Amex refund alert was silently dropped
+// (parseBankAlertText returned null unless the class was
+// 'purchase'). A refund-worded alert now parses as kind='refund'
+// with a NEGATIVE amount; deposits / Zelle / direct deposits stay
+// unparseable.
+
+test('classifyBankAlert: refund-worded alerts classify as refund, not deposit_refund', () => {
+  assert.equal(classifyBankAlert('', 'A refund of $24.16 from WALMART was issued to your account'), 'refund');
+  assert.equal(classifyBankAlert('A refund was issued to your account', ''), 'refund');
+  // Deposits keep their own class and stay unparseable.
+  assert.equal(classifyBankAlert('', 'A new payment of $499.00 from JANE DOE was deposited in your account'), 'deposit_refund');
+});
+
+test('classifyBankAlert: a purchase alert whose footer mentions refund still classifies purchase', () => {
+  const footer = 'Questions about this transaction? Call the number on the back of your card or visit our help center for information about disputes, refunds, and chargebacks.';
+  const body = 'Transaction alert You made a $37.72 transaction Account: Chase Freedom Flex Mastercard (…1234) Date: Sep 13, 2026 at 9:22 PM ET Merchant: AMAZON MKTPLACE PMTS Amount: $37.72 You are receiving this alert because your transaction was more than the $0.01 level you set. ' + 'Please keep this email for your records. Your account details and recent activity are available online at any time. ' + footer;
+  assert.ok(body.indexOf('refund') > 400, 'refund mention must sit past the headline window');
+  assert.equal(classifyBankAlert('Transaction alert', body), 'purchase');
+});
+
+test('parse: Chase refund — "A refund of $X from MERCHANT" parses as kind refund, negative amount', () => {
+  const out = parseBankAlertText({
+    subject: 'A refund was issued to your account',
+    body: 'A refund of $24.16 from WALMART was issued to your Chase Freedom Flex Mastercard ending in 1234 on Nov 16, 2026',
+    date: '2026-11-16',
+    from: 'no-reply@alert.chase.com',
+    authResults: chaseAuth,
+  });
+  assert.deepEqual(out, { amountCents: -2416, merchant: 'WALMART', cardSuffix: '1234', date: '2026-11-16', bank: 'chase', source: 'chase_alert', kind: 'refund', provisional: false });
+});
+
+test('parse: Capital One refund — labelled Merchant block still wins; refund is negative', () => {
+  const out = parseBankAlertText({
+    subject: 'A refund of $18.50 was issued to your account',
+    body: 'A refund was issued to your Savor Credit Card ending in 4321 Merchant: TARGET Amount: $18.50 Date: Nov 10, 2026',
+    date: '2026-11-10',
+    from: 'noreply@capitalone.com',
+    authResults: capOneAuth,
+  });
+  assert.deepEqual(out, { amountCents: -1850, merchant: 'TARGET', cardSuffix: '4321', date: '2026-11-10', bank: 'capitalone', source: 'capitalone_alert', kind: 'refund', provisional: false });
+});
+
+test('parse: purchase alert with a refund footer still parses as a purchase (I-F5 secondary edge)', () => {
+  const out = parseBankAlertText({
+    subject: 'Transaction alert',
+    body: 'Transaction alert You made a $37.72 transaction Account: Chase Freedom Flex Mastercard (…1234) Date: Sep 13, 2026 at 9:22 PM ET Merchant: AMAZON MKTPLACE PMTS Amount: $37.72 You are receiving this alert because your transaction was more than the $0.01 level you set. Please keep this email for your records. Your account details and recent activity are available online at any time. Questions about this transaction? Call the number on the back of your card or visit our help center for information about disputes, refunds, and chargebacks.',
+    date: '2026-09-13',
+    from: 'no-reply@alert.chase.com',
+    authResults: chaseAuth,
+  });
+  assert.deepEqual(out, { amountCents: 3772, merchant: 'AMAZON MKTPLACE PMTS', cardSuffix: '1234', date: '2026-09-13', bank: 'chase', source: 'chase_alert', kind: 'purchase', provisional: false });
+});
+
 // --- Non-purchases never parse (fail closed) ------------------------------
 
 test('parse: declined, fraud, payment-due, deposit, wire-transfer, and lookalike mail all return null', () => {

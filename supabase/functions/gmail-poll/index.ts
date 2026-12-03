@@ -432,11 +432,11 @@ Deno.serve(async (req) => {
             // refund, so it stays a refund. A rule's fixed_kind
             // (e.g. 'income') applies to negative amounts and would
             // otherwise re-stamp the credit — and the sign-based
-            // classifier alone is not the guarantee. Bank alerts
-            // never carry kind 'refund' (their parser kind is
-            // 'purchase', ignored here), so the bank path is
-            // untouched.
-            const kind = source === 'amex_alert' && parsed.kind === 'refund'
+            // classifier alone is not the guarantee. Since Dec 3,
+            // 2026 (I-F5) a non-Amex bank refund alert also carries
+            // kind 'refund' from parseBankAlertText, so the win
+            // applies to every source, not just Amex.
+            const kind = parsed.kind === 'refund'
               ? 'refund'
               : (ruled.kindOverride ?? classifyMerchantOnly(parsed.merchant, parsed.amountCents));
             // Bank-first guard (Nov 12, 2026 — provisional-merge

@@ -57,9 +57,18 @@
 -- statement per call when the first result matters.
 
 -- §0. The week's allowance capacity, in cents: the base allowance
--- less the effective weekly debt payment less the weekly set-aside
--- less allowance already out this week (manual debt payments +
--- one-time fund transfers). The effective payment mirrors
+-- less the effective weekly debt payment less MAX(weekly set-aside,
+-- one-time fund transfers this week) less manual allowance debt
+-- payments this week — Model B (Dec 3, 2026): the set-aside is the
+-- WEEKLY TARGET and manual "Add from Allowance" transfers count
+-- toward it, so the fund gets max(set-aside, transfers), NOT
+-- set-aside PLUS transfers (the Model A stacking this comment used
+-- to describe, which refused legitimate transfers once the manual
+-- moves approached the set-aside). When the set-aside mode is 'off'
+-- the target is paused and only the transfers count. The set-aside
+-- amount + mode in effect are the WEEK-START snapshot when one
+-- exists (set_aside_week_snapshots), else the live household values.
+-- The effective payment mirrors
 -- DebtRule.paymentCents (app) / engine.mjs debtRulePayment +
 -- computeWeek: percent floors, fixed is the amount, off is zero,
 -- ALL is the whole remaining debt, and a missing rule row is the
@@ -67,12 +76,12 @@
 -- CEILING, not the Available figure — charges and temp increases
 -- still move Available below it, which is why the RPCs also take
 -- p_available_cents from compute-week.
-create or replace function public.week_allowance_capacity_cents(p_household_id uuid)
-returns integer
-language plpgsql
-stable
-set search_path = public
-as $$
+CREATE OR REPLACE FUNCTION public.week_allowance_capacity_cents(p_household_id uuid)
+ RETURNS integer
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public'
+AS $function$
 declare
   v_now date := (now() at time zone 'America/New_York')::date;
   v_cur_week date := v_now - extract(dow from v_now)::int;
@@ -85,12 +94,29 @@ declare
   v_rule_raw integer;
   v_payment integer;
   v_set_aside integer := 0;
-  v_out integer := 0;
+  v_set_aside_mode text := 'on';
+  v_snap_aside integer;
+  v_snap_mode text;
+  v_fund integer := 0;
+  v_debt_allow integer := 0;
 begin
-  select coalesce(base_allowance_cents, 37500), coalesce(weekly_set_aside_cents, 0)
-    into v_base, v_set_aside
+  select coalesce(base_allowance_cents, 37500), coalesce(weekly_set_aside_cents, 0), coalesce(weekly_set_aside_mode, 'on')
+    into v_base, v_set_aside, v_set_aside_mode
     from public.households where id = p_household_id;
   if not found then raise exception 'household not found'; end if;
+  -- This week's snapshot, when the table exists and the week has one.
+  -- A NULL snapshot column falls back to the live value (same rule as
+  -- the Edge Functions); a missing row leaves the live values alone.
+  if to_regclass('public.set_aside_week_snapshots') is not null then
+    select coalesce(s.set_aside_cents, v_set_aside), coalesce(s.mode, v_set_aside_mode)
+      into v_snap_aside, v_snap_mode
+      from public.set_aside_week_snapshots s
+      where s.household_id = p_household_id and s.week_start = v_cur_week;
+    if found then
+      v_set_aside := v_snap_aside;
+      v_set_aside_mode := v_snap_mode;
+    end if;
+  end if;
   v_debt := public.debt_balance_cents(p_household_id);
   select mode, percent_bp, fixed_cents into v_mode, v_bp, v_fixed
     from public.debt_settings where household_id = p_household_id;
@@ -110,19 +136,23 @@ begin
   end if;
   v_payment := case when v_mode = 'all' or v_rule_missing then v_debt
                     else least(v_debt, v_rule_raw, v_base) end;
-  select coalesce(sum(amount_cents), 0) into v_out
+  select coalesce(sum(amount_cents), 0) into v_debt_allow
     from public.debt_payments
     where household_id = p_household_id
       and source = 'allowance'
       and week_start = v_cur_week;
-  select v_out + coalesce(sum(amount_cents), 0) into v_out
+  select coalesce(sum(amount_cents), 0) into v_fund
     from public.fund_ledger
     where household_id = p_household_id
       and kind = 'allowance_transfer'
       and week_start = v_cur_week;
-  return greatest(0, v_base - v_payment - greatest(0, v_set_aside) - v_out);
+  if v_set_aside_mode = 'on' then
+    return greatest(0, v_base - v_payment - greatest(greatest(0, v_set_aside), v_fund) - v_debt_allow);
+  else
+    return greatest(0, v_base - v_payment - v_fund - v_debt_allow);
+  end if;
 end;
-$$;
+$function$;
 
 -- §1. fund_ledger kind 'allowance_transfer' (drop + re-add the
 -- check with the new value; existing kinds are unchanged —
