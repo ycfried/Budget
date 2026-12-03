@@ -88,7 +88,11 @@ comment on column public.merchant_rules.scope_suffixes is
 -- (live ''includes'' body + scope filter); the 2-arg is kept as a
 -- wrapper passing NULL, so existing callers keep working and scoped
 -- rules never match through it (unknown suffix never matches a
--- scoped rule).
+-- scoped rule). ORDER BY: match tier, then scope tier (M-P13,
+-- Dec 3, 2026 — within one match tier a scoped rule ranks before
+-- an unscoped rule; the WHERE clause already guarantees a scoped
+-- rule here matches this card, so this only distinguishes scoped
+-- vs unscoped), then pattern length, then oldest first.
 create or replace function public.merchant_rule_match(
   p_household_id uuid, p_merchant text, p_card_suffix text)
 returns table (rule_id uuid, display_name text, fixed_kind text)
@@ -114,6 +118,16 @@ as $$
            and strpos(public.merchant_rule_squash(p_merchant),
                       public.merchant_rule_squash(r.pattern_text)) > 0 then 1
           else 2 end,
+     -- Scope tier-break (M-P13, Dec 3, 2026): within one match tier
+     -- a scoped rule (non-empty scope_suffixes) ranks before an
+     -- unscoped rule (NULL/empty). The WHERE clause above already
+     -- guarantees any scoped rule in this result set matches this
+     -- card suffix, so this key only distinguishes scoped vs
+     -- unscoped — it never lets a scoped rule win on a card
+     -- outside its scope.
+     case when r.scope_suffixes is null
+           or coalesce(cardinality(r.scope_suffixes), 0) = 0 then 1
+          else 0 end,
      length(public.merchant_rule_key(r.pattern_text)) desc,
      r.created_at asc
    limit 1
