@@ -458,7 +458,7 @@ public struct ExpensesListView: View {
         .padding(.vertical, 10)
     }
 
-    private func expenseRow(_ expense: RecurringExpense) -> some View {
+    @ViewBuilder private func expenseRow(_ expense: RecurringExpense) -> some View {
         // Audit (funds, Dec 1, 2026): members are read-only, so a
         // member row is plain content, not a Button — the old
         // Button guarded `isAdmin else { return }`, so a member
