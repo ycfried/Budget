@@ -2383,26 +2383,36 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// inputs, which stay per device, the set-aside MUST reach the
     /// household — week-close reads it there and credits it when
     /// the new week opens. Admin only (the RPC enforces it); a
-    /// member's Calculator keeps the value local only, like the
-    /// other inputs — that returns true (nothing to sync). Silent
-    /// on success — this fires on keystroke changes; a failure
-    /// returns false and shows a red toast, and the caller's next
-    /// save retries.
+    /// member's Apply is refused (returns false, never a success
+    /// toast for a write that did not happen — Dec 3, 2026,
+    /// C-F1). Silent on success — this fires on Apply only; a
+    /// failure returns false and shows a red toast, and the
+    /// caller's next save retries.
     /// Save the weekly set-aside amount for Extra Spending (owner,
     /// Dec 2, 2026 — spec §3.9; Dec 3, 2026 — set-aside redesign,
     /// Model B: the mode rides the same RPC). `modeOn` is the
     /// DESIRED mode — the RPC's `p_mode` is sent only when it
     /// differs from the stored mode, so an amount-only Apply never
     /// touches the mode and a mode-only toggle never re-sends the
-    /// amount's mode. A member cannot save (returns true — nothing
-    /// to sync), and a failure toasts the real error; the caller
+    /// amount's mode. `knownModeOn` is the caller's own synced
+    /// mode (the Calculator's server refresh) — when given it is
+    /// the comparison baseline instead of the view-model cache,
+    /// so a mode flip is never dropped when the two disagree
+    /// (Dec 3, 2026 — C-F2: single source of truth per editor).
+    /// A member cannot save (returns false — never a success
+    /// toast for a write that did not happen; Dec 3, 2026 —
+    /// C-F1), and a failure toasts the real error; the caller
     /// checks the returned Bool to decide its own feedback (the
     /// "already the amount" guard lives in the editor, not here).
     /// On success the stored copies update so the editors'
     /// "already" guards read the new truth immediately.
-    public func saveWeeklySetAside(_ cents: Int, modeOn: Bool? = nil) async -> Bool {
-        guard context.isAdmin else { return true }
-        let modeChanged = modeOn != nil && modeOn != weeklySetAsideOn
+    public func saveWeeklySetAside(_ cents: Int, modeOn: Bool? = nil, knownModeOn: Bool? = nil) async -> Bool {
+        guard context.isAdmin else {
+            toast = Toast(message: "Only an admin can change the set-aside.", kind: .error)
+            return false
+        }
+        let baselineMode = knownModeOn ?? weeklySetAsideOn
+        let modeChanged = modeOn != nil && modeOn != baselineMode
         do {
             try await context.client.rpcs.setWeeklySetAside(pHouseholdId: context.householdId, pCents: cents, pMode: modeChanged ? (modeOn! ? "on" : "off") : nil)
             // One stored value, two editors (owner, Dec 2, 2026 —
