@@ -516,8 +516,12 @@ Deno.serve(async (req) => {
     // so the restoration simulation can add back exactly what this
     // walk netted for one purchase.
     const linkedSpendingPortionByPurchase = (ws: string) => {
+      // §2.4 (Dec 3, 2026): same exclusion as compute-week — an
+      // excluded purchase is not in the map, so its linked refund
+      // cannot net against unrelated charges (exclude_transaction
+      // re-points or excludes the refund; this is defence in depth).
       const purchaseById = new Map(
-        txns.filter((t: any) => inWeek(t, ws) && (t.kind === 'charge' || t.kind === 'fund_charge')).map((t: any) => [t.id, t]),
+        txns.filter((t: any) => inWeek(t, ws) && (t.kind === 'charge' || t.kind === 'fund_charge') && t.excluded !== true && t.state !== 'reversed').map((t: any) => [t.id, t]),
       );
       const refundTotalByPurchase = new Map<string, number>();
       for (const r of txns) {
@@ -536,6 +540,8 @@ Deno.serve(async (req) => {
       const out = new Map<string, number>();
       for (const [purchaseId, totalRefunded] of refundTotalByPurchase) {
         const purchase: any = purchaseById.get(purchaseId);
+        // §2.4 defence in depth (see compute-week): never throw on a stale link.
+        if (!purchase) continue;
         out.set(purchaseId, linkedRefundSpendingPortionCents(
           purchase.kind, purchase.amount_cents, purchase.fund_allocation_cents, totalRefunded,
           purchase.event_fund_id != null,

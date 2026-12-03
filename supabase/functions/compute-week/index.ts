@@ -520,8 +520,13 @@ Deno.serve(async (req) => {
     // Refunds (verified OR provisional — F-1, Nov 23, 2026: a pending
     // refund counts right away): linked to a purchase in this week
     // (open weeks only), plus unlinked refunds dated in this week.
+    // §2.4 (Dec 3, 2026): an EXCLUDED purchase is not in the window —
+    // its linked refund must not net against unrelated charges (the
+    // refund is re-pointed or excluded with the purchase by
+    // exclude_transaction; this filter is defence in depth so a
+    // stale link can never net here).
     const purchaseIdsInWindow = new Set(
-      windowRows.filter((t: any) => t.kind === 'charge' || t.kind === 'fund_charge').map((t: any) => t.id),
+      windowRows.filter((t: any) => (t.kind === 'charge' || t.kind === 'fund_charge') && t.excluded !== true && t.state !== 'reversed').map((t: any) => t.id),
     );
     // F-1: verified or provisional, not excluded, not reversed. The
     // old posted-only filter (state === 'verified') is gone — a
@@ -545,7 +550,7 @@ Deno.serve(async (req) => {
       // Unlinked refunds (below) still net in full — they have no
       // purchase to classify against.
       const purchaseById = new Map(
-        windowRows.filter((t: any) => t.kind === 'charge' || t.kind === 'fund_charge').map((t: any) => [t.id, t]),
+        windowRows.filter((t: any) => (t.kind === 'charge' || t.kind === 'fund_charge') && t.excluded !== true && t.state !== 'reversed').map((t: any) => [t.id, t]),
       );
       const refundTotalByPurchase = new Map<string, number>();
       for (const t of txns) {
@@ -564,6 +569,9 @@ Deno.serve(async (req) => {
       }
       for (const [purchaseId, totalRefunded] of refundTotalByPurchase) {
         const purchase: any = purchaseById.get(purchaseId);
+        // §2.4 defence in depth: an excluded purchase never reaches
+        // this map, but a stale link must not throw here either.
+        if (!purchase) continue;
         chargesNet -= linkedRefundSpendingPortionCents(
           purchase.kind, purchase.amount_cents, purchase.fund_allocation_cents, totalRefunded,
           purchase.event_fund_id != null,
