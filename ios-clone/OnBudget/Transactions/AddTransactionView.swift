@@ -6,10 +6,15 @@ import OnBudgetKit
 /// Donation (grey fill) / Record Income (ink outline) — three
 /// clearly distinct treatments, no two sharing a colour or looking
 /// similar (standing button rule, strengthened Nov 23, 2026);
-/// members see Purchase only. Choosing an option opens that
-/// form; Back returns to the options and keeps the draft; Cancel
-/// clears the draft AND closes. A successful submit returns to the
-/// list. Popup scroll = popup only (native sheets scroll internally).
+/// members see Purchase only. Admin also sees Upload below a
+/// divider (Dec 3, 2026 — §2.5, the CSV import screen was
+/// unreachable): a plain navigation row, not a fourth button —
+/// the three button treatments are taken, and any fourth filled
+/// or outlined treatment would sit too close to one of them.
+/// Choosing an option opens that form; Back returns to the options
+/// and keeps the draft; Cancel clears the draft AND closes. A
+/// successful submit returns to the list. Popup scroll = popup only
+/// (native sheets scroll internally).
 ///
 /// Build 65 (owner, Nov 23, 2026 — item 8): Record Income moved
 /// here from the Tzedaka card — recording income is an income
@@ -22,14 +27,16 @@ import OnBudgetKit
 /// TransactionsViewModel, so the funds view model is built here.
 ///
 /// NOTE: the web options list also has Upload (CSV import, §8.3).
-/// CSV import is out of scope for this workstream — the options list
-/// gains Upload when that screen lands. No dead Upload row is shown.
+/// Dec 3, 2026 — §2.5: the CSV screen now lands here too (the
+/// `.upload` step below); the row is admin-only, like the
+/// import itself.
 public struct AddTransactionView: View {
     enum Step {
         case options
         case purchase
         case donation
         case income
+        case upload
     }
 
     @Bindable var viewModel: TransactionsViewModel
@@ -74,6 +81,11 @@ public struct AddTransactionView: View {
     /// model's confirmation funnel and its failure alert is shown
     /// by the income step itself.
     @StateObject private var fundsViewModel: FundsViewModel
+    /// Dec 3, 2026 — §2.5: the Settings bottom toast behind the
+    /// Upload step's CSV screen (its toasts render through this
+    /// state's overlay, attached on the upload step — the
+    /// app-shell top toast is not wired to the CSV view model).
+    @StateObject private var csvToast = ToastState()
     /// The income entry being corrected — always nil from this
     /// sheet (there is no Correct path here); the binding exists
     /// because CharityIncomeForm owns one. Kept as state so the
@@ -157,6 +169,8 @@ public struct AddTransactionView: View {
                 )
             case .income:
                 incomeStep
+            case .upload:
+                uploadStep
             }
         }
         .padding()
@@ -249,6 +263,26 @@ public struct AddTransactionView: View {
                 // Income option — admin-only, like Donation.
                 .tourAnchor(.addIncome, tour: appState?.tour)
                 .id(TourAnchor.addIncome)
+
+                // Dec 3, 2026 — §2.5 (Blocking): Upload opens the
+                // CSV import screen, which existed but had zero
+                // callers. Admin-only — the import itself refuses
+                // non-admins. A plain navigation row below a
+                // divider, NOT a fourth button: the three button
+                // treatments above are taken, and any fourth
+                // filled or outlined treatment would sit too close
+                // to one of them under the strengthened rule.
+                Divider()
+                Button {
+                    step = .upload
+                } label: {
+                    optionRow(
+                        title: "Upload",
+                        subtitle: "Import transactions from a CSV file"
+                    )
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(DesignTokens.ink)
             }
             // Build 43 (owner, Nov 17, 2026 — item 18): the
             // trailing Spacer top-anchors the options in the
@@ -323,6 +357,36 @@ public struct AddTransactionView: View {
         } message: {
             Text(fundsViewModel.alertMessage ?? "")
         }
+    }
+
+    /// Dec 3, 2026 — §2.5 (Blocking): the CSV import screen,
+    /// reachable at last. The Settings context is built from this
+    /// sheet's view model (the CSV view model only reads client,
+    /// household, admin flag, user id and email; the Settings
+    /// callbacks default to no-ops). Its toasts render through the
+    /// csvToast overlay attached here — the app-shell top toast is
+    /// not wired to the CSV view model. After a successful import
+    /// the list reloads and a week recompute is requested, so the
+    /// new provisional rows appear without a manual refresh.
+    /// Back returns to the options (the sheet header's Back does
+    /// this for every step); closing the sheet keeps the import.
+    private var uploadStep: some View {
+        CSVImportView(
+            context: SettingsContext(
+                client: viewModel.client,
+                householdId: viewModel.householdId,
+                isAdmin: viewModel.isAdmin,
+                currentUserId: viewModel.currentUserId
+            ),
+            toast: csvToast,
+            onImported: {
+                Task {
+                    await viewModel.load(force: true)
+                    appState?.requestWeekRecompute()
+                }
+            }
+        )
+        .toastOverlay(csvToast)
     }
 
     private func optionRow(title: String, subtitle: String) -> some View {

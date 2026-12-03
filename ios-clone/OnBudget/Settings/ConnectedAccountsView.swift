@@ -67,6 +67,10 @@ enum PlaidLinkError: Error, LocalizedError {
     /// Link was asked to open but there is no view controller to
     /// present it from.
     case presentationUnavailable
+    /// Link never called back — neither success nor exit — within
+    /// the launcher's timeout (audit A-P32, Dec 3, 2026: a hung
+    /// session stranded Connect on "Connecting…" with no way out).
+    case timedOut
 
     var errorDescription: String? {
         switch self {
@@ -74,6 +78,8 @@ enum PlaidLinkError: Error, LocalizedError {
             return "The bank connection is not set up in this build yet. Try again later."
         case .presentationUnavailable:
             return "Could not open the bank connection — there is no screen to present it from."
+        case .timedOut:
+            return "The bank connection timed out. Try again."
         }
     }
 }
@@ -336,6 +342,13 @@ final class ConnectedAccountsViewModel: ObservableObject {
         let outcome: PlaidLinkOutcome
         do {
             outcome = try await plaidLauncher.present(linkToken: linkToken.linkToken)
+        } catch let error as PlaidLinkError where error == .timedOut {
+            // Audit A-P32 (Dec 3, 2026): the timeout needs its own
+            // words — settingsErrorMessage maps every non-kit error
+            // to the generic "Could not complete that", which
+            // would not tell the user the connection hung.
+            toast.showError("The bank connection timed out. Try again.")
+            return
         } catch {
             toast.showError(settingsErrorMessage(error))
             return

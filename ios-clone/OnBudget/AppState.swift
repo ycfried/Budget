@@ -536,6 +536,20 @@ public final class AppViewModel: ObservableObject {
         bootError = nil
         selectedTab = .home
         showSettings = false
+        // Audit A-P13 (Dec 3, 2026): a cold start from a reset
+        // link races boot — a session already exists, so boot
+        // would land on .app and strand the pending reset code:
+        // the reset screen only renders inside .auth, so the user
+        // would be in the app with a code that never runs. A
+        // pending code wins: land on .auth and leave the code for
+        // exchangeResetCode. (The reset flow exchanges the code
+        // for a recovery session, the user sets a new password,
+        // and the next boot — with no code pending — takes the
+        // normal path.)
+        if pendingResetCode != nil {
+            phase = .auth
+            return
+        }
         guard let session = client.currentSession else {
             phase = .auth
             refreshBiometricUnlockAvailability()
@@ -754,6 +768,12 @@ public final class AppViewModel: ObservableObject {
         toast = nil
         bootError = nil
         authNotice = nil
+        // Audit A-P13 (Dec 3, 2026): a stale reset code must not
+        // survive sign-out — the auth screen shows the reset form
+        // whenever a code is pending, so a code from an earlier
+        // link would hijack the next sign-in.
+        pendingResetCode = nil
+        resetLinkError = nil
         expandedCard = nil
         pendingTransactionJump = nil
         pendingWeekFilter = nil
