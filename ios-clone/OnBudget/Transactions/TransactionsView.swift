@@ -1498,13 +1498,15 @@ public struct TransactionsFilterSheet: View {
                     // so Cancel was a third redundant way out.
                     Button("Apply") { apply() }
                         .buttonStyle(PrimaryButtonStyle())
-                        // T-P2-2: Apply stays disabled while the
-                        // amount range is invalid — the error box
-                        // above already says why. Build 74 (B7): a
-                        // disabled button dims to 0.6 (the Funds
-                        // pattern) so it never reads as tappable.
-                        .disabled(draftAmountInvalid)
-                        .opacity(draftAmountInvalid ? 0.6 : 1.0)
+                        // Audit (Dec 1, 2026 — owner rule: no
+                        // greyed-out buttons, only buttons that
+                        // work): Apply used to disable + dim to 0.6
+                        // while the amount range was invalid, so
+                        // the sheet sat with a dead button. It stays
+                        // tappable now — a tap with an invalid
+                        // range answers with a red toast (see
+                        // apply()) and the sheet stays open; the
+                        // error box above already says why.
                     // Reset is a real button (owner, Nov 14, 2026):
                     // as a plain grey link under Apply / Cancel it
                     // did not read as tappable. Full-width outline,
@@ -1673,7 +1675,15 @@ public struct TransactionsFilterSheet: View {
     /// sort, amount bounds) and closes. The when choice goes through
     /// `setWhenSelection`, so the applied filter holds exactly one
     /// date choice — never This week ON with dates set.
+    /// Audit (Dec 1, 2026 — owner rule: no greyed-out buttons):
+    /// Apply is never disabled — with an invalid amount range the
+    /// tap answers with a red toast and the sheet stays open
+    /// instead of applying (the error box above already says why).
     private func apply() {
+        guard !draftAmountInvalid else {
+            viewModel.showConfirmation("Minimum amount is above the maximum amount.", kind: .error)
+            return
+        }
         viewModel.filters.status = draftStatus
         viewModel.filters.setWhenSelection(draftWhen)
         viewModel.filters.card = draftCard

@@ -40,11 +40,11 @@ import OnBudgetKit
 /// Design rules: Title Case headings and labels; two-button row
 /// primary blue first + grey tertiary second; no greyed-out
 /// buttons — Generate stays tappable and duplicate taps are
-/// ignored (the `isSaving` guard pattern), except a min-above-max
-/// amount range, which disables Generate the same way the list's
-/// Filters sheet disables Apply (the error box above already says
-/// why); loading is shimmer skeletons, no spinner, no "Loading..."
-/// text; errors are the soft-red box with dark red text.
+/// ignored (the `isSaving` guard pattern); a min-above-max amount
+/// range answers with a red toast instead of applying (the error
+/// box above already says why); loading is shimmer skeletons, no
+/// spinner, no "Loading..." text; errors are the soft-red box
+/// with dark red text.
 public struct TransactionExportView: View {
     @Bindable var viewModel: TransactionsViewModel
     /// The app state (build 64, F-7/F-34): confirmations from this
@@ -203,14 +203,15 @@ public struct TransactionExportView: View {
                     Button(format == .pdf ? "Preview PDF" : "Export as CSV") { generate() }
                         .buttonStyle(PrimaryButtonStyle())
                         .accessibilityIdentifier("export.generate")
-                        // A min-above-max range disables
-                        // Generate the same way the list's
-                        // Filters sheet disables Apply —
-                        // the error box above already says
-                        // why. Build 74 (B7): dimmed to 0.6
-                        // while disabled (the Funds pattern).
-                        .disabled(draftAmountInvalid)
-                        .opacity(draftAmountInvalid ? 0.6 : 1.0)
+                        // Audit (Dec 1, 2026 — owner rule: no
+                        // greyed-out buttons, only buttons that
+                        // work): Generate used to disable + dim to
+                        // 0.6 on a min-above-max range, so the popup
+                        // sat with a dead button. It stays tappable
+                        // now — a tap with an invalid range answers
+                        // with a red toast (see generate()) and the
+                        // popup stays open; the error box above
+                        // already says why.
                     // Clear Filters is a real button (owner, Nov
                     // 14, 2026 — a plain grey link under the
                     // buttons did not read as tappable).
@@ -605,10 +606,27 @@ public struct TransactionExportView: View {
     /// filters, so the list and the export always agree after a
     /// generate. When the commit happens, the app-shell toast says
     /// what the list now shows ("List now shows…").
-    /// `persistFilters()` only (NOT `filterChanged()`): an export
-    /// must never yank the list out of week mode.
+    /// Audit (Dec 1, 2026): the old note here said "persistFilters()
+    /// only (NOT filterChanged())" — and the Nov 30 change then
+    /// added `filterChanged()` unconditionally, which exits week /
+    /// Tzedaka mode even when the draft is unchanged, so exporting
+    /// from a week view silently left the week view (same dates
+    /// and status, but the hidden-refund netting and Refunded
+    /// marks went away with the mode). `filterChanged()` now runs
+    /// only when the draft actually differs from the list's
+    /// filter — an unchanged draft is already what the list
+    /// shows, so there is nothing to refetch and no mode to exit.
     private func generate() {
         guard !isGenerating else { return }
+        // Audit (Dec 1, 2026 — owner rule: no greyed-out buttons):
+        // Generate is never disabled — a tap with an invalid
+        // amount range answers with a red toast and the popup
+        // stays open (the error box above already says why),
+        // instead of dead-tapping.
+        guard !draftAmountInvalid else {
+            appState.showToast("Minimum amount is above the maximum amount.", kind: .error)
+            return
+        }
         // Build 64 (F-34): a tap with nothing to export is not
         // silence — it says why, via the app-shell toast.
         guard allRows != nil else {
@@ -621,12 +639,19 @@ public struct TransactionExportView: View {
         }
         // Build 68 (item 21): always commit the draft — the
         // export's filters are the list's filters now.
+        // Audit (Dec 1, 2026 — see generate()'s doc): the refetch
+        // runs only when the draft actually moved. An unchanged
+        // draft is already what the list shows — refetching it
+        // would exit week / Tzedaka mode for nothing (same dates
+        // and status, but the hidden-refund netting and Refunded
+        // marks go away with the mode).
+        let draftMoved = draftFilters != viewModel.filters
         viewModel.filters = draftFilters
         viewModel.persistFilters()
         // Speed (Nov 30, 2026): committing the draft is a filter
         // change — refetch when the server-side part moved, like
         // the sheet Apply does.
-        viewModel.filterChanged()
+        if draftMoved { viewModel.filterChanged() }
         let chips = draftFilters.activeChips(customNames: viewModel.fundNames)
         if chips.isEmpty {
             appState.showToast("List now shows all transactions.", kind: .info)

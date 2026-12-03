@@ -44,6 +44,26 @@ public struct AddTransactionView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var step: Step = .options
+    /// Audit (Dec 1, 2026 — draft loss on Back): the purchase /
+    /// donation field state lives HERE, not in the forms — the
+    /// `switch step` below destroys a form (and its @State) the
+    /// moment the user goes Back to the options, so a half-typed
+    /// purchase was lost even though the header promises Back
+    /// "keeps the draft". The forms take these as bindings, so
+    /// Back keeps every typed field and closing the cover (which
+    /// destroys this view) still clears the draft. The income
+    /// step is the Funds-owned CharityIncomeForm, which keeps its
+    /// own state — it has the same loss, and belongs to that form's
+    /// owner to fix.
+    @State private var purchaseMerchant: String = ""
+    @State private var purchaseAmountText: String = ""
+    @State private var purchaseDate: Date = Date()
+    @State private var purchaseCardSuffix: String? = nil
+    @State private var donationOrganization: String = ""
+    @State private var donationAmountText: String = ""
+    @State private var donationDate: Date = Date()
+    @State private var donationCardSuffix: String? = nil
+    @State private var donationNote: String = ""
     /// Build 65: the funds view model behind the Record Income
     /// step (see the init — built from this view model's client +
     /// household, so the form saves through the same
@@ -117,9 +137,24 @@ public struct AddTransactionView: View {
             case .options:
                 optionsContent
             case .purchase:
-                AddPurchaseForm(viewModel: viewModel, onDone: onDismiss)
+                AddPurchaseForm(
+                    viewModel: viewModel,
+                    merchant: $purchaseMerchant,
+                    amountText: $purchaseAmountText,
+                    date: $purchaseDate,
+                    cardSuffix: $purchaseCardSuffix,
+                    onDone: onDismiss
+                )
             case .donation:
-                AddDonationForm(viewModel: viewModel, onDone: onDismiss)
+                AddDonationForm(
+                    viewModel: viewModel,
+                    organization: $donationOrganization,
+                    amountText: $donationAmountText,
+                    date: $donationDate,
+                    cardSuffix: $donationCardSuffix,
+                    note: $donationNote,
+                    onDone: onDismiss
+                )
             case .income:
                 incomeStep
             }
@@ -473,12 +508,15 @@ public struct AddPurchaseForm: View {
     @Bindable var viewModel: TransactionsViewModel
     let onDone: () -> Void
 
-    @State private var merchant: String = ""
-    @State private var amountText: String = ""
-    @State private var date: Date = Date()
+    /// Draft fields — bindings to the parent's state (audit,
+    /// Dec 1, 2026: Back to the options must keep the draft, so
+    /// these live in AddTransactionView, not here).
+    @Binding var merchant: String
+    @Binding var amountText: String
+    @Binding var date: Date
     /// Nil until the user picks — nil reads as the first connected
     /// account (`viewModel.defaultCardSuffix`).
-    @State private var cardSuffix: String? = nil
+    @Binding var cardSuffix: String?
     @State private var errorMessage: String?
     @State private var showingDuplicateConfirm: Bool = false
     @State private var duplicateLabel: String = ""
@@ -489,8 +527,19 @@ public struct AddPurchaseForm: View {
     /// Done resigns whichever holds it.
     @FocusState private var keyboardFocused: Bool
 
-    public init(viewModel: TransactionsViewModel, onDone: @escaping () -> Void) {
+    public init(
+        viewModel: TransactionsViewModel,
+        merchant: Binding<String>,
+        amountText: Binding<String>,
+        date: Binding<Date>,
+        cardSuffix: Binding<String?>,
+        onDone: @escaping () -> Void
+    ) {
         self.viewModel = viewModel
+        self._merchant = merchant
+        self._amountText = amountText
+        self._date = date
+        self._cardSuffix = cardSuffix
         self.onDone = onDone
     }
 
@@ -684,12 +733,15 @@ public struct AddDonationForm: View {
     @Bindable var viewModel: TransactionsViewModel
     let onDone: () -> Void
 
-    @State private var organization: String = ""
-    @State private var amountText: String = ""
-    @State private var date: Date = Date()
+    /// Draft fields — bindings to the parent's state (audit,
+    /// Dec 1, 2026: Back to the options must keep the draft, so
+    /// these live in AddTransactionView, not here).
+    @Binding var organization: String
+    @Binding var amountText: String
+    @Binding var date: Date
     /// Nil until the user picks — nil reads as Cash ("0000").
-    @State private var cardSuffix: String? = nil
-    @State private var note: String = ""
+    @Binding var cardSuffix: String?
+    @Binding var note: String
     @State private var errorMessage: String?
     @State private var showingDuplicateConfirm: Bool = false
     @State private var duplicateLabel: String = ""
@@ -700,8 +752,21 @@ public struct AddDonationForm: View {
     /// Done resigns whichever holds it.
     @FocusState private var keyboardFocused: Bool
 
-    public init(viewModel: TransactionsViewModel, onDone: @escaping () -> Void) {
+    public init(
+        viewModel: TransactionsViewModel,
+        organization: Binding<String>,
+        amountText: Binding<String>,
+        date: Binding<Date>,
+        cardSuffix: Binding<String?>,
+        note: Binding<String>,
+        onDone: @escaping () -> Void
+    ) {
         self.viewModel = viewModel
+        self._organization = organization
+        self._amountText = amountText
+        self._date = date
+        self._cardSuffix = cardSuffix
+        self._note = note
         self.onDone = onDone
     }
 
