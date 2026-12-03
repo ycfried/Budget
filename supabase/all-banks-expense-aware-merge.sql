@@ -146,83 +146,13 @@ begin
 end;
 $$;
 
--- §2. try_auto_merge_bank_email — all email sources + expense cross-kind
--- Live body; the three candidate queries change `e.source =
--- 'amex_alert'` to the ten-source list and `e.kind = v_bank.kind`
--- to the expense-aware kind predicate. bank_email_merge_check is
--- the final arbiter in every query, so the predicate here only
--- widens the candidate set to what the check can pass.
-create or replace function public.try_auto_merge_bank_email(p_bank_txn_id uuid)
- returns text
- language plpgsql
- security definer
- set search_path = public
-as $function$
-declare
-  v_bank public.transactions%rowtype;
-  v_match record;
-  v_count integer;
-begin
-  select * into v_bank from public.transactions where id = p_bank_txn_id;
-  if not found then return 'not-found'; end if;
-  if v_bank.source <> 'plaid' then return 'not-bank-row'; end if;
-  if v_bank.excluded or v_bank.state = 'excluded' then return 'blocked: bank row excluded'; end if;
-  -- Candidate email rows: same household + amount + kind + date
-  -- within 2 days. The merchant/card checks run per candidate in
-  -- bank_email_merge_check; count the CHECK-PASSING ones, not the
-  -- raw matches, so an unrelated same-amount row cannot make a
-  -- genuine pair look ambiguous.
-  select count(*) into v_count
-    from public.transactions e
-   where e.household_id = v_bank.household_id
-     and e.source in ('amex_alert', 'chase_alert', 'bofa_alert', 'wellsfargo_alert',
-          'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert')
-     and e.amount_cents = v_bank.amount_cents
-     and (e.kind = v_bank.kind
-          or (e.kind in ('charge', 'expense', 'charity') and v_bank.kind in ('charge', 'expense', 'charity')))
-     and abs(e.date - v_bank.date) <= 2
-     and public.bank_email_merge_check(p_bank_txn_id, e.id, false) = 'ok';
-  if v_count = 0 then return 'no-match'; end if;
-  if v_count > 1 then
-    -- Ambiguous: refuse to guess. Surface the first matching pair
-    -- in Review as a pending candidate so a human decides.
-    select e.id into v_match
-      from public.transactions e
-     where e.household_id = v_bank.household_id
-       and e.source in ('amex_alert', 'chase_alert', 'bofa_alert', 'wellsfargo_alert',
-            'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert')
-       and e.amount_cents = v_bank.amount_cents
-       and (e.kind = v_bank.kind
-            or (e.kind in ('charge', 'expense', 'charity') and v_bank.kind in ('charge', 'expense', 'charity')))
-       and abs(e.date - v_bank.date) <= 2
-       and public.bank_email_merge_check(p_bank_txn_id, e.id, false) = 'ok'
-     order by e.created_at asc limit 1;
-    insert into public.duplicate_candidates
-      (household_id, canonical_transaction_id, duplicate_transaction_id, reason,
-       merchant_a, merchant_b, status, resolution_note)
-    values (v_bank.household_id, p_bank_txn_id, v_match.id, 'auto-merge-ambiguous',
-            v_bank.merchant,
-            (select merchant from public.transactions where id = v_match.id),
-            'pending',
-            'Auto-merge refused: more than one email row matches this bank row; needs a human decision.')
-    on conflict (canonical_transaction_id, duplicate_transaction_id) do nothing;
-    return 'ambiguous';
-  end if;
-  select e.id into v_match
-    from public.transactions e
-   where e.household_id = v_bank.household_id
-     and e.source in ('amex_alert', 'chase_alert', 'bofa_alert', 'wellsfargo_alert',
-          'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert')
-     and e.amount_cents = v_bank.amount_cents
-     and (e.kind = v_bank.kind
-          or (e.kind in ('charge', 'expense', 'charity') and v_bank.kind in ('charge', 'expense', 'charity')))
-     and abs(e.date - v_bank.date) <= 2
-     and public.bank_email_merge_check(p_bank_txn_id, e.id, false) = 'ok'
-   order by e.created_at asc limit 1;
-  perform public.merge_bank_email_pair(p_bank_txn_id, v_match.id, 'auto-merge');
-  return 'merged:' || v_match.id::text;
-end;
-$function$;
+-- §2. try_auto_merge_bank_email — MOVED (Dec 3, 2026, §2.2).
+-- The function now lives in supabase/bank-email-alias-on-merge.sql §3
+-- (canonical: live charity-inclusive kind rule, PLUS the
+-- dissimilar-name flag branch). The body that used to live here had
+-- the kind rule but NO flag, and re-applying it would clobber the
+-- flag half live. Do NOT re-apply the old body — apply the alias
+-- file instead.
 
 -- §3. auto_merge_pending_bank_email_duplicates — all email sources ------
 -- Live body; the single change is the email-row identification:
@@ -342,81 +272,9 @@ begin
 end;
 $function$;
 
--- §4. try_auto_merge_email_row — NEW: merge from the email side --------
--- Mirror of try_auto_merge_bank_email, starting from an email row:
--- finds the one check-passing Plaid row (same household/amount,
--- dates within 2 days, expense-aware kind rule) and folds the email
--- row into it, or flags ambiguity for a human. This is the trigger
--- for a MANUALLY expense-tagged email row: tag_transaction_expense
--- calls it best-effort right after the tag (the bank row already
--- existed, so the bank-side try_auto_merge — which runs at Plaid
--- ingest — would never re-run). Same guards as the bank side:
--- TOIREMORG, prior-candidate, and ambiguity all refuse.
-create or replace function public.try_auto_merge_email_row(p_email_txn_id uuid)
- returns text
- language plpgsql
- security definer
- set search_path = public
-as $function$
-declare
-  v_email public.transactions%rowtype;
-  v_match record;
-  v_count integer;
-begin
-  select * into v_email from public.transactions where id = p_email_txn_id;
-  if not found then return 'not-found'; end if;
-  if v_email.source not in ('amex_alert', 'chase_alert', 'bofa_alert', 'wellsfargo_alert',
-      'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert') then
-    return 'not-email-row';
-  end if;
-  if v_email.excluded or v_email.state = 'excluded' then return 'blocked: email row excluded'; end if;
-  select count(*) into v_count
-    from public.transactions b
-   where b.household_id = v_email.household_id
-     and b.source = 'plaid'
-     and b.amount_cents = v_email.amount_cents
-     and (b.kind = v_email.kind
-          or (b.kind in ('charge', 'expense', 'charity') and v_email.kind in ('charge', 'expense', 'charity')))
-     and abs(b.date - v_email.date) <= 2
-     and public.bank_email_merge_check(b.id, p_email_txn_id, false) = 'ok';
-  if v_count = 0 then return 'no-match'; end if;
-  if v_count > 1 then
-    select b.id, b.merchant into v_match
-      from public.transactions b
-     where b.household_id = v_email.household_id
-       and b.source = 'plaid'
-       and b.amount_cents = v_email.amount_cents
-       and (b.kind = v_email.kind
-            or (b.kind in ('charge', 'expense', 'charity') and v_email.kind in ('charge', 'expense', 'charity')))
-       and abs(b.date - v_email.date) <= 2
-       and public.bank_email_merge_check(b.id, p_email_txn_id, false) = 'ok'
-     order by b.created_at asc limit 1;
-    insert into public.duplicate_candidates
-      (household_id, canonical_transaction_id, duplicate_transaction_id, reason,
-       merchant_a, merchant_b, status, resolution_note)
-    values (v_email.household_id, v_match.id, p_email_txn_id, 'auto-merge-ambiguous',
-            v_match.merchant,
-            v_email.merchant,
-            'pending',
-            'Auto-merge refused: more than one bank row matches this email row; needs a human decision.')
-    on conflict (canonical_transaction_id, duplicate_transaction_id) do nothing;
-    return 'ambiguous';
-  end if;
-  select b.id into v_match
-    from public.transactions b
-   where b.household_id = v_email.household_id
-     and b.source = 'plaid'
-     and b.amount_cents = v_email.amount_cents
-     and (b.kind = v_email.kind
-          or (b.kind in ('charge', 'expense', 'charity') and v_email.kind in ('charge', 'expense', 'charity')))
-     and abs(b.date - v_email.date) <= 2
-     and public.bank_email_merge_check(b.id, p_email_txn_id, false) = 'ok'
-   order by b.created_at asc limit 1;
-  perform public.merge_bank_email_pair(v_match.id, p_email_txn_id, 'auto-merge-email-tagged');
-  return 'merged:' || v_match.id::text;
-end;
-$function$;
-revoke execute on function public.try_auto_merge_email_row(uuid) from public;
-revoke execute on function public.try_auto_merge_email_row(uuid) from authenticated;
-revoke execute on function public.try_auto_merge_email_row(uuid) from anon;
-grant execute on function public.try_auto_merge_email_row(uuid) to service_role;
+-- §4. try_auto_merge_email_row — MOVED (Dec 3, 2026, §2.2).
+-- The function now lives in supabase/bank-email-alias-on-merge.sql §4
+-- (canonical: live body, PLUS the mirror dissimilar-name flag branch).
+-- The body that used to live here had NO flag branch, and re-applying
+-- it would clobber the flag half live. Do NOT re-apply the old body —
+-- apply the alias file instead.
