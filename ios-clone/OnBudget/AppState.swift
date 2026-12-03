@@ -400,6 +400,13 @@ public final class AppViewModel: ObservableObject {
     public enum SheetShowTransactions { case tzedaka, week(String) }
     @Published public var pendingSheetShowTransactions: SheetShowTransactions? = nil
 
+    /// Handoff from a `needs_review` notification tap (audit, home,
+    /// Dec 1, 2026): open the Transactions tab's Review page. The
+    /// shell owns the Transactions NavigationStack path, so it
+    /// consumes this (like `pendingTransactionJump` is consumed by
+    /// the Transactions screen). Cleared by the shell once consumed.
+    @Published public var pendingShowReview = false
+
     /// Handoff from Home "See All" (audit H-P2-8): open Transactions
     /// with search/filters cleared first, like the recent-row jump.
     /// Cleared by the Transactions screen once consumed.
@@ -463,9 +470,9 @@ public final class AppViewModel: ObservableObject {
         // permission prompt, the token, and tap routing. The closures
         // capture self weakly; the coordinator is a singleton, so the
         // AppViewModel is never retained by it.
-        PushNotificationCoordinator.shared.routeToScreen = { [weak self] screen, householdId in
+        PushNotificationCoordinator.shared.routeToScreen = { [weak self] screen, householdId, type in
             guard let self else { return }
-            self.routeToNotificationScreen(screen, householdId: householdId)
+            self.routeToNotificationScreen(screen, householdId: householdId, type: type)
         }
         PushNotificationCoordinator.shared.registerToken = { [weak self] hex, unregister in
             guard let self else { return }
@@ -750,6 +757,7 @@ public final class AppViewModel: ObservableObject {
         expandedCard = nil
         pendingTransactionJump = nil
         pendingWeekFilter = nil
+        pendingShowReview = false
         showSettings = false
         weekCloseAttempted = false
         selectedTab = .home
@@ -930,7 +938,7 @@ public final class AppViewModel: ObservableObject {
         await coordinator.reregisterIfAuthorized()
         if let pending = coordinator.pendingPayload {
             coordinator.pendingPayload = nil
-            routeToNotificationScreen(pending.screen, householdId: pending.householdId)
+            routeToNotificationScreen(pending.screen, householdId: pending.householdId, type: pending.type)
         }
     }
 
@@ -939,7 +947,15 @@ public final class AppViewModel: ObservableObject {
     /// is not the signed-in user's household. Tab taps land on main
     /// pages (the standing navigation rule); the Settings screen is
     /// the full-screen cover.
-    public func routeToNotificationScreen(_ screen: NotificationScreen, householdId: UUID?) {
+    ///
+    /// Audit (home, Dec 1, 2026): the `.money` screen covers two
+    /// different destinations — `fund_request` (fund requests live
+    /// on Funds) and `needs_review` (the Review queue lives on the
+    /// Transactions tab's Review page, build 30). A "Possible
+    /// Duplicate" tap used to land on Funds, where there is nothing
+    /// to review. The payload's `type` tells them apart; without a
+    /// type the old Funds landing stands.
+    public func routeToNotificationScreen(_ screen: NotificationScreen, householdId: UUID?, type: String? = nil) {
         guard phase == .app, let currentHouseholdId = householdId else { return }
         if let payloadHouseholdId = householdId, payloadHouseholdId != currentHouseholdId { return }
         switch screen {
@@ -948,7 +964,16 @@ public final class AppViewModel: ObservableObject {
         case .purchases:
             showAllTransactions()
         case .money:
-            selectedTab = .funds
+            if type == "needs_review" {
+                pendingShowReview = true
+                pendingWeekFilter = nil
+                pendingTzedakaFilter = false
+                pendingTransactionJump = nil
+                suppressNextTabReset = true
+                selectedTab = .transactions
+            } else {
+                selectedTab = .funds
+            }
         case .settings:
             showSettings = true
         }

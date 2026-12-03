@@ -11,8 +11,12 @@ import OnBudgetKit
 public final class PushNotificationCoordinator {
     public static let shared = PushNotificationCoordinator()
 
-    /// Route a notification tap: (screen, householdId).
-    public var routeToScreen: ((NotificationScreen, UUID?) -> Void)?
+    /// Route a notification tap: (screen, householdId, notify type).
+    /// The type rides along so the router can tell `needs_review`
+    /// from `fund_request` — both map to the `.money` screen, but
+    /// the Review queue lives on Transactions while fund requests
+    /// live on Funds (audit, home, Dec 1, 2026).
+    public var routeToScreen: ((NotificationScreen, UUID?, String?) -> Void)?
     /// Register (or unregister) a device token with the server.
     public var registerToken: ((String, Bool) async -> Void)?
 
@@ -87,7 +91,7 @@ public final class PushNotificationCoordinator {
     /// stashes it for AppViewModel to consume after boot.
     public func didReceive(payload: NotificationPayload) {
         if isAppReady {
-            routeToScreen?(payload.screen, payload.householdId)
+            routeToScreen?(payload.screen, payload.householdId, payload.type)
         } else {
             pendingPayload = payload
         }

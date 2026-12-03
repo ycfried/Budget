@@ -69,8 +69,8 @@ test('new_week copy: with and without an amount', () => {
 
 test('over_budget copy', () => {
   const copy = buildCopy('over_budget', { overCents: 4567 });
-  assert.equal(copy.title, 'Over Budget');
-  assert.equal(copy.body, "You're over budget this week. $45.67 over.");
+  assert.equal(copy.title, 'Over Allowance');
+  assert.equal(copy.body, "You're over your allowance this week. $45.67 over.");
 });
 
 test('new_purchase copy: single and multi', () => {
@@ -140,8 +140,8 @@ test('bank_broken copy', () => {
 
 test('budget_increased copy', () => {
   const copy = buildCopy('budget_increased', { addedCents: 5000, newAllowanceCents: 45000 });
-  assert.equal(copy.title, 'Budget Increased');
-  assert.equal(copy.body, 'Budget increased by $50.00. Weekly budget is now $450.00.');
+  assert.equal(copy.title, 'Allowance Increased');
+  assert.equal(copy.body, 'Allowance increased by $50.00. Weekly allowance is now $450.00.');
 });
 
 test('no copy names a source', () => {

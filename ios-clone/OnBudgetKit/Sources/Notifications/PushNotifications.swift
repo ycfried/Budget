@@ -25,6 +25,15 @@ public enum NotificationScreen: String, Sendable {
 public struct NotificationPayload: Sendable {
     public let screen: NotificationScreen
     public let householdId: UUID?
+    /// The notify type push-notify sent (`new_purchase`,
+    /// `needs_review`, `fund_request`, …). The screen alone cannot
+    /// tell `needs_review` from `fund_request` — both map to
+    /// `.money` — but they land in different places: fund requests
+    /// live on Funds, the Review queue lives on Transactions, so
+    /// the router needs the type to tell them apart (audit, home,
+    /// Dec 1, 2026). Nil for payloads that carry no type (old
+    /// sends); those keep the screen-only routing.
+    public let type: String?
 
     /// Parses `userInfo` from a UNNotification (`data` is the custom
     /// payload dictionary push-notify sends alongside `aps`).
@@ -40,6 +49,7 @@ public struct NotificationPayload: Sendable {
         } else {
             self.householdId = nil
         }
+        self.type = data["type"] as? String
     }
 }
 

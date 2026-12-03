@@ -314,6 +314,22 @@ public struct AppShellView: View {
         }
         .task { ensureTransactionsViewModel(); ensureReviewViewModel(); ensureFundsViewModel() }
         .onChange(of: appState.householdId) { _, _ in ensureTransactionsViewModel(); ensureReviewViewModel(); ensureFundsViewModel() }
+        // Audit (home, Dec 1, 2026): a `needs_review` notification
+        // tap lands on the Transactions tab's Review page, not the
+        // Funds tab — the Review queue moved to Transactions in
+        // build 30. AppState sets `pendingShowReview` and selects
+        // Transactions; the shell pushes Review onto the tab's
+        // NavigationStack once (never a duplicate when it is
+        // already open). The flag clears here, so a later tab
+        // switch never re-pushes it.
+        .onChange(of: appState.pendingShowReview) { _, showReview in
+            guard showReview else { return }
+            appState.pendingShowReview = false
+            if appState.selectedTab == .transactions,
+               !transactionsPath.contains(.review) {
+                transactionsPath.append(.review)
+            }
+        }
         // Build 43 (owner, Nov 17, 2026 — item 16): the shell-owned
         // view models compose toasts/alerts with the funds' CURRENT
         // display names — a rename must reach them too, not just
