@@ -430,7 +430,38 @@ public final class HomeViewModel: ObservableObject {
                     map[row.transactionId, default: []].append(row)
                 }
                 let totals = SplitMath.charityTotals(transactions: parents, splits: map)
-                return (totals.givenCents, totals.pendingCents)
+                // Decided Tzedaka refunds (Dec 3, 2026 — R-P2 Home
+                // twin): a refund on a split purchase decided to
+                // come off Tzedaka reduces what the split gave —
+                // the same subtraction FundsViewModel.loadCharity
+                // already makes. Without it Home overstated Given
+                // by the decided refund (e.g. $100 split $60/$40
+                // + $30 refund decided to Tzedaka read $30 high).
+                // Best-effort: a failed fetch subtracts $0 rather
+                // than failing the charity section.
+                var given = totals.givenCents
+                var pending = totals.pendingCents
+                do {
+                    let decided = try await client.postgrest.decidedSplitRefundReviewItems(householdId: householdId)
+                    let byId = Dictionary(uniqueKeysWithValues: parents.map { ($0.id, $0) })
+                    for item in decided where item.decidedDestination == .tzedaka {
+                        guard let purchase = byId[item.splitTransactionId],
+                              !purchase.isInTrash, purchase.state != .reversed,
+                              purchase.date >= SplitMath.dataFloorDate else { continue }
+                        let tzedakaPart = (map[item.splitTransactionId] ?? [])
+                            .filter { $0.destination == .tzedaka }
+                            .reduce(0) { $0 + $1.amountCents }
+                        let reduction = min(item.amountCents, tzedakaPart)
+                        if purchase.state == .verified {
+                            given -= reduction
+                        } else if purchase.state == .provisional {
+                            pending -= reduction
+                        }
+                    }
+                } catch {
+                    // Best-effort: no subtraction.
+                }
+                return (given, pending)
             } catch {
                 return (0, 0)
             }
@@ -618,7 +649,10 @@ public final class HomeViewModel: ObservableObject {
                 // Split Tzedaka parts (owner, Dec 1, 2026): the
                 // server queries above only see kind='charity'
                 // rows — the parts on split purchases are added
-                // here (verified → given, provisional → pending).
+                // here (verified → given, provisional → pending),
+                // less any refund decided to come off Tzedaka
+                // (Dec 3, 2026 — R-P2: the splitCharityTask
+                // already makes that subtraction).
                 let splitCharity = await splitCharityTask.value
                 charitySummary = CharitySummary(
                     committedCents: income.filter { $0.status == "active" }.reduce(0) { $0 + $1.committedCents },

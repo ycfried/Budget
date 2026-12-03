@@ -430,14 +430,18 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
 
     /// The `closed_week` backstop: the server refused the RPC (race
     /// / no pre-check). Trust the server's verdict and store the
-    /// pending confirm from the row's own week — no second read.
-    /// Returns true when it handled the error (the caller must NOT
-    /// also fail() — the alert is the feedback); false for any
-    /// other error.
+    /// pending confirm from the week the server named in its own
+    /// message (Dec 3, 2026 — N-F2), falling back to the row's own
+    /// week when the message carries no parseable week — no second
+    /// read. Returns true when it handled the error (the caller
+    /// must NOT also fail() — the alert is the feedback); false
+    /// for any other error.
     private func handleClosedWeek(_ error: Error, transaction: Transaction, mutation: ClosedWeekMutation) -> Bool {
-        guard let budgetError = error as? OnBudgetError, case .closedWeek = budgetError,
-              let weekStart = MoneyFormat.sunday(for: transaction.date) else { return false }
-        pendingClosedWeek = ClosedWeekConfirm(week: ClosedWeek(weekStart: weekStart), mutation: mutation)
+        guard let budgetError = error as? OnBudgetError, case .closedWeek(let message) = budgetError else { return false }
+        let week = ClosedWeek.fromServerMessage(message)
+            ?? MoneyFormat.sunday(for: transaction.date).map { ClosedWeek(weekStart: $0) }
+        guard let week else { return false }
+        pendingClosedWeek = ClosedWeekConfirm(week: week, mutation: mutation)
         return true
     }
 
@@ -2228,10 +2232,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             showAlert(title: "Admin Only", message: "Only the admin can link refunds.")
             return false
         }
-        // Closed-week guard (owner, Dec 3, 2026 — v1): the REFUND's
-        // week — the link nets the refund against the week it is
-        // dated in.
-        if !confirmClosedWeek, let closed = await closedWeekFor(refund) {
+        // Closed-week guard (owner, Dec 3, 2026 — v1): BOTH weeks
+        // the server guards (Dec 3, 2026 — R-N2) — the refund's
+        // week and the purchase's week, earliest closed one named.
+        if !confirmClosedWeek, let closed = await closedWeek(forDates: [refund.date, purchase.date], householdId: householdId, postgrest: client.postgrest) {
             pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .linkRefund(refund: refund, purchase: purchase))
             return false
         }
@@ -2259,11 +2263,20 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             showAlert(title: "Admin Only", message: "Only the admin can unlink refunds.")
             return false
         }
-        // Closed-week guard (owner, Dec 3, 2026 — v1): the REFUND's
-        // week — unlinking nets it against the week it is dated in.
-        if !confirmClosedWeek, let closed = await closedWeekFor(refund) {
-            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .unlinkRefund(refund: refund))
-            return false
+        // Closed-week guard (owner, Dec 3, 2026 — v1): BOTH weeks
+        // the server guards (Dec 3, 2026 — R-N2). The purchase's
+        // week comes from the linked-purchase lookup; when it
+        // cannot be loaded the refund's week is checked and the
+        // backstop names the server's week.
+        if !confirmClosedWeek {
+            var dates = [refund.date]
+            if let purchase = await linkedPurchaseSummary(for: refund) {
+                dates.append(purchase.date)
+            }
+            if let closed = await closedWeek(forDates: dates, householdId: householdId, postgrest: client.postgrest) {
+                pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .unlinkRefund(refund: refund))
+                return false
+            }
         }
         do {
             try await client.rpcs.unlinkRefund(pRefundId: refund.id, pConfirmClosedWeek: confirmClosedWeek)

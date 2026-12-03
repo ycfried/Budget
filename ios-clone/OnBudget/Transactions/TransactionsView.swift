@@ -870,7 +870,7 @@ public struct TransactionsView: View {
                         Text(reviewBannerTitle)
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(DesignTokens.ink)
-                        Text("Duplicates and refunds waiting for you")
+                        Text(reviewBannerSubtitle)
                             .font(.system(size: 13))
                             .foregroundStyle(DesignTokens.muted)
                     }
@@ -898,6 +898,29 @@ public struct TransactionsView: View {
     private var reviewBannerTitle: String {
         let n = reviewViewModel.reviewCount
         return n == 1 ? "1 thing needs review" : "\(n) things need review"
+    }
+
+    /// The banner subtitle names what is actually waiting (Dec 3,
+    /// 2026 — R-P12): the count can be all P2P, split refunds or
+    /// rule conflicts, which the old static "Duplicates and
+    /// refunds" never said. Falls back to the old copy when
+    /// nothing is counted (unreachable while the banner shows,
+    /// which is gated on reviewCount > 0).
+    private var reviewBannerSubtitle: String {
+        var parts: [String] = []
+        func add(_ count: Int, _ singular: String, _ plural: String) {
+            guard count > 0 else { return }
+            parts.append(count == 1 ? "1 \(singular)" : "\(count) \(plural)")
+        }
+        add(reviewViewModel.pendingDuplicates.count, "duplicate", "duplicates")
+        add(reviewViewModel.pendingP2PReview.count, "payment to people", "payments to people")
+        add(reviewViewModel.pendingSplitRefundReview.count, "split refund", "split refunds")
+        add(reviewViewModel.ruleConflicts.count, "rule conflict", "rule conflicts")
+        add(reviewViewModel.pendingHeldRefunds.count, "held refund", "held refunds")
+        add(reviewViewModel.refundSuggestions.count, "unlinked refund", "unlinked refunds")
+        add(reviewViewModel.merchantPairCandidates.count, "possible same merchant", "possible same merchants")
+        guard !parts.isEmpty else { return "Duplicates and refunds waiting for you" }
+        return parts.joined(separator: " · ") + " waiting for you"
     }
 
     /// The transaction ids in a pending duplicate pair (owner,

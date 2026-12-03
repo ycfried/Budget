@@ -106,7 +106,7 @@ public struct ReviewView: View {
     /// Pending tab now, so they don't count here.)
     private var decidedEmpty: Bool {
         viewModel.resolvedP2PReview.isEmpty && viewModel.decidedSplitRefundReview.isEmpty && viewModel.resolvedDuplicates.isEmpty && viewModel.resolvedRuleConflicts.isEmpty && viewModel.linkedRefunds.isEmpty && viewModel.restorations.isEmpty && viewModel.decidedHeldRefunds.isEmpty
-            && viewModel.resolvedP2PReviewError == nil && viewModel.decidedSplitRefundReviewError == nil && viewModel.resolvedError == nil && viewModel.resolvedRuleConflictsError == nil && viewModel.restorationsError == nil && viewModel.heldError == nil
+            && viewModel.resolvedP2PReviewError == nil && viewModel.decidedSplitRefundReviewError == nil && viewModel.resolvedError == nil && viewModel.resolvedRuleConflictsError == nil && viewModel.restorationsError == nil && viewModel.heldError == nil && viewModel.refundLinksError == nil
     }
 
     public var body: some View {
