@@ -435,7 +435,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// also fail() — the alert is the feedback); false for any
     /// other error.
     private func handleClosedWeek(_ error: Error, transaction: Transaction, mutation: ClosedWeekMutation) -> Bool {
-        guard let error as? OnBudgetError, case .closedWeek = error,
+        guard let budgetError = error as? OnBudgetError, case .closedWeek = budgetError,
               let weekStart = MoneyFormat.sunday(for: transaction.date) else { return false }
         pendingClosedWeek = ClosedWeekConfirm(week: ClosedWeek(weekStart: weekStart), mutation: mutation)
         return true
