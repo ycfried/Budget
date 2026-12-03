@@ -272,7 +272,7 @@ public struct PayDebtForm: View {
             Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
         } message: {
             if let pendingCents {
-                Text(confirmText ?? previewText ?? "Pay \(MoneyFormat.formatCents(pendingCents)) toward the carried debt?")
+                Text(previewText ?? "Pay \(MoneyFormat.formatCents(pendingCents)) toward the carried debt?")
             }
         }
         .toolbar {
@@ -433,7 +433,7 @@ public struct PayDebtFromAllowanceForm: View {
             Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
         } message: {
             if let pendingCents {
-                Text(previewText ?? "Pay \(MoneyFormat.formatCents(pendingCents)) toward the carried debt?")
+                Text(confirmText ?? previewText ?? "Pay \(MoneyFormat.formatCents(pendingCents)) toward the carried debt?")
             }
         }
         .toolbar {
