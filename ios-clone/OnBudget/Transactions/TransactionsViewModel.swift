@@ -41,7 +41,13 @@ import OnBudgetKit
 ///
 /// All figures displayed are server figures; the client never
 /// recomputes week math. The list total is a display sum over the
-/// shown rows only (see `TransactionFilters.shownTotal`).
+/// shown rows, but NOT a plain sum of them (Dec 3, 2026 — T-15:
+/// the old "shown rows only" line hid the netting): a charge
+/// tagged to an event fund contributes 0 (it counts against the
+/// fund), a split charge contributes only its Spending part, and
+/// in week mode linked refunds that are not themselves shown are
+/// netted in through `linkedRefundAmounts` — see
+/// `TransactionFilters.shownTotal` / `WeekTransactionsNetting.spendingTotal`.
 @MainActor
 @Observable
 public final class TransactionsViewModel: ClosedWeekConfirming {
@@ -125,9 +131,21 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// Refund ids that net NOTHING against spending (owner, Dec
     /// 1, 2026): a refund on a split charge whose review is
     /// still pending, or decided to come off Tzedaka. A decided-
-    /// 'spending' refund is NOT here — it nets normally, capped
-    /// at the Spending part. Loaded with the splits above.
+    /// 'spending' refund is NOT here — it nets as an unlinked
+    /// refund in its own dated week (see
+    /// `spendingSplitRefundIds` below). Loaded with the splits above.
     public var nonSpendingRefundIds: Set<UUID> = []
+
+    /// Refund ids that net as UNLINKED refunds, in the refund's
+    /// dated week (Dec 3, 2026 — T-08, the server's rule): a
+    /// refund on a split charge decided to spending. It never nets
+    /// against its purchase — not in the shown-refund arm, not in
+    /// the hidden arm — so the purchase's week total is untouched
+    /// by it, and its Refunded mark shows only when the refund
+    /// shares the purchase's week (then it nets in this week).
+    /// The refund's own week nets it in full. Loaded with the
+    /// splits above.
+    public var spendingSplitRefundIds: Set<UUID> = []
 
     /// The split parts for one row, in sort order — empty when
     /// the row is not split.
@@ -623,8 +641,31 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     }
 
     /// Trashed rows, from the same load as Transactions (live.js §11).
+    /// Dec 3, 2026 — T-11: once the dedicated trash load has run,
+    /// the whole trash history (see `loadTrash`); before that, the
+    /// loaded-page subset, so the sheet shows something immediately
+    /// instead of an empty list while the fetch runs.
     public var trashTransactions: [Transaction] {
-        loadedPage.filter(\.isInTrash)
+        trashedRows ?? loadedPage.filter(\.isInTrash)
+    }
+
+    /// The whole trash history, once loaded (Dec 3, 2026 — T-11).
+    /// Nil until `loadTrash` runs — the Trash sheet then shows the
+    /// loaded-page subset instead of an empty list.
+    public private(set) var trashedRows: [Transaction]?
+
+    /// Load the whole trash history (Dec 3, 2026 — T-11): the
+    /// loaded pages hold at most the first 100 rows, so a row
+    /// trashed before the user ever tapped Load More never
+    /// appeared in Trash. Best-effort — a failed fetch leaves
+    /// `trashedRows` nil and the sheet keeps the loaded-page
+    /// subset, never an error state.
+    public func loadTrash() async {
+        do {
+            trashedRows = try await client.postgrest.trashedTransactions(householdId: householdId)
+        } catch {
+            trashedRows = nil
+        }
     }
 
     public var monthsPresent: [String] {
@@ -658,7 +699,8 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             status: filters.status,
             linkedRefundAmounts: isWeekMode ? hiddenLinkedRefundAmounts : [:],
             splitParts: splitParts,
-            nonSpendingRefundIds: nonSpendingRefundIds
+            nonSpendingRefundIds: nonSpendingRefundIds,
+            spendingSplitRefundIds: spendingSplitRefundIds
         )
         // A negative net total is money in overall, so it reads
         // "+$X" (MoneyFormat.netTotalText); the line stays muted —
@@ -681,7 +723,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// (WeekTransactionsNetting) so the week's total has unit
     /// tests.
     public var refundedChargeIds: Set<UUID> {
-        WeekTransactionsNetting.refundedChargeIds(loaded: loadedPage, shown: shownTransactions)
+        WeekTransactionsNetting.refundedChargeIds(
+            loaded: loadedPage, shown: shownTransactions,
+            spendingSplitRefundIds: spendingSplitRefundIds
+        )
     }
 
     /// Refund amounts linked to the shown charges, for refunds
@@ -691,18 +736,22 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// Keyed by the charge's id. Only refunds not in `shown` are
     /// included — a refund that IS shown is already subtracted by
     /// `shownTotal`'s refund arm, so nothing is subtracted twice.
-    /// Empty outside week mode: the normal list total is a display
-    /// sum over the shown rows only (existing rule).
+    /// Empty outside week mode: the normal list total nets only
+    /// what the shown rows carry (fund-tagged rows contribute 0,
+    /// split rows only their Spending part — see the header doc).
     private var hiddenLinkedRefundAmounts: [UUID: Int] {
         guard isWeekMode else { return [:] }
         // Build 53 (audit C6): the netting lives in OnBudgetKit
         // (WeekTransactionsNetting) so the week's total has unit
         // tests. Split refunds that net nothing against spending
         // (pending review, or decided Tzedaka) are left out here
-        // too — the shown-refund arm skips the same ids.
+        // too — the shown-refund arm skips the same ids. Decided-
+        // to-spending split refunds are left out as well (Dec 3,
+        // 2026 — T-08): they net in their own dated week, never
+        // against this purchase.
         return WeekTransactionsNetting.hiddenLinkedRefundAmounts(
             loaded: loadedPage, shown: shownTransactions,
-            excludingRefundIds: nonSpendingRefundIds)
+            excludingRefundIds: nonSpendingRefundIds.union(spendingSplitRefundIds))
     }
 
     /// Whether the viewer has any action on a row (live.js:982):
@@ -797,6 +846,21 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                 self.loadState = .loading
             }
             do {
+                // Dec 3, 2026 — T-12: the row data (split parts,
+                // event funds, split-refund decisions) starts WITH
+                // the page fetch and lands WITH the rows — the
+                // Split badge, the fund tag and the count-line total
+                // all read it, so the list must never paint without
+                // it. The four fetches run in parallel with the
+                // page fetch (async let), so the load waits only for
+                // the slowest of them — never for a sequential chain
+                // (the build-38 spinner concern, which is why the
+                // DISPLAY-only extras stay detached below). Each
+                // branch awaits them just before it sets `.loaded`.
+                async let splitsFetch = self.client.postgrest.splitAllocations(householdId: self.householdId)
+                async let fundsFetch = self.client.postgrest.eventFunds(householdId: self.householdId)
+                async let pendingSplitRefundsFetch = self.client.postgrest.pendingSplitRefundReviewItems(householdId: self.householdId)
+                async let decidedSplitRefundsFetch = self.client.postgrest.decidedSplitRefundReviewItems(householdId: self.householdId)
                 if taskWeekMode {
                     let fromDate = taskFilters.fromDate
                     let toDate = taskFilters.toDate
@@ -840,6 +904,26 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                         }
                     }
                     guard !Task.isCancelled else { return }
+                    // Dec 3, 2026 — T-12: the row data lands with
+                    // the rows (see the async lets above). Best
+                    // effort — a failed read leaves the previous
+                    // map, which is for the same household, instead
+                    // of blanking the badges.
+                    // (The async lets are awaited here, not
+                    // passed to a helper — an async-let binding
+                    // cannot be a function argument.)
+                    if let rows = try? await splitsFetch { self.splitParts = Self.splitPartsMap(from: rows) }
+                    if let funds = try? await fundsFetch { self.eventFunds = funds }
+                    if let pending = try? await pendingSplitRefundsFetch,
+                       let decided = try? await decidedSplitRefundsFetch {
+                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided)
+                        self.spendingSplitRefundIds = Self.spendingSplitRefundIds(decided: decided)
+                    }
+                    // The `try?` awaits above swallow a cancellation
+                    // as well as a failure — a superseded load must
+                    // not assign its rows after the newer load took
+                    // over, so check again before assigning.
+                    guard !Task.isCancelled else { return }
                     self.loadedPage = merged
                     self.hasMore = false
                     self.loadedServerFilters = self.serverFilters(for: taskFilters)
@@ -861,6 +945,23 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     let all = try await self.client.postgrest.allTransactions(
                         householdId: self.householdId, kind: .charity
                     )
+                    guard !Task.isCancelled else { return }
+                    // Dec 3, 2026 — T-12: the row data lands with
+                    // the rows (see the async lets above).
+                    // (The async lets are awaited here, not
+                    // passed to a helper — an async-let binding
+                    // cannot be a function argument.)
+                    if let rows = try? await splitsFetch { self.splitParts = Self.splitPartsMap(from: rows) }
+                    if let funds = try? await fundsFetch { self.eventFunds = funds }
+                    if let pending = try? await pendingSplitRefundsFetch,
+                       let decided = try? await decidedSplitRefundsFetch {
+                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided)
+                        self.spendingSplitRefundIds = Self.spendingSplitRefundIds(decided: decided)
+                    }
+                    // The `try?` awaits above swallow a cancellation
+                    // as well as a failure — a superseded load must
+                    // not assign its rows after the newer load took
+                    // over, so check again before assigning.
                     guard !Task.isCancelled else { return }
                     self.loadedPage = all
                     self.hasMore = false
@@ -902,6 +1003,23 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     // case, where the server cannot filter.
                     let (filled, filledHasMore) = await self.filledFilteredPage(rows: rows, hasMore: hasMore, serverFilters: serverFilters)
                     guard !Task.isCancelled else { return }
+                    // Dec 3, 2026 — T-12: the row data lands with
+                    // the rows (see the async lets above).
+                    // (The async lets are awaited here, not
+                    // passed to a helper — an async-let binding
+                    // cannot be a function argument.)
+                    if let rows = try? await splitsFetch { self.splitParts = Self.splitPartsMap(from: rows) }
+                    if let funds = try? await fundsFetch { self.eventFunds = funds }
+                    if let pending = try? await pendingSplitRefundsFetch,
+                       let decided = try? await decidedSplitRefundsFetch {
+                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided)
+                        self.spendingSplitRefundIds = Self.spendingSplitRefundIds(decided: decided)
+                    }
+                    // The `try?` awaits above swallow a cancellation
+                    // as well as a failure — a superseded load must
+                    // not assign its rows after the newer load took
+                    // over, so check again before assigning.
+                    guard !Task.isCancelled else { return }
                     self.loadedPage = filled
                     self.hasMore = filledHasMore
                     self.loadedServerFilters = serverFilters
@@ -912,19 +1030,22 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     self.tryExpandPendingJump()
                 }
                 // Best-effort extras (allowance flag for the sync
-                // button, institution map for bank icons) run
+                // button, institution map for bank icons, merchant
+                // aliases + rule icons for display names) run
                 // DETACHED, not awaited here (owner, Nov 16, 2026 —
                 // build 38): awaiting them inside this task kept the
                 // pull-to-refresh spinner stuck above the already
                 // loaded list whenever either was slow — the refresh
                 // must return the moment the rows are set. They fill
-                // in behind the list when they arrive.
+                // in behind the list when they arrive. The ROW data
+                // (splits, event funds, split-refund decisions) is
+                // NOT here any more (Dec 3, 2026 — T-12): it starts
+                // with the page fetch above and lands with the rows,
+                // because the badges and the count-line total read it.
                 Task { [weak self] in
                     guard let self else { return }
                     await self.loadAllowanceState()
                     await self.loadInstitutionMap()
-                    await self.loadEventFunds()
-                    await self.loadSplits()
                     await self.loadMerchantAliases()
                     await self.refreshRuleIcons()
                 }
@@ -1597,6 +1718,13 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// (the Xfinity rename, Dec 2, 2026). See load(force:).
     private func reloadAfterMutation() async {
         await load(force: true)
+        // Dec 3, 2026 — T-11: a restore (or any mutation that
+        // moves a row in or out of Trash) refreshes the dedicated
+        // trash list too, when it was loaded — otherwise the
+        // restored row would linger in the open Trash sheet.
+        if trashedRows != nil {
+            await loadTrash()
+        }
     }
 
     /// Mark as Charity (live.js:3813-3832): admin only, charge only,
@@ -1706,47 +1834,35 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
 
     // MARK: - Event spending funds (owner, Nov 28, 2026 — core)
 
-    /// Best-effort event-funds read (see `eventFunds`): a failed
-    /// read leaves the list empty, never an error state.
-    private func loadEventFunds() async {
-        do {
-            eventFunds = try await client.postgrest.eventFunds(householdId: householdId)
-        } catch {
-            eventFunds = []
+    /// Group split-allocation rows by transaction, parts in
+    /// sort order (Dec 3, 2026 — T-12: the mapping out of
+    /// `loadSplits`, so the load path can apply pre-fetched rows
+    /// without re-fetching).
+    private static func splitPartsMap(from rows: [SplitAllocation]) -> [UUID: [SplitAllocation]] {
+        var map: [UUID: [SplitAllocation]] = [:]
+        for row in rows {
+            map[row.transactionId, default: []].append(row)
         }
+        for key in map.keys {
+            map[key] = map[key]?.sorted { $0.sortOrder < $1.sortOrder }
+        }
+        return map
     }
 
-    /// Load the household's split parts + the split-refund
-    /// decisions that keep a refund out of spending (owner, Dec 1,
-    /// 2026). Best-effort, like loadEventFunds above: a failed
-    /// read leaves the map empty — rows show unsplit and the
-    /// week total nets refunds as before. Runs detached in
-    /// load(), so a slow read never holds the list.
-    private func loadSplits() async {
-        do {
-            let rows = try await client.postgrest.splitAllocations(householdId: householdId)
-            var map: [UUID: [SplitAllocation]] = [:]
-            for row in rows {
-                map[row.transactionId, default: []].append(row)
-            }
-            for key in map.keys {
-                map[key] = map[key]?.sorted { $0.sortOrder < $1.sortOrder }
-            }
-            splitParts = map
-        } catch {
-            splitParts = [:]
-        }
-        do {
-            async let pending = client.postgrest.pendingSplitRefundReviewItems(householdId: householdId)
-            async let decided = client.postgrest.decidedSplitRefundReviewItems(householdId: householdId)
-            let pendingItems = try await pending
-            let decidedItems = try await decided
-            var ids = Set(pendingItems.map(\.refundTransactionId))
-            ids.formUnion(decidedItems.filter { $0.decidedDestination == .tzedaka }.map(\.refundTransactionId))
-            nonSpendingRefundIds = ids
-        } catch {
-            nonSpendingRefundIds = []
-        }
+    /// The split refunds that stay out of spending (Dec 3, 2026 —
+    /// T-12: the set out of `loadSplits`): every pending review
+    /// item plus every decided-to-Tzedaka one.
+    private static func nonSpendingRefundIds(pending: [SplitRefundReviewItem], decided: [SplitRefundReviewItem]) -> Set<UUID> {
+        var ids = Set(pending.map(\.refundTransactionId))
+        ids.formUnion(decided.filter { $0.decidedDestination == .tzedaka }.map(\.refundTransactionId))
+        return ids
+    }
+
+    /// The split refunds decided to spending (Dec 3, 2026 — T-08):
+    /// they net as unlinked refunds in the refund's dated week,
+    /// never against the purchase.
+    private static func spendingSplitRefundIds(decided: [SplitRefundReviewItem]) -> Set<UUID> {
+        Set(decided.filter { $0.decidedDestination == .spending }.map(\.refundTransactionId))
     }
 
     /// Split a purchase between Spending and Tzedaka (owner, Dec

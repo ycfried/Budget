@@ -671,6 +671,25 @@ public struct PostgrestClient {
         )
     }
 
+    /// Trashed rows, whole history (Dec 3, 2026 — T-11): the
+    /// Trash sheet used to read only the loaded pages, so a row
+    /// trashed before the user ever tapped Load More never
+    /// appeared. `fetchAllPages` with the same excluded OR the
+    /// list filter uses (`excluded` OR `state` = excluded), date
+    /// desc with the `created_at` desc tiebreaker, same as
+    /// `transactionsPage`.
+    public func trashedTransactions(householdId: UUID) async throws -> [Transaction] {
+        try await fetchAllPages(PostgrestQuery(
+            table: "transactions",
+            columns: "*",
+            filters: [.householdId(householdId), .onOrAfterNov1(), .or([
+                .equal("excluded", "true"),
+                .equal("state", "excluded"),
+            ])],
+            orders: [PostgrestOrder("date", ascending: false), PostgrestOrder("created_at", ascending: false)]
+        ))
+    }
+
     /// Whole-history transactions for export (build 45, Nov 18,
     /// 2026): every row for the household, date desc with the
     /// `created_at` desc tiebreaker (same Nov 19 ordering fix as

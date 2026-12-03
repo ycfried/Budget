@@ -763,6 +763,12 @@ public struct TransactionActionsSheet: View {
                     isBankRow: transaction.kind == .transfer || transaction.kind == .payment,
                     p2pMethod: transaction.p2pMethod,
                     plaidLogoURL: transaction.plaidLogoURL,
+                    // Dec 3, 2026 — T-18: the card suffix lets a
+                    // scoped rule's icon apply only to rows on a
+                    // picked account — the main list passes it, and
+                    // this header did not, so scoped icons fell
+                    // back to the monogram here.
+                    cardSuffix: transaction.cardSuffix,
                     size: 34
                 )
                 Text(TransactionFormatting.rowTitle(for: transaction, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases))
@@ -798,6 +804,10 @@ public struct TransactionActionsSheet: View {
                     isBankRow: transaction.kind == .transfer || transaction.kind == .payment,
                     p2pMethod: transaction.p2pMethod,
                     plaidLogoURL: transaction.plaidLogoURL,
+                    // Dec 3, 2026 — T-18: the card suffix lets a
+                    // scoped rule's icon apply only to rows on a
+                    // picked account (same as the list header).
+                    cardSuffix: transaction.cardSuffix,
                     size: 34
                 )
                 Text(TransactionFormatting.rowTitle(for: transaction, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases))

@@ -668,6 +668,15 @@ public struct TransactionExportView: View {
         let merchantAliases = viewModel.merchantAliases
         let household = resolvedHouseholdName ?? "Household"
         let chosenFormat = format
+        // Dec 3, 2026 — T-13: the PDF subtitle chips are hoisted
+        // here, with the fund names above — the detached task below
+        // used to read `draftFilters` (MainActor-isolated @State)
+        // from a detached context, racing any draft edit made while
+        // the export generated. The chips are a snapshot of the
+        // draft at tap time, like `scopeRows` below it.
+        let filterChips = draftFilters.activeChips(customNames: fundNames)
+            .filter { $0.key != "when" }
+            .map(\.label)
         isGenerating = true
         Task.detached {
             let fileName = chosenFormat.fileName()
@@ -680,9 +689,6 @@ public struct TransactionExportView: View {
                 // as its subtitle (the "when" chip is left out —
                 // the date range already says it), so a filtered
                 // export reads as what it is.
-                let filterChips = draftFilters.activeChips(customNames: fundNames)
-                    .filter { $0.key != "when" }
-                    .map(\.label)
                 let statement = TransactionExport.pdfStatement(
                     transactions: scopeRows,
                     householdName: household,

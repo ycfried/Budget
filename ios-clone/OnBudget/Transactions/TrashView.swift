@@ -109,7 +109,14 @@ public struct TrashView: View {
                                             // the monogram, never the bank logo.
                                             isBankRow: transaction.kind == .transfer || transaction.kind == .payment,
                                             p2pMethod: transaction.p2pMethod,
-                                            plaidLogoURL: transaction.plaidLogoURL
+                                            plaidLogoURL: transaction.plaidLogoURL,
+                                            // Dec 3, 2026 — T-18: the card suffix
+                                            // lets a scoped rule's icon apply only
+                                            // to rows on a picked account — the
+                                            // main list passes it, and Trash rows
+                                            // did not, so scoped icons fell back
+                                            // to the monogram here.
+                                            cardSuffix: transaction.cardSuffix
                                         )
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(TransactionFormatting.rowTitle(for: transaction, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases))
@@ -232,6 +239,12 @@ public struct TrashView: View {
             // Closed-week guard (owner, Dec 3, 2026 — v1): the
             // confirm alert lives here too (same T-P2-1 rule).
             .closedWeekGuardAlert(confirming: viewModel)
+            // Dec 3, 2026 — T-11: load the whole trash history
+            // when the sheet opens. The list below reads
+            // `trashTransactions`, which falls back to the loaded
+            // pages until this lands, so a row trashed before the
+            // user ever tapped Load More appears here too.
+            .task { await viewModel.loadTrash() }
         }
         // iPad width (Nov 27, 2026 — owner: the 600pt column read
         // as a thin strip on iPad mini): the content now uses the

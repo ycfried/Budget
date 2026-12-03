@@ -1072,7 +1072,8 @@ public struct TransactionFilters: Equatable {
         status: TransactionStatusFilter,
         linkedRefundAmounts: [UUID: Int] = [:],
         splitParts: [UUID: [SplitAllocation]] = [:],
-        nonSpendingRefundIds: Set<UUID> = []
+        nonSpendingRefundIds: Set<UUID> = [],
+        spendingSplitRefundIds: Set<UUID> = []
     ) -> Int {
         if status == .charity {
             return shown.filter { !$0.isInTrash && $0.kind == .charity }
@@ -1102,7 +1103,8 @@ public struct TransactionFilters: Equatable {
         // call site, so the rule is defined once.
         return WeekTransactionsNetting.spendingTotal(
             shown: shown, linkedRefundAmounts: linkedRefundAmounts,
-            splitParts: splitParts, nonSpendingRefundIds: nonSpendingRefundIds)
+            splitParts: splitParts, nonSpendingRefundIds: nonSpendingRefundIds,
+            spendingSplitRefundIds: spendingSplitRefundIds)
     }
 
     /// Months present in the loaded page, newest first.
