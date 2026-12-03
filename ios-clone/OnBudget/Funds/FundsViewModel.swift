@@ -480,6 +480,14 @@ public final class FundsViewModel: ObservableObject {
         heldRefunds.filter { $0.status == "held" || $0.status == "pending" }
     }
 
+    /// Held rows already decided (written off or resolved) — the
+    /// Decided tab's history. Owner, Dec 2, 2026 — pending held
+    /// refunds live on Pending now, so the Decided restorations
+    /// section reads this, not `heldRefunds`.
+    public var decidedHeldRefunds: [HeldRefund] {
+        heldRefunds.filter { $0.status != "held" && $0.status != "pending" }
+    }
+
     /// Trash rows: excluded rows only, from the same load as
     /// Transactions (spec §11).
     public var trashRows: [Transaction] {
