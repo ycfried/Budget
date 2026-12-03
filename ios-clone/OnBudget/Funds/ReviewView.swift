@@ -401,7 +401,6 @@ public struct ReviewView: View {
                         candidate: candidate,
                         keep: viewModel.duplicateTransactions[candidate.canonicalTransactionId],
                         duplicate: viewModel.duplicateTransactions[candidate.duplicateTransactionId],
-                        isBusy: viewModel.busyAction == "dedupe-\(candidate.id.uuidString)",
                         onSamePurchase: {
                             Task { await viewModel.resolveDuplicate(candidate, action: .merge) }
                         },
@@ -1747,7 +1746,6 @@ public struct DuplicatePairCard: View {
     public let candidate: DuplicateCandidate
     public let keep: Transaction?
     public let duplicate: Transaction?
-    public let isBusy: Bool
     public let onSamePurchase: () -> Void
     public let onSeparate: () -> Void
     @State private var showSamePurchaseConfirm = false
@@ -1757,14 +1755,12 @@ public struct DuplicatePairCard: View {
         candidate: DuplicateCandidate,
         keep: Transaction?,
         duplicate: Transaction?,
-        isBusy: Bool,
         onSamePurchase: @escaping () -> Void,
         onSeparate: @escaping () -> Void
     ) {
         self.candidate = candidate
         self.keep = keep
         self.duplicate = duplicate
-        self.isBusy = isBusy
         self.onSamePurchase = onSamePurchase
         self.onSeparate = onSeparate
     }
@@ -1786,13 +1782,14 @@ public struct DuplicatePairCard: View {
     /// he will tap "Same Purchase" himself once build 68 lands —
     /// so "Same Purchase" stays ENABLED for charity pairs (it is
     /// never hidden or disabled here), with copy that says plainly
-    /// what merging does. The server's repoint logic still expects
-    /// the kept row to be a live purchase, so the merge itself
-    /// needs the server follow-up flagged in the build 68 report;
-    /// until then a failed tap surfaces a plain-language message
-    /// (see ReviewPageView), not the cryptic server text.
-    /// No data is changed here — nothing is resolved or excluded
-    /// from this screen; the owner merges the pair himself.
+    /// what merging does. Audit, Dec 1, 2026: the server follow-up
+    /// has landed — `resolve_duplicate_candidate` now unlinks
+    /// refunds on the duplicate instead of refusing when the kept
+    /// row is not a live purchase (verified end to end in Proof
+    /// Household 2: a charity+charity merge with a linked refund
+    /// succeeds and the refund is unlinked). No data is changed
+    /// here — nothing is resolved or excluded from this screen;
+    /// the owner merges the pair himself.
     private var isCharityPair: Bool {
         guard let keep, let duplicate else { return false }
         return keep.kind == .charity && duplicate.kind == .charity
@@ -1846,8 +1843,14 @@ public struct DuplicatePairCard: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
-                .disabled(isBusy)
-                .opacity(isBusy ? 0.6 : 1.0)
+                // Audit, Dec 1, 2026: the old `.disabled(isBusy)` +
+                // `.opacity(isBusy ? 0.6 : 1.0)` here was dead code
+                // — `resolveDuplicate` is optimistic and never sets
+                // `busyAction` to "dedupe-<id>", so the grey-out
+                // could never fire. Removed: no greyed-out buttons,
+                // only buttons that work (standing rule). The
+                // double-tap guard is the optimistic removal — a
+                // second tap finds the candidate already gone.
                 .appConfirmDialog(
                     isPresented: $showSamePurchaseConfirm,
                     title: "Same Purchase",
@@ -1878,8 +1881,9 @@ public struct DuplicatePairCard: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(isBusy)
-                .opacity(isBusy ? 0.6 : 1.0)
+                // Audit, Dec 1, 2026: dead `.disabled(isBusy)` +
+                // `.opacity(...)` removed with the Same Purchase
+                // button above — see that note.
                 .appConfirmDialog(
                     isPresented: $showSeparateConfirm,
                     title: "Separate Purchases",
@@ -1950,11 +1954,25 @@ private struct SplitRefundReviewCard: View {
             if let refund {
                 P2PReviewHeader(transaction: refund)
                 if let purchase {
-                    let tzedaka = parts.filter { $0.destination == .tzedaka }.reduce(0) { $0 + $1.amountCents }
-                    let spending = parts.filter { $0.destination == .spending }.reduce(0) { $0 + $1.amountCents }
-                    Text("Refund on \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.fmtLong(purchase.date)) — split \(MoneyFormat.formatCents(tzedaka)) Tzedaka · \(MoneyFormat.formatCents(spending)) Spending")
-                        .font(.system(size: 14))
-                        .foregroundStyle(DesignTokens.muted)
+                    // Audit, Dec 1, 2026: when the parts have not
+                    // loaded, `parts` is empty and the line below
+                    // used to print "split $0.00 Tzedaka · $0.00
+                    // Spending" — false $0s stated as fact. With
+                    // no parts, show the purchase alone; the
+                    // "which part" question below still stands.
+                    // (`loadReviewCore` now loads the parts, so
+                    // this is defence in depth, not the fix.)
+                    if parts.isEmpty {
+                        Text("Refund on \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.fmtLong(purchase.date))")
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                    } else {
+                        let tzedaka = parts.filter { $0.destination == .tzedaka }.reduce(0) { $0 + $1.amountCents }
+                        let spending = parts.filter { $0.destination == .spending }.reduce(0) { $0 + $1.amountCents }
+                        Text("Refund on \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.fmtLong(purchase.date)) — split \(MoneyFormat.formatCents(tzedaka)) Tzedaka · \(MoneyFormat.formatCents(spending)) Spending")
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
                 }
                 Text("Which part does this refund come off?")
                     .font(.system(size: 15, weight: .semibold))

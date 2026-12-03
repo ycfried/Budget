@@ -28,24 +28,6 @@ public struct ReviewPageView: View {
         self.onBack = onBack
     }
 
-    /// Build 68 (owner, Nov 23, 2026 — the Toiremorg $1 pair):
-    /// translate the server's cryptic resolve refusal into plain
-    /// language. The server's repoint logic expects the kept row
-    /// to be a live purchase, so merging a charity+charity pair
-    /// refuses with "repoint target is not a live purchase" — a
-    /// sentence that says nothing to the owner. Until the server
-    /// follow-up lands (the resolve path must accept a charity
-    /// pair — flagged in the build 68 report), the owner sees
-    /// this instead, and nothing is changed by the failed tap.
-    /// Any other message passes through untouched.
-    private var friendlyAlertMessage: String {
-        let message = viewModel.alertMessage ?? ""
-        if message.localizedCaseInsensitiveContains("repoint target is not a live purchase") {
-            return "These two charity gifts can't be merged yet — the merge needs a small server update first. Nothing was changed."
-        }
-        return message
-    }
-
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -97,7 +79,18 @@ public struct ReviewPageView: View {
         ) {
             Button(TitleCase.apply(to: "Close"), role: .cancel) {}
         } message: {
-            Text(friendlyAlertMessage)
+            // Audit, Dec 1, 2026: the old Build 68 translation
+            // here ("These two charity gifts can't be merged yet
+            // — the merge needs a small server update first")
+            // is removed — the server follow-up HAS landed:
+            // `resolve_duplicate_candidate` now unlinks refunds
+            // on the duplicate instead of refusing a charity kept
+            // row, verified end to end in Proof Household 2
+            // (charity+charity merge with a linked refund
+            // succeeds). Keeping the translation would tell the
+            // owner a server update is still needed when it is
+            // not. Server messages surface verbatim now.
+            Text(viewModel.alertMessage ?? "")
         }
         // Closed-week guard (owner, Dec 3, 2026 — v1): the confirm
         // alert lives here next to the failure alert (this page is
