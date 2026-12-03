@@ -44,14 +44,37 @@
 //   line (same rule as the ledger).
 //
 //   A past week's spending C is NOT stored anywhere. It is
-//   recovered exactly only when the payment is known: overspent
-//   > 0 implies overBase > T, so C = (B − payment) + overspend
-//   + T. When the week did not overspend, C = (B − payment) −
-//   earnedSurplus with earnedSurplus = stored surplus +
-//   surplus rows — but the set-aside (Dec 2, 2026) also feeds
-//   that sum and is not stored on the close, so the line is
-//   omitted when it is not exact rather than guessed. Older
-//   closes have debt_payment_cents NULL: no payment entry is
+//   recovered exactly only when the payment is known — and,
+//   since Dec 3, 2026 (FD-A8), with the week's set-aside
+//   deduction known too. The deduction is max(target, moved)
+//   + debtAllowance: the target from
+//   `set_aside_week_snapshots` (frozen when the week opened;
+//   0 when the mode was off or the week closed before the
+//   feature existed), the manual fund transfers from the
+//   fund ledger's `allowance_transfer` rows, and the manual
+//   debt payments from the `allowance` debt payments. The
+//   allowance is net of the deduction, so:
+//
+//   Overspent (overBase > T, so the temp cover is the stored
+//   T in full): C = (B − payment − deduction) + overspend + T.
+//   (The old formula omitted the deduction and overstated
+//   spending on set-aside weeks by exactly that amount.)
+//
+//   Not overspent: C = (B − payment − deduction) −
+//   earnedSurplus, where earnedSurplus = stored surplus +
+//   surplus rows + this week's allowance outflows (+ the NEW
+//   week's set-aside top-up when this close opens the current
+//   week — week-close nets that top-up out of the closing
+//   week's surplus, and the top-up is the fund ledger's
+//   `set_aside` credit for the current week). Exact only when
+//   nothing clamped: when the stored surplus actually flowed
+//   (stored + rows > 0) the nettings never bound, so the sum
+//   is the true earned surplus; when stored + rows is 0 and
+//   anything was netted, the earned surplus could be anywhere
+//   below the netted amount, so the line is omitted rather
+//   than guessed. A negative recovery is never shown.
+//
+//   Older closes have debt_payment_cents NULL: no payment entry is
 //   shown for them and nothing is back-derived — the overspend
 //   then uses payment 0, which is exact for the live weeks
 //   (their rules were Off) and the gap, if any, is the
@@ -125,9 +148,31 @@ public enum WeekBreakdownBuilder {
         // carriedDebtCents is the engine's D (Dws) — the debt
         // after this week's clears, already clamped at 0.
         let dws = week.carriedDebtCents
-        // baseAvailableCents is B − payment − set-aside, so B is
-        // recovered by adding both back.
-        let base = week.baseAvailableCents + payment + week.weeklySetAsideCents
+        // Base Allowance, recovered from the server's net figure
+        // (Dec 3, 2026 — H-N2): baseAvailableCents is B − payment
+        // − totalDeduction, where the Model B deduction is
+        // max(target, moved) + debtAllowance when the set-aside is
+        // ON, or the whole allowanceOut when it is OFF. The target
+        // is weeklySetAsideCents (0 when OFF), the moves are
+        // allowanceToFundCents, and the debt-allowance payments
+        // are allowanceOut − moves — all on WeekResult, the same
+        // split the Weekly sheet's rows use. The old
+        // baseAvailable + payment + target recovered B only when
+        // no manual move exceeded the target and no debt payment
+        // came from the allowance. On an older server (no
+        // allowance_to_fund_cents key) the stacked Model A math
+        // applies: target + allowanceOut.
+        let setAsideDeduction: Int
+        let debtAllowance: Int
+        if let transfers = week.allowanceToFundCents {
+            let moved = min(max(transfers, 0), week.allowanceOutCents)
+            setAsideDeduction = max(week.weeklySetAsideCents, moved)
+            debtAllowance = max(0, week.allowanceOutCents - moved)
+        } else {
+            setAsideDeduction = week.weeklySetAsideCents
+            debtAllowance = week.allowanceOutCents
+        }
+        let base = week.baseAvailableCents + payment + setAsideDeduction + debtAllowance
         let charges = week.chargesCents
         let temp = week.tempCents
         let overBase = max(0, charges - (base - payment))
@@ -156,8 +201,15 @@ public enum WeekBreakdownBuilder {
         if temp > 0 {
             lines.append(WeekBreakdownLine(label: "Temporary Increase", amountCents: temp, signed: true))
         }
+        // The set-aside line prints the same total the base was
+        // recovered with (Dec 3, 2026 — H-N2): max(target, moved),
+        // not the target alone — so the lines reconcile in exactly
+        // the cases Model B was built for. Shown only when the
+        // set-aside is on with a target (weeklySetAsideCents > 0);
+        // when it is off, the manual moves are plain allowance
+        // outflows, not a set-aside.
         if week.weeklySetAsideCents > 0 {
-            lines.append(WeekBreakdownLine(label: "Set Aside for Extra Spending", amountCents: week.weeklySetAsideCents))
+            lines.append(WeekBreakdownLine(label: "Set Aside for Extra Spending", amountCents: setAsideDeduction))
         }
         lines.append(WeekBreakdownLine(label: "Overspent", amountCents: newDebt, signed: true))
         lines.append(WeekBreakdownLine(label: "Debt at End of Week", amountCents: end))
@@ -171,11 +223,23 @@ public enum WeekBreakdownBuilder {
     /// One breakdown per closed week, newest first, from the
     /// stored closes plus the debt payments / adjustments. The
     /// incoming debt of a week is the prior close's outgoing
-    /// ($0 for the oldest close).
+    /// ($0 for the oldest close). `setAsideTargetByWeek` maps a
+    /// week start to its set-aside target (0 when the mode was
+    /// off); `fundLedger` supplies the week's manual fund
+    /// transfers (`allowance_transfer`) and the current week's
+    /// set-aside credit (`set_aside`); `currentWeekStart` lets
+    /// the recovery know which close opens the current week.
+    /// All three default to empty — the pre-FD-A8 recovery
+    /// (spending shown only for overspent weeks, without the
+    /// deduction) — so an old caller still compiles and behaves
+    /// as before.
     public static func pastWeeks(
         closes: [WeekClose],
         payments: [DebtPayment],
-        adjustments: [DebtAdjustment]
+        adjustments: [DebtAdjustment],
+        setAsideTargetByWeek: [String: Int] = [:],
+        fundLedger: [FundLedgerEntry] = [],
+        currentWeekStart: String? = nil
     ) -> [WeekBreakdown] {
         // Walk oldest-first so each week's "previous balance" is
         // the close before it, then present newest-first.
@@ -197,13 +261,49 @@ public enum WeekBreakdownBuilder {
             let payment = close.debtPaymentCents
             let overspend = max(0, close.outgoingDebtCents - dws + (payment ?? 0))
             let end = close.outgoingDebtCents
+            // The week's allowance deduction (Dec 3, 2026 — FD-A8):
+            // the set-aside part is max(target, moved) — the target
+            // from the week's snapshot, the moves from the fund
+            // ledger — plus the manual debt payments from the
+            // allowance. The allowance is net of this whole
+            // deduction, so the spending recovery below subtracts
+            // it; without it the recovery overstated spending on
+            // set-aside weeks (overspent branch) or was impossible
+            // at all (non-overspent branch).
+            let moved = fundLedger
+                .filter { $0.kind == "allowance_transfer" && $0.weekStart == close.weekStart }
+                .reduce(0) { $0 + $1.amountCents }
+            let target = setAsideTargetByWeek[close.weekStart] ?? 0
+            let setAsidePart = max(target, moved)
+            let debtAllowance = weekPayments
+                .filter { $0.source == "allowance" }
+                .reduce(0) { $0 + $1.amountCents }
+            let deduction = setAsidePart + debtAllowance
             // Spending is recovered only when it is exact (see
-            // the header): payment known, base stored, and the
-            // week overspent (overBase > T, so the temp cover is
-            // the stored T in full).
+            // the header): payment known, base stored, and either
+            // the week overspent (overBase > T, so the temp cover
+            // is the stored T in full) or the week did not
+            // overspend and nothing clamped the surplus netting.
             var charges: Int? = nil
-            if let payment, let base = close.baseAllowanceCents, overspend > 0 {
-                charges = (base - payment) + overspend + (close.tempIncreaseCents ?? 0)
+            if let payment, let base = close.baseAllowanceCents {
+                if overspend > 0 {
+                    let recovered = (base - payment - deduction) + overspend + (close.tempIncreaseCents ?? 0)
+                    if recovered >= 0 { charges = recovered }
+                } else {
+                    let allowanceOut = moved + debtAllowance
+                    let opensCurrent = currentWeekStart.flatMap { MoneyFormat.daysBetween(close.weekStart, $0) } == 7
+                    let newWeekTopUp = opensCurrent
+                        ? fundLedger
+                            .filter { $0.kind == "set_aside" && $0.weekStart == currentWeekStart }
+                            .reduce(0) { $0 + $1.amountCents }
+                        : 0
+                    let clamped = close.surplusCents + surplus == 0 && (allowanceOut > 0 || newWeekTopUp > 0)
+                    if !clamped {
+                        let earnedSurplus = close.surplusCents + surplus + allowanceOut + newWeekTopUp
+                        let recovered = (base - payment - deduction) - earnedSurplus
+                        if recovered >= 0 { charges = recovered }
+                    }
+                }
             }
 
             var lines: [WeekBreakdownLine] = []
@@ -234,6 +334,15 @@ public enum WeekBreakdownBuilder {
             }
             if let temp = close.tempIncreaseCents, temp > 0 {
                 lines.append(WeekBreakdownLine(label: "Temporary Increase", amountCents: temp, signed: true))
+            }
+            // The set-aside part of the deduction (Dec 3, 2026 —
+            // FD-A8): the same line the current week shows, so the
+            // past week's Base − Payment − Set Aside − Spending
+            // cluster can be checked. The manual debt-allowance
+            // part has no line of its own here, exactly as in the
+            // current week.
+            if setAsidePart > 0 {
+                lines.append(WeekBreakdownLine(label: "Set Aside for Extra Spending", amountCents: setAsidePart))
             }
             if overspend > 0 {
                 lines.append(WeekBreakdownLine(label: "Overspent", amountCents: overspend, signed: true))

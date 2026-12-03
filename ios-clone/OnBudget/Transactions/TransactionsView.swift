@@ -146,11 +146,28 @@ public struct TransactionsView: View {
             .onChange(of: appState.fundNames) { _, names in viewModel.fundNames = names }
             .onChange(of: appState.pendingTransactionJump) { _, _ in consumeHandoffs() }
             .onChange(of: appState.pendingClearTransactionFilters) { _, _ in consumeHandoffs() }
-            // NOTE (T-P2-1): no `.alert` here — the failure alert lives
-            // on the Actions and Trash sheets themselves, because an
-            // alert attached to this parent never surfaces above a
-            // presented sheet. Every `showAlert` call site originates
-            // from one of those sheets.
+            // NOTE (T-P2-1): the failure alert lives on the Actions
+            // and Trash sheets themselves, because an alert attached
+            // to this parent never surfaces above a presented sheet.
+            // Dec 3, 2026 — T-10: the SAME alert is attached here
+            // too, as the second surface. A `fail()` can land AFTER
+            // its sheet already dismissed (the optimistic reclassify
+            // fires the RPC in the background; the user can also
+            // dismiss mid-flight) — with no sheet up, the sheet's
+            // attachment has nothing to present from and the alert
+            // is lost, leaving only the toast. While a sheet is up,
+            // the sheet's own attachment wins; with no sheet up,
+            // this one shows it. Same two-surface pattern as the
+            // closed-week guard alert below it.
+            .alert(
+                viewModel.alertTitle ?? "Something Went Wrong",
+                isPresented: $viewModel.showAlert,
+                presenting: viewModel.alertMessage
+            ) { _ in
+                Button("Close", role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
             // Closed-week guard (owner, Dec 3, 2026 — v1): the
             // EXCEPTION to that rule — the guard alert IS attached
             // here too, for the backstop only. A `closed_week`
@@ -566,12 +583,18 @@ public struct TransactionsView: View {
         // type size): the row's content is 375 − 2×16 page
         // padding = 343pt wide. Title "Transactions" at 28pt
         // bold ≈ 168pt, "+ Add" ≈ 62pt, "Filters" ≈ 64pt,
-        // "⋯" ≈ 44pt — intrinsic ≈ 338pt, inside 343pt.
+        // "⋯" ≈ 44pt — intrinsic ≈ 338pt, inside 343pt. Dec 3,
+        // 2026 — T-16: 5pt of slack is none at larger Dynamic
+        // Type, and the title's `lineLimit(1)` clipped instead
+        // of wrapping — so the title shrinks to fit
+        // (`minimumScaleFactor`) rather than clipping. The
+        // buttons keep their size; the title gives.
         HStack(spacing: 8) {
             Text("Transactions")
                 .font(.system(size: 28, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
             Spacer(minLength: 0)
             Button("+ Add") { showingAdd = true }
                 .buttonStyle(SmallPrimaryButtonStyle())
@@ -870,7 +893,7 @@ public struct TransactionsView: View {
                         Text(reviewBannerTitle)
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(DesignTokens.ink)
-                        Text("Duplicates and refunds waiting for you")
+                        Text(reviewBannerSubtitle)
                             .font(.system(size: 13))
                             .foregroundStyle(DesignTokens.muted)
                     }
@@ -898,6 +921,29 @@ public struct TransactionsView: View {
     private var reviewBannerTitle: String {
         let n = reviewViewModel.reviewCount
         return n == 1 ? "1 thing needs review" : "\(n) things need review"
+    }
+
+    /// The banner subtitle names what is actually waiting (Dec 3,
+    /// 2026 — R-P12): the count can be all P2P, split refunds or
+    /// rule conflicts, which the old static "Duplicates and
+    /// refunds" never said. Falls back to the old copy when
+    /// nothing is counted (unreachable while the banner shows,
+    /// which is gated on reviewCount > 0).
+    private var reviewBannerSubtitle: String {
+        var parts: [String] = []
+        func add(_ count: Int, _ singular: String, _ plural: String) {
+            guard count > 0 else { return }
+            parts.append(count == 1 ? "1 \(singular)" : "\(count) \(plural)")
+        }
+        add(reviewViewModel.pendingDuplicates.count, "duplicate", "duplicates")
+        add(reviewViewModel.pendingP2PReview.count, "payment to people", "payments to people")
+        add(reviewViewModel.pendingSplitRefundReview.count, "split refund", "split refunds")
+        add(reviewViewModel.ruleConflicts.count, "rule conflict", "rule conflicts")
+        add(reviewViewModel.pendingHeldRefunds.count, "held refund", "held refunds")
+        add(reviewViewModel.refundSuggestions.count, "unlinked refund", "unlinked refunds")
+        add(reviewViewModel.merchantPairCandidates.count, "possible same merchant", "possible same merchants")
+        guard !parts.isEmpty else { return "Duplicates and refunds waiting for you" }
+        return parts.joined(separator: " · ") + " waiting for you"
     }
 
     /// The transaction ids in a pending duplicate pair (owner,
@@ -1135,6 +1181,15 @@ public struct TransactionsView: View {
             return "No charity gifts in this list yet — record one from Add, or mark a posted donation as a gift."
         }
         if viewModel.filters.isSearchOrFilterActive {
+            // Dec 3, 2026 — T-14: search runs client-side over the
+            // rows loaded so far — it cannot see rows the user never
+            // tapped Load More for (there is no server equivalent
+            // for the merchant/date/amount matching). When more rows
+            // are still unloaded, the no-match copy says so, instead
+            // of reading as "no such transaction exists".
+            if !viewModel.filters.search.trimmingCharacters(in: .whitespaces).isEmpty, viewModel.hasMore {
+                return "No matching transactions in the rows loaded so far — load more below to search the rest, or clear the search and filters."
+            }
             return "No matching transactions. Try a different search, or clear the search and filters."
         }
         return "No transactions here yet — add one by hand above, or connect a bank account and sync."

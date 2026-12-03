@@ -884,7 +884,7 @@ public struct FundTransactionRow: View {
         FundsActivityRow {
             HStack(spacing: 4) {
                 Text(TransactionFormatting.displayMerchant(
-                    MerchantDisplayName.displayName(for: transaction.merchant, rules: merchantRules, aliases: merchantAliases)
+                    MerchantDisplayName.displayName(for: transaction.merchant, rules: merchantRules, aliases: merchantAliases, cardSuffix: transaction.cardSuffix)
                 ))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
@@ -1074,13 +1074,19 @@ public struct FundsBreakdownRow: View {
     /// Muted, the same colour as the label and the card's other
     /// row glyphs; no new text, no new line.
     public let icon: String?
+    /// Optional small muted second line under the label (Dec 3,
+    /// 2026 — FD-A2: the Spending card's Set Aside row notes the
+    /// already-moved amount inside it, mirroring the Weekly
+    /// sheet's `sheetRow` detail — never a second deduction row).
+    public let detail: String?
 
-    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false, icon: String? = nil) {
+    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false, icon: String? = nil, detail: String? = nil) {
         self.label = label
         self.value = value
         self.isNegative = isNegative
         self.isInflow = isInflow
         self.icon = icon
+        self.detail = detail
     }
 
     public var body: some View {
@@ -1090,8 +1096,15 @@ public struct FundsBreakdownRow: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(DesignTokens.muted)
             }
-            Text(label)
-                .foregroundStyle(DesignTokens.muted)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .foregroundStyle(DesignTokens.muted)
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+            }
             Spacer()
             Text(value)
                 .fontWeight(.semibold)

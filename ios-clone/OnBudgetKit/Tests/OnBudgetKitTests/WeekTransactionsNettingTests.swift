@@ -131,10 +131,9 @@ final class WeekTransactionsNettingTests: XCTestCase {
     /// Fixture: spending charge A $50.00; fund charge B $100.00
     /// (fully covered, allocation $100.00); spending charge C
     /// $30.00. Refund R1 −$20.00 linked to A, PROVISIONAL —
-    /// counts right away under the owner rule (the server engine
-    /// still excludes provisional refunds from C, so Home will
-    /// match this only once the server is updated to the same
-    /// rule). Refund R2 −$100.00 linked to B, verified — goes
+    /// counts right away under the owner rule (the `10c16ee`
+    /// engine counts provisional refunds too, so Home matches).
+    /// Refund R2 −$100.00 linked to B, verified — goes
     /// back to the fund, nets 0 against spending. Hidden refund
     /// R3 −$40.00 linked to C, verified — capped at C's $30.00.
     ///
@@ -178,6 +177,97 @@ final class WeekTransactionsNettingTests: XCTestCase {
         XCTAssertEqual(
             WeekTransactionsNetting.spendingTotal(shown: [fundChargeB], linkedRefundAmounts: [fundChargeB.id: 10000]),
             0
+        )
+    }
+
+    private func splitPart(transactionId: UUID, destination: SplitDestination, amountCents: Int, sortOrder: Int) -> SplitAllocation {
+        SplitAllocation(
+            id: UUID(), transactionId: transactionId, householdId: UUID(),
+            destination: destination, amountCents: amountCents, sortOrder: sortOrder,
+            createdAt: "2026-11-16T00:00:00Z"
+        )
+    }
+
+    /// T-08 (Dec 3, 2026 — the server's rule): a refund on a split
+    /// purchase, once decided to spending, nets like an unlinked
+    /// refund in the REFUND's dated week — never against the
+    /// purchase. Split charge $100 ($60 Spending / $40 Tzedaka)
+    /// on Nov 16; decided-spending refund −$25 on Nov 23 (next
+    /// week). The purchase's week keeps the full $60 Spending
+    /// part, the hidden arm carries nothing, and the purchase
+    /// shows no Refunded mark.
+    func testDecidedSpendingSplitRefundNetsInRefundWeekNotPurchaseWeek() {
+        let charge = txn(kind: .charge, amount: 10000, date: "2026-11-16")
+        let parts = [
+            splitPart(transactionId: charge.id, destination: .spending, amountCents: 6000, sortOrder: 0),
+            splitPart(transactionId: charge.id, destination: .tzedaka, amountCents: 4000, sortOrder: 1),
+        ]
+        let splitParts = [charge.id: parts]
+        let refund = txn(kind: .refund, amount: -2500, date: "2026-11-23", originalPurchaseId: charge.id)
+        let loaded = [charge, refund]
+        let shown = [charge]
+        XCTAssertTrue(
+            WeekTransactionsNetting.hiddenLinkedRefundAmounts(
+                loaded: loaded, shown: shown, excludingRefundIds: [refund.id]
+            ).isEmpty
+        )
+        XCTAssertEqual(
+            WeekTransactionsNetting.spendingTotal(
+                shown: shown, linkedRefundAmounts: [:], splitParts: splitParts,
+                spendingSplitRefundIds: [refund.id]
+            ),
+            6000
+        )
+        XCTAssertTrue(
+            WeekTransactionsNetting.refundedChargeIds(
+                loaded: loaded, shown: shown, spendingSplitRefundIds: [refund.id]
+            ).isEmpty
+        )
+    }
+
+    /// T-08, the refund's own week: the same −$25 refund, shown
+    /// alongside a $30 charge dated Nov 23, nets in full — the
+    /// spending-split set must never behave like the
+    /// non-spending set (which would net nothing).
+    func testDecidedSpendingSplitRefundNetsInFullInItsOwnWeek() {
+        let charge = txn(kind: .charge, amount: 10000, date: "2026-11-16")
+        let refund = txn(kind: .refund, amount: -2500, date: "2026-11-23", originalPurchaseId: charge.id)
+        let other = txn(kind: .charge, amount: 3000, date: "2026-11-23")
+        let shown = [other, refund]
+        XCTAssertEqual(
+            WeekTransactionsNetting.spendingTotal(shown: shown, spendingSplitRefundIds: [refund.id]),
+            500
+        )
+        XCTAssertEqual(
+            WeekTransactionsNetting.spendingTotal(shown: shown, nonSpendingRefundIds: [refund.id]),
+            3000
+        )
+    }
+
+    /// T-08, same-week refund: when the decided-spending split
+    /// refund shares the purchase's week, it nets in that week
+    /// (in full, via the unlinked arm) and the purchase still
+    /// shows Refunded — the mark agrees with the total.
+    func testSameWeekDecidedSpendingSplitRefundStillMarksAndNets() {
+        let charge = txn(kind: .charge, amount: 10000, date: "2026-11-16")
+        let parts = [
+            splitPart(transactionId: charge.id, destination: .spending, amountCents: 6000, sortOrder: 0),
+            splitPart(transactionId: charge.id, destination: .tzedaka, amountCents: 4000, sortOrder: 1),
+        ]
+        let refund = txn(kind: .refund, amount: -2500, date: "2026-11-17", originalPurchaseId: charge.id)
+        let shown = [charge, refund]
+        XCTAssertEqual(
+            WeekTransactionsNetting.spendingTotal(
+                shown: shown, splitParts: [charge.id: parts],
+                spendingSplitRefundIds: [refund.id]
+            ),
+            3500
+        )
+        XCTAssertEqual(
+            WeekTransactionsNetting.refundedChargeIds(
+                loaded: shown, shown: shown, spendingSplitRefundIds: [refund.id]
+            ),
+            [charge.id]
         )
     }
 }

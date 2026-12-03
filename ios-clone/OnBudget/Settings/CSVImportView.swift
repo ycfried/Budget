@@ -68,10 +68,18 @@ final class CSVImportViewModel: ObservableObject {
 
     private let context: SettingsContext
     private let toast: ToastState
+    /// Dec 3, 2026 — the CSV screen is reachable from Add
+    /// Transaction (§2.5): the host reloads the list (and asks
+    /// for a week recompute) after a successful import, so the
+    /// new provisional rows appear without a manual refresh.
+    /// Nil when the screen is hosted somewhere that reloads on
+    /// its own. Called once, at the end of a successful import.
+    private let onImported: (() -> Void)?
 
-    init(context: SettingsContext, toast: ToastState) {
+    init(context: SettingsContext, toast: ToastState, onImported: (() -> Void)? = nil) {
         self.context = context
         self.toast = toast
+        self.onImported = onImported
     }
 
     // MARK: - File pick + preview
@@ -195,6 +203,7 @@ final class CSVImportViewModel: ObservableObject {
             resultMessage = nil
             toast.show("Imported \(added) transaction(s) as provisional.", kind: .success)
             await verifyCounts(expectedNew: rows.count, added: added)
+            onImported?()
         } catch {
             toast.showError("Could not import. Nothing was claimed as imported — try again.")
         }
@@ -269,8 +278,8 @@ struct CSVImportView: View {
     /// Build 68 (item 14): the format explainer behind the ⓘ.
     @State private var showingFormatInfo = false
 
-    init(context: SettingsContext, toast: ToastState) {
-        _viewModel = StateObject(wrappedValue: CSVImportViewModel(context: context, toast: toast))
+    init(context: SettingsContext, toast: ToastState, onImported: (() -> Void)? = nil) {
+        _viewModel = StateObject(wrappedValue: CSVImportViewModel(context: context, toast: toast, onImported: onImported))
     }
 
     var body: some View {

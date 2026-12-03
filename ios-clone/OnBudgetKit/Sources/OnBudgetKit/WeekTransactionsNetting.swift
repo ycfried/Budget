@@ -24,13 +24,13 @@
 // negative. Home (compute-week C) and Transactions must compute
 // the same total under this rule.
 //
-// NOTE: the server engine (compute-week/engine.mjs) still
-// excludes provisional refunds from C
-// (`isExcludedFromMath`: refund + provisional → excluded), so
-// until the server is updated to the same owner rule, Home and
-// Transactions will still differ for a week with a pending
-// refund. The client side here is the owner's rule; the server
-// side is a separate change (supabase/, not this repo's app).
+// Dec 3, 2026 — T-19: the old NOTE here claimed the server
+// engine "still excludes provisional refunds from C" — the
+// `10c16ee` engine counts them (the F-1 rule: pending refunds
+// count right away, same as pending charges), so Home and
+// Transactions agree on a week with a pending refund. The NOTE
+// is gone, not updated — there is no server/client difference
+// left to warn about.
 
 import Foundation
 
@@ -43,11 +43,27 @@ public enum WeekTransactionsNetting {
     /// in on purpose (see PostgrestClient.refundsFromDate).
     /// Build 64 (owner rule): a PENDING refund marks its charge
     /// too — pending refunds count right away, same as pending
-    /// charges.
-    public static func refundedChargeIds(loaded: [Transaction], shown: [Transaction]) -> Set<UUID> {
+    /// charges. Dec 3, 2026 — T-08: a refund in
+    /// `spendingSplitRefundIds` marks its charge only when the
+    /// two share a week — a decided-to-spending split refund nets
+    /// in the REFUND's dated week, like an unlinked refund, never
+    /// against the purchase, so a cross-week one must not mark
+    /// the purchase's week (the mark must agree with the total);
+    /// a same-week one nets in this week, so it marks as usual.
+    public static func refundedChargeIds(
+        loaded: [Transaction],
+        shown: [Transaction],
+        spendingSplitRefundIds: Set<UUID> = []
+    ) -> Set<UUID> {
+        let shownById = Dictionary(uniqueKeysWithValues: shown.map { ($0.id, $0) })
         let refunded = Set(loaded.compactMap { tx -> UUID? in
-            guard tx.kind == .refund, !tx.isInTrash, tx.state != .reversed else { return nil }
-            return tx.originalPurchaseId
+            guard tx.kind == .refund, !tx.isInTrash, tx.state != .reversed,
+                  let purchaseId = tx.originalPurchaseId,
+                  let charge = shownById[purchaseId] else { return nil }
+            if spendingSplitRefundIds.contains(tx.id) {
+                guard MoneyFormat.sunday(for: tx.date) == MoneyFormat.sunday(for: charge.date) else { return nil }
+            }
+            return purchaseId
         })
         return Set(shown.map(\.id)).intersection(refunded)
     }
@@ -67,10 +83,13 @@ public enum WeekTransactionsNetting {
     /// which clamps each charge's hidden amount to that charge's
     /// net contribution.
     /// Split purchases (owner, Dec 1, 2026): refunds in
-    /// `excludingRefundIds` — a split-refund still pending review
-    /// or decided to come off Tzedaka — net nothing against
-    /// spending, so they are left out here (the shown-refund arm
-    /// in `spendingTotal` skips the same ids).
+    /// `excludingRefundIds` — a split-refund still pending review,
+    /// decided to come off Tzedaka, or decided to spending (which
+    /// nets in its own dated week, never here — Dec 3, 2026,
+    /// T-08) — net nothing against spending here, so they are left
+    /// out (the shown-refund arm in `spendingTotal` skips the same
+    /// ids, except the decided-spending ones, which it nets as
+    /// unlinked).
     public static func hiddenLinkedRefundAmounts(
         loaded: [Transaction],
         shown: [Transaction],
@@ -111,14 +130,22 @@ public enum WeekTransactionsNetting {
     ///   Tzedaka part never touches spending. A refund on a split
     ///   charge in `nonSpendingRefundIds` — still pending review,
     ///   or decided to come off Tzedaka — nets NOTHING against
-    ///   spending (a decided-'spending' refund nets normally,
-    ///   capped at the Spending part).
+    ///   spending. A refund in `spendingSplitRefundIds` — decided
+    ///   to spending — nets like an UNLINKED refund, in the
+    ///   refund's dated week (Dec 3, 2026 — T-08, the server's
+    ///   rule: the compute-week walk skips split purchases and
+    ///   nets decided split refunds with the unlinked walk):
+    ///   never against the purchase, never capped at the Spending
+    ///   part — so in this week's list it nets in full when the
+    ///   refund is shown here, and never when it is dated in a
+    ///   later week (the hidden arm excludes it).
     /// - The total is floored at 0.
     public static func spendingTotal(
         shown: [Transaction],
         linkedRefundAmounts: [UUID: Int] = [:],
         splitParts: [UUID: [SplitAllocation]] = [:],
-        nonSpendingRefundIds: Set<UUID> = []
+        nonSpendingRefundIds: Set<UUID> = [],
+        spendingSplitRefundIds: Set<UUID> = []
     ) -> Int {
         /// A charge's net contribution to weekly spending:
         /// gross minus whatever the fund covers (0 for a plain
@@ -154,6 +181,10 @@ public enum WeekTransactionsNetting {
         // refund rows linked to a shown charge. Each purchase
         // nets at most its own contribution. A refund on a split
         // charge whose review is still pending nets nothing yet.
+        // A decided-to-spending split refund (Dec 3, 2026 — T-08)
+        // never takes this arm: it nets as an unlinked refund in
+        // the refund's dated week, in full, so it falls through
+        // to `unlinkedRefundTotal` below.
         var refundedByPurchase: [UUID: Int] = [:]
         for (purchaseId, amount) in linkedRefundAmounts where contributionByPurchase[purchaseId] != nil {
             refundedByPurchase[purchaseId, default: 0] += amount
@@ -161,7 +192,13 @@ public enum WeekTransactionsNetting {
         var unlinkedRefundTotal = 0
         for tx in live where tx.kind == .refund {
             guard !nonSpendingRefundIds.contains(tx.id) else { continue }
-            if let purchaseId = tx.originalPurchaseId,
+            if spendingSplitRefundIds.contains(tx.id) {
+                // Decided to spending (T-08): net in full, like an
+                // unlinked refund — in this week's total only when
+                // the refund itself is shown here (i.e. dated in
+                // this week); the hidden arm never feeds it.
+                unlinkedRefundTotal += abs(tx.amountCents)
+            } else if let purchaseId = tx.originalPurchaseId,
                contributionByPurchase[purchaseId] != nil {
                 refundedByPurchase[purchaseId, default: 0] += abs(tx.amountCents)
             } else {

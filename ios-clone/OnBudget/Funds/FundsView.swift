@@ -1186,12 +1186,46 @@ public struct FundsView: View {
                         if let payment = viewModel.debtWeek?.debtPaymentCents, payment > 0 {
                             FundsBreakdownRow("Less \(FundSectionID.debt.displayName(customNames: appState.fundNames)) Payment", value: "−\(MoneyFormat.formatCents(payment))")
                         }
-                        // Weekly set-aside (owner, Dec 2, 2026 —
-                        // spec §3.9): the Total is already net of
-                        // it (compute-week), so it appears here as
-                        // a deduction — otherwise Base + Top Ups −
-                        // Debt would not add up to Total.
-                        if let setAside = viewModel.weeklySetAsideCents, setAside > 0 {
+                        // Weekly set-aside, Model B (Dec 3, 2026 —
+                        // FD-A2, mirroring WeekResult.sheetRows):
+                        // the Total is already net of the set-aside
+                        // AND of the allowance outflows (compute-week
+                        // deducts both from baseAvailable), so the
+                        // rows must show the same split or they do
+                        // not add up to it. The Set Aside row is the
+                        // total deduction max(target, moved) — the
+                        // target in the common case, the moved amount
+                        // when the moves pass it — with the
+                        // already-moved amount noted INSIDE it, never
+                        // a second deduction; the From Allowance row
+                        // shows only the manual debt payments
+                        // (allowanceOut − transfers). Mode OFF reads
+                        // target 0, so the moves are plain From
+                        // Allowance outflows. The old-server fallback
+                        // (no transfers figure) is the Model A rows:
+                        // stored target + the whole allowance-out.
+                        if let week = viewModel.debtWeek {
+                            if let transfers = week.allowanceToFundCents, week.weeklySetAsideCents > 0 {
+                                let moved = min(max(transfers, 0), week.allowanceOutCents)
+                                let deduction = max(week.weeklySetAsideCents, moved)
+                                FundsBreakdownRow(
+                                    "Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))",
+                                    value: "−\(MoneyFormat.formatCents(deduction))",
+                                    detail: moved > 0 ? "\(MoneyFormat.formatCents(moved)) already moved" : nil
+                                )
+                                let debtManual = week.allowanceOutCents - moved
+                                if debtManual > 0 {
+                                    FundsBreakdownRow("From Allowance", value: "−\(MoneyFormat.formatCents(debtManual))")
+                                }
+                            } else {
+                                if week.weeklySetAsideCents > 0 {
+                                    FundsBreakdownRow("Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))", value: "−\(MoneyFormat.formatCents(week.weeklySetAsideCents))")
+                                }
+                                if week.allowanceOutCents > 0 {
+                                    FundsBreakdownRow("From Allowance", value: "−\(MoneyFormat.formatCents(week.allowanceOutCents))")
+                                }
+                            }
+                        } else if let setAside = viewModel.weeklySetAsideCents, setAside > 0 {
                             FundsBreakdownRow("Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))", value: "−\(MoneyFormat.formatCents(setAside))")
                         }
                         if let total = spendingTotalCents {
@@ -2701,7 +2735,15 @@ public struct WeekBreakdownView: View {
         WeekBreakdownBuilder.pastWeeks(
             closes: viewModel.debtHistory,
             payments: viewModel.debtPayments,
-            adjustments: viewModel.debtAdjustments
+            adjustments: viewModel.debtAdjustments,
+            // Dec 3, 2026 — FD-A8: the snapshot targets + the fund
+            // ledger (manual transfers + the current week's
+            // set-aside credit) let the builder recover a closed
+            // week's spending exactly on set-aside weeks, instead
+            // of omitting the line.
+            setAsideTargetByWeek: viewModel.setAsideTargetByWeek,
+            fundLedger: viewModel.fundLedger,
+            currentWeekStart: viewModel.debtWeek?.weekStart
         )
     }
 
@@ -3251,10 +3293,12 @@ public struct CalculatorItem: Codable, Equatable, Identifiable {
 /// The lifestyle holdback presets (V2 plan, owner Nov 15, 2026):
 /// minimalist 10%, regular 5%, loose 0% are STANDARDS/defaults.
 /// Build 68 (item 12): lifestyle + custom holdback are ONE
-/// sliding bar with four stops — Min. / Reg. / Max. / Custom.
-/// Min. is the tightest (Minimalist), Max. the loosest (Loose,
-/// renamed by the owner), Custom takes its own % field. The
-/// raw values stay, so a stored "loose" still loads as Max.
+/// sliding bar with four stops — Min. 10% / Reg. 5% / Max. 0% /
+/// Custom (Dec 3, 2026 — C-F8: the % rides on the stop itself,
+/// so the factor is visible without opening the ⓘ). Min. is the
+/// tightest (Minimalist), Max. the loosest (Loose, renamed by
+/// the owner), Custom takes its own % field. The raw values
+/// stay, so a stored "loose" still loads as Max.
 public enum LifestyleHoldback: String, Codable, CaseIterable {
     case minimalist
     case regular
@@ -3272,9 +3316,9 @@ public enum LifestyleHoldback: String, Codable, CaseIterable {
 
     public var displayName: String {
         switch self {
-        case .minimalist: return "Min."
-        case .regular: return "Reg."
-        case .loose: return "Max."
+        case .minimalist: return "Min. 10%"
+        case .regular: return "Reg. 5%"
+        case .loose: return "Max. 0%"
         case .custom: return "Custom"
         }
     }
@@ -3284,8 +3328,9 @@ public enum LifestyleHoldback: String, Codable, CaseIterable {
 /// 44, owner Nov 18, 2026): opened by the "Calculate" button in
 /// the expanded Spending card; the open section below the fund
 /// cards is gone. Same content, same suggestion-only behaviour —
-/// never setting the allowance (there is no apply button anywhere
-/// in it). The content is a ScrollView, so it starts at the top
+/// never setting the allowance (the two Apply buttons save the
+/// set-aside and the Savings plan only; the allowance itself is
+/// set separately). The content is a ScrollView, so it starts at the top
 /// (the AddTransactionView forms' pattern); the X in the sheet
 /// header dismisses it.
 public struct WeeklyBudgetCalculatorSheet: View {
@@ -3774,7 +3819,24 @@ public struct WeeklyBudgetCalculatorContent: View {
     }
 
     private var perPersonCents: Int {
-        householdSize > 0 ? suggestedWeeklyCents / householdSize : suggestedWeeklyCents
+        // Dec 3, 2026 — C-F10: round to the nearest cent instead
+        // of truncating (integer division read $649.91 ÷ 3 as
+        // $216.63 instead of $216.64).
+        guard householdSize > 0 else { return suggestedWeeklyCents }
+        return Int((Double(suggestedWeeklyCents) / Double(householdSize)).rounded())
+    }
+
+    /// The monthly equivalent of the suggested weekly allowance
+    /// (owner, Dec 3, 2026): weekly × 52 ÷ 12, the same month
+    /// length the Calculator uses everywhere (see
+    /// CalculatorFrequency.monthlyFactor). DISPLAY-ONLY, like the
+    /// Calculator itself — it changes no math, no fund, no
+    /// set-aside, and no money movement. Weekly is the source of
+    /// truth; monthly is derived from it, as a guide for how much
+    /// to set aside in the bank account each month to cover this
+    /// lifestyle.
+    private var monthlyEquivalentCents: Int {
+        Int((Double(max(0, suggestedWeeklyCents)) * 52.0 / 12.0).rounded())
     }
 
     private var hasItems: Bool {
@@ -3892,8 +3954,18 @@ public struct WeeklyBudgetCalculatorContent: View {
                                 .tourAnchor(.calcCharity, tour: tour)
                                 .id(TourAnchor.calcCharity)
                             Divider()
-                            savingsSection
-                            Divider()
+                            // Dec 3, 2026 — C-F1: the set-aside
+                            // editor is admin only, like the Funds
+                            // page — a member never sees an Apply
+                            // that would report success for a write
+                            // that did not happen. The suggestion
+                            // still subtracts the server set-aside
+                            // for members (refreshSetAsideFromServer
+                            // runs regardless of role).
+                            if viewModel.context.isAdmin {
+                                savingsSection
+                                Divider()
+                            }
                             savingsPlanSection
                         }
                     }
@@ -3946,7 +4018,7 @@ public struct WeeklyBudgetCalculatorContent: View {
         .alert(TitleCase.apply(to: "Weekly Allowance Calculator"), isPresented: $showFormulaInfo) {
             Button("OK") {}
         } message: {
-            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the lifestyle holdback is kept back, then the amount you set aside for \(fundName) each week comes off (when it is on), and the amount you plan to save each week. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
+            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the lifestyle holdback is kept back, then the amount you set aside for \(fundName) each week comes off (when it is on), and the amount you plan to save each week. The monthly figure beside the suggestion is the same weekly suggestion × 52 ÷ 12, for planning what to set aside each month. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
         }
     }
 
@@ -4090,6 +4162,14 @@ public struct WeeklyBudgetCalculatorContent: View {
                 Text(MoneyFormat.formatCents(max(0, suggestedWeeklyCents)))
                     .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(DesignTokens.primary)
+                // Owner, Dec 3, 2026 — the monthly equivalent of
+                // the weekly suggestion, right next to it: what
+                // to set aside in the bank account each month to
+                // cover this lifestyle. Display-only (weekly ×
+                // 52 ÷ 12); it changes nothing.
+                if suggestedWeeklyCents > 0 {
+                    FundsMuted("About \(MoneyFormat.formatCents(monthlyEquivalentCents)) a month to set aside for this lifestyle.")
+                }
                 FundsMuted("About \(MoneyFormat.formatCents(max(0, perPersonCents))) per person each week, for a household of \(householdSize).")
                 // Build 67 (owner, Nov 23, 2026 — "so many words,
                 // so much clutter"): the two extra muted lines are
@@ -4098,7 +4178,12 @@ public struct WeeklyBudgetCalculatorContent: View {
                 // (the formula + that the allowance does not
                 // change), so repeating them here was clutter.
                 if suggestedWeeklyCents <= 0 {
-                    FundsMuted("That leaves nothing for the week — add your expected income below, or reduce the recurring expenses.")
+                    // Dec 3, 2026 — C-F9: the set-aside or the
+                    // planned Savings can also push the suggestion
+                    // to $0, so the prompt names them as possible
+                    // causes instead of pointing only at income
+                    // and recurring expenses.
+                    FundsMuted("That leaves nothing for the week — add your expected income below, or reduce the recurring expenses, the set-aside, or the planned savings.")
                 }
             } else {
                 FundsMuted("Add your expected income below — the suggestion appears here once income and expenses are in.")
@@ -4731,17 +4816,24 @@ public struct WeeklyBudgetCalculatorContent: View {
         }
     }
 
-    /// Set aside for Extra Spending (owner, Dec 1, 2026 — the
+    /// Set Aside for Extra Spending (owner, Dec 1, 2026 — the
     /// fund is a spending fund, renamed from Savings): how much to
     /// set aside for the fund each week. It comes off the suggested
     /// allowance AFTER the lifestyle holdback, and feeds the fund —
-    /// the planned weekly set-aside. Empty means $0 (no set-aside).
-    /// It is a plan that week-close carries out: when the new week
+    /// the planned weekly set-aside. Empty is rejected (Dec 3,
+    /// 2026 — C-F4: the same rule as the Funds page — empty is
+    /// not 0, so clearing the field can never silently wipe a
+    /// real set-aside to $0; type 0.00 to set it to zero). It is
+    /// a plan that week-close carries out: when the new week
     /// opens, the set-aside is credited to the fund (ledger kind
     /// 'set_aside'), so it is available to tag against that week.
+    /// Admin only (Dec 3, 2026 — C-F1): the Funds page hides this
+    /// editor from members, and the Calculator does the same —
+    /// a member never sees an Apply that would report success
+    /// for a write that did not happen.
     private var savingsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Set aside for \(fundName)")
+            Text("Set Aside for \(fundName)")
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)
             // Owner, Dec 2, 2026 — FIX 5: the field used to
@@ -4813,34 +4905,54 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// Apply for the Calculator set-aside (owner, Dec 2, 2026 —
     /// FIX 5; Dec 3, 2026 — set-aside redesign, Model B: the mode
     /// rides the same Apply): the Funds page's setAsideSaveTapped,
-    /// adapted — empty means $0 here (the field's own rule, unlike
-    /// the Funds page where empty is not 0), so only an unparseable
-    /// or negative amount is invalid. The "already" guard covers
-    /// amount AND mode — a tap with no change in either shows the
-    /// message. A failed server write also lands in the error box
-    /// (the view model fires its own error toast too); a success
-    /// records the synced cents AND mode and toasts.
+    /// adapted — empty is rejected, like the Funds page (Dec 3,
+    /// 2026 — C-F4: empty is not 0), so only an unparseable or
+    /// negative amount is otherwise invalid. The Apply is refused
+    /// while the server value is still unknown (Dec 3, 2026 —
+    /// C-F3: the Funds-page-style guard — an empty field on a
+    /// fresh device must never wipe a real set-aside to $0). The
+    /// "already" guard covers amount AND mode — a tap with no
+    /// change in either shows the message — and it compares
+    /// against the Calculator's own synced values, which are also
+    /// the mode baseline passed to the save (Dec 3, 2026 — C-F2:
+    /// single source of truth). A failed server write also lands
+    /// in the error box (the view model fires its own error toast
+    /// too); a success records the synced cents AND mode and
+    /// toasts.
     private func setAsideSaveTapped() {
         let trimmed = weeklySavingsText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Dec 3, 2026 — C-F3: no Apply until the server value is
+        // known. Until the refresh lands, lastSetAsideSyncedCents
+        // is nil and the "already" guard below would pass, so a
+        // fresh-device empty field would write $0 over a real
+        // set-aside.
+        guard let syncedCents = lastSetAsideSyncedCents else {
+            setAsideError = "Still loading the saved amount — try again in a moment."
+            return
+        }
         let cents: Int
         if trimmed.isEmpty {
-            cents = 0
+            // Dec 3, 2026 — C-F4: empty is not 0, like the Funds
+            // page. Clearing the field and tapping Apply must be
+            // refused, not a silent wipe.
+            setAsideError = "Enter a valid amount (empty is not 0)."
+            return
         } else if let parsed = MoneyFormat.parseDollarsStrict(weeklySavingsText), parsed >= 0 {
             cents = parsed
         } else {
             setAsideError = "Enter a valid amount."
             return
         }
-        guard lastSetAsideSyncedCents != cents || lastSetAsideSyncedOn != setAsideOnSelection else {
+        guard syncedCents != cents || lastSetAsideSyncedOn != setAsideOnSelection else {
             setAsideError = "That is already the amount set aside for \(fundName)."
             return
         }
         setAsideError = nil
         Task {
-            if await viewModel.saveWeeklySetAside(cents, modeOn: setAsideOnSelection) {
+            if await viewModel.saveWeeklySetAside(cents, modeOn: setAsideOnSelection, knownModeOn: lastSetAsideSyncedOn) {
                 lastSetAsideSyncedCents = cents
                 lastSetAsideSyncedOn = setAsideOnSelection
-                viewModel.toast = Toast(message: "Extra Spending amount saved.", kind: .success)
+                viewModel.toast = Toast(message: "\(fundName) amount saved.", kind: .success)
             } else {
                 setAsideError = "Couldn't save the amount — try again."
             }
@@ -4923,11 +5035,12 @@ public struct WeeklyBudgetCalculatorContent: View {
                 .accessibilityLabel("About lifestyle")
             }
             // Build 68 (item 12): ONE sliding bar for lifestyle +
-            // custom holdback — Min. / Reg. / Max. / Custom — the
-            // same squarish pattern as the debt rule. Min. is the
-            // tightest (Minimalist 10%), Max. the loosest (Loose
-            // 0%, renamed by the owner). Custom shows its own %
-            // field below; the other stops need no field.
+            // custom holdback — Min. 10% / Reg. 5% / Max. 0% /
+            // Custom — the same squarish pattern as the debt rule.
+            // Min. is the tightest (Minimalist 10%), Max. the
+            // loosest (Loose 0%, renamed by the owner). Custom
+            // shows its own % field below; the other stops need
+            // no field.
             SquarishPicker(
                 LifestyleHoldback.allCases.map { ($0, $0.displayName) },
                 selection: $lifestyle

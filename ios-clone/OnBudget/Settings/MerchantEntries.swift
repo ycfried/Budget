@@ -60,8 +60,11 @@ struct MerchantEntry: Identifiable {
             return keyed
         }
         // Then the rule the matcher itself would pick for the
-        // bank name (same tiers as ingestion).
-        if let matched = MerchantDisplayName.matchingRule(for: bankName, rules: rules) {
+        // bank name (same tiers as ingestion) — through the alias
+        // tier too (Dec 3, 2026 — M-N2): a COMCAST row whose rule
+        // was taught from COMCAST XFINITY matches that rule via
+        // the alias, instead of reading as "No rule yet".
+        if let matched = MerchantDisplayName.matchingRule(for: bankName, rules: rules, aliases: aliases) {
             return matched
         }
         // Then the longest pattern, then the earliest created.
@@ -308,7 +311,11 @@ enum MerchantEntries {
         var groupDisplays: [String: String] = [:] // group key -> display
         let ruledDisplayKeys = Set(rules.map { MerchantDisplayName.key($0.displayName) })
         for merchant in merchants {
-            let display = MerchantDisplayName.displayName(for: merchant, rules: rules)
+            // Dec 3, 2026 — M-N2: the alias tier is wired in here
+            // too, so a COMCAST row reads under its XFINITY rule's
+            // display and groups into that rule's entry instead of
+            // a second "No rule yet" entry.
+            let display = MerchantDisplayName.displayName(for: merchant, rules: rules, aliases: aliases)
             guard !ruledDisplayKeys.contains(MerchantDisplayName.key(display)) else { continue }
             groupDisplays[groupKey(displayName: display, scopeSuffixes: nil)] = display
         }
@@ -323,7 +330,7 @@ enum MerchantEntries {
             // (a transaction merchant resolving to this display);
             // else the backing rule's source or pattern.
             let bankName = merchants.first {
-                MerchantDisplayName.key(MerchantDisplayName.displayName(for: $0, rules: rules)) == MerchantDisplayName.key(display)
+                MerchantDisplayName.key(MerchantDisplayName.displayName(for: $0, rules: rules, aliases: aliases)) == MerchantDisplayName.key(display)
             } ?? groupRules.first?.sourceMerchant ?? groupRules.first?.patternText ?? display
             let original = groupRules.first(where: {
                 MerchantDisplayName.key($0.patternText) == MerchantDisplayName.key(bankName)

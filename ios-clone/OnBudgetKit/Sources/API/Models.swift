@@ -451,6 +451,16 @@ public struct ManualTransactionInsert: Equatable, Codable {
     public let state = "provisional"
     public let kind = "charge"
     public let dedupeHash: String
+    /// Fresh UUID per insert (Dec 3, 2026 — I-F6): the hash carries
+    /// a nonce, like charity gifts, so two genuinely identical
+    /// manual purchases never share a dedupe hash — the server's
+    /// hash lookup and the app's byHash display collapse can no
+    /// longer swallow the second one as a duplicate. The nonce is
+    /// part of the hash only; it is never sent as its own field.
+    /// (Defaulted so the synthesized Codable init — whose
+    /// CodingKeys omit it — still compiles; the memberwise init
+    /// always sets a fresh one.)
+    public let nonce: String = UUID().uuidString
 
     public init(householdId: UUID, date: String, merchant: String, amountCents: Int, cardSuffix: String) {
         self.householdId = householdId
@@ -460,7 +470,8 @@ public struct ManualTransactionInsert: Equatable, Codable {
         self.merchant = merchant.trimmingCharacters(in: .whitespaces).uppercased()
         self.amountCents = amountCents
         self.cardSuffix = cardSuffix
-        self.dedupeHash = SHA256.hex("\(date)|\(self.merchant)|\(amountCents)|\(cardSuffix)")
+        self.nonce = UUID().uuidString
+        self.dedupeHash = SHA256.hex("\(date)|\(self.merchant)|\(amountCents)|\(cardSuffix)|\(nonce)")
     }
 
     enum CodingKeys: String, CodingKey {
@@ -486,6 +497,14 @@ public struct CSVTransactionInsert: Equatable, Codable {
     public let state = "provisional"
     public let kind: String
     public let dedupeHash: String
+    /// Fresh UUID per insert (Dec 3, 2026 — I-F6): same nonce rule
+    /// as a manual insert — two genuinely identical CSV rows never
+    /// share a dedupe hash. (The CSV preview's repeat-import check
+    /// does not use this hash — it compares the deterministic
+    /// `dedupeKey` — so re-importing the same file is still
+    /// flagged Duplicate in the preview. Defaulted for the same
+    /// synthesized-Codable reason as the manual insert's nonce.)
+    public let nonce: String = UUID().uuidString
 
     public init(householdId: UUID, date: String, merchant: String, amountCents: Int, cardSuffix: String, kind: String) {
         self.householdId = householdId
@@ -494,7 +513,8 @@ public struct CSVTransactionInsert: Equatable, Codable {
         self.amountCents = amountCents
         self.cardSuffix = cardSuffix
         self.kind = kind
-        self.dedupeHash = SHA256.hex("\(date)|\(merchant.uppercased())|\(amountCents)|\(cardSuffix)")
+        self.nonce = UUID().uuidString
+        self.dedupeHash = SHA256.hex("\(date)|\(merchant.uppercased())|\(amountCents)|\(cardSuffix)|\(nonce)")
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1147,7 +1167,7 @@ public struct FundDescriptor: Equatable, Hashable, Sendable {
         self.scope = scope
     }
 
-    public static let spending = FundDescriptor(id: "spending", name: "Weekly Budget", kind: .spending)
+    public static let spending = FundDescriptor(id: "spending", name: "Weekly Allowance", kind: .spending)
     public static let debt = FundDescriptor(id: "debt", name: "Carried Debt", kind: .debt)
     public static let charity = FundDescriptor(id: "charity", name: "Charity", kind: .charity)
     public static let extraFund = FundDescriptor(id: "extra-fund", name: "Extra Fund", kind: .savings)
@@ -1262,6 +1282,36 @@ public struct WeekClose: Equatable, Codable, Sendable {
         case debtPaymentCents = "debt_payment_cents"
         case createdAt = "created_at"
     }
+}
+
+/// One row of `set_aside_week_snapshots` (Dec 3, 2026 — FD-A8):
+/// the weekly set-aside target + mode in effect when that week
+/// opened, frozen by week-close. The Week Breakdown reads the
+/// target from here to recover a closed week's spending exactly
+/// (the set-aside is not stored on `week_closes` itself).
+public struct SetAsideWeekSnapshot: Equatable, Codable, Sendable {
+    public let householdId: UUID
+    public let weekStart: String
+    public let setAsideCents: Int
+    public let mode: String
+
+    enum CodingKeys: String, CodingKey {
+        case householdId = "household_id"
+        case weekStart = "week_start"
+        case setAsideCents = "set_aside_cents"
+        case mode
+    }
+
+    public init(householdId: UUID, weekStart: String, setAsideCents: Int, mode: String) {
+        self.householdId = householdId
+        self.weekStart = weekStart
+        self.setAsideCents = setAsideCents
+        self.mode = mode
+    }
+
+    /// The effective target for the week: the stored amount when
+    /// the mode was on, 0 when it was off.
+    public var effectiveTargetCents: Int { mode == "on" ? max(0, setAsideCents) : 0 }
 }
 
 /// One row of `surplus_releases` (live.js:2173-2175).

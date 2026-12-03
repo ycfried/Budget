@@ -349,15 +349,28 @@ public struct PayDebtFromAllowanceForm: View {
 
     private var availableCents: Int? { viewModel.debtWeek?.availableCents }
 
-    /// What's already been moved out of this week's allowance —
-    /// the same figure the Weekly sheet's "From Allowance" row
-    /// sums (owner, Dec 3, 2026 — FIX 9): the amount is ADDITIONAL,
-    /// so the form shows the running total before the user picks
-    /// a new amount. Both destinations (debt payments and one-time
-    /// Extra Spending transfers) share this total — there is no
-    /// per-destination split in WeekResult, so the line says
-    /// "from this week's allowance" and never pretends otherwise.
-    private var alreadyMovedCents: Int { viewModel.debtWeek?.allowanceOutCents ?? 0 }
+    /// What's already been paid toward the debt out of this
+    /// week's allowance (owner, Dec 3, 2026 — FIX 9, split
+    /// per-destination Dec 3, 2026 — FD-A7): the amount is
+    /// ADDITIONAL, so the form shows the running total before the
+    /// user picks a new amount. The split comes from
+    /// `allowanceToFundCents` — the fund transfers inside the
+    /// combined `allowanceOutCents` — so the debt figure is
+    /// allowance-out minus transfers, the same figure the Weekly
+    /// sheet's "From Allowance" row shows. On an old server
+    /// (no transfers figure) the split is unknown and the line
+    /// falls back to the combined total, saying so.
+    private var alreadyPaidToDebtCents: Int? {
+        guard let week = viewModel.debtWeek, let transfers = week.allowanceToFundCents else { return nil }
+        return week.allowanceOutCents - min(max(transfers, 0), week.allowanceOutCents)
+    }
+
+    /// The per-destination total for the preview/confirm lines —
+    /// debt-only when the split is known, the combined total on
+    /// an old server.
+    private var alreadyMovedCents: Int {
+        alreadyPaidToDebtCents ?? viewModel.debtWeek?.allowanceOutCents ?? 0
+    }
 
     /// The preview line: what leaves the week's allowance and what
     /// the debt becomes. Client-side only — the server's remaining
@@ -367,6 +380,9 @@ public struct PayDebtFromAllowanceForm: View {
               let debt = viewModel.debtBalanceCents else { return nil }
         let base = "\(MoneyFormat.formatCents(cents)) more leaves this week's allowance, debt becomes \(MoneyFormat.formatCents(max(0, debt - cents)))"
         if alreadyMovedCents > 0 {
+            if alreadyPaidToDebtCents != nil {
+                return base + " (already paid \(MoneyFormat.formatCents(alreadyMovedCents)) toward \(debtName) this week)."
+            }
             return base + " (already moved \(MoneyFormat.formatCents(alreadyMovedCents)) this week)."
         }
         return base + "."
@@ -375,10 +391,14 @@ public struct PayDebtFromAllowanceForm: View {
     /// The confirm line: the amount is ADDITIONAL — "$X more" on
     /// top of what already moved out of this week's allowance
     /// (owner, Dec 3, 2026 — FIX 9). The total is the week's
-    /// allowance-out after this tap, the same figure the Weekly
-    /// sheet's "From Allowance" row sums.
+    /// debt payments from the allowance after this tap, the same
+    /// figure the Weekly sheet's "From Allowance" row sums (or
+    /// the combined total on an old server).
     private var confirmText: String? {
         guard let pending = pendingCents, pending > 0 else { return nil }
+        if alreadyPaidToDebtCents != nil {
+            return "Pay \(MoneyFormat.formatCents(pending)) more toward \(debtName)? \(MoneyFormat.formatCents(alreadyMovedCents + pending)) total paid toward \(debtName) this week."
+        }
         return "Pay \(MoneyFormat.formatCents(pending)) more toward \(debtName)? \(MoneyFormat.formatCents(alreadyMovedCents + pending)) total this week."
     }
 
@@ -391,7 +411,11 @@ public struct PayDebtFromAllowanceForm: View {
                     FundsMuted("This week's allowance: \(MoneyFormat.formatCents(availableCents)).")
                 }
                 if alreadyMovedCents > 0 {
-                    FundsMuted("Already moved \(MoneyFormat.formatCents(alreadyMovedCents)) from this week's allowance.")
+                    if alreadyPaidToDebtCents != nil {
+                        FundsMuted("Already paid \(MoneyFormat.formatCents(alreadyMovedCents)) toward \(debtName) from this week's allowance.")
+                    } else {
+                        FundsMuted("Already moved \(MoneyFormat.formatCents(alreadyMovedCents)) from this week's allowance.")
+                    }
                 }
                 FundsMoneyField("Additional amount", text: $amountText, focus: $keyboardFocused)
                 VStack(alignment: .leading, spacing: 4) {
@@ -501,15 +525,28 @@ public struct AddFromAllowanceForm: View {
 
     private var availableCents: Int? { viewModel.debtWeek?.availableCents }
 
-    /// What's already been moved out of this week's allowance —
-    /// the same figure the Weekly sheet's "From Allowance" row
-    /// sums (owner, Dec 3, 2026 — FIX 9): the amount is ADDITIONAL,
-    /// so the form shows the running total before the user picks
-    /// a new amount. Both destinations (debt payments and one-time
-    /// Extra Spending transfers) share this total — there is no
-    /// per-destination split in WeekResult, so the line says
-    /// "from this week's allowance" and never pretends otherwise.
-    private var alreadyMovedCents: Int { viewModel.debtWeek?.allowanceOutCents ?? 0 }
+    /// What's already been moved to the fund out of this week's
+    /// allowance (owner, Dec 3, 2026 — FIX 9, split
+    /// per-destination Dec 3, 2026 — FD-A7): the amount is
+    /// ADDITIONAL, so the form shows the running total before the
+    /// user picks a new amount. The split comes from
+    /// `allowanceToFundCents` — the fund transfers inside the
+    /// combined `allowanceOutCents` — so the fund figure is the
+    /// transfers themselves, the same figure the Weekly sheet's
+    /// Set Aside row notes as "already moved". On an old server
+    /// (no transfers figure) the split is unknown and the line
+    /// falls back to the combined total, saying so.
+    private var alreadyMovedToFundCents: Int? {
+        guard let week = viewModel.debtWeek, let transfers = week.allowanceToFundCents else { return nil }
+        return min(max(transfers, 0), week.allowanceOutCents)
+    }
+
+    /// The per-destination total for the preview/confirm lines —
+    /// fund-only when the split is known, the combined total on
+    /// an old server.
+    private var alreadyMovedCents: Int {
+        alreadyMovedToFundCents ?? viewModel.debtWeek?.allowanceOutCents ?? 0
+    }
 
     /// The preview line: what leaves the week's allowance and what
     /// the fund gains. Client-side only — the server's remaining
@@ -518,6 +555,9 @@ public struct AddFromAllowanceForm: View {
         guard let cents = amountCents, cents > 0 else { return nil }
         let base = "\(MoneyFormat.formatCents(cents)) more leaves this week's allowance, \(fundName) gains \(MoneyFormat.formatCents(cents))"
         if alreadyMovedCents > 0 {
+            if alreadyMovedToFundCents != nil {
+                return base + " (already moved \(MoneyFormat.formatCents(alreadyMovedCents)) to \(fundName) this week)."
+            }
             return base + " (already moved \(MoneyFormat.formatCents(alreadyMovedCents)) this week)."
         }
         return base + "."
@@ -526,10 +566,14 @@ public struct AddFromAllowanceForm: View {
     /// The confirm line: the amount is ADDITIONAL — "$X more" on
     /// top of what already moved out of this week's allowance
     /// (owner, Dec 3, 2026 — FIX 9). The total is the week's
-    /// allowance-out after this tap, the same figure the Weekly
-    /// sheet's "From Allowance" row sums.
+    /// transfers to the fund after this tap, the same figure the
+    /// Weekly sheet's Set Aside row notes as "already moved" (or
+    /// the combined total on an old server).
     private var confirmText: String? {
         guard let pending = pendingCents, pending > 0 else { return nil }
+        if alreadyMovedToFundCents != nil {
+            return "Add \(MoneyFormat.formatCents(pending)) more to \(fundName)? \(MoneyFormat.formatCents(alreadyMovedCents + pending)) total moved to \(fundName) this week."
+        }
         return "Add \(MoneyFormat.formatCents(pending)) more to \(fundName)? \(MoneyFormat.formatCents(alreadyMovedCents + pending)) total this week."
     }
 
@@ -542,7 +586,11 @@ public struct AddFromAllowanceForm: View {
                     FundsMuted("This week's allowance: \(MoneyFormat.formatCents(availableCents)).")
                 }
                 if alreadyMovedCents > 0 {
-                    FundsMuted("Already moved \(MoneyFormat.formatCents(alreadyMovedCents)) from this week's allowance.")
+                    if alreadyMovedToFundCents != nil {
+                        FundsMuted("Already moved \(MoneyFormat.formatCents(alreadyMovedCents)) to \(fundName) from this week's allowance.")
+                    } else {
+                        FundsMuted("Already moved \(MoneyFormat.formatCents(alreadyMovedCents)) from this week's allowance.")
+                    }
                 }
                 FundsMoneyField("Additional amount", text: $amountText, focus: $keyboardFocused)
                 VStack(alignment: .leading, spacing: 4) {

@@ -37,13 +37,15 @@ final class WeekBreakdownTests: XCTestCase {
     private func week(
         weekStart: String, baseAvailableCents: Int, tempCents: Int,
         carriedDebtCents: Int, chargesCents: Int, availableCents: Int,
-        debtPaymentCents: Int?, weeklySetAsideCents: Int = 0
+        debtPaymentCents: Int?, weeklySetAsideCents: Int = 0,
+        allowanceOutCents: Int = 0, allowanceToFundCents: Int? = nil
     ) -> WeekResult {
         WeekResult(
             weekStart: weekStart, baseAvailableCents: baseAvailableCents, tempCents: tempCents,
             carriedDebtCents: carriedDebtCents, chargesCents: chargesCents, availableCents: availableCents,
             weekLocked: false, pendingRefundExcludedCents: 0, unlinkedExcessCents: 0,
-            debtPaymentCents: debtPaymentCents, weeklySetAsideCents: weeklySetAsideCents
+            debtPaymentCents: debtPaymentCents, weeklySetAsideCents: weeklySetAsideCents,
+            allowanceOutCents: allowanceOutCents, allowanceToFundCents: allowanceToFundCents
         )
     }
 
@@ -181,6 +183,66 @@ final class WeekBreakdownTests: XCTestCase {
         XCTAssertEqual(lines["Debt at End of Week"], 15000)
     }
 
+    /// Model B (Dec 3, 2026 — H-N2): manual moves past the target
+    /// still reconcile — $100 moved toward a $75 target deducts
+    /// $100, so Base Allowance reads $400, and the Set Aside line
+    /// reads the $100 total, not the $75 target.
+    func testCurrentWeekBaseWithMovesPastTarget() {
+        let result = week(
+            weekStart: "2026-11-29", baseAvailableCents: 25000, tempCents: 0,
+            carriedDebtCents: 20000, chargesCents: 10000, availableCents: 15000,
+            debtPaymentCents: 5000, weeklySetAsideCents: 7500,
+            allowanceOutCents: 10000, allowanceToFundCents: 10000
+        )
+        let breakdown = WeekBreakdownBuilder.currentWeek(
+            week: result, startCents: 20000, payments: [], adjustments: []
+        )
+        XCTAssertNotNil(breakdown)
+        let lines = linesDict(breakdown!)
+        XCTAssertEqual(lines["Base Allowance"], 40000)
+        XCTAssertEqual(lines["Set Aside for Extra Spending"], 10000)
+    }
+
+    /// Model B (Dec 3, 2026 — H-N2): a manual debt payment from
+    /// the allowance is part of the deduction too — $50 moved
+    /// toward a $75 target plus a $20 Pay-from-Allowance deducts
+    /// $95, so Base Allowance reads $400.
+    func testCurrentWeekBaseWithDebtPaymentFromAllowance() {
+        let result = week(
+            weekStart: "2026-11-29", baseAvailableCents: 25500, tempCents: 0,
+            carriedDebtCents: 20000, chargesCents: 10000, availableCents: 15500,
+            debtPaymentCents: 5000, weeklySetAsideCents: 7500,
+            allowanceOutCents: 7000, allowanceToFundCents: 5000
+        )
+        let breakdown = WeekBreakdownBuilder.currentWeek(
+            week: result, startCents: 20000, payments: [], adjustments: []
+        )
+        XCTAssertNotNil(breakdown)
+        let lines = linesDict(breakdown!)
+        XCTAssertEqual(lines["Base Allowance"], 40000)
+        XCTAssertEqual(lines["Set Aside for Extra Spending"], 7500)
+    }
+
+    /// Model B (Dec 3, 2026 — H-N2): set-aside OFF — the $100
+    /// manual move is still deducted (the whole allowanceOut),
+    /// so Base Allowance reads $400, and no Set Aside line shows
+    /// (the set-aside is off; the moves are plain outflows).
+    func testCurrentWeekBaseWithSetAsideOff() {
+        let result = week(
+            weekStart: "2026-11-29", baseAvailableCents: 25000, tempCents: 0,
+            carriedDebtCents: 20000, chargesCents: 10000, availableCents: 15000,
+            debtPaymentCents: 5000, weeklySetAsideCents: 0,
+            allowanceOutCents: 10000, allowanceToFundCents: 10000
+        )
+        let breakdown = WeekBreakdownBuilder.currentWeek(
+            week: result, startCents: 20000, payments: [], adjustments: []
+        )
+        XCTAssertNotNil(breakdown)
+        let lines = linesDict(breakdown!)
+        XCTAssertEqual(lines["Base Allowance"], 40000)
+        XCTAssertNil(lines["Set Aside for Extra Spending"])
+    }
+
     /// Old server (no debt payment in the response): no
     /// current-week block rather than a wrong one.
     func testCurrentWeekNilWithoutPayment() {
@@ -264,5 +326,118 @@ final class WeekBreakdownTests: XCTestCase {
         XCTAssertEqual(lines["Temporary Increase"], 5000)
         XCTAssertEqual(lines["Overspent"], 15000)
         XCTAssertEqual(lines["Debt at End of Week"], 20000)
+    }
+
+    private func ledger(kind: String, amountCents: Int, weekStart: String) -> FundLedgerEntry {
+        FundLedgerEntry(
+            id: UUID(), householdId: householdId, kind: kind, amountCents: amountCents,
+            weekStart: weekStart, requestId: nil, note: "", createdBy: nil, createdAt: nil
+        )
+    }
+
+    /// FD-A8, overspent set-aside week: the old formula (base −
+    /// payment + overspend + temp) overstated spending by the
+    /// deduction. Base $400, payment $50, target $75, $50 moved
+    /// to the fund, $20 paid to the debt from the allowance:
+    /// deduction $95, true spending $455 (base-available $255 +
+    /// overspend $150 + temp $50). The Set Aside line reads the
+    /// $75 set-aside part, mirroring the current week.
+    func testPastWeekSpendingWithSetAsideOverspent() {
+        let weekClose = WeekClose(
+            id: UUID(), householdId: householdId, weekStart: "2026-11-22",
+            surplusCents: 0, outgoingDebtCents: 20000, outgoingCreditCents: 0,
+            baseAllowanceCents: 40000, tempIncreaseCents: 5000, lateAdjustmentCents: 0,
+            debtPaymentCents: 5000, createdAt: "2026-11-29 10:42:47.62306+00"
+        )
+        let prior = close(weekStart: "2026-11-15", outgoingDebtCents: 10000, createdAt: "2026-11-22 12:11:58.229044+00")
+        let payments = [payment(amountCents: 2000, source: "allowance", weekStart: "2026-11-22", createdAt: "2026-11-25 13:35:54.858652+00")]
+        let fundLedger = [ledger(kind: "allowance_transfer", amountCents: 5000, weekStart: "2026-11-22")]
+        let weeks = WeekBreakdownBuilder.pastWeeks(
+            closes: [weekClose, prior], payments: payments, adjustments: [],
+            setAsideTargetByWeek: ["2026-11-22": 7500], fundLedger: fundLedger
+        )
+        let lines = linesDict(weeks[0])
+        XCTAssertEqual(lines["Spending So Far"], 45500)
+        XCTAssertEqual(lines["Set Aside for Extra Spending"], 7500)
+        XCTAssertEqual(lines["Overspent"], 15000)
+        XCTAssertEqual(lines["Debt at End of Week"], 20000)
+    }
+
+    /// FD-A8, non-overspent set-aside week: spending is recovered
+    /// now (base − payment − deduction − earned surplus). Base
+    /// $400, payment $50, target $75, $50 moved: base-available
+    /// $275, true spending $200 → earned surplus $75, of which
+    /// $50 left the allowance and $25 stayed stored.
+    func testPastWeekSpendingWithSetAsideNotOverspent() {
+        let weekClose = WeekClose(
+            id: UUID(), householdId: householdId, weekStart: "2026-11-22",
+            surplusCents: 2500, outgoingDebtCents: 15000, outgoingCreditCents: 0,
+            baseAllowanceCents: 40000, tempIncreaseCents: 0, lateAdjustmentCents: 0,
+            debtPaymentCents: 5000, createdAt: "2026-11-29 10:42:47.62306+00"
+        )
+        let prior = close(weekStart: "2026-11-15", outgoingDebtCents: 20000, createdAt: "2026-11-22 12:11:58.229044+00")
+        let fundLedger = [ledger(kind: "allowance_transfer", amountCents: 5000, weekStart: "2026-11-22")]
+        let weeks = WeekBreakdownBuilder.pastWeeks(
+            closes: [weekClose, prior], payments: [], adjustments: [],
+            setAsideTargetByWeek: ["2026-11-22": 7500], fundLedger: fundLedger
+        )
+        let lines = linesDict(weeks[0])
+        XCTAssertEqual(lines["Spending So Far"], 20000)
+        XCTAssertEqual(lines["Set Aside for Extra Spending"], 7500)
+        XCTAssertNil(lines["Overspent"])
+        XCTAssertEqual(lines["Debt at End of Week"], 15000)
+    }
+
+    /// FD-A8, clamped surplus: the stored surplus is $0 and the
+    /// week's outflows ate the whole earned surplus, so the true
+    /// spending cannot be recovered — the line stays omitted
+    /// rather than guessed. (True spending $270, earned surplus
+    /// $5, allowance-out $50 → stored $0; the naive recovery
+    /// would read $225.)
+    func testPastWeekSpendingOmittedWhenSurplusClamped() {
+        let weekClose = WeekClose(
+            id: UUID(), householdId: householdId, weekStart: "2026-11-22",
+            surplusCents: 0, outgoingDebtCents: 15000, outgoingCreditCents: 0,
+            baseAllowanceCents: 40000, tempIncreaseCents: 0, lateAdjustmentCents: 0,
+            debtPaymentCents: 5000, createdAt: "2026-11-29 10:42:47.62306+00"
+        )
+        let prior = close(weekStart: "2026-11-15", outgoingDebtCents: 20000, createdAt: "2026-11-22 12:11:58.229044+00")
+        let fundLedger = [ledger(kind: "allowance_transfer", amountCents: 5000, weekStart: "2026-11-22")]
+        let weeks = WeekBreakdownBuilder.pastWeeks(
+            closes: [weekClose, prior], payments: [], adjustments: [],
+            setAsideTargetByWeek: ["2026-11-22": 7500], fundLedger: fundLedger
+        )
+        let lines = linesDict(weeks[0])
+        XCTAssertNil(lines["Spending So Far"])
+        XCTAssertEqual(lines["Set Aside for Extra Spending"], 7500)
+    }
+
+    /// FD-A8, the close that opens the current week: week-close
+    /// nets the NEW week's $75 set-aside top-up out of this
+    /// week's surplus, so the recovery adds it back. Base $400,
+    /// payment $50, target $75, $50 moved: base-available $275,
+    /// true spending $125 → earned surplus $150, less the $75
+    /// new-week top-up and the $50 allowance-out → $25 stored.
+    func testPastWeekSpendingWithNewWeekTopUp() {
+        let weekClose = WeekClose(
+            id: UUID(), householdId: householdId, weekStart: "2026-11-29",
+            surplusCents: 2500, outgoingDebtCents: 15000, outgoingCreditCents: 0,
+            baseAllowanceCents: 40000, tempIncreaseCents: 0, lateAdjustmentCents: 0,
+            debtPaymentCents: 5000, createdAt: "2026-12-06 10:42:47.62306+00"
+        )
+        let prior = close(weekStart: "2026-11-22", outgoingDebtCents: 20000, createdAt: "2026-11-29 12:11:58.229044+00")
+        let fundLedger = [
+            ledger(kind: "allowance_transfer", amountCents: 5000, weekStart: "2026-11-29"),
+            ledger(kind: "set_aside", amountCents: 7500, weekStart: "2026-12-06"),
+        ]
+        let weeks = WeekBreakdownBuilder.pastWeeks(
+            closes: [weekClose, prior], payments: [], adjustments: [],
+            setAsideTargetByWeek: ["2026-11-29": 7500], fundLedger: fundLedger,
+            currentWeekStart: "2026-12-06"
+        )
+        let lines = linesDict(weeks[0])
+        XCTAssertEqual(lines["Spending So Far"], 12500)
+        XCTAssertEqual(lines["Set Aside for Extra Spending"], 7500)
+        XCTAssertEqual(lines["Debt at End of Week"], 15000)
     }
 }

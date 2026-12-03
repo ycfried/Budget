@@ -138,12 +138,15 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
 
     /// Run an RPC with the `closed_week` backstop: on a
     /// `closed_week` refusal, store the pending confirm (from the
-    /// row's own week) and return false instead of throwing, so the
-    /// caller skips its success steps and `guarded` sees a clean
-    /// return. True when the RPC applied. Other errors rethrow. A
-    /// row whose date does not parse has no week to name — the RPC
-    /// runs bare and a refusal propagates (unreachable in practice:
-    /// dates arrive as yyyy-MM-dd from the server).
+    /// week the server named in its own message — Dec 3, 2026,
+    /// N-F2 — falling back to the row's own week when the message
+    /// carries no parseable week) and return false instead of
+    /// throwing, so the caller skips its success steps and
+    /// `guarded` sees a clean return. True when the RPC applied.
+    /// Other errors rethrow. A row whose date does not parse has
+    /// no week to name — the RPC runs bare and a refusal
+    /// propagates (unreachable in practice: dates arrive as
+    /// yyyy-MM-dd from the server).
     private func runGuardedRPC(_ transaction: Transaction, mutation: ClosedWeekMutation, work: () async throws -> Void) async throws -> Bool {
         guard let weekStart = MoneyFormat.sunday(for: transaction.date) else {
             try await work()
@@ -153,8 +156,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             try await work()
             return true
         } catch let error as OnBudgetError {
-            if case .closedWeek = error {
-                pendingClosedWeek = ClosedWeekConfirm(week: ClosedWeek(weekStart: weekStart), mutation: mutation)
+            if case .closedWeek(let message) = error {
+                let week = ClosedWeek.fromServerMessage(message) ?? ClosedWeek(weekStart: weekStart)
+                pendingClosedWeek = ClosedWeekConfirm(week: week, mutation: mutation)
                 return false
             }
             throw error
@@ -238,6 +242,23 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     @Published public var debtWeek: WeekResult?
     /// Closed weeks, newest first — "Where it came from".
     @Published public var debtHistory: [WeekClose] = []
+    /// The set-aside target + mode in effect when each week opened
+    /// (Dec 3, 2026 — FD-A8): the Week Breakdown recovers a closed
+    /// week's spending from its snapshot target. Fault-tolerant —
+    /// a failed read (old server, no table) is an empty list and
+    /// the breakdown falls back to the pre-FD-A8 recovery.
+    @Published public var setAsideSnapshots: [SetAsideWeekSnapshot] = []
+
+    /// Effective set-aside target per week start (Dec 3, 2026 —
+    /// FD-A8): the snapshot's amount when the mode was on, 0 when
+    /// it was off or no snapshot exists (weeks that closed before
+    /// the feature had no set-aside deduction).
+    public var setAsideTargetByWeek: [String: Int] {
+        Dictionary(
+            setAsideSnapshots.map { ($0.weekStart, $0.effectiveTargetCents) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
     /// Rule rows the audit log recorded ("Debt repayment rule changed").
     @Published public var debtRuleAudit: [AuditLogEntry] = []
     @Published public var debtError: String?
@@ -547,10 +568,13 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// Review badge count: pending held refunds + pending duplicate
     /// pairs + pending P2P review items + possible-same-merchant
     /// pairs + refunds with link suggestions (one per refund, not
-    /// one per candidate pair) + pending split-refund reviews
-    /// (spec §9.2).
+    /// one per candidate pair) + pending split-refund reviews +
+    /// conflicting merchant rules (Dec 3, 2026 — R-N1: the badge
+    /// undercounted when only rule conflicts were pending, so the
+    /// Transactions banner never showed while the Pending tab
+    /// listed them). Spec §9.2.
     public var reviewCount: Int {
-        pendingHeldRefunds.count + pendingDuplicates.count + pendingP2PReview.count + merchantPairCandidates.count + refundSuggestions.count + pendingSplitRefundReview.count
+        pendingHeldRefunds.count + pendingDuplicates.count + pendingP2PReview.count + merchantPairCandidates.count + refundSuggestions.count + pendingSplitRefundReview.count + ruleConflicts.count
     }
 
     /// Held rows still awaiting a decision. The live CHECK stores
@@ -1574,6 +1598,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             async let adjustments = context.client.postgrest.debtAdjustments(householdId: context.householdId)
             async let history = context.client.postgrest.weekCloses(householdId: context.householdId)
             async let audit = context.client.postgrest.auditLogPage(householdId: context.householdId, limit: 100)
+            async let snapshots = context.client.postgrest.setAsideWeekSnapshots(householdId: context.householdId)
             debtWeek = try await week
             debtError = nil
             do { debtRule = try await rule ?? .default } catch { debtRule = nil }
@@ -1582,6 +1607,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             do {
                 debtHistory = try await history.sorted { $0.weekStart > $1.weekStart }
             } catch { debtHistory = [] }
+            do { setAsideSnapshots = try await snapshots } catch { setAsideSnapshots = [] }
             do {
                 debtRuleAudit = try await audit.rows.filter { $0.action == "Debt repayment rule changed" }
             } catch { debtRuleAudit = [] }
@@ -1591,6 +1617,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             debtPayments = []
             debtAdjustments = []
             debtHistory = []
+            setAsideSnapshots = []
             debtRuleAudit = []
             debtError = "Could not load debt. Try again."
             return
@@ -2383,26 +2410,36 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// inputs, which stay per device, the set-aside MUST reach the
     /// household — week-close reads it there and credits it when
     /// the new week opens. Admin only (the RPC enforces it); a
-    /// member's Calculator keeps the value local only, like the
-    /// other inputs — that returns true (nothing to sync). Silent
-    /// on success — this fires on keystroke changes; a failure
-    /// returns false and shows a red toast, and the caller's next
-    /// save retries.
+    /// member's Apply is refused (returns false, never a success
+    /// toast for a write that did not happen — Dec 3, 2026,
+    /// C-F1). Silent on success — this fires on Apply only; a
+    /// failure returns false and shows a red toast, and the
+    /// caller's next save retries.
     /// Save the weekly set-aside amount for Extra Spending (owner,
     /// Dec 2, 2026 — spec §3.9; Dec 3, 2026 — set-aside redesign,
     /// Model B: the mode rides the same RPC). `modeOn` is the
     /// DESIRED mode — the RPC's `p_mode` is sent only when it
     /// differs from the stored mode, so an amount-only Apply never
     /// touches the mode and a mode-only toggle never re-sends the
-    /// amount's mode. A member cannot save (returns true — nothing
-    /// to sync), and a failure toasts the real error; the caller
+    /// amount's mode. `knownModeOn` is the caller's own synced
+    /// mode (the Calculator's server refresh) — when given it is
+    /// the comparison baseline instead of the view-model cache,
+    /// so a mode flip is never dropped when the two disagree
+    /// (Dec 3, 2026 — C-F2: single source of truth per editor).
+    /// A member cannot save (returns false — never a success
+    /// toast for a write that did not happen; Dec 3, 2026 —
+    /// C-F1), and a failure toasts the real error; the caller
     /// checks the returned Bool to decide its own feedback (the
     /// "already the amount" guard lives in the editor, not here).
     /// On success the stored copies update so the editors'
     /// "already" guards read the new truth immediately.
-    public func saveWeeklySetAside(_ cents: Int, modeOn: Bool? = nil) async -> Bool {
-        guard context.isAdmin else { return true }
-        let modeChanged = modeOn != nil && modeOn != weeklySetAsideOn
+    public func saveWeeklySetAside(_ cents: Int, modeOn: Bool? = nil, knownModeOn: Bool? = nil) async -> Bool {
+        guard context.isAdmin else {
+            toast = Toast(message: "Only an admin can change the set-aside.", kind: .error)
+            return false
+        }
+        let baselineMode = knownModeOn ?? weeklySetAsideOn
+        let modeChanged = modeOn != nil && modeOn != baselineMode
         do {
             try await context.client.rpcs.setWeeklySetAside(pHouseholdId: context.householdId, pCents: cents, pMode: modeChanged ? (modeOn! ? "on" : "off") : nil)
             // One stored value, two editors (owner, Dec 2, 2026 —
@@ -3029,6 +3066,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             try await context.client.rpcs.resolveHeldRefund(
                 pHeldId: held.id, pAction: .release, pNote: ""
             )
+            // Dec 3, 2026 — R-P11: a release moves money, so it
+            // answers with a confirmation toast, never silence.
+            succeed("Held refund released.")
             onWeekMathChanged?()
             await refreshReview(force: true)
         }
@@ -3123,6 +3163,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     public func reopenDuplicate(_ candidate: DuplicateCandidate) async {
         await guarded("reopen-\(candidate.id.uuidString)", title: "Could Not Reopen") {
             try await context.client.rpcs.reopenDuplicateCandidate(pCandidateId: candidate.id)
+            // Dec 3, 2026 — R-P11: a reopen answers with a
+            // confirmation toast, never silence.
+            succeed("Duplicate moved back to Pending.")
             onWeekMathChanged?()
             await refreshReview(force: true)
         }
@@ -3213,9 +3256,17 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         }
         Task {
             do {
+                // Dec 3, 2026 — R-P14: look the rule up by its
+                // proper key — the squash-normalised pattern /
+                // display name, the same normalisation the server
+                // keys `pattern_key` on — not a raw lowercased
+                // comparison, which misses on spacing, case and
+                // punctuation and then creates a duplicate rule
+                // via the fallback create below.
+                let merchantSquash = MerchantDisplayName.squash(transaction.merchant)
                 if let rule = merchantRules.first(where: {
-                    $0.patternText.lowercased() == transaction.merchant.lowercased()
-                        || $0.displayName.lowercased() == transaction.merchant.lowercased()
+                    MerchantDisplayName.squash($0.patternText) == merchantSquash
+                        || MerchantDisplayName.squash($0.displayName) == merchantSquash
                 }) {
                     try await context.client.rpcs.updateMerchantRule(
                         pRuleId: rule.id,
@@ -3347,7 +3398,10 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             await refreshReview(force: true)
         } catch {
             ruleConflicts.insert(conflict, at: index)
-            toast = Toast(message: "Could not keep both rules. Try again.", kind: .error)
+            // Dec 3, 2026 — R-N4: surface the server's message
+            // verbatim, like the sibling resolvers — a generic
+            // "try again" hides the reason.
+            toast = Toast(message: userMessage(for: error), kind: .error)
         }
     }
 
@@ -3375,7 +3429,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             await refreshReview(force: true)
         } catch {
             ruleConflicts.insert(conflict, at: index)
-            toast = Toast(message: "Could not merge these rules. Try again.", kind: .error)
+            // Dec 3, 2026 — R-N4: surface the server's message
+            // verbatim, like the sibling resolvers.
+            toast = Toast(message: userMessage(for: error), kind: .error)
         }
     }
 
@@ -3519,10 +3575,11 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// BEFORE the optimistic remove, like resolveDuplicate, and
     /// the backstop runs through runGuardedRPC.
     public func linkRefund(_ suggestion: RefundSuggestion, confirmClosedWeek: Bool = false) async {
-        // Closed-week guard (owner, Dec 3, 2026 — v1): the REFUND's
-        // week — the link nets the refund against the week it is
-        // dated in. Before the optimistic remove, like resolveDuplicate.
-        if !confirmClosedWeek, let closed = await closedWeekFor(suggestion.refund) {
+        // Closed-week guard (owner, Dec 3, 2026 — v1): BOTH weeks
+        // the server guards (Dec 3, 2026 — R-N2) — the refund's
+        // week and the purchase's week, earliest closed one named.
+        // Before the optimistic remove, like resolveDuplicate.
+        if !confirmClosedWeek, let closed = await closedWeek(forDates: [suggestion.refund.date, suggestion.purchase.date], householdId: context.householdId, postgrest: context.client.postgrest) {
             pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .linkRefund(refund: suggestion.refund, purchase: suggestion.purchase))
             return
         }
@@ -3556,8 +3613,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// guard, and a refused link surfaces as the Could Not Link
     /// error, never a success toast.
     public func linkRefundToPurchase(refund: Transaction, purchase: Transaction, confirmClosedWeek: Bool = false) async {
-        // Closed-week guard (owner, Dec 3, 2026 — v1): the REFUND's week.
-        if !confirmClosedWeek, let closed = await closedWeekFor(refund) {
+        // Closed-week guard (owner, Dec 3, 2026 — v1): BOTH weeks
+        // the server guards (Dec 3, 2026 — R-N2).
+        if !confirmClosedWeek, let closed = await closedWeek(forDates: [refund.date, purchase.date], householdId: context.householdId, postgrest: context.client.postgrest) {
             pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .linkRefund(refund: refund, purchase: purchase))
             return
         }
@@ -3590,12 +3648,17 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         let key = "unlink-\(linked.refund.id.uuidString)"
         guard claimBusyKey(key) else { return }
         defer { releaseBusyKey(key) }
-        // Closed-week guard (owner, Dec 3, 2026 — v1): the REFUND's
-        // week — unlinking nets it against the week it is dated in.
+        // Closed-week guard (owner, Dec 3, 2026 — v1): BOTH weeks
+        // the server guards (Dec 3, 2026 — R-N2) — the refund's
+        // week and the linked purchase's week when it is loaded.
         // Before the optimistic remove, like resolveDuplicate.
-        if !confirmClosedWeek, let closed = await closedWeekFor(linked.refund) {
-            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .unlinkRefund(refund: linked.refund))
-            return
+        if !confirmClosedWeek {
+            var dates = [linked.refund.date]
+            if let purchase = linked.purchase { dates.append(purchase.date) }
+            if let closed = await closedWeek(forDates: dates, householdId: context.householdId, postgrest: context.client.postgrest) {
+                pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .unlinkRefund(refund: linked.refund))
+                return
+            }
         }
         linkedRefunds.remove(at: index)
         do {
@@ -3605,9 +3668,18 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             await refreshReview(force: true)
         } catch {
             linkedRefunds.insert(linked, at: min(index, linkedRefunds.count))
-            if let closedError = error as? OnBudgetError, case .closedWeek = closedError,
-               let weekStart = MoneyFormat.sunday(for: linked.refund.date) {
-                pendingClosedWeek = ClosedWeekConfirm(week: ClosedWeek(weekStart: weekStart), mutation: .unlinkRefund(refund: linked.refund))
+            // Dec 3, 2026 — N-F2: name the week the server
+            // refused on (parsed from its message), not the
+            // refund's week — the purchase's week may be the
+            // closed one.
+            if let closedError = error as? OnBudgetError, case .closedWeek(let message) = closedError {
+                let week = ClosedWeek.fromServerMessage(message)
+                    ?? MoneyFormat.sunday(for: linked.refund.date).map { ClosedWeek(weekStart: $0) }
+                if let week {
+                    pendingClosedWeek = ClosedWeekConfirm(week: week, mutation: .unlinkRefund(refund: linked.refund))
+                } else {
+                    toast = Toast(message: userMessage(for: error), kind: .error)
+                }
             } else {
                 toast = Toast(message: userMessage(for: error), kind: .error)
             }

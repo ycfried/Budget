@@ -277,4 +277,57 @@ final class MerchantDisplayNameTests: XCTestCase {
             ["ALPHA STORE", "BETA PRIME"]
         )
     }
+
+    // MARK: - Scope (Dec 3, 2026 — M-P13, client half)
+
+    private func scopedRule(pattern: String, matchType: String, display: String, scope: [String]) -> MerchantRule {
+        let scopeJSON = scope.map { "\"\($0)\"" }.joined(separator: ",")
+        let json = """
+        {"id": "\(UUID().uuidString)", "household_id": "\(UUID().uuidString)",
+         "pattern_text": "\(pattern)", "match_type": "\(matchType)",
+         "display_name": "\(display)", "fixed_kind": null,
+         "scope_suffixes": [\(scopeJSON)],
+         "created_at": null, "source_merchant": null}
+        """.data(using: .utf8)!
+        return try! JSONDecoder().decode(MerchantRule.self, from: json)
+    }
+
+    func testScopedRuleSkippedOnOtherCard() {
+        // A rule scoped to ··1005 never matches a ··2222 row.
+        let rules = [scopedRule(pattern: "AMAZON", matchType: "exact", display: "Amazon Prime", scope: ["1005"])]
+        XCTAssertEqual(
+            MerchantDisplayName.displayName(for: "AMAZON", rules: rules, cardSuffix: "2222"),
+            "AMAZON"
+        )
+        XCTAssertEqual(
+            MerchantDisplayName.displayName(for: "AMAZON", rules: rules, cardSuffix: "1005"),
+            "Amazon Prime"
+        )
+    }
+
+    func testScopedRuleBeatsUnscopedWithinTier() {
+        // Same bank name, same tier: the rule scoped to this card
+        // wins over the unscoped one, so per-card icons/names hold.
+        let unscoped = rule(pattern: "AMAZON", matchType: "exact", display: "Amazon")
+        let scoped = scopedRule(pattern: "AMAZON", matchType: "exact", display: "Amazon Prime", scope: ["1005"])
+        XCTAssertEqual(
+            MerchantDisplayName.displayName(for: "AMAZON", rules: [unscoped, scoped], cardSuffix: "1005"),
+            "Amazon Prime"
+        )
+        XCTAssertEqual(
+            MerchantDisplayName.displayName(for: "AMAZON", rules: [unscoped, scoped], cardSuffix: "2222"),
+            "Amazon"
+        )
+    }
+
+    func testNoSuffixKeepsOldBehaviour() {
+        // Without a row's card, scope plays no part: the first
+        // tied rule wins, exactly as before.
+        let unscoped = rule(pattern: "AMAZON", matchType: "exact", display: "Amazon")
+        let scoped = scopedRule(pattern: "AMAZON", matchType: "exact", display: "Amazon Prime", scope: ["1005"])
+        XCTAssertEqual(
+            MerchantDisplayName.displayName(for: "AMAZON", rules: [unscoped, scoped]),
+            "Amazon"
+        )
+    }
 }

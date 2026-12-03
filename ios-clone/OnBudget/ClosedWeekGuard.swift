@@ -20,8 +20,11 @@ import OnBudgetKit
 // stored mutation with `p_confirm_closed_week=true`. Cancel → the
 // alert clears the state and nothing happens. The server's
 // `closed_week` reply is the backstop (race / no pre-check): the
-// catch sets the same pending state from the row's own week, so the
-// alert and the retry work exactly as if the pre-check had fired.
+// catch parses the week range out of the server's own message
+// (Dec 3, 2026 — N-F2), so the alert names the week the server
+// refused on — the refund's week and the purchase's week can
+// differ — and the retry works exactly as if the pre-check had
+// fired.
 //
 // Server contract (PR #152, matches the pinned spec): six RPCs gain
 // `p_confirm_closed_week boolean DEFAULT false` (reclassify,
@@ -45,6 +48,29 @@ public struct ClosedWeek: Equatable {
     public init(weekStart: String) {
         self.weekStart = weekStart
         self.weekEnd = MoneyFormat.weekEnd(for: weekStart) ?? weekStart
+    }
+
+    /// Parse the week out of the server's `closed_week` error
+    /// ("closed_week: week 2026-11-08 to 2026-11-14", Dec 3,
+    /// 2026 — N-F2): the server guards BOTH weeks of a link /
+    /// unlink and names the earliest closed one, so the backstop
+    /// must name the server's week, not the week derived from
+    /// the refund row — which can be the open week. Nil when the
+    /// message carries no YYYY-MM-DD date.
+    public static func fromServerMessage(_ message: String) -> ClosedWeek? {
+        for token in message.split(separator: " ") {
+            let text = String(token)
+            // A genuine week start: parses AND is itself a Sunday
+            // (sunday(for:) normalises any date, so equality is
+            // the check that this token is the week's start, not
+            // the week's end or another date in the message).
+            guard text.count == 10,
+                  text[text.index(text.startIndex, offsetBy: 4)] == "-",
+                  text[text.index(text.startIndex, offsetBy: 7)] == "-",
+                  MoneyFormat.sunday(for: text) == text else { continue }
+            return ClosedWeek(weekStart: text)
+        }
+        return nil
     }
 }
 
@@ -106,6 +132,28 @@ public func closedWeek(
           await postgrest.weekCloseExists(householdId: householdId, weekStart: weekStart)
     else { return nil }
     return ClosedWeek(weekStart: weekStart)
+}
+
+/// The pre-check for a link / unlink: BOTH weeks the server
+/// guards (Dec 3, 2026 — R-N2). The refund's week and the
+/// purchase's week can each be closed independently, and the
+/// server refuses on the earliest closed one — so the confirm
+/// must name the earliest closed week among the two dates, not
+/// just the refund's. Nil when neither week's week is closed.
+/// (A single-row mutation keeps using `closedWeek(for:)`.)
+public func closedWeek(
+    forDates dates: [String],
+    householdId: UUID,
+    postgrest: PostgrestClient
+) async -> ClosedWeek? {
+    var earliest: ClosedWeek?
+    for date in dates {
+        guard let found = await closedWeek(for: date, householdId: householdId, postgrest: postgrest) else { continue }
+        if earliest == nil || found.weekStart < earliest!.weekStart {
+            earliest = found
+        }
+    }
+    return earliest
 }
 
 /// The pre-check for a duplicate resolve: the pair's rows, fetched

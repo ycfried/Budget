@@ -671,6 +671,25 @@ public struct PostgrestClient {
         )
     }
 
+    /// Trashed rows, whole history (Dec 3, 2026 — T-11): the
+    /// Trash sheet used to read only the loaded pages, so a row
+    /// trashed before the user ever tapped Load More never
+    /// appeared. `fetchAllPages` with the same excluded OR the
+    /// list filter uses (`excluded` OR `state` = excluded), date
+    /// desc with the `created_at` desc tiebreaker, same as
+    /// `transactionsPage`.
+    public func trashedTransactions(householdId: UUID) async throws -> [Transaction] {
+        try await fetchAllPages(PostgrestQuery(
+            table: "transactions",
+            columns: "*",
+            filters: [.householdId(householdId), .onOrAfterNov1(), .or([
+                .equal("excluded", "true"),
+                .equal("state", "excluded"),
+            ])],
+            orders: [PostgrestOrder("date", ascending: false), PostgrestOrder("created_at", ascending: false)]
+        ))
+    }
+
     /// Whole-history transactions for export (build 45, Nov 18,
     /// 2026): every row for the household, date desc with the
     /// `created_at` desc tiebreaker (same Nov 19 ordering fix as
@@ -990,15 +1009,36 @@ public struct PostgrestClient {
         ))
     }
 
+    /// Set-aside snapshots (Dec 3, 2026 — FD-A8): one row per
+    /// week the set-aside was in effect, frozen by week-close.
+    /// Members can read their own household's rows (RLS policy
+    /// "members read own set-aside snapshots"). Best-effort for
+    /// the caller — a missing table on an old server throws and
+    /// the Week Breakdown falls back to the pre-FD-A8 recovery.
+    public func setAsideWeekSnapshots(householdId: UUID) async throws -> [SetAsideWeekSnapshot] {
+        try await fetch(PostgrestQuery(
+            table: "set_aside_week_snapshots",
+            columns: "household_id,week_start,set_aside_cents,mode",
+            filters: [.householdId(householdId)]
+        ))
+    }
+
     /// Fund ledger kinds + amounts (live.js:1609). The select must
     /// include every non-optional `FundLedgerEntry` field
     /// (household_id, note) — a narrower select fails decoding
-    /// (found by the Auth+Home builder, Nov 9, 2026).
+    /// (found by the Auth+Home builder, Nov 9, 2026). Whole
+    /// history (Dec 3, 2026 — FD-A6): the old bare fetch stopped
+    /// at PostgREST's default 1000 rows, so the fund Available
+    /// (a sum over this ledger) silently understated past 1000
+    /// rows. `fetchAllPages` walks in 1000-row pages; the
+    /// `created_at desc, id desc` order keeps the pages stable,
+    /// same as the savings ledger.
     public func fundLedger(householdId: UUID) async throws -> [FundLedgerEntry] {
-        try await fetch(PostgrestQuery(
+        try await fetchAllPages(PostgrestQuery(
             table: "fund_ledger",
             columns: "id,household_id,kind,amount_cents,week_start,request_id,note,created_by,created_at",
-            filters: [.householdId(householdId)]
+            filters: [.householdId(householdId)],
+            orders: [PostgrestOrder("created_at", ascending: false), PostgrestOrder("id", ascending: false)]
         ))
     }
 
@@ -1013,25 +1053,28 @@ public struct PostgrestClient {
         ))
     }
 
-    /// Fund top-ups for the history view (live.js:1668-1670). The
-    /// select must include every non-optional `FundTopup` field
-    /// (household_id, client_key) — a narrower select fails decoding
-    /// (same class as the five reads fixed Nov 9, 2026) — AND
-    /// `status`: it is optional in the model, so a missing key
-    /// decodes as nil and `isPending` (status == "pending") is
-    /// always false. Build 43 (owner, Nov 17, 2026 — the $650 live
-    /// bug): `status` was missing here, so `pendingTopupsCents`
-    /// was always 0 and a pending top-up read Pending $0.00 even
-    /// though the Funds-view wiring was correct. No client-side
-    /// patch on top — this select is the root-cause fix, and it
-    /// cannot double-count: it only lets the existing pending sum
-    /// see rows the server already returns.
+    /// Fund top-ups for the history view (live.js:1668-1670).
+    /// Whole history (Dec 3, 2026 — FD-A6: the old bare fetch
+    /// stopped at PostgREST's default 1000 rows with no cap
+    /// notice). The select must include every non-optional
+    /// `FundTopup` field (household_id, client_key) — a narrower
+    /// select fails decoding (same class as the five reads fixed
+    /// Nov 9, 2026) — AND `status`: it is optional in the model,
+    /// so a missing key decodes as nil and `isPending` (status ==
+    /// "pending") is always false. Build 43 (owner, Nov 17,
+    /// 2026 — the $650 live bug): `status` was missing here, so
+    /// `pendingTopupsCents` was always 0 and a pending top-up
+    /// read Pending $0.00 even though the Funds-view wiring was
+    /// correct. No client-side patch on top — this select is the
+    /// root-cause fix, and it cannot double-count: it only lets
+    /// the existing pending sum see rows the server already
+    /// returns.
     public func fundTopups(householdId: UUID) async throws -> [FundTopup] {
-        try await fetch(PostgrestQuery(
+        try await fetchAllPages(PostgrestQuery(
             table: "fund_topups",
             columns: "id,household_id,client_key,amount_cents,shortfall_covered_cents,fund_added_cents,shortfall_after_cents,note,created_by,created_at,status",
             filters: [.householdId(householdId)],
-            orders: [PostgrestOrder("created_at", ascending: false)]
+            orders: [PostgrestOrder("created_at", ascending: false), PostgrestOrder("id", ascending: false)]
         ))
     }
 
@@ -1186,17 +1229,20 @@ public struct PostgrestClient {
     }
 
     /// All charity income rows for the history view, newest first,
-    /// max 50 (live.js:1764-1766). Same rule as activeCharityIncome:
-    /// every non-optional `CharityIncome` field is selected
+    /// whole history (Dec 3, 2026 — FD-A6: the old limit-50 read
+    /// silently truncated the feed past 50 rows, with no cap
+    /// notice. `fetchAllPages` walks in 1000-row pages; the `id
+    /// desc` tiebreaker keeps the pages stable, same as the
+    /// savings ledger). Same rule as activeCharityIncome: every
+    /// non-optional `CharityIncome` field is selected
     /// (household_id) — the previous select failed decoding (same
     /// class as the five reads fixed Nov 9, 2026).
     public func charityIncomeHistory(householdId: UUID) async throws -> [CharityIncome] {
-        try await fetch(PostgrestQuery(
+        try await fetchAllPages(PostgrestQuery(
             table: "charity_income",
             columns: "id,household_id,source_label,amount_cents,income_date,rate_bp,status,replaces_id,note,created_by,created_at,transaction_id",
             filters: [.householdId(householdId)],
-            orders: [PostgrestOrder("income_date", ascending: false)],
-            limit: 50
+            orders: [PostgrestOrder("income_date", ascending: false), PostgrestOrder("id", ascending: false)]
         ))
     }
 
@@ -1616,30 +1662,35 @@ public struct PostgrestClient {
     }
 
     /// Debt payments (Carried Debt fund, build 29): every payment
-    /// toward the carried debt, newest first, max 100. The Debt
+    /// toward the carried debt, newest first, whole history (Dec 3,
+    /// 2026 — FD-A6: the old limit-100 read silently truncated the
+    /// Debt activity AND the Week Breakdown, which sums these rows
+    /// — past 100 payments the breakdown mis-added. `fetchAllPages`
+    /// walks in 1000-row pages; the `id desc` tiebreaker keeps the
+    /// pages stable, same as the savings ledger). The Debt
     /// section's activity list shows these (all sources) alongside
     /// the audit rows for rule changes.
     public func debtPayments(householdId: UUID) async throws -> [DebtPayment] {
-        try await fetch(PostgrestQuery(
+        try await fetchAllPages(PostgrestQuery(
             table: "debt_payments",
             columns: "id,household_id,amount_cents,source,week_start,note,created_at",
             filters: [.householdId(householdId)],
-            orders: [PostgrestOrder("created_at", ascending: false)],
-            limit: 100
+            orders: [PostgrestOrder("created_at", ascending: false), PostgrestOrder("id", ascending: false)]
         ))
     }
 
     /// Manual debt adjustments, newest first (build 41 — Add/Set
     /// debt). The Activity feed reads these directly, like the
     /// payments above. Fault-tolerant at the call site: the table
-    /// does not exist until add-set-debt.sql is applied.
+    /// does not exist until add-set-debt.sql is applied. Whole
+    /// history (Dec 3, 2026 — FD-A6, same truncation as
+    /// debtPayments: the breakdown sums these rows too).
     public func debtAdjustments(householdId: UUID) async throws -> [DebtAdjustment] {
-        try await fetch(PostgrestQuery(
+        try await fetchAllPages(PostgrestQuery(
             table: "debt_adjustments",
             columns: "id,household_id,amount_cents,balance_after_cents,kind,week_start,note,created_at",
             filters: [.householdId(householdId)],
-            orders: [PostgrestOrder("created_at", ascending: false)],
-            limit: 100
+            orders: [PostgrestOrder("created_at", ascending: false), PostgrestOrder("id", ascending: false)]
         ))
     }
 

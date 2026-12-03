@@ -834,14 +834,16 @@ final class MerchantEditorViewModel: ObservableObject {
                 )
                 // The success toast fires only when the re-read
                 // rule carries everything this save wrote — the
-                // whole save, name + icon + scope, actually
-                // persisted (owner, Dec 1, 2026 — the missing
-                // save toast is why the icon bug went unnoticed).
+                // whole save, all seven fields (name, method,
+                // scope, icon, kind, match, pattern, frequency),
+                // actually persisted (owner, Dec 1, 2026 — the
+                // missing save toast is why the icon bug went
+                // unnoticed).
                 // The failure toast names the part that actually
                 // mismatched (owner, Dec 2, 2026 — the Elba save
                 // blamed the icon when the method was the part
                 // that didn't stick).
-                if let mismatch = await verifySaved(ruleId: ruleId, display: display, method: methodValue, scope: scopeValue, icon: iconValue) {
+                if let mismatch = await verifySaved(ruleId: ruleId, display: display, method: methodValue, scope: scopeValue, icon: iconValue, kind: fixedKind, matchType: matchType, pattern: pattern, frequency: frequencyValue) {
                     showInSheetToast(mismatch.toast, .error)
                     return false
                 }
@@ -914,7 +916,7 @@ final class MerchantEditorViewModel: ObservableObject {
                         return false
                     }
                 }
-                if let mismatch = await verifySaved(ruleId: renameResult.ruleId, display: display, method: methodValue, scope: scopeValue, icon: iconValue) {
+                if let mismatch = await verifySaved(ruleId: renameResult.ruleId, display: display, method: methodValue, scope: scopeValue, icon: iconValue, kind: fixedKind, matchType: matchType, pattern: matchType == "includes" ? words : trueBankName, frequency: frequencyValue) {
                     showInSheetToast(mismatch.toast, .error)
                     return false
                 }
@@ -938,7 +940,7 @@ final class MerchantEditorViewModel: ObservableObject {
                     pIconDomain: iconValue,
                     pExpenseFrequency: frequencyValue
                 )
-                if let mismatch = await verifySaved(ruleId: createdId, display: display, method: methodValue, scope: scopeValue, icon: iconValue) {
+                if let mismatch = await verifySaved(ruleId: createdId, display: display, method: methodValue, scope: scopeValue, icon: iconValue, kind: fixedKind, matchType: matchType, pattern: matchType == "includes" ? words : trueBankName, frequency: frequencyValue) {
                     showInSheetToast(mismatch.toast, .error)
                     return false
                 }
@@ -959,20 +961,24 @@ final class MerchantEditorViewModel: ObservableObject {
     /// differs from the rule. Mirrors the server re-apply's match
     /// + write guards (scope, kind sign guards) so the count is
     /// the number the re-apply will stamp for the rows the app
-    /// can see — a lower bound: rows wearing a spelling variant
-    /// the server matches by key/squash are stamped too but not
-    /// counted here (the fetch is by exact merchant string, the
-    /// apply by key/squash). The pattern itself is never a fetch
-    /// key: for an includes rule it is a stem (e.g. "AMAZON"),
-    /// never a row's merchant.
+    /// can see. Dec 3, 2026 — M-N4: for an includes or prefix
+    /// rule the fetch also covers rows wearing variant spellings
+    /// (e.g. AMZN ONLINE under an AMAZON rule), which the
+    /// server's squash-contains re-apply stamps but the old
+    /// exact-name fetch never counted — so the repair falsely
+    /// reported "Nothing changed." The pattern itself is never a
+    /// fetch key for an exact rule: for an includes rule it is a
+    /// stem (e.g. "AMAZON"), never a row's merchant.
     private func uncoveredRowCount(for rule: MerchantRule) async throws -> Int {
         struct CoveredRow: Decodable {
+            let id: UUID
             let merchant: String
             let kind: String?
             let p2pMethod: String?
             let amountCents: Int
             let cardSuffix: String?
             enum CodingKeys: String, CodingKey {
+                case id
                 case merchant
                 case kind
                 case p2pMethod = "p2p_method"
@@ -982,11 +988,35 @@ final class MerchantEditorViewModel: ObservableObject {
         }
         var names = [rule.displayName]
         if trueBankName != rule.displayName { names.append(trueBankName) }
-        let rows: [CoveredRow] = try await client.postgrest.fetchAllPages(PostgrestQuery(
+        var rows: [CoveredRow] = try await client.postgrest.fetchAllPages(PostgrestQuery(
             table: "transactions",
-            columns: "merchant,kind,p2p_method,amount_cents,card_suffix",
+            columns: "id,merchant,kind,p2p_method,amount_cents,card_suffix",
             filters: [.householdId(householdId), .or(names.map { .equal("merchant", $0) })]
         ))
+        // M-N4: variant spellings under an includes / prefix rule.
+        // The ilike fetch is a superset pre-filter (LIKE wildcards
+        // escaped); the precise squash match is checked below, so
+        // a contains-but-not-prefix row is never counted for a
+        // prefix rule.
+        if rule.matchType == "includes" || rule.matchType == "prefix" {
+            let stem = rule.patternText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !stem.isEmpty {
+                let escaped = stem
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "%", with: "\\%")
+                    .replacingOccurrences(of: "_", with: "\\_")
+                let variants: [CoveredRow] = (try? await client.postgrest.fetchAllPages(PostgrestQuery(
+                    table: "transactions",
+                    columns: "id,merchant,kind,p2p_method,amount_cents,card_suffix",
+                    filters: [.householdId(householdId), .ilike("merchant", "%\(escaped)%")]
+                ))) ?? []
+                var seen = Set(rows.map(\.id))
+                for row in variants where seen.insert(row.id).inserted {
+                    rows.append(row)
+                }
+            }
+        }
+        let stemSquash = MerchantDisplayName.squash(rule.patternText)
         return rows.filter { row in
             // Outside the rule's scope: not covered, so never
             // uncovered. A NULL suffix is outside a scoped rule
@@ -995,6 +1025,22 @@ final class MerchantEditorViewModel: ObservableObject {
             if let scope = rule.scopeSuffixes, !scope.isEmpty {
                 guard let suffix = row.cardSuffix?.trimmingCharacters(in: .whitespaces),
                       scope.contains(suffix) else { return false }
+            }
+            // A variant-spelling row only counts when the rule's
+            // match actually covers it (M-N4): includes = the
+            // merchant's squash contains the stem; prefix = it
+            // starts with the stem. Rows wearing the display name
+            // or the true bank name are covered by definition.
+            if row.merchant != rule.displayName && row.merchant != trueBankName {
+                guard !stemSquash.isEmpty else { return false }
+                let merchantSquash = MerchantDisplayName.squash(row.merchant)
+                if rule.matchType == "includes" {
+                    guard merchantSquash.contains(stemSquash) else { return false }
+                } else if rule.matchType == "prefix" {
+                    guard merchantSquash.hasPrefix(stemSquash) else { return false }
+                } else {
+                    return false
+                }
             }
             // The merchant the row wears, not the display name
             // the rule stamps.
@@ -1027,30 +1073,38 @@ final class MerchantEditorViewModel: ObservableObject {
     /// The part of a save the re-read found missing, for the
     /// failure toast (owner, Dec 2, 2026 — the Elba save blamed
     /// the icon when the payment method was the part that didn't
-    /// stick; the toast names the actual mismatch).
+    /// stick; the toast names the actual mismatch). Dec 3, 2026
+    /// — M-P9: all seven fields are checked, not just four — a
+    /// fixed kind, match, pattern or expense frequency that did
+    /// not stick is named too.
     private enum SaveMismatch {
-        case name, method, scope, icon
+        case name, method, scope, icon, kind, match, pattern, frequency
         var toast: String {
             switch self {
             case .name: return "Saved, but the name didn't stick. Try again."
             case .method: return "Saved, but the payment method didn't stick. Try again."
             case .scope: return "Saved, but the accounts didn't stick. Try again."
             case .icon: return "Saved, but the icon didn't stick. Try again."
+            case .kind: return "Saved, but the counts-as kind didn't stick. Try again."
+            case .match: return "Saved, but the match didn't stick. Try again."
+            case .pattern: return "Saved, but the words to match didn't stick. Try again."
+            case .frequency: return "Saved, but the expense frequency didn't stick. Try again."
             }
         }
     }
 
     /// Re-read the rule this save wrote and confirm the name,
-    /// method, scope and icon all landed (owner, Dec 1, 2026 —
-    /// the save toast must only fire when the WHOLE save actually
-    /// persisted; the icon silently not saving is the live bug).
-    /// Returns nil when the re-read matches — or when the re-read
-    /// itself fails: a failed re-read must not report a failure
-    /// the RPCs say succeeded, it only means the check couldn't
-    /// run. Otherwise returns the first part that mismatched, so
-    /// the toast names it. Nil ruleId matches by display name +
+    /// method, scope, icon, kind, match, pattern and expense
+    /// frequency all landed (owner, Dec 1, 2026 — the save toast
+    /// must only fire when the WHOLE save actually persisted; the
+    /// icon silently not saving is the live bug). Returns nil
+    /// when the re-read matches — or when the re-read itself
+    /// fails: a failed re-read must not report a failure the RPCs
+    /// say succeeded, it only means the check couldn't run.
+    /// Otherwise returns the first part that mismatched, so the
+    /// toast names it. Nil ruleId matches by display name +
     /// scope instead of by id.
-    private func verifySaved(ruleId: UUID?, display: String, method: String?, scope: [String]?, icon: String?) async -> SaveMismatch? {
+    private func verifySaved(ruleId: UUID?, display: String, method: String?, scope: [String]?, icon: String?, kind: String? = nil, matchType: String? = nil, pattern: String? = nil, frequency: String? = nil) async -> SaveMismatch? {
         guard let rules = try? await client.postgrest.merchantRules(householdId: householdId) else { return nil }
         let rule: MerchantRule?
         if let ruleId {
@@ -1066,6 +1120,17 @@ final class MerchantEditorViewModel: ObservableObject {
         if rule.p2pMethod != method { return .method }
         if (rule.scopeSuffixes ?? []).sorted() != (scope ?? []).sorted() { return .scope }
         if rule.iconDomain != icon { return .icon }
+        if let kind, rule.fixedKind != kind { return .kind }
+        // No kind was saved — the rule must carry none. A stale
+        // kind left behind is a mismatch.
+        if kind == nil, rule.fixedKind != nil { return .kind }
+        if let matchType, rule.matchType != matchType { return .match }
+        if let pattern, MerchantDisplayName.key(rule.patternText) != MerchantDisplayName.key(pattern) { return .pattern }
+        if let frequency, rule.expenseFrequency?.rawValue != frequency { return .frequency }
+        // No frequency was saved (the rule is not an expense rule,
+        // or was changed away from Expense) — the rule must carry
+        // none. A stale frequency left behind is a mismatch.
+        if frequency == nil, rule.expenseFrequency != nil { return .frequency }
         return nil
     }
 

@@ -360,7 +360,7 @@ public enum TransactionFormatting {
     /// merchant, uppercased), so existing call sites that pass no
     /// rules keep their behaviour.
     public static func rowTitle(for transaction: Transaction, rules: [MerchantRule], aliases: [MerchantAlias]) -> String {
-        displayMerchant(MerchantDisplayName.displayName(for: TransactionTitles.rowTitle(for: transaction), rules: rules, aliases: aliases))
+        displayMerchant(MerchantDisplayName.displayName(for: TransactionTitles.rowTitle(for: transaction), rules: rules, aliases: aliases, cardSuffix: transaction.cardSuffix))
     }
 
     /// "Transfer from ••5939" / "Transfer to ••5939" (detail only).
@@ -1072,7 +1072,8 @@ public struct TransactionFilters: Equatable {
         status: TransactionStatusFilter,
         linkedRefundAmounts: [UUID: Int] = [:],
         splitParts: [UUID: [SplitAllocation]] = [:],
-        nonSpendingRefundIds: Set<UUID> = []
+        nonSpendingRefundIds: Set<UUID> = [],
+        spendingSplitRefundIds: Set<UUID> = []
     ) -> Int {
         if status == .charity {
             return shown.filter { !$0.isInTrash && $0.kind == .charity }
@@ -1102,7 +1103,8 @@ public struct TransactionFilters: Equatable {
         // call site, so the rule is defined once.
         return WeekTransactionsNetting.spendingTotal(
             shown: shown, linkedRefundAmounts: linkedRefundAmounts,
-            splitParts: splitParts, nonSpendingRefundIds: nonSpendingRefundIds)
+            splitParts: splitParts, nonSpendingRefundIds: nonSpendingRefundIds,
+            spendingSplitRefundIds: spendingSplitRefundIds)
     }
 
     /// Months present in the loaded page, newest first.

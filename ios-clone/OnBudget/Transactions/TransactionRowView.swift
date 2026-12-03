@@ -263,6 +263,7 @@ public struct TransactionRowView: View {
                                 Text("Transfer")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(DesignTokens.muted)
+                                    .lineLimit(1)
                             }
                             // Expense badge (owner, Dec 1, 2026 —
                             // Counts-as + expense ordering): a row
@@ -278,6 +279,7 @@ public struct TransactionRowView: View {
                                 Text("Expense")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(DesignTokens.muted)
+                                    .lineLimit(1)
                             }
                             // Build 53 (owner, Nov 21, 2026): the
                             // status IS "Refunded" — it replaces
@@ -290,10 +292,12 @@ public struct TransactionRowView: View {
                                 Text("Refunded")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(DesignTokens.primary)
+                                    .lineLimit(1)
                             } else {
                                 Text(TransactionFormatting.stateWord(for: transaction))
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(DesignTokens.muted)
+                                    .lineLimit(1)
                             }
                             // Event funds (owner, Nov 28, 2026 —
                             // core): the small label for which fund
@@ -315,15 +319,34 @@ public struct TransactionRowView: View {
                                 Text("· Split")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(DesignTokens.muted)
+                                    .lineLimit(1)
                             }
                             Spacer()
                             // Date + card sit at the row's trailing edge —
                             // a fixed column that never moves with the
                             // badge widths (owner, Nov 11, 2026).
-                            Text("\(TransactionFormatting.displayDay(transaction.date)) · \(TransactionFormatting.cardLabel(for: transaction))")
+                            // Dec 3, 2026 — T-14: the date line
+                            // highlights a search match too, like the
+                            // merchant and the amount above it — a
+                            // search for "Nov", "22" or a card suffix
+                            // used to match the row with no visible
+                            // highlight anywhere on it.
+                            // Dec 3, 2026 — T-21: the badges above have
+                            // no truncation guard beyond the fund
+                            // label's `lineLimit(1)` — a long fund name
+                            // + Split + state used to compress this
+                            // date instead. The date keeps its width
+                            // (`layoutPriority`) and the badges give:
+                            // the fund label truncates first, the short
+                            // badges never wrap.
+                            TransactionFormatting.highlightedSearchText(
+                                "\(TransactionFormatting.displayDay(transaction.date)) · \(TransactionFormatting.cardLabel(for: transaction))",
+                                query: searchQuery
+                            )
                                 .font(.system(size: 13))
                                 .foregroundStyle(DesignTokens.muted)
                                 .lineLimit(1)
+                                .layoutPriority(1)
                                 // Same trailing inset as the amount's
                                 // chevron slot + gap (owner, Nov 25,
                                 // 2026): the date's right edge lines up

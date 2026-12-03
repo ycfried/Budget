@@ -37,17 +37,20 @@
 //   for callbacks arriving outside an active session.
 // - The app sends `client: "native"` to `gmail-oauth-start` so the
 //   server can tell the native flow from the web flow.
-// - STILL OWED (server, NOT deployed): branch
-//   `gmail-callback-native-redirect` (off main) makes
-//   `gmail-oauth-start` encode the client in the OAuth state
-//   (`native:<nonce>`) and `gmail-oauth-callback` redirect native
+// - SHIPPED (Dec 3, 2026 — A-N2: the "STILL OWED" notes below
+//   were stale and have been corrected): the native redirect IS
+//   deployed — branch `gmail-callback-native-redirect` merged:
+//   `gmail-oauth-start` encodes the client in the OAuth state
+//   (`native:<nonce>`) and `gmail-oauth-callback` redirects native
 //   states to `onbudget://gmail-callback?gmail=…` instead of
-//   live.html. Until that ships + is deployed, the live flow still
-//   returns to live.html and the native connect cannot complete.
-// - STILL OWED (dashboard, parent): Supabase Auth → URL
-//   Configuration → Redirect URLs — add `onbudget://reset-password`
-//   and `onbudget://gmail-callback`. Full end-to-end Gmail connect
-//   also needs a real Google account and cannot run on CI.
+//   live.html (live-probed: `state=native:probe123` → 303
+//   `onbudget://gmail-callback/?gmail=failed`).
+// - SHIPPED (Dec 3, 2026 — A-N2): Supabase Auth → URL
+//   Configuration → Redirect URLs already contains
+//   `onbudget://reset-password` and `onbudget://gmail-callback`
+//   (live `uri_allow_list` verified). Full end-to-end Gmail
+//   connect still needs a real Google account and cannot run
+//   on CI.
 
 import SwiftUI
 import UIKit
