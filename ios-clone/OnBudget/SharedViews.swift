@@ -1505,7 +1505,130 @@ public struct ToastBanner: View {
     }
 }
 
-/// Overlays the current toast at the TOP of any screen, with the
+/// The toast's own window (owner, Dec 2, 2026 — the toast rendered
+/// BEHIND an open sheet: the shell-root overlay lived in the
+/// presenting view's hierarchy, and a sheet or full-screen cover
+/// presents above it, so a confirmation fired from inside a sheet
+/// — the Tzedaka "Recorded a $50.00 donation." — sat dimmed behind
+/// the sheet. The whack-a-mole fix — an overlay attached inside
+/// every sheet and cover — is gone: the toast now renders in its
+/// own UIWindow above every window the app owns, so it is always on
+/// top of sheets, covers, popups and alerts. The window never takes
+/// touches: it passes them through everywhere except on the banner
+/// itself, so the page underneath stays fully usable while a toast
+/// is up (the build 127 freeze fix stands — no full-screen tap
+/// catcher). Dismissal is the banner's X, a tap anywhere on the
+/// page (the overlay's simultaneous gesture, still attached where
+/// the toast is driven), or the 4s auto-dismiss.
+@MainActor
+public final class ToastWindowPresenter {
+    public static let shared = ToastWindowPresenter()
+
+    /// A window above every window the app owns (sheets and covers
+    /// present inside the main window, below `.alert`).
+    private final class ToastWindow: UIWindow {
+        /// The banner's frame in window coordinates, reported by
+        /// the hosted content. Touches inside it hit the banner;
+        /// touches outside it pass through to the app's window below.
+        var bannerFrame: CGRect = .zero
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard !isHidden, bannerFrame.contains(point) else { return nil }
+            return super.hitTest(point, with: event)
+        }
+    }
+
+    private var window: ToastWindow?
+    private var hostingController: UIHostingController<ToastWindowRootView>?
+    private var currentId: UUID?
+    private var dismissHandler: (() -> Void)?
+    /// Backstop for the modifier's own auto-dismiss: if the view
+    /// driving the toast unmounts before the 4 seconds are up, the
+    /// window still comes down on its own instead of lingering.
+    private var dismissTask: Task<Void, Never>?
+
+    private init() {}
+
+    /// Show a toast in the window, replacing any toast already
+    /// showing. The same toast driven twice (the shell root and a
+    /// sheet both forward the same `appState.toast`) renders once.
+    public func show(_ toast: Toast, onDismiss: @escaping () -> Void) {
+        dismissHandler = onDismiss
+        guard currentId != toast.id else { return }
+        currentId = toast.id
+        ensureWindow()
+        hostingController?.rootView = ToastWindowRootView(
+            toast: toast,
+            onDismiss: { [weak self] in self?.requestDismiss() },
+            onBannerFrame: { [weak self] frame in self?.window?.bannerFrame = frame }
+        )
+        window?.isHidden = false
+        dismissTask?.cancel()
+        dismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds))
+            guard !Task.isCancelled else { return }
+            self?.requestDismiss()
+        }
+    }
+
+    /// Hide the window, but only for the toast that is showing — a
+    /// stale hide (an earlier toast's auto-dismiss firing after a
+    /// newer toast replaced it) must not take the newer toast down.
+    public func hide(id: UUID?) {
+        guard let id, id == currentId else { return }
+        currentId = nil
+        dismissHandler = nil
+        dismissTask?.cancel()
+        dismissTask = nil
+        window?.isHidden = true
+    }
+
+    private func requestDismiss() {
+        dismissHandler?()
+    }
+
+    private func ensureWindow() {
+        guard window == nil else { return }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        let window = ToastWindow(windowScene: scene)
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 1)
+        window.backgroundColor = .clear
+        let hosting = UIHostingController(rootView: ToastWindowRootView(
+            toast: Toast(message: "", kind: .info),
+            onDismiss: {},
+            onBannerFrame: { _ in }
+        ))
+        hosting.view.backgroundColor = .clear
+        window.rootViewController = hosting
+        hostingController = hosting
+        self.window = window
+    }
+}
+
+/// The window's content: the shared banner pinned to the top, over
+/// a clear full-screen layer that never takes touches (the window's
+/// hitTest passes them through outside the banner).
+private struct ToastWindowRootView: View {
+    let toast: Toast
+    let onDismiss: () -> Void
+    let onBannerFrame: (CGRect) -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                Color.clear
+                ToastBanner(toast: toast, onDismiss: onDismiss)
+                    .padding(.top, proxy.safeAreaInsets.top + 8)
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+                        onBannerFrame(frame)
+                    }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// Drives the current toast at the TOP of any screen, with the
 /// 4-second auto-dismiss (ToastStyle.autoDismissSeconds — the one
 /// shared value, CLONE_SPEC §2.3). (Owner, Nov 20, 2026 — build 50:
 /// the centered popup was "horrendous"; the toast is a top popup
@@ -1520,6 +1643,13 @@ public struct ToastBanner: View {
 /// now a simultaneous gesture on the content instead — it fires
 /// alongside the page's own gestures, so buttons still fire and
 /// the page still scrolls underneath the toast.)
+/// (Owner, Dec 2, 2026 — the toast rendered BEHIND an open sheet:
+/// this modifier used to draw the banner as an overlay in the
+/// presenting view's hierarchy, and a sheet or cover presents above
+/// it. The banner now renders in its own window
+/// (`ToastWindowPresenter`), above every sheet, cover, popup and
+/// alert; this modifier only drives it — the gesture and the
+/// auto-dismiss below — and draws nothing itself.)
 public struct ToastOverlayModifier: ViewModifier {
     @Binding public var toast: Toast?
     public var enabled: Bool
@@ -1547,43 +1677,24 @@ public struct ToastOverlayModifier: ViewModifier {
                         }
                     }
             )
-            .overlay(alignment: .top) {
-            if enabled, let toast {
-                GeometryReader { proxy in
-                    ZStack(alignment: .top) {
-                        // Greedy full-screen layer (owner, Nov 30,
-                        // 2026 — the toast rendered MID-PAGE,
-                        // build 128, covering a card instead of
-                        // sitting at the top): it forces the
-                        // overlay to fill the parent's whole
-                        // frame, so the banner pins to the screen
-                        // top. It is NOT a tap catcher —
-                        // allowsHitTesting(false) — the build 127
-                        // freeze fix stands: taps pass straight
-                        // through to the page, and
-                        // tap-elsewhere-dismiss stays on the
-                        // simultaneous gesture above. (The build
-                        // 127 rewrite removed the old greedy clear
-                        // layer along with the catcher, and the
-                        // overlay could then size to the banner
-                        // and centre it mid-screen; the
-                        // alignment: .top above is the second
-                        // guard — even a banner-sized overlay
-                        // sits at the parent's top edge, never
-                        // centred.)
-                        Color.clear
-                            .allowsHitTesting(false)
-                        ToastBanner(toast: toast) { self.toast = nil }
-                            .padding(.top, proxy.safeAreaInsets.top + 8)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .task(id: toast.id) {
-                    try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds))
-                    if self.toast?.id == toast.id { self.toast = nil }
+            .onAppear {
+                if enabled, let toast {
+                    ToastWindowPresenter.shared.show(toast) { self.toast = nil }
                 }
             }
-        }
+            .onChange(of: toast) { oldValue, newValue in
+                guard enabled else { return }
+                if let newValue {
+                    ToastWindowPresenter.shared.show(newValue) { toast = nil }
+                } else {
+                    ToastWindowPresenter.shared.hide(id: oldValue?.id)
+                }
+            }
+            .task(id: toast?.id) {
+                guard enabled, let toast else { return }
+                try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds))
+                if self.toast?.id == toast.id { self.toast = nil }
+            }
     }
 }
 

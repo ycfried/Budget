@@ -228,7 +228,21 @@ final class MerchantEditorViewModel: ObservableObject {
 
     /// The "From the bank" line: the original bank name when the
     /// rule remembers one, else the name rows wear.
-    var fromBankLine: String { entry?.originalBankName ?? bankName }
+    var fromBankLine: String { trueBankName }
+
+    /// The TRUE bank name the rule was taught from — the name a
+    /// pattern must match against, never the display name rows
+    /// wear after a rename (owner, Dec 2, 2026 — the editor saga
+    /// root cause: `bankName` is the row's CURRENT merchant
+    /// string, i.e. the DISPLAY name once a rule renamed it, so
+    /// the includes check `squash(bankName).contains(squash(words))`
+    /// could never pass for a renamed row — the words hold the
+    /// true bank name and the display name never contains it. The
+    /// same wrong name fed the save pattern for exact rules, which
+    /// is how the duplicate exact "TRANSFER TO SAVINGS" rule got
+    /// created. The header's "From the bank" line already used
+    /// this source.)
+    var trueBankName: String { entry?.originalBankName ?? bankName }
 
     /// The icon row's label: the brand logo when a P2P method is
     /// set, the resolved domain when a favicon/custom icon
@@ -261,9 +275,12 @@ final class MerchantEditorViewModel: ObservableObject {
 
     /// The Matches example (mockup): the exact card matches the
     /// bank name and does not match the same name with a store
-    /// number; the includes card also matches that variant.
+    /// number; the includes card also matches that variant. Built
+    /// from the TRUE bank name — the pattern matches bank names,
+    /// not the display name rows wear after a rename (same
+    /// wrong-name bug as the validation, owner, Dec 2, 2026).
     var exactDoesNotMatch: String {
-        bankName.contains("#") ? "\(bankName) ONLINE" : "\(bankName) #1042"
+        trueBankName.contains("#") ? "\(trueBankName) ONLINE" : "\(trueBankName) #1042"
     }
 
     /// The effect line under Save (mockup): what the settings do
@@ -560,19 +577,29 @@ final class MerchantEditorViewModel: ObservableObject {
         let display = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !display.isEmpty else {
             formError = "Enter the name to show."
+            showInSheetToast("Enter the name to show.", .error)
             return false
         }
         let words = matchWords.trimmingCharacters(in: .whitespacesAndNewlines)
         if matchType == "includes" {
             guard !words.isEmpty else {
                 formError = "Enter the words to match."
+                showInSheetToast("Enter the words to match.", .error)
                 return false
             }
-            // An Includes pattern must be contained in the row's
-            // own bank name — a stem that matches nothing is a
-            // silent no-op save (the Abi case, Job 1).
-            guard MerchantDisplayName.squash(bankName).contains(MerchantDisplayName.squash(words)) else {
+            // An Includes pattern must be contained in the
+            // merchant's TRUE bank name — a stem that matches
+            // nothing is a silent no-op save (the Abi case, Job 1).
+            // The check reads trueBankName, never bankName: the
+            // row's current merchant string is the DISPLAY name
+            // once a rule renamed it, so checking against it could
+            // never pass for a renamed row (owner, Dec 2, 2026 —
+            // the editor saga root cause: "TRANSFER TO SAVINGS"
+            // does not contain "INTERNAL TRANSFER CREDIT:
+            // SAVINGS", though the words were correct all along).
+            guard MerchantDisplayName.squash(trueBankName).contains(MerchantDisplayName.squash(words)) else {
                 formError = "Those words don't appear in the bank name — check the words to match."
+                showInSheetToast("Those words don't appear in the bank name — check the words to match.", .error)
                 return false
             }
         }
@@ -609,6 +636,7 @@ final class MerchantEditorViewModel: ObservableObject {
         let frequencyValue = fixedKind == "expense" ? expenseFrequency?.rawValue : nil
         if fixedKind == "expense", expenseFrequency == nil {
             formError = "Pick how often — an expense rule needs a frequency."
+            showInSheetToast("Pick how often — an expense rule needs a frequency.", .error)
             return false
         }
         // Nothing changed: a red toast, never a green success
@@ -686,16 +714,21 @@ final class MerchantEditorViewModel: ObservableObject {
                 // XFINITY) — saving with the row's spelling would
                 // rewrite the pattern and break future rows with
                 // the original spelling. Only a match change away
-                // from exact re-points the pattern at the row's
-                // spelling; the user never edits the pattern
-                // directly for an exact rule.
+                // from exact re-points the pattern, and then at
+                // the merchant's TRUE bank name — never the
+                // display name rows wear (owner, Dec 2, 2026 —
+                // the editor saga root cause: the display name
+                // as pattern is how the duplicate exact
+                // "TRANSFER TO SAVINGS" rule got created). The
+                // user never edits the pattern directly for an
+                // exact rule.
                 let pattern: String
                 if matchType == "includes" {
                     pattern = words
                 } else if loadedMatch == "exact", let existingPattern = entry?.backingRule?.patternText {
                     pattern = existingPattern
                 } else {
-                    pattern = bankName
+                    pattern = trueBankName
                 }
                 try await client.rpcs.updateMerchantRule(
                     pRuleId: ruleId,
@@ -779,7 +812,7 @@ final class MerchantEditorViewModel: ObservableObject {
                             pDisplayName: display,
                             pFixedKind: fixedKind,
                             pMatchType: matchType,
-                            pPattern: matchType == "includes" ? words : bankName,
+                            pPattern: matchType == "includes" ? words : trueBankName,
                             pP2PMethod: methodValue,
                             pScopeSuffixes: scopeSuffixes,
                             pIconDomain: iconValue,
@@ -805,7 +838,7 @@ final class MerchantEditorViewModel: ObservableObject {
                 // not a count.
                 let createdId = try await client.rpcs.createMerchantRule(
                     pHouseholdId: householdId,
-                    pPattern: matchType == "includes" ? words : bankName,
+                    pPattern: matchType == "includes" ? words : trueBankName,
                     pMatchType: matchType,
                     pDisplayName: display,
                     pFixedKind: fixedKind,
@@ -1086,40 +1119,29 @@ final class MerchantEditorViewModel: ObservableObject {
 
 // MARK: - Editor sheet sizing
 //
-// iPhone: medium while loading, large once content is actually
-// present (owner, Dec 1, 2026 — build 138 feedback: "This
-// window is still too small"). The fitted height this replaces
-// never took over on device: it was computed from measurements
-// taken from the sheet itself while the sheet sat at the medium
-// detent, so the "screen height" it captured was the medium
-// height and the 92% cap landed at ~46% of the screen — and the
-// detent could only change by updating a `.height()` VALUE
-// inside the same single-detent set, which a presented sheet
-// does not reliably re-apply. Measured on the owner's phone
-// (build 138): the sheet sat at ~51% of the screen, i.e. it
-// never left medium. The fix drops the measurement entirely:
-// the detent set itself changes shape (medium -> large) once
-// content is actually there, which the presentation reliably
-// applies. Medium while loading keeps the blank-editor fix
-// (Dec 1, 2026): a sheet that never gets content never grows
-// into a tall blank slab — it only goes large once real content
-// is present. iPad keeps `.presentationSizing(.fitted)` — the
-// same split as the Settings hub (AppShellView).
+// iPhone: LARGE from the first frame — loading and loaded alike
+// (owner, Dec 2, 2026 — the editor opened at the medium detent
+// with the skeleton, and the form (through Save) did not fit:
+// the bottom was cut off). The medium opening was the Dec 1
+// blank-editor guard against a full-height blank slab, and the
+// build-138 fix before it changed the detent SET (medium ->
+// large) once content landed — but the owner still sees the
+// editor open short on build 142, so the transition itself is
+// the unreliable part: it is gone now, the sheet simply opens
+// large. The slab is never blank — the skeleton fills the large
+// sheet (4d) — and a load error still shows its Try Again box in
+// the large sheet. iPad keeps `.presentationSizing(.fitted)` —
+// the same split as the Settings hub (AppShellView).
 
 private extension View {
-    @ViewBuilder func editorSheetSizing(contentLoaded: Bool, horizontalSizeClass: UserInterfaceSizeClass?) -> some View {
+    @ViewBuilder func editorSheetSizing(horizontalSizeClass: UserInterfaceSizeClass?) -> some View {
         if horizontalSizeClass == .regular {
             self.presentationSizing(.fitted)
-        } else if contentLoaded {
+        } else {
             // The editor content is always taller than the
             // screen, so large shows as much of it as possible
             // with the save bar pinned at the bottom.
             self.presentationDetents([.large])
-        } else {
-            // No content yet: open at medium with the skeleton,
-            // never at the system large detent as a full-height
-            // blank slab (blank-editor fix, Dec 1, 2026).
-            self.presentationDetents([.medium])
         }
     }
 }
@@ -1188,10 +1210,10 @@ struct MerchantEditorView: View {
         // "From the bank:" wrapping awkwardly. 560pt in the
         // regular size class, full-width on iPhone — the same
         // treatment as the Actions sheet (600pt) and the Weekly
-        // Budget sheet. iPad keeps fitted sizing; iPhone height
-        // is load-gated (see editorSheetSizing above).
+        // Budget sheet. iPad keeps fitted sizing; iPhone opens
+        // large from the first frame (see editorSheetSizing above).
         .frame(width: horizontalSizeClass == .regular ? 560 : nil)
-        .editorSheetSizing(contentLoaded: !viewModel.isLoading && viewModel.loadError == nil, horizontalSizeClass: horizontalSizeClass)
+        .editorSheetSizing(horizontalSizeClass: horizontalSizeClass)
         .toastOverlay($viewModel.toast)
         // The rule data may already be loaded — the Actions
         // sheet prefetches it when it opens (owner, Dec 1,
@@ -1415,7 +1437,7 @@ struct MerchantEditorView: View {
                 matchRadioRow(
                     isSelected: viewModel.matchType == "exact",
                     title: "This exact name only",
-                    example: "Only \(TransactionFormatting.displayMerchant(viewModel.bankName)) matches."
+                    example: "Only \(TransactionFormatting.displayMerchant(viewModel.trueBankName)) matches."
                 ) {
                     viewModel.matchType = "exact"
                 }
@@ -1428,7 +1450,7 @@ struct MerchantEditorView: View {
                 ) {
                     viewModel.matchType = "includes"
                     if viewModel.matchWords.isEmpty {
-                        viewModel.matchWords = viewModel.bankName
+                        viewModel.matchWords = viewModel.trueBankName
                     }
                 }
                 if viewModel.matchType == "includes" {
@@ -1977,8 +1999,15 @@ struct MerchantEditorView: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
-            // Save button.
-            SkeletonBlock(width: nil, height: 44, cornerRadius: 10)
+            // Save bar: Save + Remove Rule, mirroring the pinned
+            // save bar at the bottom of the loaded editor — both
+            // ~52pt, like the real buttons (owner, Dec 2, 2026 —
+            // the skeleton must match the new larger detent, same
+            // shape/size as the loaded editor; the sheet now opens
+            // large from the first frame, so this skeleton fills
+            // the large sheet instead of the old medium one).
+            SkeletonBlock(width: nil, height: 52, cornerRadius: 10)
+            SkeletonBlock(width: nil, height: 52, cornerRadius: 10)
         }
         .disabled(true)
     }

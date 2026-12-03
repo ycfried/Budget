@@ -14,6 +14,7 @@ import OnBudgetKit
 /// (mirrors RefundSuggestionTests).
 final class LinkedRefundsTests: XCTestCase {
     private func txn(
+        id: UUID? = nil,
         date: String,
         merchant: String,
         amount: Int,
@@ -23,7 +24,7 @@ final class LinkedRefundsTests: XCTestCase {
         originalPurchaseId: UUID? = nil
     ) throws -> Transaction {
         let json: [String: Any] = [
-            "id": UUID().uuidString,
+            "id": (id ?? UUID()).uuidString,
             "household_id": UUID().uuidString,
             "date": date,
             "merchant": merchant,
@@ -50,11 +51,14 @@ final class LinkedRefundsTests: XCTestCase {
 
     /// The live Dec 2 shape: two Amazon refunds linked to their
     /// purchases — each pair shows, refund with its purchase.
+    /// (Fixed refund ids: same-date refunds tie-break on the UUID
+    /// string, so random ids flip the order run to run — the pair
+    /// test flaked exactly that way. Fixed ids pin refund1 first.)
     func testLinkedRefundsPairWithPurchases() throws {
         let purchase1 = try txn(date: "2026-11-25", merchant: "AMAZON", amount: 3824)
         let purchase2 = try txn(date: "2026-11-25", merchant: "AMAZON", amount: 3399)
-        let refund1 = try txn(date: "2026-12-01", merchant: "AMAZON", amount: -3824, kind: "refund", originalPurchaseId: purchase1.id)
-        let refund2 = try txn(date: "2026-12-01", merchant: "AMAZON", amount: -3399, kind: "refund", originalPurchaseId: purchase2.id)
+        let refund1 = try txn(id: UUID(uuidString: "11111111-1111-1111-1111-111111111111")!, date: "2026-12-01", merchant: "AMAZON", amount: -3824, kind: "refund", originalPurchaseId: purchase1.id)
+        let refund2 = try txn(id: UUID(uuidString: "22222222-2222-2222-2222-222222222222")!, date: "2026-12-01", merchant: "AMAZON", amount: -3399, kind: "refund", originalPurchaseId: purchase2.id)
         let rows = LinkedRefunds.compute(transactions: [purchase1, refund2, purchase2, refund1])
         XCTAssertEqual(rows.count, 2)
         XCTAssertEqual(rows[0].refund.id, refund1.id)

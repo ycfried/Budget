@@ -222,14 +222,15 @@ public struct AppShellView: View {
                 )
             }
         }
-        // Build 64 (C-5): the toast renders at the APP-SHELL
+        // Build 64 (C-5): the toast is driven at the APP-SHELL
         // level, above the tab content — so a confirmation fired
-        // from Home / Transactions / Funds is seen. This overlay
-        // still renders UNDERNEATH any fullScreenCover presented
-        // from the shell or its tabs (covers live above the
-        // presenting view), so the Settings cover gets its own
-        // attachment inside its content below, and
-        // TransactionsView's covers need the same inside theirs.
+        // from Home / Transactions / Funds is seen. (Owner,
+        // Dec 2, 2026 — the toast rendered BEHIND an open sheet:
+        // the banner now renders in its own window
+        // (`ToastWindowPresenter`, SharedViews), above every sheet,
+        // cover, popup and alert, so no per-sheet attachment is
+        // needed any more — the Settings popup's and
+        // TransactionsView's covers' own attachments are gone.)
         // (Build 74: the Nov 23 branded popup card is retired —
         // the top toast is the one confirmation style, owner
         // Nov 24, 2026.)
@@ -420,14 +421,10 @@ public struct AppShellView: View {
                 TourOverlayView(tour: appState.tour, appState: appState, anchors: anchors)
             }
         }
-        // Build 64 (C-5): the toast attached INSIDE the Settings
-        // popup's content, so a confirmation fired while Settings
-        // is open renders ABOVE the popup instead of underneath
-        // it (a shell-root overlay cannot show above a sheet the
-        // shell presents). Bound to the same `$appState.toast`, so
-        // a confirmation shows exactly once — here while Settings
-        // is open, at the shell root otherwise.
-        .toastOverlay($appState.toast)
+        // (Owner, Dec 2, 2026 — the toast window: the shell-root
+        // `.toastOverlay` above drives the toast in its own window,
+        // above every sheet and cover, so this popup needs no
+        // toast attachment of its own any more.)
     }
 
     /// The hub's pinned sheet height, if any (owner, Nov 30,

@@ -359,14 +359,10 @@ public struct TransactionsView: View {
                 .sheet(isPresented: $showingFilters) {
                     TransactionsFilterSheet(viewModel: viewModel, fundNames: appState.fundNames, onDismiss: { showingFilters = false })
                         .presentationDragIndicator(.visible)
-                        // The shell-root popup sits UNDERNEATH a
-                        // sheet, so a confirmation fired while this
-                        // sheet is open needs the overlay inside
-                        // the sheet's content. The Filters sheet
-                        // fires no toast of its own; the binding is
-                        // the app-shell toast state, so any
-                        // confirmation fired while it is open shows.
-                        .toastOverlay($appState.toast)
+                        // (Owner, Dec 2, 2026 — the toast window: the
+                        // shell-root `.toastOverlay` drives the toast
+                        // in its own window above every sheet, so
+                        // this sheet needs no toast attachment.)
                 }
                 // Build 43 (owner, Nov 17, 2026 — item 17): full-screen
                 // cover, not a detent sheet. AddTransactionView sets no
@@ -376,12 +372,10 @@ public struct TransactionsView: View {
                 // trailing Spacer (build 43, item 18).
                 .fullScreenCover(isPresented: $showingAdd) {
                     AddTransactionView(viewModel: viewModel, appState: appState, onDismiss: { showingAdd = false })
-                        // Build 64 (C-5, follow-up): overlay inside the
-                        // cover — the Add save confirmation fires through
-                        // the view model into the app-shell toast
-                        // (`AppViewModel.showToast`), which the shell-root
-                        // popup cannot show from underneath this cover.
-                        .toastOverlay($appState.toast)
+                        // (Owner, Dec 2, 2026 — the toast window: the
+                        // Add save confirmation fires through the view
+                        // model into the app-shell toast, which the
+                        // toast window shows above this cover.)
                 }
                 // Build 43 (owner, Nov 17, 2026 — item 17): full-screen
                 // cover, not a detent sheet. The Trash content is a
@@ -389,12 +383,10 @@ public struct TransactionsView: View {
                 // screen and starts at the top; Back dismisses it.
                 .fullScreenCover(isPresented: $showingTrash) {
                     TrashView(viewModel: viewModel, onBack: { showingTrash = false })
-                        // Build 64 (C-5, follow-up): overlay inside the
-                        // cover — the restore confirmations fire through
-                        // the view model into the app-shell toast, which
-                        // the shell-root popup cannot show from
-                        // underneath this cover.
-                        .toastOverlay($appState.toast)
+                        // (Owner, Dec 2, 2026 — the toast window: the
+                        // restore confirmations fire into the app-shell
+                        // toast, which the toast window shows above
+                        // this cover.)
                 }
                 // Build 45 (Nov 18, 2026): full-screen cover, not a detent
                 // sheet — popups are always full size. The export popup
@@ -407,12 +399,10 @@ public struct TransactionsView: View {
                         householdName: appState.householdName,
                         onDismiss: { showingExport = false }
                     )
-                    // Build 64 (C-5, follow-up): overlay inside the
-                    // cover — the export's "List now shows…" and
-                    // no-match toasts fire via `AppViewModel.showToast`,
-                    // which the shell-root popup cannot show from
-                    // underneath this cover.
-                    .toastOverlay($appState.toast)
+                    // (Owner, Dec 2, 2026 — the toast window: the
+                    // export's "List now shows…" and no-match toasts
+                    // fire via `AppViewModel.showToast`, which the
+                    // toast window shows above this cover.)
                 }
                 // Build 64 (C-4, owner Nov 23, 2026): fitted detents,
                 // NOT a full-screen cover — this reverses the Nov 17

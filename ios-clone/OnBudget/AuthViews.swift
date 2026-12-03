@@ -274,12 +274,10 @@ public struct AuthView: View {
                 // iPad width (owner, Nov 12, 2026): same treatment
                 // as the Weekly Budget sheet — 600pt width in the
                 // regular size class, in a full-screen cover.
-                // Build 64 (C-5, follow-up) pattern, like
-                // AddTransactionView: the overlay inside the cover —
-                // the rate-limit countdown toast fires through
-                // AppViewModel.showToast, which the root popup
-                // cannot show from underneath this cover.
-                .toastOverlay($appState.toast)
+                // (Owner, Dec 2, 2026 — the toast window: the
+                // rate-limit countdown toast fires through
+                // AppViewModel.showToast, which the toast window
+                // shows above this cover.)
         }
         .onAppear {
             // Sign-out lands here fresh: password and message

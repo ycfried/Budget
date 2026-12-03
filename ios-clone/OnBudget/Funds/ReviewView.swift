@@ -88,22 +88,24 @@ public struct ReviewView: View {
 
     /// Nothing pending at all — no possible duplicates, no
     /// payments to people waiting, no unlinked refunds, no
-    /// conflicting rules, no split refunds waiting — and no load
-    /// error hiding one of them. (Restorations and held refunds
-    /// live on the Decided tab now, so they don't count here; the
-    /// Review badge still counts pending held refunds, as before.)
+    /// conflicting rules, no split refunds waiting, no held refunds
+    /// waiting — and no load error hiding one of them.
+    /// (Restorations and decided held refunds live on the Decided
+    /// tab, so they don't count here; the Review badge counts
+    /// pending held refunds, and now the Pending tab shows them.)
     /// Resolved items are already dealt with, so they don't count.
     private var pendingEmpty: Bool {
-        viewModel.pendingDuplicates.isEmpty && viewModel.pendingP2PReview.isEmpty && viewModel.pendingSplitRefundReview.isEmpty && viewModel.merchantPairCandidates.isEmpty && viewModel.ruleConflicts.isEmpty && !viewModel.hasUnlinkedRefunds
-            && viewModel.duplicatesError == nil && viewModel.p2pReviewError == nil && viewModel.splitRefundReviewError == nil && viewModel.merchantPairsError == nil && viewModel.ruleConflictsError == nil && viewModel.refundLinksError == nil
+        viewModel.pendingDuplicates.isEmpty && viewModel.pendingP2PReview.isEmpty && viewModel.pendingSplitRefundReview.isEmpty && viewModel.merchantPairCandidates.isEmpty && viewModel.ruleConflicts.isEmpty && !viewModel.hasUnlinkedRefunds && viewModel.pendingHeldRefunds.isEmpty
+            && viewModel.duplicatesError == nil && viewModel.p2pReviewError == nil && viewModel.splitRefundReviewError == nil && viewModel.merchantPairsError == nil && viewModel.ruleConflictsError == nil && viewModel.refundLinksError == nil && viewModel.heldError == nil
     }
 
     /// Nothing decided yet — no decided payments, split refunds,
     /// resolved duplicates, decided rule conflicts, linked
-    /// refunds, restorations, or held refunds — and no load error
-    /// hiding one of them.
+    /// refunds, restorations, or decided held refunds — and no load
+    /// error hiding one of them. (Pending held refunds live on the
+    /// Pending tab now, so they don't count here.)
     private var decidedEmpty: Bool {
-        viewModel.resolvedP2PReview.isEmpty && viewModel.decidedSplitRefundReview.isEmpty && viewModel.resolvedDuplicates.isEmpty && viewModel.resolvedRuleConflicts.isEmpty && viewModel.linkedRefunds.isEmpty && viewModel.restorations.isEmpty && viewModel.heldRefunds.isEmpty
+        viewModel.resolvedP2PReview.isEmpty && viewModel.decidedSplitRefundReview.isEmpty && viewModel.resolvedDuplicates.isEmpty && viewModel.resolvedRuleConflicts.isEmpty && viewModel.linkedRefunds.isEmpty && viewModel.restorations.isEmpty && viewModel.decidedHeldRefunds.isEmpty
             && viewModel.resolvedP2PReviewError == nil && viewModel.decidedSplitRefundReviewError == nil && viewModel.resolvedError == nil && viewModel.resolvedRuleConflictsError == nil && viewModel.restorationsError == nil && viewModel.heldError == nil
     }
 
@@ -127,6 +129,7 @@ public struct ReviewView: View {
                     p2pReviewSection
                     splitRefundReviewSection
                     refundLinksSection
+                    pendingHeldRefundsSection
                 }
             case .decided:
                 // Owner, Dec 2, 2026 — Review tabs: everything
@@ -301,11 +304,13 @@ public struct ReviewView: View {
         // The two groups keep quiet muted labels (the Funds
         // pattern: a quiet muted inline label, never a bold
         // sub-header) and a load error in one group no longer hides
-        // the other. Both empty is one compact line.
+        // the other. Both empty is one compact line. (Owner,
+        // Dec 2, 2026 — only DECIDED held refunds live here now;
+        // the ones still awaiting Release are on Pending.)
         ReviewSectionCard(
             icon: "arrow.uturn.backward",
             title: "Refund Restorations & Held Refunds",
-            count: viewModel.restorations.count + viewModel.heldRefunds.count
+            count: viewModel.restorations.count + viewModel.decidedHeldRefunds.count
         ) {
             if let error = viewModel.restorationsError {
                 FundsErrorBox(error)
@@ -319,23 +324,57 @@ public struct ReviewView: View {
             }
             if let error = viewModel.heldError {
                 FundsErrorBox(error)
-            } else if !viewModel.heldRefunds.isEmpty {
-                FundsMuted("Held for Review")
-                ForEach(viewModel.heldRefunds) { held in
+            } else if !viewModel.decidedHeldRefunds.isEmpty {
+                FundsMuted("Held Refunds")
+                ForEach(viewModel.decidedHeldRefunds) { held in
                     HeldRefundRow(
                         held: held,
                         statusText: heldStatusText(held),
                         isBusy: viewModel.busyAction == "release-\(held.id.uuidString)",
                         onRelease: { Task { await viewModel.releaseHeldRefund(held) } }
                     )
-                    if held.id != viewModel.heldRefunds.last?.id {
+                    if held.id != viewModel.decidedHeldRefunds.last?.id {
                         Divider()
                     }
                 }
             }
             if viewModel.restorationsError == nil && viewModel.heldError == nil
-                && viewModel.restorations.isEmpty && viewModel.heldRefunds.isEmpty {
+                && viewModel.restorations.isEmpty && viewModel.decidedHeldRefunds.isEmpty {
                 FundsMuted("No restorations or held refunds.")
+            }
+        }
+    }
+
+    // MARK: 6 — Held Refunds (Pending tab)
+
+    /// Held refunds still awaiting a Release decision (owner,
+    /// Dec 2, 2026 — they belong on Pending, not in Decided's
+    /// restorations: they still need a decision, and the badge
+    /// counts them as pending, so Pending saying "All caught up"
+    /// while the badge read 1 was a contradiction). Same rows as
+    /// the old Decided list, Release flow included.
+    private var pendingHeldRefundsSection: some View {
+        ReviewSectionCard(
+            icon: "arrow.uturn.backward",
+            title: "Held Refunds",
+            count: viewModel.pendingHeldRefunds.count
+        ) {
+            if let error = viewModel.heldError {
+                FundsErrorBox(error)
+            } else if viewModel.pendingHeldRefunds.isEmpty {
+                FundsMuted("No held refunds waiting.")
+            } else {
+                ForEach(viewModel.pendingHeldRefunds) { held in
+                    HeldRefundRow(
+                        held: held,
+                        statusText: heldStatusText(held),
+                        isBusy: viewModel.busyAction == "release-\(held.id.uuidString)",
+                        onRelease: { Task { await viewModel.releaseHeldRefund(held) } }
+                    )
+                    if held.id != viewModel.pendingHeldRefunds.last?.id {
+                        Divider()
+                    }
+                }
             }
         }
     }
