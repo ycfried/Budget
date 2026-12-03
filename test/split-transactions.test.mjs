@@ -152,6 +152,13 @@ test('split: week-close mirrors compute-week and skips split purchases in restor
   assert.ok(weekCloseTs.includes('decidedSplitRefund.has(t.id)'), 'decided spending refunds join the unlinked walk');
   assert.ok(weekCloseTs.includes('if (linkedPurchase && hasSplit(linkedPurchase)) continue'), 'linked walk skips split purchases');
   assert.ok(weekCloseTs.includes('purchase has a split — linked refunds are held for split-refund review'), 'restoration skips split purchases');
-  assert.ok(weekCloseTs.includes('if (splitReviewRefundIds.has(refund.id)) continue'), 'restoration skips reviewed refunds');
+  // E-F5 (Dec 3, 2026): the blanket skip is gone — a refund DECIDED to
+  // spending whose week is LOCKED restores here against the purchase's
+  // Spending part only; pending / decided-to-tzedaka / open-week
+  // decided-spending refunds still skip (open-week ones already netted
+  // via the open-week walk).
+  assert.ok(weekCloseTs.includes("decidedSplitRefund.get(refund.id) !== 'spending'"), 'restoration skips non-spending reviewed refunds');
+  assert.ok(weekCloseTs.includes("!isWeekLocked(weekStartOf(refund.date), currentWeekStart)"), 'restoration skips open-week reviewed refunds');
+  assert.ok(weekCloseTs.includes('splitLockedSpending'), 'restoration proceeds for locked-week decided-spending split refunds');
   assert.ok(weekCloseTs.includes('.reduce((s: number, t: any) => s + chargeContribution(t), 0)'), 'late charges are split-aware');
 });

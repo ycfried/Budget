@@ -1225,7 +1225,21 @@ Deno.serve(async (req) => {
           // nets like an unlinked refund in the refund's dated week
           // via the open-week walk, never by rewriting locked
           // history here.
-          if (hasSplit(purchase)) {
+          // Dec 3, 2026 (E-F5): the exception is a refund DECIDED
+          // to spending whose REFUND week is locked — the open-week
+          // walk nets 0 in locked weeks, so it nets nowhere at all.
+          // It restores here like any other locked-week refund, but
+          // against the purchase's SPENDING part only (the Tzedaka
+          // part never counted in charges): purchaseAmount below is
+          // the Spending part, fundAllocation 0. A pending refund
+          // still nets nothing, a decided-to-tzedaka refund reduces
+          // the gift total app-side, and a decided-spending refund
+          // dated in an OPEN week already netted via the open-week
+          // walk (skipped in the per-refund loop below), never here.
+          const splitLockedSpending = hasSplit(purchase)
+            && refundList.some((r: any) => decidedSplitRefund.get(r.id) === 'spending'
+              && isWeekLocked(weekStartOf(r.date), currentWeekStart));
+          if (hasSplit(purchase) && !splitLockedSpending) {
             restorationsSkipped.push({ purchase_transaction_id: purchaseId, reason: 'purchase has a split — linked refunds are held for split-refund review' });
             continue;
           }
@@ -1249,8 +1263,14 @@ Deno.serve(async (req) => {
             continue;
           }
           const purchaseWeek = weekStartOf(purchase.date);
-          const purchaseAmount = purchase.amount_cents ?? 0;
-          const fundAllocation = purchase.fund_allocation_cents ?? 0;
+          // E-F5 (Dec 3, 2026): a split purchase restoring here
+          // restores against its Spending part only (chargeContribution
+          // is the split's Spending part; the Tzedaka part never
+          // counted in charges), fundAllocation 0. An all-Tzedaka
+          // split has a Spending part of 0 and is skipped as invalid
+          // below — correct, there is nothing to restore.
+          const purchaseAmount = splitLockedSpending ? chargeContribution(purchase) : purchase.amount_cents ?? 0;
+          const fundAllocation = splitLockedSpending ? 0 : purchase.fund_allocation_cents ?? 0;
           if (purchaseAmount <= 0 || fundAllocation < 0 || fundAllocation > purchaseAmount) {
             restorationsSkipped.push({ purchase_transaction_id: purchaseId, reason: 'invalid purchase amount/fund allocation' });
             continue;
@@ -1367,7 +1387,11 @@ Deno.serve(async (req) => {
             // review item never restores here even if its purchase
             // somehow carries no split any more — its decision (or
             // pending held state) governs it, not the simulation.
-            if (splitReviewRefundIds.has(refund.id)) continue;
+            // E-F5 (Dec 3, 2026): except a refund DECIDED to
+            // spending — and only when its week is locked (an
+            // open-week one already netted via the open-week walk).
+            if (splitReviewRefundIds.has(refund.id) && decidedSplitRefund.get(refund.id) !== 'spending') continue;
+            if (splitReviewRefundIds.has(refund.id) && !isWeekLocked(weekStartOf(refund.date), currentWeekStart)) continue;
             const refundAmount = Math.abs(refund.amount_cents ?? 0);
             const priorTotal = totalFor(cumulative);
             cumulative += refundAmount;
