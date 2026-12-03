@@ -560,9 +560,25 @@ public struct TransactionIconView: View {
     /// favicon was already seeded in Storage keeps rendering that
     /// seeded copy — the same brand's logo, and the Plaid logo
     /// only ever changes what an UNMAPPED merchant shows.
+    /// Audit, Dec 1, 2026: the key is returned ONLY when the
+    /// resolved URL actually is that domain's Google favicon.
+    /// The old code returned the resolved domain whenever any
+    /// icon URL resolved — so for a row whose URL is the Plaid
+    /// logo (or a curated override, e.g. HomeGoods' Wikimedia
+    /// wordmark), the loader's Storage layer fetched
+    /// `<domain>.png` and served THAT file for the Plaid /
+    /// override URL instead: the rule-domain favicon shadowed
+    /// the Plaid logo, and the override never rendered while
+    /// the bucket held the domain file — and the wrong bytes
+    /// were then cached on disk under the Plaid / override URL.
+    /// A custom slug still returns its key: its URL IS the
+    /// Google favicon URL for the slug (which 404s), so the
+    /// Storage layer is exactly how the upload resolves.
     private var logoDomain: String? {
-        if TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod, logoURL: plaidLogoURL, cardSuffix: cardSuffix) != nil {
-            return TransactionIconLookup.resolvedDomain(for: merchant, marker: p2pMethod, cardSuffix: cardSuffix)
+        if let url = TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod, logoURL: plaidLogoURL, cardSuffix: cardSuffix),
+           let domain = TransactionIconLookup.resolvedDomain(for: merchant, marker: p2pMethod, cardSuffix: cardSuffix),
+           url == TransactionIconLookup.faviconURL(forDomain: domain) {
+            return domain
         }
         guard isBankRow else { return nil }
         return TransactionIconLookup.bankDomain(for: institutionName)

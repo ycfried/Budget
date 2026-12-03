@@ -274,6 +274,7 @@ struct MerchantListView: View {
                 TransactionIconView(
                     merchant: entry.bankName,
                     p2pMethod: entry.p2pMethod,
+                    cardSuffix: entry.scopeSuffixes?.first,
                     size: 40
                 )
                 VStack(alignment: .leading, spacing: 2) {
