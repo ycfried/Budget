@@ -161,10 +161,11 @@ test('debtRulePayment: percent floors, 0% and null rule pay nothing, 100% pays t
   assert.equal(debtRulePayment({ mode: 'fixed', fixedCents: 5000 }, 40000), 5000);
 });
 
-test('debtPaymentsAfterClose: only extra_fund/clear in the window count; surplus never does', () => {
+test('debtPaymentsAfterClose: extra_fund/clear/allowance in the window count; surplus never does', () => {
   const payments = [
     { week_start: '2026-11-08', amount_cents: 10000, source: 'extra_fund' },
     { week_start: '2026-11-15', amount_cents: 5000, source: 'clear' },
+    { week_start: '2026-11-15', amount_cents: 2000, source: 'allowance' },
     { week_start: '2026-11-15', amount_cents: 7000, source: 'surplus' },
     { week_start: '2026-11-01', amount_cents: 9000, source: 'extra_fund' },
     { week_start: '2026-11-22', amount_cents: 3000, source: 'extra_fund' },
@@ -172,9 +173,9 @@ test('debtPaymentsAfterClose: only extra_fund/clear in the window count; surplus
   // Latest close week Nov 8, requested week Nov 15: the Nov 8 payment
   // is inside the close, the Nov 1 payment is before it, the Nov 22
   // payment is after the requested week, the surplus payment is
-  // already inside the close that recorded it. Only the clear counts.
-  assert.equal(debtPaymentsAfterClose(payments, '2026-11-08', '2026-11-15'), 5000);
-  assert.equal(debtPaymentsAfterClose(payments, null, '2026-11-15'), 24000);
+  // already inside the close that recorded it. Only clear + allowance count.
+  assert.equal(debtPaymentsAfterClose(payments, '2026-11-08', '2026-11-15'), 7000);
+  assert.equal(debtPaymentsAfterClose(payments, null, '2026-11-15'), 26000);
 });
 
 test('restoration simulation with a 25% rule: the week\'s $300 surplus pays the debt first, the fund gets $0', () => {

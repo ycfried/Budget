@@ -48,8 +48,22 @@ export function computeWeek(input) {
   // numbers. The effective payment is capped at D (no overpaying)
   // and at B (the base is the only money the payment comes from;
   // a fixed-$ rule larger than the base pays at most the base).
+  // ALL (owner, Dec 2, 2026) is the one exception: the payment is
+  // the whole remaining debt even when it exceeds the base, so the
+  // caller passes uncappedDebtPayment: true and the B cap is
+  // skipped. The week's Available goes negative by the excess and
+  // the excess returns as new debt at the close (overBase grows by
+  // it) — so with no temporary increase the outgoing debt is
+  // IDENTICAL to %100; ALL does not clear debt faster. What it
+  // buys is the payment recorded in full and Remaining After This
+  // Week at $0. One caveat: a temporary increase in the same week
+  // can absorb part of the excess through overBase (coveredTemp),
+  // so with a temp the debt can end up lower than under %100 —
+  // the temp-never-pays-old-debt rule is bent for that week only.
+  // Every other caller omits the flag and sees exactly the old
+  // numbers.
   const Praw = input.P == null ? D : int(input.P);
-  const debtPayment = Math.min(D, Praw, B);
+  const debtPayment = input.uncappedDebtPayment ? Math.min(D, Praw) : Math.min(D, Praw, B);
   // 1. Debt remaining after this week's payment (before new debt).
   const carriedDebt = D - debtPayment;
   // 2. Base capacity left after paying debt.
@@ -88,12 +102,15 @@ export function computeWeek(input) {
 // the weekly payment toward the incoming debt, from the base
 // allowance ONLY — temporary increases never feed it (owner's
 // numbers are all base-only). mode: 'percent' — percentBp basis
-// points of B; 'fixed' — fixedCents per week; 'off' — no payment.
+// points of B; 'fixed' — fixedCents per week; 'off' — no payment;
+// 'all' — the whole remaining debt (needs debtCents; falls back to
+// B when the caller does not carry it — the refund-restoration
+// simulation only; the real payment is never capped silently).
 // Returns the RULE amount (uncapped); callers cap it at D and B via
 // computeWeek's P input. A null rule (the debt_settings table not
 // yet migrated) means the OLD behaviour — the caller passes no P at
 // all, it does not call this.
-export function debtRulePayment(rule, baseCents) {
+export function debtRulePayment(rule, baseCents, debtCents) {
   if (rule == null || rule.mode === 'off') return 0;
   const B = int(baseCents);
   if (rule.mode === 'percent') {
@@ -102,20 +119,32 @@ export function debtRulePayment(rule, baseCents) {
     return Math.floor((B * bp) / 10000);
   }
   if (rule.mode === 'fixed') return int(rule.fixedCents);
+  // ALL (owner, Dec 2, 2026): the rule amount is the whole
+  // remaining debt, so the caller must pass it — compute-week and
+  // the week-close walk do. A caller that does not carry the
+  // week's debt (the refund-restoration simulation, which only
+  // models a payment figure) falls back to the base: the payment
+  // is at most the base there, and closed weeks use their stored
+  // payment anyway. The real payment is never capped silently —
+  // both real callers pass D.
+  if (rule.mode === 'all') return debtCents == null ? B : int(debtCents);
   throw new Error(`engine: unknown debt rule mode ${String(rule.mode)}`);
 }
 
 // Debt payments after a close (Carried Debt fund, build 29): the
 // same window as restorationDebtCutsAfterClose — payments posted
-// after the latest close's week and up to the requested week. Only
-// 'extra_fund' and 'clear' payments reduce the incoming debt;
-// 'surplus' payments are already inside the close that recorded
-// them (the close stores outgoing net of the surplus payment), so
-// they are never subtracted here — subtracting them would count the
-// same payment twice.
+// after the latest close's week and up to the requested week.
+// 'extra_fund', 'clear' AND 'allowance' payments reduce the
+// incoming debt (owner, Dec 2, 2026 — allowance as a funding
+// source: a manual payment from the week's allowance pays the
+// debt down the same way a fund payment does); 'surplus'
+// payments are already inside the close that recorded them (the
+// close stores outgoing net of the surplus payment), so they are
+// never subtracted here — subtracting them would count the same
+// payment twice.
 export function debtPaymentsAfterClose(payments, latestCloseWeekStart, weekStart) {
   return (payments ?? [])
-    .filter((p) => (p.source === 'extra_fund' || p.source === 'clear')
+    .filter((p) => (p.source === 'extra_fund' || p.source === 'clear' || p.source === 'allowance')
       && (latestCloseWeekStart == null || p.week_start > latestCloseWeekStart)
       && (weekStart == null || p.week_start <= weekStart))
     .reduce((s, p) => s + (p.amount_cents ?? 0), 0);
