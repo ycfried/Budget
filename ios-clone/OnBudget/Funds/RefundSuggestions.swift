@@ -104,6 +104,11 @@ public enum LinkedRefunds {
             }
     }
 }
+
+/// One unlinked refund and all of its candidate purchases, shown as
+/// a single card in Review. The section count and the Review badge
+/// count groups, not pairs.
+public struct RefundSuggestionGroup: Equatable, Identifiable {
     public let refund: Transaction
     /// Exact first, then different-merchant; newest purchase first
     /// within each kind.
