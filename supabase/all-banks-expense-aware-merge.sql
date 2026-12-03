@@ -12,6 +12,26 @@
 --       RecurringExpense link (re-pointed, never duplicated); see the
 --       carry in supabase/merge-carry-state.sql.
 --
+-- CHARITY-AWARE EXTENSION (Dec 2, 2026 — owner: "These should be auto
+-- merge?"): a bank row the owner marked as a charity gift
+-- (mark_transaction_charity) and its plain charge email alert are the
+-- SAME purchase and must still fold — the kind difference is the
+-- marking, not a different purchase. So the cross-kind allowance
+-- grows from {charge, expense} to {charge, expense, charity} in the
+-- check (§1) and in the two try_auto_merge candidate predicates
+-- (§2, §4); the carry (merge-carry-state.sql) carries kind='charity'
+-- from a folded row onto a charge kept row, mirroring expense.
+-- Live case: AMAZON $33.79 Dec 2, bank marked charity Dec 2 18:01,
+-- email charge — flagged 'lookalike' instead of merging, because the
+-- kind check refused before relatedness (confirmed alias + substring)
+-- was ever consulted. The Dec 1 note in merge-carry-state.sql that a
+-- charity reclassification "correctly refuses" is superseded by this
+-- owner decision for the unambiguous 1-to-1 case. Every other kind
+-- mismatch still refuses. Ambiguity guard (§3): a candidate whose
+-- bank or email row also appears in ANOTHER pending candidate (one
+-- email matching two identical bank rows, or vice versa) is skipped —
+-- both pairings stay pending for a human, never auto-merged.
+--
 -- WHAT WAS GATED WHERE (verified live, Dec 1, 2026):
 --   * The TS path was ALREADY all-banks: canonical.ts autoMergeEligible
 --     checks isEmailSource(emailRow.source) (all 10 banks), and
@@ -85,13 +105,16 @@ begin
   end if;
   if v_bank.household_id <> v_email.household_id then return 'different households'; end if;
   if v_bank.amount_cents <> v_email.amount_cents then return 'amount differs'; end if;
-  -- Expense-aware (Dec 1, 2026): kinds must match, EXCEPT the one
-  -- cross-kind case — a charge and an expense for the same purchase
-  -- (rule- or manually-tagged email row + its bank charge row, or the
-  -- mirror: rule-stamped bank row + a plain charge alert). Every other
-  -- kind mismatch still refuses, as before.
+  -- Expense-aware (Dec 1, 2026) + charity-aware (Dec 2, 2026):
+  -- kinds must match, EXCEPT the cross-kind cases inside the
+  -- money-out family {charge, expense, charity} — a charge and an
+  -- expense, or a charge and a charity-marked row, for the same
+  -- purchase (rule- or manually-tagged email row + its bank charge
+  -- row, or the mirror: rule-stamped / charity-marked bank row + a
+  -- plain charge alert). Every other kind mismatch still refuses,
+  -- as before.
   if v_bank.kind <> v_email.kind
-     and not (v_bank.kind in ('charge', 'expense') and v_email.kind in ('charge', 'expense')) then
+     and not (v_bank.kind in ('charge', 'expense', 'charity') and v_email.kind in ('charge', 'expense', 'charity')) then
     return 'kind differs';
   end if;
   if abs(v_bank.date - v_email.date) > 2 then return 'dates more than 2 days apart'; end if;
@@ -156,7 +179,7 @@ begin
           'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert')
      and e.amount_cents = v_bank.amount_cents
      and (e.kind = v_bank.kind
-          or (e.kind in ('charge', 'expense') and v_bank.kind in ('charge', 'expense')))
+          or (e.kind in ('charge', 'expense', 'charity') and v_bank.kind in ('charge', 'expense', 'charity')))
      and abs(e.date - v_bank.date) <= 2
      and public.bank_email_merge_check(p_bank_txn_id, e.id, false) = 'ok';
   if v_count = 0 then return 'no-match'; end if;
@@ -170,7 +193,7 @@ begin
             'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert')
        and e.amount_cents = v_bank.amount_cents
        and (e.kind = v_bank.kind
-            or (e.kind in ('charge', 'expense') and v_bank.kind in ('charge', 'expense')))
+            or (e.kind in ('charge', 'expense', 'charity') and v_bank.kind in ('charge', 'expense', 'charity')))
        and abs(e.date - v_bank.date) <= 2
        and public.bank_email_merge_check(p_bank_txn_id, e.id, false) = 'ok'
      order by e.created_at asc limit 1;
@@ -192,7 +215,7 @@ begin
           'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert')
      and e.amount_cents = v_bank.amount_cents
      and (e.kind = v_bank.kind
-          or (e.kind in ('charge', 'expense') and v_bank.kind in ('charge', 'expense')))
+          or (e.kind in ('charge', 'expense', 'charity') and v_bank.kind in ('charge', 'expense', 'charity')))
      and abs(e.date - v_bank.date) <= 2
      and public.bank_email_merge_check(p_bank_txn_id, e.id, false) = 'ok'
    order by e.created_at asc limit 1;
@@ -205,7 +228,10 @@ $function$;
 -- Live body; the single change is the email-row identification:
 -- `source = 'amex_alert'` becomes the ten-source list. The
 -- eligibility itself runs through bank_email_merge_check (§1), so
--- the expense cross-kind case merges here too.
+-- the expense cross-kind case merges here too — and, since Dec 2,
+-- 2026, the charity cross-kind case as well. Plus the ambiguity
+-- guard below it: a candidate sharing a row with another pending
+-- candidate is skipped, never merged.
 create or replace function public.auto_merge_pending_bank_email_duplicates(p_household_id uuid)
  returns table (candidate_id uuid, outcome text, kept_bank_row_id uuid)
  language plpgsql
@@ -263,6 +289,28 @@ begin
     if v_check <> 'ok' then
       candidate_id := v_cand.id;
       outcome := 'skipped: ' || v_check;
+      kept_bank_row_id := null;
+      return next;
+      continue;
+    end if;
+    -- Ambiguity (Dec 2, 2026 — hard limit): when one email row
+    -- matches two identical bank rows (or one bank row matches two
+    -- email rows), BOTH pairings stay pending for a human. The queue
+    -- must not merge the first pairing it visits and orphan the
+    -- second — merging one would silently pick which row the email
+    -- belongs to. So a candidate is skipped when either of its rows
+    -- also appears in ANOTHER pending candidate with a different
+    -- partner row. (The same pair recorded twice in opposite order
+    -- does not count: the partner must differ.)
+    if exists (select 1 from public.duplicate_candidates c2
+                where c2.id <> v_cand.id
+                  and c2.status = 'pending'
+                  and ((c2.canonical_transaction_id = v_email_id and c2.duplicate_transaction_id <> v_bank_id)
+                       or (c2.duplicate_transaction_id = v_email_id and c2.canonical_transaction_id <> v_bank_id)
+                       or (c2.canonical_transaction_id = v_bank_id and c2.duplicate_transaction_id <> v_email_id)
+                       or (c2.duplicate_transaction_id = v_bank_id and c2.canonical_transaction_id <> v_email_id))) then
+      candidate_id := v_cand.id;
+      outcome := 'skipped: ambiguous — row also in another pending pair';
       kept_bank_row_id := null;
       return next;
       continue;
@@ -328,7 +376,7 @@ begin
      and b.source = 'plaid'
      and b.amount_cents = v_email.amount_cents
      and (b.kind = v_email.kind
-          or (b.kind in ('charge', 'expense') and v_email.kind in ('charge', 'expense')))
+          or (b.kind in ('charge', 'expense', 'charity') and v_email.kind in ('charge', 'expense', 'charity')))
      and abs(b.date - v_email.date) <= 2
      and public.bank_email_merge_check(b.id, p_email_txn_id, false) = 'ok';
   if v_count = 0 then return 'no-match'; end if;
@@ -339,7 +387,7 @@ begin
        and b.source = 'plaid'
        and b.amount_cents = v_email.amount_cents
        and (b.kind = v_email.kind
-            or (b.kind in ('charge', 'expense') and v_email.kind in ('charge', 'expense')))
+            or (b.kind in ('charge', 'expense', 'charity') and v_email.kind in ('charge', 'expense', 'charity')))
        and abs(b.date - v_email.date) <= 2
        and public.bank_email_merge_check(b.id, p_email_txn_id, false) = 'ok'
      order by b.created_at asc limit 1;
@@ -360,7 +408,7 @@ begin
      and b.source = 'plaid'
      and b.amount_cents = v_email.amount_cents
      and (b.kind = v_email.kind
-          or (b.kind in ('charge', 'expense') and v_email.kind in ('charge', 'expense')))
+          or (b.kind in ('charge', 'expense', 'charity') and v_email.kind in ('charge', 'expense', 'charity')))
      and abs(b.date - v_email.date) <= 2
      and public.bank_email_merge_check(b.id, p_email_txn_id, false) = 'ok'
    order by b.created_at asc limit 1;
