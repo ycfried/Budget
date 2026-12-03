@@ -3465,10 +3465,12 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// after the lifestyle holdback. Empty means $0.
     @State private var weeklySavingsText = ""
     /// The last set-aside value written through to the server
-    /// (owner, Dec 1, 2026 — §3.9): `save()` writes the server
-    /// only when the cents changed, so typing does not spam the
-    /// RPC; a failed write leaves this unset, so the next save
-    /// retries. Nil until the first save.
+    /// (owner, Dec 1, 2026 — §3.9, and Dec 2, 2026 — FIX 5):
+    /// Apply writes the server and records the cents here, and
+    /// the background refresh records the fetched server value
+    /// too, so the "already the amount" guard can tell an
+    /// unchanged field from a new one. Nil until the first Apply
+    /// or refresh — an unknown server value always saves.
     @State private var lastSetAsideSyncedCents: Int? = nil
     /// True once the user has typed in the set-aside field since
     /// the sheet opened — a background server refresh never
@@ -3492,6 +3494,11 @@ public struct WeeklyBudgetCalculatorContent: View {
     @State private var incomeDraftAmount = ""
     @State private var incomeDraftFrequency: CalculatorFrequency = .monthly
     @State private var incomeError: String?
+    /// The set-aside Apply error (owner, Dec 2, 2026 — FIX 5):
+    /// an invalid amount, an unchanged amount, or a failed save
+    /// shows here under the field, like the Funds page's
+    /// setAsideError — the field is a draft until Apply is tapped.
+    @State private var setAsideError: String?
     /// The ⓘ in the card header opens the formula explanation.
     @State private var showFormulaInfo = false
     /// The ⓘ beside Recurring Expenses opens the tagged-expenses
@@ -3577,20 +3584,15 @@ public struct WeeklyBudgetCalculatorContent: View {
         defaults.set(lifestyle.rawValue, forKey: key("lifestyle"))
         defaults.set(customHoldbackText, forKey: key("custom-holdback"))
         defaults.set(householdSize, forKey: key("household-size"))
-        // Weekly set-aside (owner, Dec 1, 2026 — §3.9): unlike the
-        // other inputs, the set-aside MUST reach the server —
-        // week-close reads it there. Write through only when the
-        // cents changed (typing "5" then "50" writes twice; "5.0"
-        // then "5.00" writes nothing); a failed write leaves the
-        // last-synced value unset, so the next save retries.
-        if weeklySavingsCents != lastSetAsideSyncedCents {
-            let cents = weeklySavingsCents
-            Task {
-                if await viewModel.saveWeeklySetAside(cents) {
-                    lastSetAsideSyncedCents = cents
-                }
-            }
-        }
+        // Weekly set-aside (owner, Dec 1, 2026 — §3.9, and Dec 2,
+        // 2026 — FIX 5): the set-aside MUST reach the server —
+        // week-close reads it there — but it no longer writes
+        // through here. The field silently autosaved on every
+        // keystroke with no button, no toast, no confirmation, so
+        // the owner could never tell it saved. The draft persists
+        // here in UserDefaults; the server write lives behind the
+        // Apply button (see setAsideSaveTapped), which validates,
+        // guards the unchanged case, and toasts on success.
     }
 
     /// Refresh the set-aside from the server (owner, Dec 1, 2026 —
@@ -3605,9 +3607,15 @@ public struct WeeklyBudgetCalculatorContent: View {
         guard !setAsideEdited else { return }
         do {
             let serverCents = try await viewModel.context.client.postgrest.householdWeeklySetAsideCents(householdId: householdId)
+            // Record the fetched server value even when it already
+            // matches the field (owner, Dec 2, 2026 — FIX 5): the
+            // "already the amount" guard in setAsideSaveTapped
+            // compares against this, and the old early-return left
+            // it nil on the common first-open path, so Apply would
+            // have "saved" an unchanged amount.
+            lastSetAsideSyncedCents = serverCents
             guard !setAsideEdited, serverCents != weeklySavingsCents else { return }
             weeklySavingsText = String(format: "%.2f", Double(serverCents) / 100.0)
-            lastSetAsideSyncedCents = serverCents
         } catch {
             // Best-effort: keep the local value.
         }
@@ -4642,9 +4650,61 @@ public struct WeeklyBudgetCalculatorContent: View {
             Text("Set aside for \(fundName)")
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)
-            DollarTextField(text: $weeklySavingsText, placeholder: "0.00", maxWidth: .infinity, minHeight: 48)
+            // Owner, Dec 2, 2026 — FIX 5: the field used to
+            // silently autosave on every keystroke, with no button
+            // and no confirmation. It is a draft until Apply is
+            // tapped — the same field + Apply pattern as the Funds
+            // page's setAsideEditor. The suggestion and the
+            // "$X comes off" line below still read the typed value
+            // live; only the server write waits for Apply. The
+            // button is never greyed out (standing rule): a tap
+            // with no change shows the "already the amount"
+            // message in the error box, like the Funds page.
+            HStack(spacing: 10) {
+                DollarTextField(text: $weeklySavingsText, placeholder: "0.00", maxWidth: .infinity, minHeight: 48)
+                FundsEditorPrimaryButton("Apply") {
+                    setAsideSaveTapped()
+                }
+                .frame(minHeight: 48)
+            }
             if weeklySavingsCents > 0 {
                 FundsMuted("\(MoneyFormat.formatCents(weeklySavingsCents)) comes off the suggested allowance each week and goes to \(fundName).")
+            }
+            if let setAsideError {
+                FundsErrorBox(setAsideError)
+            }
+        }
+    }
+
+    /// Apply for the Calculator set-aside (owner, Dec 2, 2026 —
+    /// FIX 5): the Funds page's setAsideSaveTapped, adapted —
+    /// empty means $0 here (the field's own rule, unlike the
+    /// Funds page where empty is not 0), so only an unparseable
+    /// or negative amount is invalid. A failed server write also
+    /// lands in the error box (the view model fires its own error
+    /// toast too); a success records the synced cents and toasts.
+    private func setAsideSaveTapped() {
+        let trimmed = weeklySavingsText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cents: Int
+        if trimmed.isEmpty {
+            cents = 0
+        } else if let parsed = MoneyFormat.parseDollarsStrict(weeklySavingsText), parsed >= 0 {
+            cents = parsed
+        } else {
+            setAsideError = "Enter a valid amount."
+            return
+        }
+        guard lastSetAsideSyncedCents != cents else {
+            setAsideError = "That is already the amount set aside for \(fundName)."
+            return
+        }
+        setAsideError = nil
+        Task {
+            if await viewModel.saveWeeklySetAside(cents) {
+                lastSetAsideSyncedCents = cents
+                viewModel.toast = Toast(message: "Extra Spending amount saved.", kind: .success)
+            } else {
+                setAsideError = "Couldn't save the amount — try again."
             }
         }
     }
