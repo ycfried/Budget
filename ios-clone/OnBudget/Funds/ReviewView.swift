@@ -3,13 +3,14 @@ import OnBudgetKit
 
 // MARK: - Review area (admin only — spec §9.4)
 //
-// Sub-sections in order:
-// 1. Possible Duplicates (first 20 + Show More, +20 per tap)
-// 2. Payments to People
-// 3. Decided Payments (first 20 + Show More, +20 per tap)
-// 4. Resolved Duplicates (first 20 + Show More, +20 per tap)
-// 5. Refund Links (first 20 + Show More, +20 per tap)
-// 6. Refund Restorations & Held Refunds
+// Two tabs (owner, Dec 2, 2026 — Review tabs), switched by the
+// toggle in ReviewPageView:
+// Pending Review: Possible Duplicates, Possibly Same Merchant,
+//   Conflicting Merchant Rules, Payments to People, Split Refunds,
+//   Refund Links (unlinked refunds).
+// Decided: Decided Payments, Decided Split Refunds, Resolved
+//   Duplicates, Decided Rule Conflicts, Refund Restorations &
+//   Held Refunds, Linked Refunds.
 //
 // Every link / merge / release is an admin tap; nothing here links
 // anything by itself. Server refusals surface verbatim.
@@ -24,8 +25,26 @@ import OnBudgetKit
 // state, so no two dialogs ever share one view — the same stacked-
 // `.alert` pitfall as the Settings screens (build 30, item A).
 
+/// The Review page's two tabs (owner, Dec 2, 2026 — Review
+/// tabs): what still needs a human call, and what is already
+/// decided. Pending is the default — it is the actionable tab.
+public enum ReviewTab: String, CaseIterable {
+    case pending
+    case decided
+
+    public var displayName: String {
+        switch self {
+        case .pending: return "Pending Review"
+        case .decided: return "Decided"
+        }
+    }
+}
+
 public struct ReviewView: View {
     @ObservedObject public var viewModel: FundsViewModel
+    /// Which tab this page is showing — owned by ReviewPageView
+    /// (the toggle sits below the page title, above this view).
+    public let tab: ReviewTab
     @State private var dedupeShownCount = 20
     @State private var resolvedShownCount = 20
     @State private var refundLinkShownCount = 20
@@ -49,46 +68,82 @@ public struct ReviewView: View {
     /// Resolved Duplicates starts COLLAPSED (build 52): the list
     /// dominated the page and every row repeated the same line.
     @State private var resolvedExpanded = false
+    /// Decided Rule Conflicts starts COLLAPSED (owner, Dec 2,
+    /// 2026 — Review tabs): same pattern as Decided Payments and
+    /// Resolved Duplicates — the decided list must not dominate
+    /// the tab.
+    @State private var decidedRuleConflictsExpanded = false
+    @State private var decidedRuleConflictsShownCount = 20
+    /// Linked Refunds starts EXPANDED (owner, Dec 2, 2026 —
+    /// Review tabs): the list is the reason the Decided tab
+    /// exists — the owner asked to SEE the linked refunds, so the
+    /// rows show at once, first 20 + Show More like the other
+    /// decided lists.
+    @State private var linkedRefundsShownCount = 20
 
-    public init(viewModel: FundsViewModel) {
+    public init(viewModel: FundsViewModel, tab: ReviewTab = .pending) {
         self.viewModel = viewModel
+        self.tab = tab
     }
 
-    /// Nothing to review at all — no restorations, no held refunds,
-    /// no possible duplicates, no payments to people waiting, no
-    /// unlinked refunds — and no load error hiding one of them.
-    /// (Resolved duplicates are already dealt with, so they don't
-    /// count.)
-    private var allClear: Bool {
-        viewModel.restorations.isEmpty && viewModel.heldRefunds.isEmpty
-            && viewModel.pendingDuplicates.isEmpty && viewModel.pendingP2PReview.isEmpty && viewModel.pendingSplitRefundReview.isEmpty && viewModel.merchantPairCandidates.isEmpty && viewModel.ruleConflicts.isEmpty && !viewModel.hasUnlinkedRefunds
-            && viewModel.restorationsError == nil && viewModel.heldError == nil
+    /// Nothing pending at all — no possible duplicates, no
+    /// payments to people waiting, no unlinked refunds, no
+    /// conflicting rules, no split refunds waiting — and no load
+    /// error hiding one of them. (Restorations and held refunds
+    /// live on the Decided tab now, so they don't count here; the
+    /// Review badge still counts pending held refunds, as before.)
+    /// Resolved items are already dealt with, so they don't count.
+    private var pendingEmpty: Bool {
+        viewModel.pendingDuplicates.isEmpty && viewModel.pendingP2PReview.isEmpty && viewModel.pendingSplitRefundReview.isEmpty && viewModel.merchantPairCandidates.isEmpty && viewModel.ruleConflicts.isEmpty && !viewModel.hasUnlinkedRefunds
             && viewModel.duplicatesError == nil && viewModel.p2pReviewError == nil && viewModel.splitRefundReviewError == nil && viewModel.merchantPairsError == nil && viewModel.ruleConflictsError == nil && viewModel.refundLinksError == nil
+    }
+
+    /// Nothing decided yet — no decided payments, split refunds,
+    /// resolved duplicates, decided rule conflicts, linked
+    /// refunds, restorations, or held refunds — and no load error
+    /// hiding one of them.
+    private var decidedEmpty: Bool {
+        viewModel.resolvedP2PReview.isEmpty && viewModel.decidedSplitRefundReview.isEmpty && viewModel.resolvedDuplicates.isEmpty && viewModel.resolvedRuleConflicts.isEmpty && viewModel.linkedRefunds.isEmpty && viewModel.restorations.isEmpty && viewModel.heldRefunds.isEmpty
+            && viewModel.resolvedP2PReviewError == nil && viewModel.decidedSplitRefundReviewError == nil && viewModel.resolvedError == nil && viewModel.resolvedRuleConflictsError == nil && viewModel.restorationsError == nil && viewModel.heldError == nil
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            // Build 64 (F-39, owner Nov 23, 2026): when there is
-            // nothing to review, this ONE card is the whole page —
-            // the sections below stay hidden, so the page never
-            // reads as a list of "No…" lines. When there IS
-            // something to review, the sections show as before.
-            if allClear {
-                allClearCard
-            } else {
-                // Owner, Nov 25, 2026: Possible Duplicates first,
-                // then Payments to People, Resolved, Refund Links,
-                // Restorations last.
-                duplicatesSection
-                merchantPairsSection
-                ruleConflictsSection
-                p2pReviewSection
-                decidedP2PSection
-                splitRefundReviewSection
-                decidedSplitRefundSection
-                resolvedSection
-                refundLinksSection
-                restorationsSection
+            switch tab {
+            case .pending:
+                // Build 64 (F-39, owner Nov 23, 2026): when there
+                // is nothing to review, this ONE card is the whole
+                // tab — the sections below stay hidden, so the tab
+                // never reads as a list of "No…" lines. When there
+                // IS something to review, the sections show as
+                // before. Owner, Dec 2, 2026 — Review tabs: only
+                // the still-open items live here.
+                if pendingEmpty {
+                    allClearCard
+                } else {
+                    duplicatesSection
+                    merchantPairsSection
+                    ruleConflictsSection
+                    p2pReviewSection
+                    splitRefundReviewSection
+                    refundLinksSection
+                }
+            case .decided:
+                // Owner, Dec 2, 2026 — Review tabs: everything
+                // already decided, plus the informational history
+                // (restorations, held refunds) and the linked
+                // refunds. Same empty rule as Pending: one card,
+                // no "No…" lines.
+                if decidedEmpty {
+                    decidedEmptyCard
+                } else {
+                    decidedP2PSection
+                    decidedSplitRefundSection
+                    resolvedSection
+                    decidedRuleConflictsSection
+                    restorationsSection
+                    linkedRefundsSection
+                }
             }
         }
         .sheet(item: $editingConflictRule) { rule in
@@ -120,19 +175,19 @@ public struct ReviewView: View {
         }
     }
 
-    /// One "All clear" card — the whole page when nothing needs
-    /// review (build 52, owner Nov 20, 2026 — the page was "an
-    /// ocean of text… especially when there's nothing to review";
-    /// build 64, F-39: the empty sections are hidden entirely
-    /// now, so this card stands alone): a green checkmark and one
-    /// line, not three empty sections.
+    /// One "All caught up" card — the whole Pending tab when
+    /// nothing needs review (build 52, owner Nov 20, 2026 — the
+    /// page was "an ocean of text… especially when there's
+    /// nothing to review"; build 64, F-39: the empty sections are
+    /// hidden entirely now, so this card stands alone): a green
+    /// checkmark and one line, not three empty sections.
     private var allClearCard: some View {
         HStack(spacing: 12) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 28))
                 .foregroundStyle(DesignTokens.charity)
             VStack(alignment: .leading, spacing: 2) {
-                Text("All clear — nothing to review")
+                Text("All caught up — nothing needs your review")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
                 Text("You're all caught up.")
@@ -147,6 +202,34 @@ public struct ReviewView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .stroke(DesignTokens.successBorder, lineWidth: 1)
+        )
+    }
+
+    /// One quiet card — the whole Decided tab when nothing is
+    /// decided yet (owner, Dec 2, 2026 — Review tabs): no green
+    /// "cleared" treatment, because nothing was cleared — there
+    /// is simply no history yet.
+    private var decidedEmptyCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 28))
+                .foregroundStyle(DesignTokens.primary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Nothing decided yet — your decisions will show up here")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(DesignTokens.ink)
+                Text("Decide something on the Pending Review tab and it lands here.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(DesignTokens.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(DesignTokens.border, lineWidth: 1)
         )
     }
 
@@ -726,6 +809,107 @@ public struct ReviewView: View {
         )
     }
 
+    /// What a decided rule conflict was answered with, one short
+    /// line — the outcome + the decide date, mirroring the
+    /// Resolved Duplicates status line. A merge names the
+    /// surviving display: after a merge both rules wear the
+    /// winner's name, so the shared display IS the winner.
+    private func decidedRuleConflictStatusLine(for conflict: MerchantRuleConflict, ruleA: MerchantRule?, ruleB: MerchantRule?) -> String {
+        let when = (conflict.resolvedAt ?? conflict.createdAt).map { MoneyFormat.displayDay($0) } ?? ""
+        let datePart = when.isEmpty ? "" : " · \(when)"
+        if conflict.status == "merged" {
+            if let winnerDisplay = ruleA?.displayName ?? ruleB?.displayName {
+                return "Merged — now shows as \(TransactionFormatting.displayMerchant(winnerDisplay))\(datePart)."
+            }
+            return "Merged\(datePart)."
+        }
+        if conflict.status == "resolved" {
+            return "Kept Both\(datePart)."
+        }
+        return "\(conflict.status.capitalized)\(datePart)."
+    }
+
+    // MARK: - Decided Rule Conflicts
+
+    /// Rule conflicts already answered (owner, Dec 2, 2026 —
+    /// Review tabs): collapsed behind its count by default, same
+    /// pattern as Decided Payments and Resolved Duplicates —
+    /// read-only, the decision is already made. Decided items
+    /// never count toward the Review badge or the all-clear.
+    private var decidedRuleConflictsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                decidedRuleConflictsExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                    Text("Decided Rule Conflicts")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Spacer()
+                    Text("\(viewModel.resolvedRuleConflicts.count) decided")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                        .rotationEffect(.degrees(decidedRuleConflictsExpanded ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if !decidedRuleConflictsExpanded {
+                FundsMuted(viewModel.resolvedRuleConflicts.isEmpty
+                    ? "No rule conflicts decided yet."
+                    : "Tap to see the ones you've already decided.")
+            }
+            if decidedRuleConflictsExpanded {
+                if let error = viewModel.resolvedRuleConflictsError {
+                    FundsErrorBox(error)
+                } else if viewModel.resolvedRuleConflicts.isEmpty {
+                    FundsMuted("No decided rule conflicts.")
+                } else {
+                    // Newest decided first (the fetch orders by
+                    // resolved_at desc); first 20 + Show More,
+                    // same pattern as Resolved Duplicates (F-P2-6).
+                    let shown = Array(viewModel.resolvedRuleConflicts.prefix(decidedRuleConflictsShownCount))
+                    if viewModel.resolvedRuleConflicts.count > shown.count {
+                        FundsMuted("Showing the first \(shown.count) of \(viewModel.resolvedRuleConflicts.count) decided rule conflicts.")
+                    }
+                    ForEach(shown) { conflict in
+                        DecidedRuleConflictRow(
+                            conflict: conflict,
+                            ruleA: viewModel.merchantRules.first { $0.id == conflict.ruleAId },
+                            ruleB: viewModel.merchantRules.first { $0.id == conflict.ruleBId },
+                            statusLine: decidedRuleConflictStatusLine(
+                                for: conflict,
+                                ruleA: viewModel.merchantRules.first { $0.id == conflict.ruleAId },
+                                ruleB: viewModel.merchantRules.first { $0.id == conflict.ruleBId }
+                            )
+                        )
+                        if conflict.id != shown.last?.id {
+                            Divider()
+                        }
+                    }
+                    if viewModel.resolvedRuleConflicts.count > shown.count {
+                        FundsSmallTertiaryButton("Show More") {
+                            decidedRuleConflictsShownCount += 20
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(DesignTokens.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
+    }
+
     // MARK: 4 — Refund Links
 
     private var refundLinksSection: some View {
@@ -763,6 +947,44 @@ public struct ReviewView: View {
                 if viewModel.refundSuggestions.count > shown.count {
                     FundsSmallTertiaryButton("Show More") {
                         refundLinkShownCount += 20
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Linked Refunds (Decided tab)
+
+    /// Refunds already linked to a purchase (owner, Dec 2, 2026
+    /// — Review tabs): the history the owner asked to see — each
+    /// refund with the purchase it is linked to, read-only (no
+    /// Unlink in this build). Expanded by default, unlike the
+    /// other decided sections: this list is the reason the Decided
+    /// tab exists. First 20 + Show More, newest refund first.
+    private var linkedRefundsSection: some View {
+        ReviewSectionCard(
+            icon: "link",
+            title: "Linked Refunds",
+            count: viewModel.linkedRefunds.count
+        ) {
+            if let error = viewModel.refundLinksError {
+                FundsErrorBox(error)
+            } else if viewModel.linkedRefunds.isEmpty {
+                FundsMuted("No refunds linked to a purchase yet.")
+            } else {
+                let shown = Array(viewModel.linkedRefunds.prefix(linkedRefundsShownCount))
+                if viewModel.linkedRefunds.count > shown.count {
+                    FundsMuted("Showing the first \(shown.count) of \(viewModel.linkedRefunds.count) linked refunds.")
+                }
+                ForEach(shown) { linked in
+                    LinkedRefundRow(linked: linked)
+                    if linked.id != shown.last?.id {
+                        Divider()
+                    }
+                }
+                if viewModel.linkedRefunds.count > shown.count {
+                    FundsSmallTertiaryButton("Show More") {
+                        linkedRefundsShownCount += 20
                     }
                 }
             }
@@ -807,6 +1029,83 @@ private struct HeldRefundRow: View {
             }
         }
     }
+}
+
+/// One decided rule conflict (owner, Dec 2, 2026 — Review tabs):
+/// the two rules and the outcome, read-only — the decision is
+/// already made, so there are no Keep Both / Merge buttons and no
+/// editor taps. A rule deleted after the decision reads as
+/// removed, not blank (same rule as the pending card).
+private struct DecidedRuleConflictRow: View {
+    let conflict: MerchantRuleConflict
+    let ruleA: MerchantRule?
+    let ruleB: MerchantRule?
+    let statusLine: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(merchantRuleConflictLine(for: ruleA))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DesignTokens.ink)
+            Text(merchantRuleConflictLine(for: ruleB))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DesignTokens.ink)
+            Text(statusLine)
+                .font(.system(size: 14))
+                .foregroundStyle(DesignTokens.muted)
+        }
+    }
+}
+
+/// One linked refund (owner, Dec 2, 2026 — Review tabs): the
+/// refund and the purchase it is linked to, read-only. Amounts
+/// keep their signs — a refund is negative, its purchase
+/// positive — so the pair reads as money out and money back.
+/// A refund whose purchase is gone still shows, with no
+/// purchase line.
+private struct LinkedRefundRow: View {
+    let linked: LinkedRefund
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 10) {
+                TransactionIconView(merchant: linked.refund.merchant, size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(TransactionFormatting.displayMerchant(linked.refund.merchant))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Text("Refund · \(MoneyFormat.displayDay(linked.refund.date))")
+                        .font(.system(size: 14))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                Spacer()
+                Text(MoneyFormat.formatCents(linked.refund.amountCents))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+            }
+            if let purchase = linked.purchase {
+                Text("→ Linked to \(MoneyFormat.formatCents(purchase.amountCents)) · \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.displayDay(purchase.date))")
+                    .font(.system(size: 14))
+                    .foregroundStyle(DesignTokens.muted)
+                    .padding(.leading, 42)
+            }
+        }
+    }
+}
+
+/// One rule as a line: "TOIREM" — Shows as TOIREM · Counts as
+/// Charity · Includes. Shared by the pending conflict card and
+/// the decided conflict row — one definition, so the two never
+/// drift. A rule whose row is gone (deleted after the flag was
+/// raised) reads as removed, not blank.
+private func merchantRuleConflictLine(for rule: MerchantRule?) -> String {
+    guard let rule else { return "Rule removed" }
+    var parts: [String] = ["Shows as \(TransactionFormatting.displayMerchant(rule.displayName))"]
+    if let kind = rule.fixedKind {
+        parts.append("Counts as \(kind.capitalized)")
+    }
+    parts.append(rule.matchType == "includes" ? "Includes" : "Exact")
+    return "\"\(rule.patternText)\" — \(parts.joined(separator: " · "))"
 }
 
 /// One resolved-duplicate row (build 30 redesign: Title-Cased
@@ -1222,19 +1521,6 @@ public struct MerchantRuleConflictCard: View {
         self.onEditRule = onEditRule
     }
 
-    /// One rule as a line: "TOIREM" — Shows as TOIREM · Counts as
-    /// Charity · Includes. A rule whose row is gone (deleted
-    /// after the flag was raised) reads as removed, not blank.
-    private func ruleLine(for rule: MerchantRule?) -> String {
-        guard let rule else { return "Rule removed" }
-        var parts: [String] = ["Shows as \(TransactionFormatting.displayMerchant(rule.displayName))"]
-        if let kind = rule.fixedKind {
-            parts.append("Counts as \(kind.capitalized)")
-        }
-        parts.append(rule.matchType == "includes" ? "Includes" : "Exact")
-        return "\"\(rule.patternText)\" — \(parts.joined(separator: " · "))"
-    }
-
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Each rule is its own tappable row — tap to fix it in
@@ -1243,7 +1529,7 @@ public struct MerchantRuleConflictCard: View {
                 Button { onEditRule(ruleA) } label: {
                     HStack(spacing: 10) {
                         TransactionIconView(merchant: ruleA.displayName, size: 32)
-                        Text(ruleLine(for: ruleA))
+                        Text(merchantRuleConflictLine(for: ruleA))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)
                             .multilineTextAlignment(.leading)
@@ -1256,7 +1542,7 @@ public struct MerchantRuleConflictCard: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Text(ruleLine(for: nil))
+                Text(merchantRuleConflictLine(for: nil))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.muted)
             }
@@ -1264,7 +1550,7 @@ public struct MerchantRuleConflictCard: View {
                 Button { onEditRule(ruleB) } label: {
                     HStack(spacing: 10) {
                         TransactionIconView(merchant: ruleB.displayName, size: 32)
-                        Text(ruleLine(for: ruleB))
+                        Text(merchantRuleConflictLine(for: ruleB))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)
                             .multilineTextAlignment(.leading)
@@ -1277,7 +1563,7 @@ public struct MerchantRuleConflictCard: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Text(ruleLine(for: nil))
+                Text(merchantRuleConflictLine(for: nil))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.muted)
             }
@@ -1339,15 +1625,10 @@ public struct MergeRuleConflictSheet: View {
         self._selectedWinnerId = State(initialValue: ruleA?.id ?? ruleB?.id)
     }
 
-    /// One rule as a line, same wording as the conflict card:
-    /// "TOIREM" — Shows as TOIREM · Counts as Charity · Includes.
+    /// One rule as a line — see `merchantRuleConflictLine`
+    /// (shared with the conflict card and the decided row).
     private func ruleLine(for rule: MerchantRule) -> String {
-        var parts: [String] = ["Shows as \(TransactionFormatting.displayMerchant(rule.displayName))"]
-        if let kind = rule.fixedKind {
-            parts.append("Counts as \(kind.capitalized)")
-        }
-        parts.append(rule.matchType == "includes" ? "Includes" : "Exact")
-        return "\"\(rule.patternText)\" — \(parts.joined(separator: " · "))"
+        merchantRuleConflictLine(for: rule)
     }
 
     public var body: some View {

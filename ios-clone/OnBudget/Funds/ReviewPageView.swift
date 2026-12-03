@@ -3,13 +3,11 @@ import OnBudgetKit
 
 /// The dedicated Review page (build 30). Review moved off the
 /// Funds page: the Transactions tab gets a "Review" button with a
-/// count badge, and this page shows the held refunds, possible
-/// duplicates, resolved duplicates and refund-link suggestions.
-///
-/// The view model is the shell-owned FundsViewModel instance shared
-/// with the Transactions tab (so the badge count stays live); this
-/// page only reads its review properties. Admin-only — the button
-/// that reaches here is admin-gated.
+/// count badge, and this page shows what still needs a human call
+/// (Pending Review) and what is already decided (Decided),
+/// switched by the toggle below the title — plus the linked
+/// refunds, which live on Decided. Admin-only — the button that
+/// reaches here is admin-gated.
 public struct ReviewPageView: View {
     @ObservedObject public var viewModel: FundsViewModel
     public let onBack: () -> Void
@@ -19,6 +17,11 @@ public struct ReviewPageView: View {
     /// ReviewView at once (it would paint the "All clear" card
     /// and then swap in the real sections once the fetch lands).
     @State private var reviewReady = false
+    /// The two tabs (owner, Dec 2, 2026 — Review tabs): Pending
+    /// Review is the default — it is the actionable tab. The
+    /// choice stays while on the page; leaving the page resets
+    /// to Pending, like the Transactions filters reset.
+    @State private var reviewTab: ReviewTab = .pending
 
     public init(viewModel: FundsViewModel, onBack: @escaping () -> Void) {
         self.viewModel = viewModel
@@ -49,6 +52,14 @@ public struct ReviewPageView: View {
                 Text("Review")
                     .font(.largeTitle)
                     .fontWeight(.bold)
+                // Owner, Dec 2, 2026 — Review tabs: the toggle
+                // between Pending Review and Decided, in the
+                // SquarishPicker treatment the debt card's rule
+                // picker uses. Below the title, above the list.
+                SquarishPicker(
+                    ReviewTab.allCases.map { ($0, $0.displayName) },
+                    selection: $reviewTab
+                )
                 // Build 52 (owner, Nov 20, 2026): the explainer
                 // paragraph at the top is gone — it was a wall of
                 // text above an already long page. What it said
@@ -57,7 +68,7 @@ public struct ReviewPageView: View {
                 // push's review fetch has resolved — see
                 // `reviewReady` above.
                 if reviewReady {
-                    ReviewView(viewModel: viewModel)
+                    ReviewView(viewModel: viewModel, tab: reviewTab)
                 } else {
                     ReviewPageSkeleton()
                 }
