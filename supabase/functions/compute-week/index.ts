@@ -104,7 +104,7 @@ import {
   computeWeek, weekStartOf, nyTodayString, addDays, isWeekLocked,
   chargeContribution, hasSplit,
   linkedRefundSpendingPortionCents, restorationDebtCutsAfterClose,
-  debtRulePayment, debtPaymentsAfterClose,
+  debtRulePayment, debtPaymentsAfterClose, debtAdjustmentsAfterClose,
 } from './engine.mjs';
 
 const corsHeaders = {
@@ -445,6 +445,21 @@ Deno.serve(async (req) => {
       }
     }
 
+    // E-F4 (Dec 3, 2026): manual Add/Set debt adjustments, same
+    // window as the payments above — a signed delta, so a Set down
+    // is negative and a Set up is positive. A missing table (the
+    // SQL not applied yet) means no adjustments.
+    let debtAdjustmentsAfter = 0;
+    if (latestCloseBefore) {
+      const adjRes = await supabase
+        .from('debt_adjustments')
+        .select('week_start, amount_cents')
+        .eq('household_id', householdId);
+      if (!adjRes.error) {
+        debtAdjustmentsAfter = debtAdjustmentsAfterClose(adjRes.data ?? [], latestCloseBefore.week_start, weekStart);
+      }
+    }
+
     // Transactions for the household, paged whole-history
     // (fetchHouseholdTxns, B6). FALLBACK: without the migration's
     // linkage column, refunds net by date in their own week.
@@ -667,7 +682,7 @@ Deno.serve(async (req) => {
       ? 0
       : tempSum;
     const D = latestCloseBefore
-      ? Math.max(0, (latestCloseBefore.outgoing_debt_cents ?? 0) - restorationCuts - debtPaymentsAfter)
+      ? Math.max(0, (latestCloseBefore.outgoing_debt_cents ?? 0) - restorationCuts - debtPaymentsAfter + debtAdjustmentsAfter)
       : 0;
     const C = Math.max(0, chargesNet);
 
