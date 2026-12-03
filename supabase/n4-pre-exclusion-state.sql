@@ -46,8 +46,11 @@
 --     header previously promised a date fallback and a
 --     re-exclude/re-restore remedy; both were wrong.)
 --   * Restore clears the snapshot (NULL) and the reason, as before.
--- Nothing else changes: same signatures, same admin-only checks,
--- same 'transaction is not excluded' guard, same audit rows.
+-- Closed-Week Guard (Dec 3, 2026, v1): exclude_transaction and
+-- restore_transaction each gain p_confirm_closed_week boolean
+-- DEFAULT false (old signatures dropped first — see each function).
+-- Nothing else changes: same admin-only checks, same
+-- 'transaction is not excluded' guard, same audit rows.
 --
 -- No secrets, tokens, or keys appear in this file.
 -- =====================================================================
@@ -76,7 +79,11 @@ $$;
 --   pre-exclusion snapshot (see header). Blank reasons stay allowed
 --   (owner decision 4); re-exclude stays idempotent.
 -- ---------------------------------------------------------------------
-create or replace function public.exclude_transaction(txn_id uuid, reason text)
+-- Closed-Week Guard (Dec 3, 2026, v1): signature change — drop the
+-- old 2-arg form first (CREATE OR REPLACE cannot change a signature,
+-- and leaving the old form would let 2-arg calls bypass the guard).
+drop function if exists public.exclude_transaction(uuid, text);
+create or replace function public.exclude_transaction(txn_id uuid, reason text, p_confirm_closed_week boolean default false)
 returns void
 language plpgsql
 security definer
@@ -105,6 +112,11 @@ begin
   if v_cur_week > v_tx_week + 35 then
     raise exception 'week is locked: a locked-week transaction cannot be changed here';
   end if;
+  -- Closed-Week Guard (Dec 3, 2026, v1): excluding a closed week's
+  -- row removes it from that week's math, so it needs the caller's
+  -- explicit confirmation (see closed-week-guard.sql). Locked weeks
+  -- already refused above.
+  perform public.guard_closed_week(v_row.household_id, v_tx_week, p_confirm_closed_week);
   update transactions
     set excluded = true, state = 'excluded',
         exclude_reason = coalesce(reason, ''),
@@ -120,8 +132,8 @@ begin
                     then ' — reason: ' || reason else ' — no reason given' end || '.');
 end;
 $$;
-revoke execute on function public.exclude_transaction(uuid, text) from public;
-grant execute on function public.exclude_transaction(uuid, text) to authenticated;
+revoke execute on function public.exclude_transaction(uuid, text, boolean) from public;
+grant execute on function public.exclude_transaction(uuid, text, boolean) to authenticated;
 
 -- ---------------------------------------------------------------------
 -- restore_transaction(txn_id uuid) returns void
@@ -184,7 +196,10 @@ grant execute on function public.exclude_transaction(uuid, text) to authenticate
 --   restored refund/purchase pair links without waiting for a
 --   re-delivery. Linking never fails the restore.
 -- ---------------------------------------------------------------------
-create or replace function public.restore_transaction(txn_id uuid)
+-- Closed-Week Guard (Dec 3, 2026, v1): signature change — drop the
+-- old 1-arg form first (same reason as exclude above).
+drop function if exists public.restore_transaction(uuid);
+create or replace function public.restore_transaction(txn_id uuid, p_confirm_closed_week boolean default false)
 returns void
 language plpgsql
 security definer
@@ -233,6 +248,13 @@ begin
       raise exception 'cannot restore refund: original transaction is missing';
     end if;
   end if;
+  -- Closed-Week Guard (Dec 3, 2026, v1): restoring a closed week's
+  -- row re-enters it into that week's math, so it needs the caller's
+  -- explicit confirmation (see closed-week-guard.sql). Placed after
+  -- the validity checks above, so a restore that cannot happen
+  -- anyway still reports its own reason. Locked weeks already
+  -- refused above.
+  perform public.guard_closed_week(v_row.household_id, v_tx_week, p_confirm_closed_week);
   v_state := v_row.pre_exclusion_state;
   update transactions
     set excluded = false, state = v_state, exclude_reason = '',
@@ -261,8 +283,8 @@ begin
   end;
 end;
 $$;
-revoke execute on function public.restore_transaction(uuid) from public;
-grant execute on function public.restore_transaction(uuid) to authenticated;
+revoke execute on function public.restore_transaction(uuid, boolean) from public;
+grant execute on function public.restore_transaction(uuid, boolean) to authenticated;
 
 -- =====================================================================
 -- VERIFICATION (commented — run manually after deploy, do NOT run

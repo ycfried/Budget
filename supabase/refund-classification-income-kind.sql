@@ -52,7 +52,14 @@ alter table transactions
 -- except the allow-list and the error message gain 'income' and
 -- 'charity'. Admin-only and the audit row are unchanged. Do NOT apply
 -- the 05 file in full (its §1 Approve is outdated and would break Approve).
-create or replace function public.reclassify_transaction(txn_id uuid, new_kind text, reason text)
+-- Closed-Week Guard (Dec 3, 2026, v1): a signature change, so the
+-- old 3-arg form must be dropped first — CREATE OR REPLACE cannot
+-- change a signature, and leaving the old form would let 3-arg calls
+-- bypass the guard entirely. p_confirm_closed_week defaults false,
+-- so existing callers keep working (and hit the guard on closed weeks
+-- until the app passes confirm=true after the user confirms).
+drop function if exists public.reclassify_transaction(uuid, text, text);
+create or replace function public.reclassify_transaction(txn_id uuid, new_kind text, reason text, p_confirm_closed_week boolean default false)
 returns void
 language plpgsql
 security definer
@@ -84,6 +91,15 @@ begin
   if v_cur_week > v_tx_week + 35 then
     raise exception 'week is locked: a locked-week transaction cannot be changed here';
   end if;
+  -- Closed-Week Guard (Dec 3, 2026, v1): a change to a closed week's
+  -- row ripples through the week-close walk into today's debt and
+  -- spending, so it needs the caller's explicit confirmation. The
+  -- app asks first ("This is in a closed week ... Continue?") and
+  -- retries with p_confirm_closed_week=true. Locked weeks already
+  -- refused above; this covers closed-but-unlocked weeks. The
+  -- best-effort auto-link below is NOT guarded — it is a system
+  -- re-offer, not a user mutation.
+  perform public.guard_closed_week(v_row.household_id, v_tx_week, p_confirm_closed_week);
   update transactions set kind = new_kind where id = txn_id;
   insert into audit_log (household_id, actor, actor_name, action, detail)
     values (v_row.household_id, auth.uid(), 'admin', 'Transaction reclassified',
@@ -111,8 +127,8 @@ begin
   end;
 end;
 $$;
-revoke execute on function public.reclassify_transaction(uuid, text, text) from public;
-grant execute on function public.reclassify_transaction(uuid, text, text) to authenticated;
+revoke execute on function public.reclassify_transaction(uuid, text, text, boolean) from public;
+grant execute on function public.reclassify_transaction(uuid, text, text, boolean) to authenticated;
 
 -- VERIFICATION (run after applying, read-only):
 --   select conname, pg_get_constraintdef(oid) from pg_constraint
