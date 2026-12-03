@@ -3301,6 +3301,33 @@ public final class FundsViewModel: ObservableObject {
         }
     }
 
+    /// Unlink a refund from the Decided tab's Linked Refunds list
+    /// (owner, Dec 2, 2026 — Review tabs): the same
+    /// `unlink_refund` RPC the Transactions Actions sheet already
+    /// calls — admin-only, and the server refuses when the refund
+    /// already restored a week or has a pending held amount, so a
+    /// refusal surfaces verbatim as a red toast and the row comes
+    /// back. On success the refund returns to the Pending tab as
+    /// unlinked, and week math recomputes (an unlinked refund nets
+    /// against the week it is dated in). Optimistic, like Keep
+    /// Both: the row leaves at once, a failure puts it back.
+    public func unlinkLinkedRefund(_ linked: LinkedRefund) async {
+        guard let index = linkedRefunds.firstIndex(where: { $0.id == linked.id }) else { return }
+        let key = "unlink-\(linked.refund.id.uuidString)"
+        guard claimBusyKey(key) else { return }
+        defer { releaseBusyKey(key) }
+        linkedRefunds.remove(at: index)
+        do {
+            try await context.client.rpcs.unlinkRefund(pRefundId: linked.refund.id)
+            succeed("Refund unlinked.")
+            onWeekMathChanged?()
+            await refreshReview(force: true)
+        } catch {
+            linkedRefunds.insert(linked, at: min(index, linkedRefunds.count))
+            toast = Toast(message: userMessage(for: error), kind: .error)
+        }
+    }
+
     /// Dismissals stick — a dismissed pair is never suggested again.
     /// There is NO undismiss: a wrongly dismissed pair can still be
     /// hand-linked from Actions → Link to Purchase.

@@ -957,10 +957,13 @@ public struct ReviewView: View {
 
     /// Refunds already linked to a purchase (owner, Dec 2, 2026
     /// — Review tabs): the history the owner asked to see — each
-    /// refund with the purchase it is linked to, read-only (no
-    /// Unlink in this build). Expanded by default, unlike the
-    /// other decided sections: this list is the reason the Decided
-    /// tab exists. First 20 + Show More, newest refund first.
+    /// refund with the purchase it is linked to, and an Unlink
+    /// action on each row (the existing `unlink_refund` RPC — the
+    /// server refuses when the refund already restored a week, and
+    /// that refusal surfaces as a red toast). Expanded by default,
+    /// unlike the other decided sections: this list is the reason
+    /// the Decided tab exists. First 20 + Show More, newest refund
+    /// first.
     private var linkedRefundsSection: some View {
         ReviewSectionCard(
             icon: "link",
@@ -977,7 +980,11 @@ public struct ReviewView: View {
                     FundsMuted("Showing the first \(shown.count) of \(viewModel.linkedRefunds.count) linked refunds.")
                 }
                 ForEach(shown) { linked in
-                    LinkedRefundRow(linked: linked)
+                    LinkedRefundRow(
+                        linked: linked,
+                        isBusy: viewModel.busyAction == "unlink-\(linked.refund.id.uuidString)",
+                        onUnlink: { Task { await viewModel.unlinkLinkedRefund(linked) } }
+                    )
                     if linked.id != shown.last?.id {
                         Divider()
                     }
@@ -1058,37 +1065,64 @@ private struct DecidedRuleConflictRow: View {
 }
 
 /// One linked refund (owner, Dec 2, 2026 — Review tabs): the
-/// refund and the purchase it is linked to, read-only. Amounts
-/// keep their signs — a refund is negative, its purchase
-/// positive — so the pair reads as money out and money back.
-/// A refund whose purchase is gone still shows, with no
-/// purchase line.
+/// refund and the purchase it is linked to, with an Unlink action
+/// — the same `unlink_refund` RPC the Transactions Actions sheet
+/// already calls. Amounts keep their signs — a refund is negative,
+/// its purchase positive — so the pair reads as money out and
+/// money back. A refund whose purchase is gone still shows, with
+/// no purchase line. The Unlink confirm hangs off the row's own
+/// button (build 30 anchoring fix), mirroring ResolvedDuplicateRow.
 private struct LinkedRefundRow: View {
     let linked: LinkedRefund
+    let isBusy: Bool
+    let onUnlink: () -> Void
+    @State private var showUnlinkConfirm = false
+
+    /// The confirm message — the purchase it is linked to, when
+    /// known (same wording as the Transactions Actions sheet's
+    /// unlink confirm).
+    private var unlinkMessage: String {
+        if let purchase = linked.purchase {
+            return "This refund is linked to \(TransactionFormatting.displayMerchant(purchase.merchant)) — \(MoneyFormat.formatCents(purchase.amountCents)) · \(MoneyFormat.displayDay(purchase.date)). Unlink it? It will count as an unlinked refund again."
+        }
+        return "Unlink this refund? It will count as an unlinked refund again."
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: 10) {
-                TransactionIconView(merchant: linked.refund.merchant, size: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(TransactionFormatting.displayMerchant(linked.refund.merchant))
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 10) {
+                    TransactionIconView(merchant: linked.refund.merchant, size: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(TransactionFormatting.displayMerchant(linked.refund.merchant))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
+                        Text("Refund · \(MoneyFormat.displayDay(linked.refund.date))")
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
+                    Spacer()
+                    Text(MoneyFormat.formatCents(linked.refund.amountCents))
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
-                    Text("Refund · \(MoneyFormat.displayDay(linked.refund.date))")
+                }
+                if let purchase = linked.purchase {
+                    Text("→ Linked to \(MoneyFormat.formatCents(purchase.amountCents)) · \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.displayDay(purchase.date))")
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
+                        .padding(.leading, 42)
                 }
-                Spacer()
-                Text(MoneyFormat.formatCents(linked.refund.amountCents))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DesignTokens.ink)
             }
-            if let purchase = linked.purchase {
-                Text("→ Linked to \(MoneyFormat.formatCents(purchase.amountCents)) · \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.displayDay(purchase.date))")
-                    .font(.system(size: 14))
-                    .foregroundStyle(DesignTokens.muted)
-                    .padding(.leading, 42)
+            FundsSmallTertiaryButton("Unlink", isBusy: isBusy) {
+                showUnlinkConfirm = true
             }
+            .appConfirmDialog(
+                isPresented: $showUnlinkConfirm,
+                title: "Unlink Refund",
+                message: unlinkMessage,
+                primaryTitle: "Unlink",
+                onPrimary: { onUnlink() }
+            )
         }
     }
 }
