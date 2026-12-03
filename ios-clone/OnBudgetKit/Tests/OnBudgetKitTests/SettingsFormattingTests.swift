@@ -43,6 +43,28 @@ final class SettingsFormattingTests: XCTestCase {
         XCTAssertNil(MoneyFormat.weekEndString(weekStart: "nope"))
     }
 
+    func testClosedWeekHelpers() {
+        // Closed-week guard (owner, Dec 3, 2026 — v1): the Sunday
+        // starting the week a date sits in, the Saturday ending
+        // it, and the compact label the confirm alert names.
+        XCTAssertEqual(MoneyFormat.sunday(for: "2026-11-18"), "2026-11-15")
+        XCTAssertEqual(MoneyFormat.sunday(for: "2026-11-15"), "2026-11-15")
+        XCTAssertEqual(MoneyFormat.sunday(for: "2026-11-21"), "2026-11-15")
+        XCTAssertNil(MoneyFormat.sunday(for: "nope"))
+        XCTAssertEqual(MoneyFormat.weekEnd(for: "2026-11-15"), "2026-11-21")
+        XCTAssertNil(MoneyFormat.weekEnd(for: "nope"))
+        XCTAssertEqual(MoneyFormat.weekRangeLabel(weekStart: "2026-11-15"), "Nov 15–21")
+        XCTAssertEqual(MoneyFormat.weekRangeLabel(weekStart: "2026-11-29"), "Nov 29–Dec 5")
+        XCTAssertNil(MoneyFormat.weekRangeLabel(weekStart: "nope"))
+        // Locked = the current Sunday more than 35 days past the
+        // week's Sunday (the server's rule). Far-past weeks are
+        // always locked, far-future weeks never are — fixed dates
+        // that cannot rot as today moves.
+        XCTAssertTrue(MoneyFormat.isWeekLocked(weekStart: "2020-01-05"))
+        XCTAssertFalse(MoneyFormat.isWeekLocked(weekStart: "2999-01-03"))
+        XCTAssertFalse(MoneyFormat.isWeekLocked(weekStart: "nope"))
+    }
+
     func testParseDollarsStrict() {
         XCTAssertNil(MoneyFormat.parseDollarsStrict(""))
         XCTAssertNil(MoneyFormat.parseDollarsStrict("  "))

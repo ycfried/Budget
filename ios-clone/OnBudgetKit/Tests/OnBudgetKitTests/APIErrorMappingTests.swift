@@ -28,6 +28,12 @@ final class APIErrorMappingTests: XCTestCase {
              .rateLimited("too many failed join attempts, try again later")),
             ("transaction not found", .notFound("transaction not found")),
             ("amount must be positive", .validationFailed("amount must be positive")),
+            // Closed-week guard (owner, Dec 3, 2026 — v1): the
+            // server's `closed_week` refusal classifies to its own
+            // case (the app's backstop shows the confirm alert
+            // from it, it never surfaces as a generic error).
+            ("closed_week: week 2026-11-15 to 2026-11-21",
+             .closedWeek("closed_week: week 2026-11-15 to 2026-11-21")),
         ]
         for (message, expected) in cases {
             let classified = OnBudgetError.classifyServerMessage(message)

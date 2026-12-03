@@ -150,26 +150,37 @@ extension RPCClient {
     /// Valid kinds: charge, refund, fund_charge, payment, cashback,
     /// transfer, income, charity. The UI must NOT send `charity` here —
     /// charity goes through `markTransactionCharity` (live.js:3937-3942).
+    /// `pConfirmClosedWeek` (owner, Dec 3, 2026 — closed-week guard,
+    /// v1): true retries a closed-week change the server refused.
+    /// Sent only when true — an old server (no `p_confirm_closed_week`
+    /// yet) rejects an unknown argument, so omitting it keeps
+    /// unconfirmed calls working until the server lands.
     public func reclassifyTransaction(
-        txnId: UUID, newKind: TransactionKind, reason: String
+        txnId: UUID, newKind: TransactionKind, reason: String,
+        pConfirmClosedWeek: Bool = false
     ) async throws {
-        try await callVoid(name: "reclassify_transaction", params: [
+        var params: [String: Any] = [
             "txn_id": txnId.uuidString,
             "new_kind": newKind.rawValue,
             "reason": reason,
-        ])
+        ]
+        if pConfirmClosedWeek { params["p_confirm_closed_week"] = true }
+        try await callVoid(name: "reclassify_transaction", params: params)
     }
 
     /// `exclude_transaction(txn_id, reason)` — move a row to Trash.
     /// Admin only, 35-day lock (`n4-pre-exclusion-state.sql:79-106`).
     /// Bank/email/file rows are never truly erased (the bank would
     /// re-sync them); hand-entered rows are deleted instead — see
-    /// `deleteTransaction`.
-    public func excludeTransaction(txnId: UUID, reason: String) async throws {
-        try await callVoid(name: "exclude_transaction", params: [
+    /// `deleteTransaction`. `pConfirmClosedWeek`: closed-week guard,
+    /// v1 — see `reclassifyTransaction`.
+    public func excludeTransaction(txnId: UUID, reason: String, pConfirmClosedWeek: Bool = false) async throws {
+        var params: [String: Any] = [
             "txn_id": txnId.uuidString,
             "reason": reason,
-        ])
+        ]
+        if pConfirmClosedWeek { params["p_confirm_closed_week"] = true }
+        try await callVoid(name: "exclude_transaction", params: params)
     }
 
     /// `restore_transaction(txn_id)` — bring a Trash row back, restoring
@@ -177,10 +188,14 @@ extension RPCClient {
     /// Admin only, 35-day lock. Fails with
     /// "cannot restore: no prior state recorded" when no prior state
     /// was recorded — that text is carried through unchanged.
-    public func restoreTransaction(txnId: UUID) async throws {
-        try await callVoid(name: "restore_transaction", params: [
+    /// `pConfirmClosedWeek`: closed-week guard, v1 — see
+    /// `reclassifyTransaction`.
+    public func restoreTransaction(txnId: UUID, pConfirmClosedWeek: Bool = false) async throws {
+        var params: [String: Any] = [
             "txn_id": txnId.uuidString,
-        ])
+        ]
+        if pConfirmClosedWeek { params["p_confirm_closed_week"] = true }
+        try await callVoid(name: "restore_transaction", params: params)
     }
 
     /// `force_restore_transaction(txn_id)` — force-restore a Trash row
@@ -191,6 +206,12 @@ extension RPCClient {
     /// take the normal path. Restores as verified with
     /// source='restored'. Call only after the admin confirmed the
     /// bank really still holds the money.
+    /// NOT guarded by the closed-week guard (owner, Dec 3, 2026 —
+    /// v1): the server's PR #152 adds `p_confirm_closed_week` to
+    /// six RPCs only (reclassify, exclude, restore, link, unlink,
+    /// resolve) — force-restore is not one of them, so there is no
+    /// confirm flag to pass and no retry to offer. Follow-up if the
+    /// server guards it.
     public func forceRestoreTransaction(txnId: UUID) async throws {
         try await callVoid(name: "force_restore_transaction", params: [
             "txn_id": txnId.uuidString,
@@ -379,20 +400,26 @@ extension RPCClient {
     /// to refund. Returns the linked purchase id. Already-linked
     /// refunds must be unlinked first.
     @discardableResult
-    public func linkRefund(pRefundId: UUID, pPurchaseId: UUID) async throws -> UUID {
-        try await callScalar(name: "link_refund", params: [
+    public func linkRefund(pRefundId: UUID, pPurchaseId: UUID, pConfirmClosedWeek: Bool = false) async throws -> UUID {
+        var params: [String: Any] = [
             "p_refund_id": pRefundId.uuidString,
             "p_purchase_id": pPurchaseId.uuidString,
-        ])
+        ]
+        if pConfirmClosedWeek { params["p_confirm_closed_week"] = true }
+        return try await callScalar(name: "link_refund", params: params)
     }
 
     /// `unlink_refund(p_refund_id)` (`refund-linking.sql:319-348`).
     /// Admin only. Refused when the refund already restored a week,
     /// or when it has a pending held amount.
-    public func unlinkRefund(pRefundId: UUID) async throws {
-        try await callVoid(name: "unlink_refund", params: [
+    /// `pConfirmClosedWeek`: closed-week guard, v1 — see
+    /// `reclassifyTransaction`.
+    public func unlinkRefund(pRefundId: UUID, pConfirmClosedWeek: Bool = false) async throws {
+        var params: [String: Any] = [
             "p_refund_id": pRefundId.uuidString,
-        ])
+        ]
+        if pConfirmClosedWeek { params["p_confirm_closed_week"] = true }
+        try await callVoid(name: "unlink_refund", params: params)
     }
 
     /// `dismiss_refund_link_suggestion(p_refund_id, p_purchase_id)`
@@ -419,14 +446,17 @@ extension RPCClient {
         pCandidateId: UUID,
         pAction: DuplicateResolutionAction,
         pNote: String,
-        pRememberAlias: Bool
+        pRememberAlias: Bool,
+        pConfirmClosedWeek: Bool = false
     ) async throws {
-        try await callVoid(name: "resolve_duplicate_candidate", params: [
+        var params: [String: Any] = [
             "p_candidate_id": pCandidateId.uuidString,
             "p_action": pAction.rawValue,
             "p_note": pNote,
             "p_remember_alias": pRememberAlias,
-        ])
+        ]
+        if pConfirmClosedWeek { params["p_confirm_closed_week"] = true }
+        try await callVoid(name: "resolve_duplicate_candidate", params: params)
     }
 
     /// `reopen_duplicate_candidate(p_candidate_id)`
@@ -678,11 +708,18 @@ extension RPCClient {
     /// the new week opens (ledger kind 'set_aside'). Applies from
     /// the next week open onward — a value set mid-week takes
     /// effect at the next open, not retroactively.
-    public func setWeeklySetAside(pHouseholdId: UUID, pCents: Int) async throws {
-        try await callVoid(name: "set_weekly_set_aside", params: [
+    public func setWeeklySetAside(pHouseholdId: UUID, pCents: Int, pMode: String? = nil) async throws {
+        var params: [String: Any] = [
             "p_household_id": pHouseholdId.uuidString,
             "p_cents": pCents,
-        ])
+        ]
+        // Set-aside redesign (owner, Dec 3, 2026 — Model B): p_mode
+        // ('on' | 'off') is optional; omitted = mode unchanged.
+        // Sent only when non-nil — an old server (no p_mode yet)
+        // rejects an unknown argument, so amount-only saves keep
+        // working until the server lands.
+        if let pMode { params["p_mode"] = pMode }
+        try await callVoid(name: "set_weekly_set_aside", params: params)
     }
 
     /// `set_weekly_allowance_override(p_household_id, p_week_start,

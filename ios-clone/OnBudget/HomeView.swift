@@ -4047,15 +4047,15 @@ public struct WeeklySheet: View {
     /// Base $375 − Debt $50 = Balance $325 adds up on sight; the
     /// model cents stay positive. Purchases is a count, not money —
     /// same row shape, no dollar sign (owner, Nov 14, 2026).
-    private var weeklyNumbersRows: [(label: String, value: String)] {
+    private var weeklyNumbersRows: [(label: String, value: String, detail: String?)] {
         var rows = week.sheetRows(
             baseAllowanceCents: baseAllowanceCents,
             fundName: FundSectionID.fund.displayName(customNames: appState.fundNames)
         ).map { row in
-            (label: row.label, value: MoneyFormat.string(cents: row.isDeduction ? -row.cents : row.cents))
+            (label: row.label, value: MoneyFormat.string(cents: row.isDeduction ? -row.cents : row.cents), detail: row.detail)
         }
         if let purchases = purchasesThisWeek {
-            rows.append((label: "Purchases", value: String(purchases)))
+            rows.append((label: "Purchases", value: String(purchases), detail: nil))
         }
         return rows
     }
@@ -4071,7 +4071,15 @@ public struct WeeklySheet: View {
     private var allowanceInfoSentence: String? {
         guard week.weeklySetAsideCents > 0, let base = baseAllowanceCents else { return nil }
         let fundName = FundSectionID.fund.displayName(customNames: appState.fundNames)
-        let setAside = MoneyFormat.formatCents(week.weeklySetAsideCents)
+        // Owner, Dec 3, 2026 — Model B (PR #153): the set-aside
+        // figure here is the TOTAL deduction max(target, moved) —
+        // the moves count toward the target, so with $50 moved
+        // toward a $75 target the sentence still reads $75, and
+        // with $100 moved it reads $100, matching the sheet row.
+        // On an older server the moved figure is nil (0) and the
+        // sentence reads the target, as before.
+        let moved = max(week.allowanceToFundCents ?? 0, 0)
+        let setAside = MoneyFormat.formatCents(max(week.weeklySetAsideCents, moved))
         if let payment = week.debtPaymentCents, payment > 0 {
             return "\(MoneyFormat.formatCents(base)) allowance, less \(MoneyFormat.formatCents(payment)) debt payment and \(setAside) set aside for \(fundName)."
         }
@@ -4123,7 +4131,7 @@ public struct WeeklySheet: View {
                     let row = weeklyNumbersRows[index]
                     if index == 0, allowanceInfoSentence != nil {
                         HStack(spacing: 4) {
-                            sheetRow(label: row.label, value: row.value)
+                            sheetRow(label: row.label, value: row.value, detail: row.detail)
                             Button { showingAllowanceInfo = true } label: {
                                 Image(systemName: "info.circle")
                                     .font(.system(size: 16, weight: .semibold))
@@ -4134,7 +4142,7 @@ public struct WeeklySheet: View {
                             .accessibilityLabel("How the allowance is worked out")
                         }
                     } else {
-                        sheetRow(label: row.label, value: row.value)
+                        sheetRow(label: row.label, value: row.value, detail: row.detail)
                     }
                     if index < weeklyNumbersRows.count - 1 {
                         SheetActionDivider()
@@ -4381,10 +4389,23 @@ public struct WeeklySheet: View {
         .fundCardShadow()
     }
 
-    private func sheetRow(label: String, value: String) -> some View {
+    private func sheetRow(label: String, value: String, detail: String? = nil) -> some View {
         HStack {
-            Text(label)
-                .font(.system(size: 15))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.system(size: 15))
+                // Owner, Dec 3, 2026 — set-aside redesign, Model B
+                // (PR #153): the set-aside row notes the
+                // already-moved amount INSIDE it ("$50.00 already
+                // moved") — a small muted second line under the
+                // label, never a second deduction row. The value
+                // stays on the first line.
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+            }
             Spacer()
             Text(value)
                 .font(.system(size: 15, weight: .semibold))

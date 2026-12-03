@@ -48,6 +48,17 @@ public enum OnBudgetError: Error, Equatable, LocalizedError {
     /// week; `supabase/n4-pre-exclusion-state.sql`, `pending-
     /// charity-mark.sql`). Message preserved verbatim.
     case weekLocked(String)
+    /// A mutation RPC refused with a `closed_week` error (owner,
+    /// Dec 3, 2026 — closed-week guard, v1): the row's week has
+    /// ended and has a `week_closes` row, and the call did not pass
+    /// `p_confirm_closed_week`. The app catches this case as the
+    /// backstop (race / no pre-check) and shows the same confirm
+    /// alert the pre-check shows, retrying with confirm=true on
+    /// Continue. Message preserved verbatim. Detected by the
+    /// `closed_week` substring in `classifyServerMessage` — the
+    /// server carries week_start/week_end in the text; the app
+    /// takes the week label from the row itself, so no parsing.
+    case closedWeek(String)
     /// The fund does not cover the requested amount
     /// ("insufficient fund: available N cents"). Screens use this case
     /// to offer the typed-reason override path (live.js:1256-1262).
@@ -99,6 +110,8 @@ public enum OnBudgetError: Error, Equatable, LocalizedError {
         case .adminOnly(let message):
             return message
         case .weekLocked(let message):
+            return message
+        case .closedWeek(let message):
             return message
         case .insufficientFund(let message):
             return message
@@ -180,6 +193,7 @@ public enum OnBudgetError: Error, Equatable, LocalizedError {
         let lower = message.lowercased()
         if lower.contains("admin only") { return .adminOnly(message) }
         if lower.contains("week is locked") { return .weekLocked(message) }
+        if lower.contains("closed_week") { return .closedWeek(message) }
         if lower.contains("cannot restore: no prior state recorded") { return .cannotRestore(message) }
         if lower.contains("held refund already resolved") { return .heldRefundAlreadyResolved(message) }
         if lower.contains("insufficient fund") { return .insufficientFund(message) }

@@ -628,6 +628,26 @@ public struct WeekResult: Equatable, Codable {
     /// deduction row so the reconciliation adds up. 0 on older
     /// servers.
     public let allowanceOutCents: Int
+    /// The Extra Spending transfers inside `allowanceOutCents`, in
+    /// cents (owner, Dec 3, 2026 — set-aside redesign, Model B, PR
+    /// #153): the one-time "Add from Allowance" transfers dated
+    /// this week — the manual moves already counting toward the
+    /// target. compute-week sends it as `allowance_to_fund_cents`
+    /// (uncapped: the full sum of this week's fund transfers, even
+    /// past the target). The sheet needs it separately so the
+    /// set-aside row can show the TARGET total with the
+    /// already-moved amount noted inside, and the From Allowance row
+    /// can show only the manual debt payments. Nil on older servers
+    /// (no `allowance_to_fund_cents` key) — the sheet then
+    /// renders the old Model A rows, which still add up under the
+    /// old server's stacked math.
+    public let allowanceToFundCents: Int?
+    /// The top-up still to come at the close, in cents (owner, Dec
+    /// 3, 2026 — Model B, PR #153): `set_aside_remaining_cents` =
+    /// max(0, set-aside − transfers) when the mode is on, 0 when
+    /// off. The Funds editor's status line reads it straight from
+    /// the server instead of recomputing it. Nil on older servers.
+    public let setAsideRemainingCents: Int?
     public let weekLocked: Bool
     public let pendingRefundExcludedCents: Int
     public let unlinkedExcessCents: Int
@@ -643,6 +663,8 @@ public struct WeekResult: Equatable, Codable {
         case availableCents = "available_cents"
         case weeklySetAsideCents = "weekly_set_aside_cents"
         case allowanceOutCents = "allowance_out_cents"
+        case allowanceToFundCents = "allowance_to_fund_cents"
+        case setAsideRemainingCents = "set_aside_remaining_cents"
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
@@ -661,6 +683,8 @@ public struct WeekResult: Equatable, Codable {
         case availableCents = "available_cents"
         case weeklySetAsideCents = "weekly_set_aside_cents"
         case allowanceOutCents = "allowance_out_cents"
+        case allowanceToFundCents = "allowance_to_fund_cents"
+        case setAsideRemainingCents = "set_aside_remaining_cents"
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
@@ -688,6 +712,8 @@ public struct WeekResult: Equatable, Codable {
         self.availableCents = flat.availableCents
         self.weeklySetAsideCents = flat.weeklySetAsideCents
         self.allowanceOutCents = flat.allowanceOutCents
+        self.allowanceToFundCents = flat.allowanceToFundCents
+        self.setAsideRemainingCents = flat.setAsideRemainingCents
         self.weekLocked = flat.weekLocked
         self.pendingRefundExcludedCents = flat.pendingRefundExcludedCents
         self.unlinkedExcessCents = flat.unlinkedExcessCents
@@ -697,7 +723,8 @@ public struct WeekResult: Equatable, Codable {
         weekStart: String, baseAvailableCents: Int, tempCents: Int,
         carriedDebtCents: Int, chargesCents: Int, availableCents: Int,
         weekLocked: Bool, pendingRefundExcludedCents: Int, unlinkedExcessCents: Int,
-        overrideCents: Int? = nil, debtPaymentCents: Int? = nil, weeklySetAsideCents: Int = 0, allowanceOutCents: Int = 0
+        overrideCents: Int? = nil, debtPaymentCents: Int? = nil, weeklySetAsideCents: Int = 0, allowanceOutCents: Int = 0,
+        allowanceToFundCents: Int? = nil, setAsideRemainingCents: Int? = nil
     ) {
         self.weekStart = weekStart
         self.baseAvailableCents = baseAvailableCents
@@ -709,6 +736,8 @@ public struct WeekResult: Equatable, Codable {
         self.availableCents = availableCents
         self.weeklySetAsideCents = weeklySetAsideCents
         self.allowanceOutCents = allowanceOutCents
+        self.allowanceToFundCents = allowanceToFundCents
+        self.setAsideRemainingCents = setAsideRemainingCents
         self.weekLocked = weekLocked
         self.pendingRefundExcludedCents = pendingRefundExcludedCents
         self.unlinkedExcessCents = unlinkedExcessCents
@@ -771,21 +800,53 @@ public struct WeekResult: Equatable, Codable {
         } else if hasDebt && debtPayment == nil {
             rows.append(WeekSheetRow(label: "Carried Debt", cents: carriedDebtCents, isDeduction: true))
         }
-        // Weekly set-aside (owner, Dec 2, 2026 — spec §3.9): the
-        // Allowance row is already net of it (compute-week), so it
-        // appears here as a deduction — otherwise the rows would
-        // not add up to Allowance.
-        if weeklySetAsideCents > 0 {
-            rows.append(WeekSheetRow(label: "Set Aside for \(fundName)", cents: weeklySetAsideCents, isDeduction: true))
-        }
-        // Allowance outflows (owner, Dec 2, 2026 — allowance as a
-        // funding source): a manual debt payment from the allowance
-        // plus a one-time transfer to the fund, both dated this
-        // week. The Allowance row is already net of them
-        // (compute-week), so they appear here as one deduction —
-        // otherwise the rows would not add up to Allowance.
-        if allowanceOutCents > 0 {
-            rows.append(WeekSheetRow(label: "From Allowance", cents: allowanceOutCents, isDeduction: true))
+        // Weekly set-aside, Model B (owner, Dec 3, 2026 — set-aside
+        // redesign, PR #153): the set-aside is the WEEKLY TARGET
+        // going to the fund — manual transfers count toward it, so
+        // the sheet shows ONE set-aside row for the target
+        // (`weekly_set_aside_cents`), with the already-moved amount
+        // (`allowance_to_fund_cents`) noted INSIDE it — not a
+        // second deduction. The row's value is the total deduction
+        // max(target, moved): it equals the target in the common
+        // case ($50 moved toward a $75 target), and the moved
+        // amount when the moves pass the target ($100 moved), so
+        // the rows always add up to the server's Available. The
+        // From Allowance row shows only the manual debt payments
+        // (allowanceOut − transfers), never the fund moves.
+        // The rows still add up: Base − Debt Payment − target −
+        // debtManual = Allowance (the server's Available). The
+        // Model B rows apply only when the server sends the
+        // transfers figure AND the week's set-aside is positive;
+        // otherwise the old Model A rows (Set Aside −setAside,
+        // From Allowance −allowanceOut) — which still add up under
+        // the old server's stacked math, and when the set-aside is
+        // off or $0 (the manual moves are just From Allowance).
+        if let transfers = allowanceToFundCents, weeklySetAsideCents > 0 {
+            let moved = min(max(transfers, 0), allowanceOutCents)
+            let target = max(weeklySetAsideCents, moved)
+            let detail = moved > 0 ? "\(MoneyFormat.formatCents(moved)) already moved" : nil
+            rows.append(WeekSheetRow(label: "Set Aside for \(fundName)", cents: target, isDeduction: true, detail: detail))
+            let debtManual = allowanceOutCents - moved
+            if debtManual > 0 {
+                rows.append(WeekSheetRow(label: "From Allowance", cents: debtManual, isDeduction: true))
+            }
+        } else {
+            // Weekly set-aside (owner, Dec 2, 2026 — spec §3.9): the
+            // Allowance row is already net of it (compute-week), so it
+            // appears here as a deduction — otherwise the rows would
+            // not add up to Allowance.
+            if weeklySetAsideCents > 0 {
+                rows.append(WeekSheetRow(label: "Set Aside for \(fundName)", cents: weeklySetAsideCents, isDeduction: true))
+            }
+            // Allowance outflows (owner, Dec 2, 2026 — allowance as a
+            // funding source): a manual debt payment from the allowance
+            // plus a one-time transfer to the fund, both dated this
+            // week. The Allowance row is already net of them
+            // (compute-week), so they appear here as one deduction —
+            // otherwise the rows would not add up to Allowance.
+            if allowanceOutCents > 0 {
+                rows.append(WeekSheetRow(label: "From Allowance", cents: allowanceOutCents, isDeduction: true))
+            }
         }
         // Owner, Dec 2, 2026 (reversing the Nov 25 "Allowance
         // first" call — the order read backwards: the derived
@@ -843,11 +904,17 @@ public struct WeekSheetRow: Equatable {
     /// stored cents stay positive — display only, the math is
     /// unchanged (audit H-P2-2).
     public let isDeduction: Bool
+    /// A muted subline under the label (owner, Dec 3, 2026 —
+    /// set-aside redesign, Model B): the already-moved amount
+    /// inside the set-aside row ("$50.00 already moved"). Nil on
+    /// every other row.
+    public let detail: String?
 
-    public init(label: String, cents: Int, isDeduction: Bool = false) {
+    public init(label: String, cents: Int, isDeduction: Bool = false, detail: String? = nil) {
         self.label = label
         self.cents = cents
         self.isDeduction = isDeduction
+        self.detail = detail
     }
 }
 
@@ -862,6 +929,8 @@ private struct WeekResultFlat: Decodable {
     let availableCents: Int
     let weeklySetAsideCents: Int
     let allowanceOutCents: Int
+    let allowanceToFundCents: Int?
+    let setAsideRemainingCents: Int?
     let weekLocked: Bool
     let pendingRefundExcludedCents: Int
     let unlinkedExcessCents: Int
@@ -877,6 +946,8 @@ private struct WeekResultFlat: Decodable {
         case availableCents = "available_cents"
         case weeklySetAsideCents = "weekly_set_aside_cents"
         case allowanceOutCents = "allowance_out_cents"
+        case allowanceToFundCents = "allowance_to_fund_cents"
+        case setAsideRemainingCents = "set_aside_remaining_cents"
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
@@ -901,6 +972,8 @@ private struct WeekResultFlat: Decodable {
         self.availableCents = try container.decode(Int.self, forKey: .availableCents)
         self.weeklySetAsideCents = try container.decodeIfPresent(Int.self, forKey: .weeklySetAsideCents) ?? 0
         self.allowanceOutCents = try container.decodeIfPresent(Int.self, forKey: .allowanceOutCents) ?? 0
+        self.allowanceToFundCents = try container.decodeIfPresent(Int.self, forKey: .allowanceToFundCents)
+        self.setAsideRemainingCents = try container.decodeIfPresent(Int.self, forKey: .setAsideRemainingCents)
         self.weekLocked = try container.decodeIfPresent(Bool.self, forKey: .weekLocked) ?? false
         self.pendingRefundExcludedCents = try container.decodeIfPresent(Int.self, forKey: .pendingRefundExcludedCents) ?? 0
         self.unlinkedExcessCents = try container.decodeIfPresent(Int.self, forKey: .unlinkedExcessCents) ?? 0
@@ -919,6 +992,8 @@ private struct WeekResultFlat: Decodable {
         self.availableCents = try container.decode(Int.self, forKey: .availableCents)
         self.weeklySetAsideCents = try container.decodeIfPresent(Int.self, forKey: .weeklySetAsideCents) ?? 0
         self.allowanceOutCents = try container.decodeIfPresent(Int.self, forKey: .allowanceOutCents) ?? 0
+        self.allowanceToFundCents = try container.decodeIfPresent(Int.self, forKey: .allowanceToFundCents)
+        self.setAsideRemainingCents = try container.decodeIfPresent(Int.self, forKey: .setAsideRemainingCents)
         self.weekLocked = try container.decodeIfPresent(Bool.self, forKey: .weekLocked) ?? false
         self.pendingRefundExcludedCents = try container.decodeIfPresent(Int.self, forKey: .pendingRefundExcludedCents) ?? 0
         self.unlinkedExcessCents = try container.decodeIfPresent(Int.self, forKey: .unlinkedExcessCents) ?? 0

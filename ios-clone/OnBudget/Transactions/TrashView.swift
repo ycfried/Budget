@@ -229,6 +229,9 @@ public struct TrashView: View {
             } message: { message in
                 Text(message)
             }
+            // Closed-week guard (owner, Dec 3, 2026 — v1): the
+            // confirm alert lives here too (same T-P2-1 rule).
+            .closedWeekGuardAlert(confirming: viewModel)
         }
         // iPad width (Nov 27, 2026 — owner: the 600pt column read
         // as a thin strip on iPad mini): the content now uses the

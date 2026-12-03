@@ -1071,6 +1071,11 @@ public struct TransactionActionsSheet: View {
         } message: { message in
             Text(message)
         }
+        // Closed-week guard (owner, Dec 3, 2026 — v1): the confirm
+        // alert lives here too (same T-P2-1 rule). Continue re-runs
+        // the stored mutation with confirm=true and the sheet
+        // dismisses on acceptance, like the mutation itself.
+        .closedWeekGuardAlert(confirming: viewModel, onConfirmed: onDismiss)
         .task {
             if transaction.originalPurchaseId != nil {
                 linkedSummary = await viewModel.linkedPurchaseSummary(for: transaction)

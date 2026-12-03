@@ -151,6 +151,15 @@ public struct TransactionsView: View {
             // alert attached to this parent never surfaces above a
             // presented sheet. Every `showAlert` call site originates
             // from one of those sheets.
+            // Closed-week guard (owner, Dec 3, 2026 — v1): the
+            // EXCEPTION to that rule — the guard alert IS attached
+            // here too, for the backstop only. A `closed_week`
+            // refusal can land after its sheet already dismissed
+            // (the optimistic reclassify fires the RPC in the
+            // background); with no sheet up, this is the surface
+            // that shows it. While a sheet is up, the sheet's own
+            // attachment wins.
+            .closedWeekGuardAlert(confirming: viewModel)
             .onChange(of: searchText) { _, new in
                 viewModel.applySearch(new)
             }

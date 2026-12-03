@@ -586,6 +586,11 @@ public struct SpendingAllowanceSection: View {
     /// column, so the two can never disagree.
     @State private var setAsideText = ""
     @State private var setAsideError: String?
+    /// The set-aside on/off selection (owner, Dec 3, 2026 —
+    /// set-aside redesign, Model B): the pending mode, synced from
+    /// the stored mode by syncSetAsideField — it only becomes the
+    /// stored mode on Apply.
+    @State private var setAsideOnSelection = true
     /// Per-field explanations (owner, Nov 25, 2026): each label
     /// carries a small blue ⓘ that shows a short plain-language
     /// alert — the same pattern as CharityIncomeForm. No inline
@@ -651,8 +656,79 @@ public struct SpendingAllowanceSection: View {
     }
 
     private var setAsideDiffers: Bool {
-        guard let pending = setAsideCents, let saved = savedSetAside else { return false }
-        return pending != saved
+        let amountDiffers: Bool
+        if let pending = setAsideCents, let saved = savedSetAside {
+            amountDiffers = pending != saved
+        } else {
+            amountDiffers = false
+        }
+        // Owner, Dec 3, 2026 — set-aside redesign, Model B: a mode
+        // flip is a change too, even when the amount is untouched.
+        return amountDiffers || setAsideOnSelection != viewModel.weeklySetAsideOn
+    }
+
+    /// This week's set-aside status (owner, Dec 3, 2026 — set-aside
+    /// redesign, Model B): the target, what already moved, and what
+    /// is still to come at the close — so the weekly amount reads
+    /// as a TARGET the manual moves count toward, not a second
+    /// deduction. When OFF, the saved amount stays saved, just
+    /// paused. The figures come from the week's compute-week
+    /// response (PR #153): the target is the week's snapshot
+    /// (`weekly_set_aside_cents`), the moved amount is
+    /// `allowance_to_fund_cents`, the top-up still to come is
+    /// `set_aside_remaining_cents`. On an older server the new
+    /// fields are nil and the line reads the target alone, never a
+    /// wrong "nothing moved".
+    private var setAsideStatusLine: String? {
+        guard let saved = savedSetAside else { return nil }
+        // OFF only when the stored mode is off AND this week's
+        // snapshot is not still on: a mid-week flip leaves this
+        // week's target in place (future-weeks-only), so a stored
+        // OFF with a $75 week target still shows this week as on.
+        // While the week has not loaded, the target reads as 0 and
+        // the stored mode decides — the OFF line is right.
+        let weekStillOn = (viewModel.debtWeek?.weeklySetAsideCents ?? 0) > 0
+        if !viewModel.weeklySetAsideOn && !weekStillOn {
+            return saved > 0
+                ? "Off — nothing is set aside automatically. The \(MoneyFormat.formatCents(saved)) stays saved."
+                : "Off — nothing is set aside automatically."
+        }
+        // This week's target is the week's snapshot — the amount
+        // locked when the week started — falling back to the saved
+        // amount while the week has not loaded yet.
+        let target = viewModel.debtWeek?.weeklySetAsideCents ?? saved
+        guard let movedRaw = viewModel.debtWeek?.allowanceToFundCents else {
+            return "\(MoneyFormat.formatCents(target)) target each week."
+        }
+        let moved = max(movedRaw, 0)
+        // The remaining top-up straight from the server (PR #153's
+        // set_aside_remaining_cents); on an older server it is nil
+        // and the line computes the same max(0, target − moved).
+        let remaining = viewModel.debtWeek?.setAsideRemainingCents ?? max(target - moved, 0)
+        if moved > 0 {
+            return "\(MoneyFormat.formatCents(target)) target, \(MoneyFormat.formatCents(moved)) already moved, \(MoneyFormat.formatCents(remaining)) more at the close."
+        }
+        return "\(MoneyFormat.formatCents(target)) target each week — nothing moved yet this week."
+    }
+
+    /// The takes-effect line (owner, Dec 3, 2026 — "Should be
+    /// indicated when setting it"): shown while the pending amount
+    /// or mode differs from the saved values. The change takes
+    /// effect from NEXT week — this week's amount is locked when
+    /// the week starts and never moves mid-week — so the line
+    /// names what this week keeps.
+    private var setAsideTakesEffectLine: String? {
+        guard setAsideDiffers, let saved = savedSetAside else { return nil }
+        if !setAsideOnSelection {
+            if viewModel.weeklySetAsideOn {
+                return "Takes effect next week — this week's \(MoneyFormat.formatCents(saved)) still goes to \(viewModel.fundName)."
+            }
+            return "Saved — this week stays off."
+        }
+        if !viewModel.weeklySetAsideOn {
+            return "Takes effect next week — this week nothing is set aside automatically."
+        }
+        return "Takes effect next week — this week's amount stays \(MoneyFormat.formatCents(saved))."
     }
 
     /// The live portion line (owner, Dec 2, 2026): at the moment of
@@ -669,6 +745,12 @@ public struct SpendingAllowanceSection: View {
         let base = pendingCents ?? savedBase
         let setAside = setAsideCents ?? savedSetAside
         guard let base, let setAside else { return nil }
+        // Owner, Dec 3, 2026 — set-aside redesign, Model B: when
+        // the pending selection is OFF, nothing comes off the
+        // allowance — the amount stays saved, paused.
+        if !setAsideOnSelection {
+            return "Nothing is set aside — the full \(MoneyFormat.formatCents(base)) is left to spend each week."
+        }
         if setAside > base {
             return "Of your \(MoneyFormat.formatCents(base)) allowance, \(MoneyFormat.formatCents(setAside)) goes to \(viewModel.fundName) — that's \(MoneyFormat.formatCents(setAside - base)) more than the allowance."
         }
@@ -711,6 +793,7 @@ public struct SpendingAllowanceSection: View {
         .onChange(of: savedBase) { _, _ in syncField() }
         .onChange(of: savedThreshold) { _, _ in syncThresholdField() }
         .onChange(of: savedSetAside) { _, _ in syncSetAsideField() }
+        .onChange(of: viewModel.weeklySetAsideOn) { _, _ in syncSetAsideField() }
         .appConfirmDialog(item: $confirmChange) { change in
             let message: String
             if let old = change.oldCents {
@@ -798,6 +881,7 @@ public struct SpendingAllowanceSection: View {
         if let saved = savedSetAside {
             setAsideText = String(format: "%.2f", Double(saved) / 100)
         }
+        setAsideOnSelection = viewModel.weeklySetAsideOn
     }
 
     /// The large-purchase threshold editor (Nov 16, 2026): the same
@@ -887,12 +971,36 @@ public struct SpendingAllowanceSection: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("About the amount set aside")
             }
+            // The on/off picker (owner, Dec 3, 2026 — set-aside
+            // redesign, Model B): the same SquarishPicker pattern
+            // as the debt rule's mode picker, above the field like
+            // the debt rule. Off pauses the automatic amount — the
+            // amount stays saved, and manual moves still work. The
+            // field below stays editable while off (no greyed-out
+            // fields) and Apply saves amount + mode together.
+            SquarishPicker(
+                [(true, "On"), (false, "Off")],
+                selection: $setAsideOnSelection,
+                minHeight: 52
+            )
             HStack(spacing: 10) {
                 DollarTextField(text: $setAsideText, placeholder: "0.00", maxWidth: .infinity, minHeight: 52)
                 FundsEditorPrimaryButton("Apply") {
                     setAsideSaveTapped()
                 }
                 .frame(minHeight: 52)
+            }
+            // This week's status (owner, Dec 3, 2026 — Model B):
+            // the target and what already moved toward it, so the
+            // amount reads as a target, not a second deduction.
+            if let line = setAsideStatusLine {
+                FundsMuted(line)
+            }
+            // The takes-effect line (owner, Dec 3, 2026 — "Should
+            // be indicated when setting it"): only while the
+            // pending amount or mode differs from the saved values.
+            if let line = setAsideTakesEffectLine {
+                FundsMuted(line)
             }
             // The live portion line (owner, Dec 2, 2026) replaces
             // the old "Comes off the weekly allowance…" helper: it
@@ -915,7 +1023,7 @@ public struct SpendingAllowanceSection: View {
         .alert(TitleCase.apply(to: "Set Aside for \(viewModel.fundName)"), isPresented: $showingSetAsideInfo) {
             Button("OK") {}
         } message: {
-            Text("This amount comes off your weekly allowance each week and goes to \(viewModel.fundName). Set it here or in the Calculator — it is the same amount.")
+            Text("This amount comes off your weekly allowance each week and goes to \(viewModel.fundName). Set it here or in the Calculator — it is the same amount. Turn it off to pause it — the amount stays saved. A change takes effect from next week; this week's amount stays as it is.")
         }
     }
 
@@ -930,7 +1038,7 @@ public struct SpendingAllowanceSection: View {
         }
         setAsideError = nil
         Task {
-            if await viewModel.saveWeeklySetAside(cents) {
+            if await viewModel.saveWeeklySetAside(cents, modeOn: setAsideOnSelection) {
                 viewModel.toast = Toast(message: "\(viewModel.fundName) amount saved.", kind: .success)
             }
         }

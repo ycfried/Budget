@@ -204,6 +204,67 @@ public enum MoneyFormat {
         return dateString(from: startOfWeek)
     }
 
+    /// The Sunday starting the week containing `dateString`
+    /// (`YYYY-MM-DD`) — the week a transaction dated that day
+    /// belongs to (owner, Dec 3, 2026 — closed-week guard, v1).
+    /// Pure calendar-date arithmetic on a UTC calendar: the date is
+    /// a local calendar date, not an instant, so its own weekday is
+    /// the one that counts (a New York calendar on the parsed
+    /// midnight-UTC instant would read the previous evening).
+    public static func sunday(for dateString: String) -> String? {
+        guard let date = date(from: dateString) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        calendar.firstWeekday = 1
+        let startOfWeek = calendar.date(
+            from: calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: date)
+        ) ?? date
+        return dateString(from: startOfWeek)
+    }
+
+    /// The Saturday ending the week starting `weekStart`
+    /// (`YYYY-MM-DD`) — Sunday + 6 days.
+    public static func weekEnd(for weekStart: String) -> String? {
+        guard let start = date(from: weekStart) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        guard let end = calendar.date(byAdding: .day, value: 6, to: start) else { return nil }
+        return dateString(from: end)
+    }
+
+    /// The compact week range for the closed-week guard copy
+    /// (owner, Dec 3, 2026 — v1): "Nov 15–21" when the week sits
+    /// in one month, "Nov 29–Dec 5" across months. Nil when the
+    /// week start does not parse.
+    public static func weekRangeLabel(weekStart: String) -> String? {
+        guard let start = date(from: weekStart), let end = weekEnd(for: weekStart), let endDate = date(from: end) else { return nil }
+        let monthFormatter = DateFormatter()
+        monthFormatter.locale = Locale(identifier: "en_US_POSIX")
+        monthFormatter.dateFormat = "MMM"
+        monthFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        let startMonth = monthFormatter.string(from: start)
+        let endMonth = monthFormatter.string(from: endDate)
+        let startDay = calendar.component(.day, from: start)
+        let endDay = calendar.component(.day, from: endDate)
+        if startMonth == endMonth {
+            return "\(startMonth) \(startDay)–\(endDay)"
+        }
+        return "\(startMonth) \(startDay)–\(endMonth) \(endDay)"
+    }
+
+    /// Whether the week starting `weekStart` is locked (owner,
+    /// Dec 3, 2026 — closed-week guard, v1): the server's rule
+    /// (`v_cur_week > v_tx_week + 35`) — the current Sunday is
+    /// more than 35 days past the week's Sunday. Locked weeks keep
+    /// their existing refused behaviour; the guard never offers
+    /// Continue on one.
+    public static func isWeekLocked(weekStart: String) -> Bool {
+        guard let days = daysBetween(weekStart, currentSundayNY()) else { return false }
+        return days > 35
+    }
+
     /// The `count` consecutive Sundays starting at `firstSunday`
     /// (`YYYY-MM-DD`), for the Temporary Allowance preview + loop.
     /// Clamped to 1...4 weeks (owner, Nov 4).

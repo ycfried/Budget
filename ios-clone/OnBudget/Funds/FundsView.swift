@@ -488,6 +488,9 @@ public struct FundsView: View {
         } message: {
             Text(viewModel.alertMessage ?? "")
         }
+        // Closed-week guard (owner, Dec 3, 2026 — v1): the confirm
+        // alert lives here next to the failure alert.
+        .closedWeekGuardAlert(confirming: viewModel)
         // Rename popup (build 37 — fund rename, owner Nov 16,
         // 2026; build 41 — it is now the combined edit sheet: the
         // pencil opens it for the name AND the icon; build 43,
@@ -3472,6 +3475,23 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// unchanged field from a new one. Nil until the first Apply
     /// or refresh — an unknown server value always saves.
     @State private var lastSetAsideSyncedCents: Int? = nil
+    /// The last set-aside MODE written through to the server
+    /// (owner, Dec 3, 2026 — set-aside redesign, Model B): the
+    /// same "already" role as the cents above, for the on/off
+    /// switch. Nil until the first Apply or refresh — an unknown
+    /// server mode always saves.
+    @State private var lastSetAsideSyncedOn: Bool? = nil
+    /// The set-aside on/off selection (owner, Dec 3, 2026 —
+    /// Model B): the pending mode, synced from the server by
+    /// refreshSetAsideFromServer — it only becomes the stored
+    /// mode on Apply. The suggestion previews live from it, like
+    /// the typed amount.
+    @State private var setAsideOnSelection = true
+    /// True once the user has flipped the set-aside on/off switch
+    /// since the sheet opened — a background server refresh never
+    /// clobbers a flipped selection (see
+    /// `refreshSetAsideFromServer`).
+    @State private var setAsideModeEdited = false
     /// True once the user has typed in the set-aside field since
     /// the sheet opened — a background server refresh never
     /// clobbers a typed value (see `refreshSetAsideFromServer`).
@@ -3633,7 +3653,7 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// never clobbered by a background fetch. Best-effort: a failed
     /// fetch leaves the local value in place.
     private func refreshSetAsideFromServer() async {
-        guard !setAsideEdited else { return }
+        guard !setAsideEdited, !setAsideModeEdited else { return }
         do {
             let serverCents = try await viewModel.context.client.postgrest.householdWeeklySetAsideCents(householdId: householdId)
             // Record the fetched server value even when it already
@@ -3643,6 +3663,15 @@ public struct WeeklyBudgetCalculatorContent: View {
             // it nil on the common first-open path, so Apply would
             // have "saved" an unchanged amount.
             lastSetAsideSyncedCents = serverCents
+            // The mode rides the same refresh (owner, Dec 3, 2026
+            // — set-aside redesign, Model B): a missing column
+            // (migration not yet applied) leaves the selection at
+            // its default ON — never a failed Calculator.
+            if let serverMode = try? await viewModel.context.client.postgrest.householdWeeklySetAsideMode(householdId: householdId) {
+                let on = serverMode != "off"
+                lastSetAsideSyncedOn = on
+                setAsideOnSelection = on
+            }
             guard !setAsideEdited, serverCents != weeklySavingsCents else { return }
             weeklySavingsText = String(format: "%.2f", Double(serverCents) / 100.0)
         } catch {
@@ -3658,9 +3687,10 @@ public struct WeeklyBudgetCalculatorContent: View {
     // kept back; then the weekly set-aside for Extra Spending and
     // the planned weekly Savings both come off (owner, Dec 1, 2026
     // — the set-aside feeds a spending fund; Dec 2, 2026 — FIX 7:
-    // the Savings plan is planning-only, no pot on the app). (The old
-    // ÷ 4.33 divisor read $36.95/wk for $160/mo instead of $36.92
-    // — owner, Nov 26, 2026.)
+    // the Savings plan is planning-only, no pot on the app; Dec 3,
+    // 2026 — Model B: the set-aside comes off only when it is ON).
+    // (The old ÷ 4.33 divisor read $36.95/wk for $160/mo instead
+    // of $36.92 — owner, Nov 26, 2026.)
     // Household-size scaling
     // (assumption, build 43 — the V2 plan says size scales "only
     // the variable week-to-week part" without giving the factor):
@@ -3728,7 +3758,14 @@ public struct WeeklyBudgetCalculatorContent: View {
     }
 
     private var suggestedWeeklyCents: Int {
-        Int((Double(weeklyBeforeHoldbackCents) * (1.0 - holdbackPercent / 100.0)).rounded()) - weeklySavingsCents - savingsPlanCents
+        // Owner, Dec 3, 2026 — set-aside redesign, Model B: the
+        // set-aside comes off only when it is ON — and the
+        // suggestion previews live from the PENDING selection, like
+        // the typed amount, so flipping it off shows the higher
+        // suggestion at once. The stored mode only changes on
+        // Apply.
+        let setAside = setAsideOnSelection ? weeklySavingsCents : 0
+        return Int((Double(weeklyBeforeHoldbackCents) * (1.0 - holdbackPercent / 100.0)).rounded()) - setAside - savingsPlanCents
     }
 
     private var perPersonCents: Int {
@@ -3897,13 +3934,14 @@ public struct WeeklyBudgetCalculatorContent: View {
         }
         .onChange(of: charityText) { _, _ in save() }
         .onChange(of: weeklySavingsText) { _, _ in setAsideEdited = true; save() }
+        .onChange(of: setAsideOnSelection) { _, _ in setAsideModeEdited = true }
         .onChange(of: lifestyle) { _, _ in save() }
         .onChange(of: customHoldbackText) { _, _ in save() }
         .onChange(of: householdSize) { _, _ in save() }
         .alert(TitleCase.apply(to: "Weekly Allowance Calculator"), isPresented: $showFormulaInfo) {
             Button("OK") {}
         } message: {
-            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the lifestyle holdback is kept back, then the amount you set aside for \(fundName) each week comes off, and the amount you plan to save each week. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
+            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the lifestyle holdback is kept back, then the amount you set aside for \(fundName) each week comes off (when it is on), and the amount you plan to save each week. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
         }
     }
 
@@ -4711,6 +4749,16 @@ public struct WeeklyBudgetCalculatorContent: View {
             // button is never greyed out (standing rule): a tap
             // with no change shows the "already the amount"
             // message in the error box, like the Funds page.
+            // Owner, Dec 3, 2026 — set-aside redesign, Model B:
+            // the on/off picker, above the field like the Funds
+            // page. Off pauses the automatic amount — the amount
+            // stays saved, the suggestion stops subtracting it, and
+            // manual moves still work. Apply saves amount + mode.
+            SquarishPicker(
+                [(true, "On"), (false, "Off")],
+                selection: $setAsideOnSelection,
+                minHeight: 48
+            )
             HStack(spacing: 10) {
                 DollarTextField(text: $weeklySavingsText, placeholder: "0.00", maxWidth: .infinity, minHeight: 48)
                 FundsEditorPrimaryButton("Apply") {
@@ -4718,8 +4766,16 @@ public struct WeeklyBudgetCalculatorContent: View {
                 }
                 .frame(minHeight: 48)
             }
-            if weeklySavingsCents > 0 {
+            if setAsideOnSelection, weeklySavingsCents > 0 {
                 FundsMuted("\(MoneyFormat.formatCents(weeklySavingsCents)) comes off the suggested allowance each week and goes to \(fundName).")
+            } else if !setAsideOnSelection {
+                FundsMuted("Off — nothing comes off the suggested allowance. The amount stays saved.")
+            }
+            // The takes-effect line (owner, Dec 3, 2026 — "Should
+            // be indicated when setting it"): only while the
+            // pending amount or mode differs from the synced values.
+            if let line = calculatorSetAsideTakesEffectLine {
+                FundsMuted(line)
             }
             if let setAsideError {
                 FundsErrorBox(setAsideError)
@@ -4727,13 +4783,38 @@ public struct WeeklyBudgetCalculatorContent: View {
         }
     }
 
+    /// The Calculator's takes-effect line (owner, Dec 3, 2026):
+    /// the same next-week rule as the Funds page's editor, against
+    /// the Calculator's own synced values. This week's amount is
+    /// locked when the week starts; a change applies from next
+    /// week, so the line names what this week keeps.
+    private var calculatorSetAsideTakesEffectLine: String? {
+        guard let syncedCents = lastSetAsideSyncedCents, let syncedOn = lastSetAsideSyncedOn else { return nil }
+        let amountDiffers = weeklySavingsCents != syncedCents
+        let modeDiffers = setAsideOnSelection != syncedOn
+        guard amountDiffers || modeDiffers else { return nil }
+        if !setAsideOnSelection {
+            if syncedOn {
+                return "Takes effect next week — this week's \(MoneyFormat.formatCents(syncedCents)) still goes to \(fundName)."
+            }
+            return "Saved — this week stays off."
+        }
+        if !syncedOn {
+            return "Takes effect next week — this week nothing is set aside automatically."
+        }
+        return "Takes effect next week — this week's amount stays \(MoneyFormat.formatCents(syncedCents))."
+    }
+
     /// Apply for the Calculator set-aside (owner, Dec 2, 2026 —
-    /// FIX 5): the Funds page's setAsideSaveTapped, adapted —
-    /// empty means $0 here (the field's own rule, unlike the
-    /// Funds page where empty is not 0), so only an unparseable
-    /// or negative amount is invalid. A failed server write also
-    /// lands in the error box (the view model fires its own error
-    /// toast too); a success records the synced cents and toasts.
+    /// FIX 5; Dec 3, 2026 — set-aside redesign, Model B: the mode
+    /// rides the same Apply): the Funds page's setAsideSaveTapped,
+    /// adapted — empty means $0 here (the field's own rule, unlike
+    /// the Funds page where empty is not 0), so only an unparseable
+    /// or negative amount is invalid. The "already" guard covers
+    /// amount AND mode — a tap with no change in either shows the
+    /// message. A failed server write also lands in the error box
+    /// (the view model fires its own error toast too); a success
+    /// records the synced cents AND mode and toasts.
     private func setAsideSaveTapped() {
         let trimmed = weeklySavingsText.trimmingCharacters(in: .whitespacesAndNewlines)
         let cents: Int
@@ -4745,14 +4826,15 @@ public struct WeeklyBudgetCalculatorContent: View {
             setAsideError = "Enter a valid amount."
             return
         }
-        guard lastSetAsideSyncedCents != cents else {
+        guard lastSetAsideSyncedCents != cents || lastSetAsideSyncedOn != setAsideOnSelection else {
             setAsideError = "That is already the amount set aside for \(fundName)."
             return
         }
         setAsideError = nil
         Task {
-            if await viewModel.saveWeeklySetAside(cents) {
+            if await viewModel.saveWeeklySetAside(cents, modeOn: setAsideOnSelection) {
                 lastSetAsideSyncedCents = cents
+                lastSetAsideSyncedOn = setAsideOnSelection
                 viewModel.toast = Toast(message: "Extra Spending amount saved.", kind: .success)
             } else {
                 setAsideError = "Couldn't save the amount — try again."

@@ -44,7 +44,7 @@ import OnBudgetKit
 /// shown rows only (see `TransactionFilters.shownTotal`).
 @MainActor
 @Observable
-public final class TransactionsViewModel {
+public final class TransactionsViewModel: ClosedWeekConfirming {
 
     // MARK: - Identity (supplied by the app shell — Auth/Home own them)
 
@@ -410,6 +410,61 @@ public final class TransactionsViewModel {
     /// popup from this and calls `forceRestore(_:)` on confirm.
     /// Nil means no popup. Dismissing the popup nils this.
     public var pendingForceRestoreTransaction: Transaction?
+
+    /// Closed-week confirm awaiting the admin's answer (owner,
+    /// Dec 3, 2026 — closed-week guard, v1): set by a guarded
+    /// mutation's pre-check (or the `closed_week` backstop) when
+    /// the row's week is closed. TransactionsView, the Actions
+    /// sheet and TrashView each render the native alert from this
+    /// (T-P2-1: the alert must live on the presenting surface);
+    /// Continue calls `confirmClosedWeek()`, Cancel nils this.
+    public var pendingClosedWeek: ClosedWeekConfirm?
+
+    // MARK: - Closed-week guard (owner, Dec 3, 2026 — v1)
+
+    /// The pre-check for one row: its closed week, if any. Nil
+    /// when the week is open, unclosed, or locked.
+    private func closedWeekFor(_ transaction: Transaction) async -> ClosedWeek? {
+        await closedWeek(for: transaction.date, householdId: householdId, postgrest: client.postgrest)
+    }
+
+    /// The `closed_week` backstop: the server refused the RPC (race
+    /// / no pre-check). Trust the server's verdict and store the
+    /// pending confirm from the row's own week — no second read.
+    /// Returns true when it handled the error (the caller must NOT
+    /// also fail() — the alert is the feedback); false for any
+    /// other error.
+    private func handleClosedWeek(_ error: Error, transaction: Transaction, mutation: ClosedWeekMutation) -> Bool {
+        guard let error as? OnBudgetError, case .closedWeek = error,
+              let weekStart = MoneyFormat.sunday(for: transaction.date) else { return false }
+        pendingClosedWeek = ClosedWeekConfirm(week: ClosedWeek(weekStart: weekStart), mutation: mutation)
+        return true
+    }
+
+    public func confirmClosedWeek() async -> Bool {
+        guard let pending = pendingClosedWeek else { return false }
+        pendingClosedWeek = nil
+        switch pending.mutation {
+        case .reclassify(let transaction, let kind, let reason):
+            return await reclassify(transaction, to: kind, reason: reason, confirmClosedWeek: true)
+        case .exclude(let transaction, let reason):
+            return await exclude(transaction, reason: reason, confirmClosedWeek: true)
+        case .delete(let transaction, let reason):
+            return await delete(transaction, reason: reason, confirmClosedWeek: true)
+        case .restore(let transaction):
+            return await restore(transaction, confirmClosedWeek: true)
+        case .linkRefund(let refund, let purchase):
+            return await linkRefund(refund, to: purchase, confirmClosedWeek: true)
+        case .unlinkRefund(let refund):
+            return await unlinkRefund(refund, confirmClosedWeek: true)
+        case .restoreResolvedDuplicate:
+            // Produced only by the Funds view model, never here.
+            return false
+        case .resolveDuplicate:
+            // Produced only by the Funds view model, never here.
+            return false
+        }
+    }
 
     public let toastManager = ToastManager()
 
@@ -1575,7 +1630,7 @@ public final class TransactionsViewModel {
     /// on return). On failure the local kind reverts, the
     /// authoritative list reloads, and the existing failure
     /// path fires (error toast on the main page + alert).
-    public func reclassify(_ transaction: Transaction, to kind: TransactionKind, reason: String) async -> Bool {
+    public func reclassify(_ transaction: Transaction, to kind: TransactionKind, reason: String, confirmClosedWeek: Bool = false) async -> Bool {
         guard isAdmin else {
             showAlert(title: "Admin Only", message: "Only the admin can reclassify transactions.")
             return false
@@ -1583,18 +1638,30 @@ public final class TransactionsViewModel {
         if kind == .charity {
             return await markAsCharity(transaction)
         }
+        // Closed-week guard (owner, Dec 3, 2026 — v1): before any
+        // optimistic update — a closed week shows the confirm
+        // alert and the sheet stays open (false). The charity route
+        // above is NOT guarded (its own RPC, not in v1).
+        if !confirmClosedWeek, let closed = await closedWeekFor(transaction) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .reclassify(transaction: transaction, kind: kind, reason: reason))
+            return false
+        }
         let previousKind = transaction.kind
         applyLocalKind(kind, to: transaction.id)
         confirm("Transaction reclassified.", kind: .success)
         Task {
             do {
-                try await client.rpcs.reclassifyTransaction(txnId: transaction.id, newKind: kind, reason: reason)
+                try await client.rpcs.reclassifyTransaction(txnId: transaction.id, newKind: kind, reason: reason, pConfirmClosedWeek: confirmClosedWeek)
                 onWeekMathChanged?()
                 await reloadAfterMutation()
             } catch let error as OnBudgetError {
                 applyLocalKind(previousKind, to: transaction.id)
-                fail(title: "Could Not Reclassify", message: error.displayMessage)
-                await reloadAfterMutation()
+                if handleClosedWeek(error, transaction: transaction, mutation: .reclassify(transaction: transaction, kind: kind, reason: reason)) {
+                    await reloadAfterMutation()
+                } else {
+                    fail(title: "Could Not Reclassify", message: error.displayMessage)
+                    await reloadAfterMutation()
+                }
             } catch {
                 applyLocalKind(previousKind, to: transaction.id)
                 fail(title: "Could Not Reclassify", message: OnBudgetError.displayMessage(for: error))
@@ -1943,9 +2010,17 @@ public final class TransactionsViewModel {
     /// Delete (live.js:3942-3970): hand-written rows delete
     /// permanently; bank/email/file rows move to Trash (never a true
     /// erase — the bank would re-sync them).
-    public func delete(_ transaction: Transaction, reason: String) async -> Bool {
+    public func delete(_ transaction: Transaction, reason: String, confirmClosedWeek: Bool = false) async -> Bool {
         guard isAdmin else {
             showAlert(title: "Admin Only", message: "Only the admin can delete transactions.")
+            return false
+        }
+        // Closed-week guard (owner, Dec 3, 2026 — v1): only the
+        // exclude path (bank/email/file rows) is guarded — a
+        // hand-written row's permanent delete is a different RPC,
+        // not in v1.
+        if transaction.source != .manual, !confirmClosedWeek, let closed = await closedWeekFor(transaction) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .delete(transaction: transaction, reason: reason))
             return false
         }
         do {
@@ -1953,13 +2028,14 @@ public final class TransactionsViewModel {
                 try await client.rpcs.deleteTransaction(pTransactionId: transaction.id)
                 confirm("Transaction deleted.", kind: .success)
             } else {
-                try await client.rpcs.excludeTransaction(txnId: transaction.id, reason: reason)
+                try await client.rpcs.excludeTransaction(txnId: transaction.id, reason: reason, pConfirmClosedWeek: confirmClosedWeek)
                 confirm("Moved to trash bin.", kind: .success)
             }
             onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
+            if handleClosedWeek(error, transaction: transaction, mutation: .delete(transaction: transaction, reason: reason)) { return false }
             fail(title: "Could Not Delete", message: error.displayMessage)
             return false
         } catch {
@@ -1976,18 +2052,24 @@ public final class TransactionsViewModel {
     /// 35-day lock) — the kind stays what it is and the merchant
     /// stays visible. A hand-entered row is excluded the same way
     /// (to Trash, restorable), not permanently deleted.
-    public func exclude(_ transaction: Transaction, reason: String) async -> Bool {
+    public func exclude(_ transaction: Transaction, reason: String, confirmClosedWeek: Bool = false) async -> Bool {
         guard isAdmin else {
             showAlert(title: "Admin Only", message: "Only the admin can exclude transactions.")
             return false
         }
+        // Closed-week guard (owner, Dec 3, 2026 — v1).
+        if !confirmClosedWeek, let closed = await closedWeekFor(transaction) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .exclude(transaction: transaction, reason: reason))
+            return false
+        }
         do {
-            try await client.rpcs.excludeTransaction(txnId: transaction.id, reason: reason)
+            try await client.rpcs.excludeTransaction(txnId: transaction.id, reason: reason, pConfirmClosedWeek: confirmClosedWeek)
             confirm("Transaction excluded.", kind: .success)
             onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
+            if handleClosedWeek(error, transaction: transaction, mutation: .exclude(transaction: transaction, reason: reason)) { return false }
             fail(title: "Could Not Exclude", message: error.displayMessage)
             return false
         } catch {
@@ -2010,7 +2092,7 @@ public final class TransactionsViewModel {
     /// alert flashed first. The error-driven fallback below covers
     /// only stale data (a snapshot present at load, gone by the
     /// time the server looks).
-    public func restore(_ transaction: Transaction) async -> Bool {
+    public func restore(_ transaction: Transaction, confirmClosedWeek: Bool = false) async -> Bool {
         guard isAdmin else {
             showAlert(title: "Admin Only", message: "Only the admin can restore transactions.")
             return false
@@ -2019,8 +2101,15 @@ public final class TransactionsViewModel {
             pendingForceRestoreTransaction = transaction
             return false
         }
+        // Closed-week guard (owner, Dec 3, 2026 — v1): after the
+        // force-restore pre-check above (a row with no snapshot
+        // takes that path, never this one).
+        if !confirmClosedWeek, let closed = await closedWeekFor(transaction) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .restore(transaction: transaction))
+            return false
+        }
         do {
-            try await client.rpcs.restoreTransaction(txnId: transaction.id)
+            try await client.rpcs.restoreTransaction(txnId: transaction.id, pConfirmClosedWeek: confirmClosedWeek)
             await appendAudit(
                 action: "Transaction restored",
                 detail: "\(TransactionFormatting.displayMerchant(transaction.merchant)) returned to the week."
@@ -2030,6 +2119,7 @@ public final class TransactionsViewModel {
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
+            if handleClosedWeek(error, transaction: transaction, mutation: .restore(transaction: transaction)) { return false }
             if case .cannotRestore = error {
                 pendingForceRestoreTransaction = transaction
                 return false
@@ -2117,18 +2207,26 @@ public final class TransactionsViewModel {
         }
     }
 
-    public func linkRefund(_ refund: Transaction, to purchase: Transaction) async -> Bool {
+    public func linkRefund(_ refund: Transaction, to purchase: Transaction, confirmClosedWeek: Bool = false) async -> Bool {
         guard isAdmin else {
             showAlert(title: "Admin Only", message: "Only the admin can link refunds.")
             return false
         }
+        // Closed-week guard (owner, Dec 3, 2026 — v1): the REFUND's
+        // week — the link nets the refund against the week it is
+        // dated in.
+        if !confirmClosedWeek, let closed = await closedWeekFor(refund) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .linkRefund(refund: refund, purchase: purchase))
+            return false
+        }
         do {
-            _ = try await client.rpcs.linkRefund(pRefundId: refund.id, pPurchaseId: purchase.id)
+            _ = try await client.rpcs.linkRefund(pRefundId: refund.id, pPurchaseId: purchase.id, pConfirmClosedWeek: confirmClosedWeek)
             confirm("Refund linked to its purchase.", kind: .success)
             onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
+            if handleClosedWeek(error, transaction: refund, mutation: .linkRefund(refund: refund, purchase: purchase)) { return false }
             fail(title: "Could Not Link Refund", message: error.displayMessage)
             return false
         } catch {
@@ -2140,18 +2238,25 @@ public final class TransactionsViewModel {
     /// Unlink a refund (live.js:3862-3875). The server refuses when a
     /// restoration entry already exists ("already restored") — that
     /// refusal surfaces verbatim.
-    public func unlinkRefund(_ refund: Transaction) async -> Bool {
+    public func unlinkRefund(_ refund: Transaction, confirmClosedWeek: Bool = false) async -> Bool {
         guard isAdmin else {
             showAlert(title: "Admin Only", message: "Only the admin can unlink refunds.")
             return false
         }
+        // Closed-week guard (owner, Dec 3, 2026 — v1): the REFUND's
+        // week — unlinking nets it against the week it is dated in.
+        if !confirmClosedWeek, let closed = await closedWeekFor(refund) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .unlinkRefund(refund: refund))
+            return false
+        }
         do {
-            try await client.rpcs.unlinkRefund(pRefundId: refund.id)
+            try await client.rpcs.unlinkRefund(pRefundId: refund.id, pConfirmClosedWeek: confirmClosedWeek)
             confirm("Refund unlinked.", kind: .success)
             onWeekMathChanged?()
             await reloadAfterMutation()
             return true
         } catch let error as OnBudgetError {
+            if handleClosedWeek(error, transaction: refund, mutation: .unlinkRefund(refund: refund)) { return false }
             fail(title: "Could Not Unlink Refund", message: error.displayMessage)
             return false
         } catch {

@@ -1,0 +1,171 @@
+import Foundation
+import SwiftUI
+import OnBudgetKit
+
+// MARK: - Closed-week guard (owner, Dec 3, 2026 — v1)
+//
+// Changing a transaction in a week that already closed ripples through
+// the week-close walk into today's debt and spending balances, so a
+// guarded mutation on a closed week asks first instead of applying
+// silently. Confirm-first, NOT a hard block — legitimate fixes (the
+// Tidewater re-tag) stay possible. The open (current) week is never
+// guarded; locked weeks (35-day rule) keep their existing refused
+// behaviour — the guard never offers Continue on one.
+//
+// The flow, per mutation: the view model pre-checks the row's week
+// (a `week_closes` row exists for it) BEFORE any optimistic update
+// or toast. Closed → it stores a `ClosedWeekConfirm` and returns
+// false (the sheet stays open); the view renders the native alert
+// from that state. Continue → `confirmClosedWeek()` re-runs the
+// stored mutation with `p_confirm_closed_week=true`. Cancel → the
+// alert clears the state and nothing happens. The server's
+// `closed_week` reply is the backstop (race / no pre-check): the
+// catch sets the same pending state from the row's own week, so the
+// alert and the retry work exactly as if the pre-check had fired.
+//
+// Server contract (PR #152, matches the pinned spec): six RPCs gain
+// `p_confirm_closed_week boolean DEFAULT false` (reclassify,
+// exclude, restore, link, unlink, resolve_duplicate_candidate);
+// the error is `closed_week: week <week_start> to <week_end>`
+// (SQLSTATE P0001, HTTP 400); `separate` is never guarded. The app
+// detects the error by the `closed_week` substring (see
+// `OnBudgetError.closedWeek`) and takes the week label from the row
+// itself. NOT guarded in v1 (no server flag): force-restore (the
+// server's six do not include it), manual-row permanent delete
+// (`delete_transaction`), and mark-as-charity (its own RPC) —
+// follow-ups when the server guards them.
+
+/// A closed week: the Sunday it starts, the Saturday it ends, and
+/// the compact range for the confirm copy ("Nov 15–21").
+public struct ClosedWeek: Equatable {
+    public let weekStart: String
+    public let weekEnd: String
+    public var label: String { MoneyFormat.weekRangeLabel(weekStart: weekStart) ?? weekStart }
+
+    public init(weekStart: String) {
+        self.weekStart = weekStart
+        self.weekEnd = MoneyFormat.weekEnd(for: weekStart) ?? weekStart
+    }
+}
+
+/// A guarded mutation, stored so Continue can re-run it with
+/// confirm=true. Only the payload the retry needs — the view models
+/// each map their cases onto their own mutation functions.
+public enum ClosedWeekMutation: Equatable {
+    case reclassify(transaction: Transaction, kind: TransactionKind, reason: String)
+    case exclude(transaction: Transaction, reason: String)
+    /// Delete of a bank/email/file row — an exclude under the hood
+    /// (same RPC) with the delete toast ("Moved to trash bin."),
+    /// so it is its own case rather than `.exclude`.
+    case delete(transaction: Transaction, reason: String)
+    case restore(transaction: Transaction)
+    /// Restore a MERGED duplicate from Trash (Funds review): the
+    /// row is identified by the candidate's duplicateTransactionId
+    /// — the full Transaction row is not loaded — so the retry
+    /// carries the candidate, not the row.
+    case restoreResolvedDuplicate(candidate: DuplicateCandidate)
+    case linkRefund(refund: Transaction, purchase: Transaction)
+    case unlinkRefund(refund: Transaction)
+    case resolveDuplicate(candidate: DuplicateCandidate, action: DuplicateResolutionAction)
+}
+
+/// The pending confirm: the week to name and the mutation to retry.
+/// Identifiable so views can render it with the native `.alert`.
+public struct ClosedWeekConfirm: Identifiable {
+    public let id = UUID()
+    public let week: ClosedWeek
+    public let mutation: ClosedWeekMutation
+}
+
+/// What a view model must offer for the guard alert. Both mutation
+/// owners (TransactionsViewModel, FundsViewModel) conform; the views
+/// render one shared `.closedWeekGuardAlert` from it.
+public protocol ClosedWeekConfirming: AnyObject {
+    var pendingClosedWeek: ClosedWeekConfirm? { get set }
+    /// Re-run the stored mutation with confirm=true. True when the
+    /// mutation was accepted (optimistic, like the original call) so
+    /// a sheet can dismiss; false when nothing was pending.
+    func confirmClosedWeek() async -> Bool
+}
+
+/// The pre-check for one row's date (`YYYY-MM-DD`): the week the row
+/// belongs to is closed when it ENDED (its Sunday is before the
+/// current Sunday) AND a `week_closes` row exists for it — and it is
+/// NOT locked (the 35-day rule; locked weeks keep their refusal).
+/// Nil when the week is open, unclosed, or locked. Fault-tolerant:
+/// a failed close-row read is "not closed" — the server's
+/// `closed_week` reply is the backstop.
+public func closedWeek(
+    for dateString: String,
+    householdId: UUID,
+    postgrest: PostgrestClient
+) async -> ClosedWeek? {
+    guard let weekStart = MoneyFormat.sunday(for: dateString),
+          weekStart < MoneyFormat.currentSundayNY(),
+          !MoneyFormat.isWeekLocked(weekStart: weekStart),
+          await postgrest.weekCloseExists(householdId: householdId, weekStart: weekStart)
+    else { return nil }
+    return ClosedWeek(weekStart: weekStart)
+}
+
+/// The pre-check for a duplicate resolve: the pair's rows, fetched
+/// by id (a candidate carries ids, not dates). Returns the EARLIEST
+/// closed week among them — the one the change would ripple from.
+/// Nil when neither row's week is closed. Only the merge action
+/// calls this; Separate touches nothing and is never guarded.
+public func closedWeek(
+    forTransactionIds ids: [UUID],
+    householdId: UUID,
+    postgrest: PostgrestClient
+) async -> ClosedWeek? {
+    struct DateRow: Decodable { let date: String }
+    guard !ids.isEmpty else { return nil }
+    let rows: [DateRow] = (try? await postgrest.fetch(PostgrestQuery(
+        table: "transactions",
+        columns: "date",
+        filters: [.householdId(householdId), .in("id", ids.map(\.uuidString))]
+    ))) ?? []
+    var earliest: ClosedWeek?
+    for row in rows {
+        if let closed = await closedWeek(for: row.date, householdId: householdId, postgrest: postgrest) {
+            if earliest == nil || closed.weekStart < earliest!.weekStart {
+                earliest = closed
+            }
+        }
+    }
+    return earliest
+}
+
+extension View {
+    /// The native confirm alert for a pending closed-week mutation.
+    /// Cancel clears the state (do nothing); Continue re-runs the
+    /// stored mutation with confirm=true and, when it is accepted,
+    /// calls `onConfirmed` (a sheet passes its dismiss there; a page
+    /// passes nothing). Attach it next to the view model's failure
+    /// alert on every surface a guarded mutation can originate from
+    /// — the alert must live on the presenting sheet/page itself,
+    /// never the parent (T-P2-1: a parent's alert never surfaces
+    /// above a presented sheet).
+    func closedWeekGuardAlert<Confirming: ClosedWeekConfirming>(
+        confirming: Confirming,
+        onConfirmed: (() -> Void)? = nil
+    ) -> some View {
+        alert(
+            "Closed Week",
+            isPresented: Binding(
+                get: { confirming.pendingClosedWeek != nil },
+                set: { if !$0 { confirming.pendingClosedWeek = nil } }
+            ),
+            presenting: confirming.pendingClosedWeek
+        ) { _ in
+            Button("Continue") {
+                Task {
+                    if await confirming.confirmClosedWeek() { onConfirmed?() }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { confirm in
+            Text("This is in a closed week, \(confirm.week.label). Changing it will recalculate your debt and spending. Continue?")
+        }
+    }
+}

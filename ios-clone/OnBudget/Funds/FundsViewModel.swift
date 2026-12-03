@@ -23,7 +23,7 @@ import OnBudgetKit
 ///    row, if one ever appears, is not stranded. A server refusal
 ///    surfaces verbatim in an alert.
 @MainActor
-public final class FundsViewModel: ObservableObject {
+public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     public let context: FundsContext
 
     /// Called after a mutation that can change week math succeeds
@@ -118,6 +118,76 @@ public final class FundsViewModel: ObservableObject {
     @Published public var toast: Toast?
     @Published public var alertTitle: String?
     @Published public var alertMessage: String?
+
+    /// Closed-week confirm awaiting the admin's answer (owner,
+    /// Dec 3, 2026 — closed-week guard, v1): set by a guarded
+    /// mutation's pre-check (or the `closed_week` backstop) when
+    /// the row's week is closed. FundsView and ReviewPageView each
+    /// render the native alert from this (T-P2-1: the alert must
+    /// live on the presenting surface); Continue calls
+    /// `confirmClosedWeek()`, Cancel nils this.
+    @Published public var pendingClosedWeek: ClosedWeekConfirm?
+
+    // MARK: - Closed-week guard (owner, Dec 3, 2026 — v1)
+
+    /// The pre-check for one row: its closed week, if any. Nil
+    /// when the week is open, unclosed, or locked.
+    private func closedWeekFor(_ transaction: Transaction) async -> ClosedWeek? {
+        await closedWeek(for: transaction.date, householdId: context.householdId, postgrest: context.client.postgrest)
+    }
+
+    /// Run an RPC with the `closed_week` backstop: on a
+    /// `closed_week` refusal, store the pending confirm (from the
+    /// row's own week) and return false instead of throwing, so the
+    /// caller skips its success steps and `guarded` sees a clean
+    /// return. True when the RPC applied. Other errors rethrow. A
+    /// row whose date does not parse has no week to name — the RPC
+    /// runs bare and a refusal propagates (unreachable in practice:
+    /// dates arrive as yyyy-MM-dd from the server).
+    private func runGuardedRPC(_ transaction: Transaction, mutation: ClosedWeekMutation, work: () async throws -> Void) async throws -> Bool {
+        guard let weekStart = MoneyFormat.sunday(for: transaction.date) else {
+            try await work()
+            return true
+        }
+        do {
+            try await work()
+            return true
+        } catch let error as OnBudgetError {
+            if case .closedWeek = error {
+                pendingClosedWeek = ClosedWeekConfirm(week: ClosedWeek(weekStart: weekStart), mutation: mutation)
+                return false
+            }
+            throw error
+        }
+    }
+
+    public func confirmClosedWeek() async -> Bool {
+        guard let pending = pendingClosedWeek else { return false }
+        pendingClosedWeek = nil
+        switch pending.mutation {
+        case .delete(let transaction, let reason):
+            return await deleteFundTransaction(transaction, reason: reason, confirmClosedWeek: true)
+        case .restore(let transaction):
+            await restoreTransaction(transaction, confirmClosedWeek: true)
+            return true
+        case .restoreResolvedDuplicate(let candidate):
+            await restoreResolvedDuplicate(candidate, confirmClosedWeek: true)
+            return true
+        case .linkRefund(let refund, let purchase):
+            await linkRefundToPurchase(refund: refund, purchase: purchase, confirmClosedWeek: true)
+            return true
+        case .unlinkRefund(let refund):
+            guard let linked = linkedRefunds.first(where: { $0.refund.id == refund.id }) else { return false }
+            await unlinkLinkedRefund(linked, confirmClosedWeek: true)
+            return true
+        case .resolveDuplicate(let candidate, let action):
+            await resolveDuplicate(candidate, action: action, confirmClosedWeek: true)
+            return true
+        case .reclassify, .exclude:
+            // Produced only by the Transactions view model, never here.
+            return false
+        }
+    }
 
     // MARK: - Fund balances
 
@@ -430,6 +500,16 @@ public final class FundsViewModel: ObservableObject {
     /// skeleton until then rather than a $0 that might overwrite a
     /// real value. The server defaults it to $0.
     @Published public var weeklySetAsideCents: Int?
+    /// Whether the weekly set-aside is ON (owner, Dec 3, 2026 —
+    /// set-aside redesign, Model B): the on/off switch next to the
+    /// amount, same pattern as the debt rule's off mode. OFF = no
+    /// automatic weekly amount; the amount stays SAVED (paused, not
+    /// erased), so turning it back on needs no re-typing. Manual
+    /// "Add from Allowance" still works when off. True until loaded
+    /// (the server DEFAULTs the mode to 'on', so the live $75 stays
+    /// active); a missing column (migration not yet applied) reads
+    /// as on, never a failed allowance card.
+    @Published public var weeklySetAsideOn: Bool = true
 
     /// This week's effective total allowance (base less this week's
     /// debt payment, plus any temporary amount) — the figure the
@@ -1353,6 +1433,7 @@ public final class FundsViewModel: ObservableObject {
         async let allowanceLoad = context.client.postgrest.householdAllowance(householdId: context.householdId)
         async let thresholdLoad = loadLargePurchaseThreshold()
         async let setAsideLoad = loadWeeklySetAside()
+        async let setAsideModeLoad = loadWeeklySetAsideMode()
         do {
             let allowance = try await allowanceLoad
             baseAllowanceCents = allowance.baseAllowanceCents
@@ -1365,6 +1446,7 @@ public final class FundsViewModel: ObservableObject {
         }
         largePurchaseThresholdCents = await thresholdLoad
         weeklySetAsideCents = await setAsideLoad
+        weeklySetAsideOn = await setAsideModeLoad
     }
 
     /// The weekly set-aside, fault-tolerant like the threshold
@@ -1374,6 +1456,16 @@ public final class FundsViewModel: ObservableObject {
     /// what the allowance-settings field syncs from.
     private func loadWeeklySetAside() async -> Int? {
         try? await context.client.postgrest.householdWeeklySetAsideCents(householdId: context.householdId)
+    }
+
+    /// The set-aside on/off mode, fault-tolerant like the amount
+    /// above (owner, Dec 3, 2026 — set-aside redesign, Model B):
+    /// a missing column (migration not yet applied) or a null
+    /// value reads as ON — the server DEFAULTs the mode to 'on',
+    /// so the live $75 stays active.
+    private func loadWeeklySetAsideMode() async -> Bool {
+        let mode = try? await context.client.postgrest.householdWeeklySetAsideMode(householdId: context.householdId)
+        return mode != "off"
     }
 
     /// The household's large-purchase threshold, fault-tolerant:
@@ -2254,15 +2346,29 @@ public final class FundsViewModel: ObservableObject {
     /// on success — this fires on keystroke changes; a failure
     /// returns false and shows a red toast, and the caller's next
     /// save retries.
-    public func saveWeeklySetAside(_ cents: Int) async -> Bool {
+    /// Save the weekly set-aside amount for Extra Spending (owner,
+    /// Dec 2, 2026 — spec §3.9; Dec 3, 2026 — set-aside redesign,
+    /// Model B: the mode rides the same RPC). `modeOn` is the
+    /// DESIRED mode — the RPC's `p_mode` is sent only when it
+    /// differs from the stored mode, so an amount-only Apply never
+    /// touches the mode and a mode-only toggle never re-sends the
+    /// amount's mode. A member cannot save (returns true — nothing
+    /// to sync), and a failure toasts the real error; the caller
+    /// checks the returned Bool to decide its own feedback (the
+    /// "already the amount" guard lives in the editor, not here).
+    /// On success the stored copies update so the editors'
+    /// "already" guards read the new truth immediately.
+    public func saveWeeklySetAside(_ cents: Int, modeOn: Bool? = nil) async -> Bool {
         guard context.isAdmin else { return true }
+        let modeChanged = modeOn != nil && modeOn != weeklySetAsideOn
         do {
-            try await context.client.rpcs.setWeeklySetAside(pHouseholdId: context.householdId, pCents: cents)
+            try await context.client.rpcs.setWeeklySetAside(pHouseholdId: context.householdId, pCents: cents, pMode: modeChanged ? (modeOn! ? "on" : "off") : nil)
             // One stored value, two editors (owner, Dec 2, 2026 —
-            // §3.9): keep the published copy in step, so the
+            // §3.9): keep the published copies in step, so the
             // allowance-settings field and the Funds detail read
-            // the new value at once, without waiting for a refresh.
+            // the new values at once, without waiting for a refresh.
             weeklySetAsideCents = cents
+            if let modeOn { weeklySetAsideOn = modeOn }
             // The set-aside is netted out of this week's Available,
             // so Home's figure moves — it recomputes (debounced,
             // so a burst of keystrokes pays for one run).
@@ -2402,19 +2508,30 @@ public final class FundsViewModel: ObservableObject {
     /// view model owns the feedback (its own toast/alert), so the
     /// call goes to the RPCs directly instead of through a
     /// throwaway TransactionsViewModel whose toast would go nowhere.
-    public func deleteFundTransaction(_ transaction: Transaction, reason: String) async -> Bool {
+    public func deleteFundTransaction(_ transaction: Transaction, reason: String, confirmClosedWeek: Bool = false) async -> Bool {
         var succeeded = false
+        // Closed-week guard (owner, Dec 3, 2026 — v1): only the
+        // exclude path (bank/email/file rows) is guarded — a
+        // hand-written row's permanent delete is a different RPC,
+        // not in v1.
+        if transaction.source != .manual, !confirmClosedWeek, let closed = await closedWeekFor(transaction) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .delete(transaction: transaction, reason: reason))
+            return false
+        }
         await guarded("delete-fund-tx", title: "Could Not Delete") {
             guard context.isAdmin else {
                 throw OnBudgetError.forbidden("Only the admin can delete transactions.")
             }
-            if transaction.source == .manual {
-                try await context.client.rpcs.deleteTransaction(pTransactionId: transaction.id)
-                succeed("Transaction deleted.")
-            } else {
-                try await context.client.rpcs.excludeTransaction(txnId: transaction.id, reason: reason)
-                succeed("Moved to trash bin.")
+            let applied = try await runGuardedRPC(transaction, mutation: .delete(transaction: transaction, reason: reason)) {
+                if transaction.source == .manual {
+                    try await context.client.rpcs.deleteTransaction(pTransactionId: transaction.id)
+                    succeed("Transaction deleted.")
+                } else {
+                    try await context.client.rpcs.excludeTransaction(txnId: transaction.id, reason: reason, pConfirmClosedWeek: confirmClosedWeek)
+                    succeed("Moved to trash bin.")
+                }
             }
+            guard applied else { return }
             succeeded = true
             onWeekMathChanged?()
             await refresh()
@@ -2909,9 +3026,19 @@ public final class FundsViewModel: ObservableObject {
     /// for the refund-link suggestions; nothing deletes them.)
     public func resolveDuplicate(
         _ candidate: DuplicateCandidate,
-        action: DuplicateResolutionAction
+        action: DuplicateResolutionAction,
+        confirmClosedWeek: Bool = false
     ) async {
         guard let index = pendingDuplicates.firstIndex(where: { $0.id == candidate.id }) else { return }
+        // Closed-week guard (owner, Dec 3, 2026 — v1): merge only.
+        // Separate touches nothing, so it is never guarded (PR #152:
+        // `separate` is never guarded server-side either). The pair's
+        // earliest closed week is the one named.
+        if action == .merge, !confirmClosedWeek,
+           let closed = await closedWeek(forTransactionIds: [candidate.canonicalTransactionId, candidate.duplicateTransactionId], householdId: context.householdId, postgrest: context.client.postgrest) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .resolveDuplicate(candidate: candidate, action: action))
+            return
+        }
         pendingDuplicates.remove(at: index)
         succeed(action == .merge ? "Marked as the same purchase." : "Kept as separate purchases.")
         Task {
@@ -2920,7 +3047,8 @@ public final class FundsViewModel: ObservableObject {
                     pCandidateId: candidate.id,
                     pAction: action,
                     pNote: "",
-                    pRememberAlias: false
+                    pRememberAlias: false,
+                    pConfirmClosedWeek: confirmClosedWeek
                 )
                 // Only a merge changes rows (the duplicate is
                 // excluded); Separate keeps both and touches
@@ -2929,7 +3057,12 @@ public final class FundsViewModel: ObservableObject {
                 await refreshReview(force: true)
             } catch {
                 pendingDuplicates.insert(candidate, at: min(index, pendingDuplicates.count))
-                fail(title: "Could Not Resolve", error: error)
+                if let closedError = error as? OnBudgetError, case .closedWeek = closedError,
+                   let closed = await closedWeek(forTransactionIds: [candidate.canonicalTransactionId, candidate.duplicateTransactionId], householdId: context.householdId, postgrest: context.client.postgrest) {
+                    pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .resolveDuplicate(candidate: candidate, action: action))
+                } else {
+                    fail(title: "Could Not Resolve", error: error)
+                }
             }
         }
     }
@@ -3281,12 +3414,23 @@ public final class FundsViewModel: ObservableObject {
 
     // MARK: - Review: refund links
 
-    public func linkRefund(_ suggestion: RefundSuggestion) async {
+    public func linkRefund(_ suggestion: RefundSuggestion, confirmClosedWeek: Bool = false) async {
+        // Closed-week guard (owner, Dec 3, 2026 — v1): the REFUND's
+        // week — the link nets the refund against the week it is
+        // dated in.
+        if !confirmClosedWeek, let closed = await closedWeekFor(suggestion.refund) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .linkRefund(refund: suggestion.refund, purchase: suggestion.purchase))
+            return
+        }
         await guarded("link-\(suggestion.id)", title: "Could Not Link") {
-            _ = try await context.client.rpcs.linkRefund(
-                pRefundId: suggestion.refund.id,
-                pPurchaseId: suggestion.purchase.id
-            )
+            let applied = try await runGuardedRPC(suggestion.refund, mutation: .linkRefund(refund: suggestion.refund, purchase: suggestion.purchase)) {
+                _ = try await context.client.rpcs.linkRefund(
+                    pRefundId: suggestion.refund.id,
+                    pPurchaseId: suggestion.purchase.id,
+                    pConfirmClosedWeek: confirmClosedWeek
+                )
+            }
+            guard applied else { return }
             succeed("Refund linked to its purchase.")
             onWeekMathChanged?()
             await refreshReview(force: true)
@@ -3298,12 +3442,21 @@ public final class FundsViewModel: ObservableObject {
     /// counts as a partial refund — the server fit check is the
     /// guard, and a refused link surfaces as the Could Not Link
     /// error, never a success toast.
-    public func linkRefundToPurchase(refund: Transaction, purchase: Transaction) async {
+    public func linkRefundToPurchase(refund: Transaction, purchase: Transaction, confirmClosedWeek: Bool = false) async {
+        // Closed-week guard (owner, Dec 3, 2026 — v1): the REFUND's week.
+        if !confirmClosedWeek, let closed = await closedWeekFor(refund) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .linkRefund(refund: refund, purchase: purchase))
+            return
+        }
         await guarded("link-\(refund.id.uuidString)|\(purchase.id.uuidString)", title: "Could Not Link") {
-            _ = try await context.client.rpcs.linkRefund(
-                pRefundId: refund.id,
-                pPurchaseId: purchase.id
-            )
+            let applied = try await runGuardedRPC(refund, mutation: .linkRefund(refund: refund, purchase: purchase)) {
+                _ = try await context.client.rpcs.linkRefund(
+                    pRefundId: refund.id,
+                    pPurchaseId: purchase.id,
+                    pConfirmClosedWeek: confirmClosedWeek
+                )
+            }
+            guard applied else { return }
             succeed("Refund linked to its purchase.")
             await refreshReview(force: true)
         }
@@ -3319,20 +3472,32 @@ public final class FundsViewModel: ObservableObject {
     /// unlinked, and week math recomputes (an unlinked refund nets
     /// against the week it is dated in). Optimistic, like Keep
     /// Both: the row leaves at once, a failure puts it back.
-    public func unlinkLinkedRefund(_ linked: LinkedRefund) async {
+    public func unlinkLinkedRefund(_ linked: LinkedRefund, confirmClosedWeek: Bool = false) async {
         guard let index = linkedRefunds.firstIndex(where: { $0.id == linked.id }) else { return }
         let key = "unlink-\(linked.refund.id.uuidString)"
         guard claimBusyKey(key) else { return }
         defer { releaseBusyKey(key) }
+        // Closed-week guard (owner, Dec 3, 2026 — v1): the REFUND's
+        // week — unlinking nets it against the week it is dated in.
+        // Before the optimistic remove, like resolveDuplicate.
+        if !confirmClosedWeek, let closed = await closedWeekFor(linked.refund) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .unlinkRefund(refund: linked.refund))
+            return
+        }
         linkedRefunds.remove(at: index)
         do {
-            try await context.client.rpcs.unlinkRefund(pRefundId: linked.refund.id)
+            try await context.client.rpcs.unlinkRefund(pRefundId: linked.refund.id, pConfirmClosedWeek: confirmClosedWeek)
             succeed("Refund unlinked.")
             onWeekMathChanged?()
             await refreshReview(force: true)
         } catch {
             linkedRefunds.insert(linked, at: min(index, linkedRefunds.count))
-            toast = Toast(message: userMessage(for: error), kind: .error)
+            if let closedError = error as? OnBudgetError, case .closedWeek = closedError,
+               let weekStart = MoneyFormat.sunday(for: linked.refund.date) {
+                pendingClosedWeek = ClosedWeekConfirm(week: ClosedWeek(weekStart: weekStart), mutation: .unlinkRefund(refund: linked.refund))
+            } else {
+                toast = Toast(message: userMessage(for: error), kind: .error)
+            }
         }
     }
 
@@ -3375,9 +3540,17 @@ public final class FundsViewModel: ObservableObject {
     /// prior state (verified / provisional / reversed). A NULL
     /// prior-state snapshot refuses with "cannot restore: no prior
     /// state recorded", surfaced verbatim.
-    public func restoreTransaction(_ transaction: Transaction) async {
+    public func restoreTransaction(_ transaction: Transaction, confirmClosedWeek: Bool = false) async {
+        // Closed-week guard (owner, Dec 3, 2026 — v1).
+        if !confirmClosedWeek, let closed = await closedWeekFor(transaction) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .restore(transaction: transaction))
+            return
+        }
         await guarded("restore-\(transaction.id.uuidString)", title: "Could Not Restore") {
-            try await context.client.rpcs.restoreTransaction(txnId: transaction.id)
+            let applied = try await runGuardedRPC(transaction, mutation: .restore(transaction: transaction)) {
+                try await context.client.rpcs.restoreTransaction(txnId: transaction.id, pConfirmClosedWeek: confirmClosedWeek)
+            }
+            guard applied else { return }
             succeed("Transaction restored.")
             onWeekMathChanged?()
             await refreshReview(force: true)
@@ -3391,9 +3564,25 @@ public final class FundsViewModel: ObservableObject {
     /// this restores by the candidate's duplicateTransactionId
     /// directly. The candidate stays resolved — only the
     /// transaction comes back.
-    public func restoreResolvedDuplicate(_ candidate: DuplicateCandidate) async {
+    public func restoreResolvedDuplicate(_ candidate: DuplicateCandidate, confirmClosedWeek: Bool = false) async {
+        // Closed-week guard (owner, Dec 3, 2026 — v1): the merged
+        // row's week, by id (the full row is not loaded).
+        if !confirmClosedWeek,
+           let closed = await closedWeek(forTransactionIds: [candidate.duplicateTransactionId], householdId: context.householdId, postgrest: context.client.postgrest) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .restoreResolvedDuplicate(candidate: candidate))
+            return
+        }
         await guarded("restore-\(candidate.duplicateTransactionId.uuidString)", title: "Could Not Restore") {
-            try await context.client.rpcs.restoreTransaction(txnId: candidate.duplicateTransactionId)
+            do {
+                try await context.client.rpcs.restoreTransaction(txnId: candidate.duplicateTransactionId, pConfirmClosedWeek: confirmClosedWeek)
+            } catch let error as OnBudgetError {
+                if case .closedWeek = error,
+                   let closed = await closedWeek(forTransactionIds: [candidate.duplicateTransactionId], householdId: context.householdId, postgrest: context.client.postgrest) {
+                    pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .restoreResolvedDuplicate(candidate: candidate))
+                    return
+                }
+                throw error
+            }
             succeed("Transaction restored.")
             onWeekMathChanged?()
             await refreshReview(force: true)

@@ -99,6 +99,10 @@ public struct ReviewPageView: View {
         } message: {
             Text(friendlyAlertMessage)
         }
+        // Closed-week guard (owner, Dec 3, 2026 — v1): the confirm
+        // alert lives here next to the failure alert (this page is
+        // where the Review mutations originate).
+        .closedWeekGuardAlert(confirming: viewModel)
         .task {
             await viewModel.refreshReview()
             reviewReady = true

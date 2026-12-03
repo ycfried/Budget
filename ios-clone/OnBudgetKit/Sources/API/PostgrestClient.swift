@@ -473,6 +473,37 @@ public struct PostgrestClient {
         return row?.weeklySetAsideCents ?? 0
     }
 
+    /// The set-aside on/off mode (`households.weekly_set_aside_mode`,
+    /// owner, Dec 3, 2026 — set-aside redesign, Model B): 'on' | 'off',
+    /// DEFAULT 'on' server-side. Nil when the row has no value yet —
+    /// the caller reads nil as 'on' (the live $75 stays active). A
+    /// missing column (migration not yet applied) THROWS, like the
+    /// cents read above — the caller wraps in try? and reads 'on'.
+    public func householdWeeklySetAsideMode(householdId: UUID) async throws -> String? {
+        struct Row: Decodable { let weeklySetAsideMode: String?; enum CodingKeys: String, CodingKey { case weeklySetAsideMode = "weekly_set_aside_mode" } }
+        let row: Row? = try await fetchOne(PostgrestQuery(
+            table: "households",
+            columns: "weekly_set_aside_mode",
+            filters: [.householdRow(householdId)]
+        ))
+        return row?.weeklySetAsideMode
+    }
+
+    /// Whether a `week_closes` row exists for (household, week_start)
+    /// (owner, Dec 3, 2026 — closed-week guard, v1): the pre-check
+    /// half of "closed". Fault-tolerant — a failed read (no row, no
+    /// table) is false, never an error: the guard simply does not
+    /// fire, and the server's `closed_week` reply is the backstop.
+    public func weekCloseExists(householdId: UUID, weekStart: String) async -> Bool {
+        struct Row: Decodable { let weekStart: String; enum CodingKeys: String, CodingKey { case weekStart = "week_start" } }
+        let row: Row? = try? await fetchOne(PostgrestQuery(
+            table: "week_closes",
+            columns: "week_start",
+            filters: [.householdId(householdId), .equal("week_start", weekStart)]
+        ))
+        return row != nil
+    }
+
     /// Base allowance + whether it was ever explicitly set
     /// (live.js:566-583). `allowanceSetAt == nil` means the $375 is
     /// the schema default, not a choice.
