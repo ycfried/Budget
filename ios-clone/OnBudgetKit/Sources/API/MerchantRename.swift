@@ -46,12 +46,16 @@ public enum MerchantRename {
         }
         let bankKey = MerchantDisplayName.key(bank)
         let rules = try await client.postgrest.merchantRules(householdId: householdId)
+        let aliases = (try? await client.postgrest.merchantAliases(householdId: householdId)) ?? []
         // The rule that governs this merchant: the rule keyed on
         // the bank name first, then the one the matcher itself
         // would pick — the same tiers as the Merchants editor's
-        // backing rule.
+        // backing rule, through the alias tier too (Dec 3, 2026
+        // — M-N3): a COMCAST row whose rule was taught from
+        // COMCAST XFINITY finds that rule via the alias instead
+        // of falling through to a second rule.
         let backing = rules.first(where: { MerchantDisplayName.key($0.patternText) == bankKey })
-            ?? MerchantDisplayName.matchingRule(for: bank, rules: rules)
+            ?? MerchantDisplayName.matchingRule(for: bank, rules: rules, aliases: aliases)
         if let rule = backing {
             // Already showing as this name — nothing to do.
             guard MerchantDisplayName.key(rule.displayName) != MerchantDisplayName.key(display) else { return }

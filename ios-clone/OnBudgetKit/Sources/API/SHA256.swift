@@ -8,8 +8,11 @@
 // `crypto.subtle.digest('SHA-256', …)`) and sends it as
 // `dedupe_hash` on manual and CSV inserts, and as the gift hash on
 // `record_charity_gift`. The formats are exact and must match:
-//   manual / CSV:  "\(date)|\(MERCHANT-UPPERCASE)|\(amountCents)|\(suffix)"
-//                  (live.js:2756, 2510 — merchant upper-cased first)
+//   manual / CSV:  "\(date)|\(MERCHANT-UPPERCASE)|\(amountCents)|\(suffix)|\(nonce)"
+//                  (live.js:2756, 2510 — merchant upper-cased first;
+//                  Dec 3, 2026 — I-F6: a fresh UUID nonce per
+//                  insert, so two genuinely identical purchases
+//                  never share a hash)
 //   charity gift:  "charity|\(date)|\(merchant)|\(amount)|\(suffix)|\(nonce)"
 //                  (live.js:4296 — nonce is a fresh UUID per submit, so
 //                  two real identical gifts never collide)

@@ -360,7 +360,7 @@ public enum TransactionFormatting {
     /// merchant, uppercased), so existing call sites that pass no
     /// rules keep their behaviour.
     public static func rowTitle(for transaction: Transaction, rules: [MerchantRule], aliases: [MerchantAlias]) -> String {
-        displayMerchant(MerchantDisplayName.displayName(for: TransactionTitles.rowTitle(for: transaction), rules: rules, aliases: aliases))
+        displayMerchant(MerchantDisplayName.displayName(for: TransactionTitles.rowTitle(for: transaction), rules: rules, aliases: aliases, cardSuffix: transaction.cardSuffix))
     }
 
     /// "Transfer from ••5939" / "Transfer to ••5939" (detail only).

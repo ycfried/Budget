@@ -304,7 +304,7 @@ public enum TransactionExport {
     /// below, never a merchant name.
     public static func merchantDisplay(for transaction: Transaction, rules: [MerchantRule] = [], aliases: [MerchantAlias] = []) -> String {
         guard transaction.kind == .transfer else {
-            return MerchantDisplayName.displayName(for: transaction.merchant, rules: rules, aliases: aliases).uppercased()
+            return MerchantDisplayName.displayName(for: transaction.merchant, rules: rules, aliases: aliases, cardSuffix: transaction.cardSuffix).uppercased()
         }
         let direction: String?
         if transaction.amountCents < 0 {

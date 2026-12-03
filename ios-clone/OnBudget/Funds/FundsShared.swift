@@ -884,7 +884,7 @@ public struct FundTransactionRow: View {
         FundsActivityRow {
             HStack(spacing: 4) {
                 Text(TransactionFormatting.displayMerchant(
-                    MerchantDisplayName.displayName(for: transaction.merchant, rules: merchantRules, aliases: merchantAliases)
+                    MerchantDisplayName.displayName(for: transaction.merchant, rules: merchantRules, aliases: merchantAliases, cardSuffix: transaction.cardSuffix)
                 ))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)

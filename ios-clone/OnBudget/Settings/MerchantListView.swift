@@ -127,6 +127,7 @@ struct MerchantListView: View {
 
     @StateObject private var viewModel: MerchantListViewModel
     @State private var editorViewModel: MerchantEditorViewModel?
+    @State private var editorEntry: MerchantEntry?
     @State private var editorOpen = false
 
     init(context: SettingsContext, toast: ToastState, onBack: @escaping () -> Void) {
@@ -207,10 +208,28 @@ struct MerchantListView: View {
         // edge pops, every time, even over the ScrollView.
         .edgeSwipeBack(onPop: onBack)
         .sheet(isPresented: $editorOpen) {
-            if let editorViewModel {
-                MerchantEditorView(viewModel: editorViewModel)
-            }
+            MerchantEditorView(viewModel: editorViewModelForSheet)
         }
+    }
+
+    /// The editor view model for the sheet (Dec 3, 2026 — M-P15):
+    /// never `if let` on the stored view model — the sheet always
+    /// has content. The tap sets the view model synchronously
+    /// before opening, so this normally just returns it; the
+    /// last resort mirrors TransactionActionsSheet: if it is
+    /// somehow nil when the sheet builds, build one from the
+    /// tapped entry and STORE it, so the sheet never opens blank
+    /// — and the editor's own load runs when its entry is set.
+    /// (The stored entry is the fallback's source; when no entry
+    /// was ever tapped the sheet cannot be open, and the empty
+    /// entry below is only a type-level fallback, never shown.)
+    private var editorViewModelForSheet: MerchantEditorViewModel {
+        if let editorViewModel { return editorViewModel }
+        let entry = editorEntry ?? viewModel.entries.first
+            ?? MerchantEntry(displayName: "", bankName: "", originalBankName: "", rules: [], aliases: [])
+        let created = viewModel.editorViewModel(for: entry)
+        editorViewModel = created
+        return created
     }
 
     // MARK: - Search + filters
@@ -267,6 +286,7 @@ struct MerchantListView: View {
     /// opens the unified editor pre-filled for that merchant.
     private func merchantRow(_ entry: MerchantEntry) -> some View {
         Button {
+            editorEntry = entry
             editorViewModel = viewModel.editorViewModel(for: entry)
             editorOpen = true
         } label: {

@@ -55,9 +55,13 @@ public enum MerchantDisplayName {
     /// `TransactionFormatting.displayMerchant`, as the Transactions
     /// list does. `aliases` adds the alias tier (see
     /// `matchingRule`); callers without aliases pass none and the
-    /// behaviour is exactly the direct tiers.
-    public static func displayName(for merchant: String, rules: [MerchantRule], aliases: [MerchantAlias] = []) -> String {
-        matchingRule(for: merchant, rules: rules, aliases: aliases)?.displayName ?? merchant
+    /// behaviour is exactly the direct tiers. `cardSuffix` is the
+    /// row's card (Dec 3, 2026 — M-P13): a rule scoped to other
+    /// accounts never matches the row, and within a tier a rule
+    /// scoped to this card beats an unscoped one. Callers without
+    /// a row pass none and the behaviour is exactly as before.
+    public static func displayName(for merchant: String, rules: [MerchantRule], aliases: [MerchantAlias] = [], cardSuffix: String? = nil) -> String {
+        matchingRule(for: merchant, rules: rules, aliases: aliases, cardSuffix: cardSuffix)?.displayName ?? merchant
     }
 
     /// The alias counterpart spellings of a merchant — the OTHER
@@ -97,29 +101,54 @@ public enum MerchantDisplayName {
     /// counterpart match wins — lowest tier, then longest pattern
     /// key — and it can never beat a direct match, which returns
     /// first. One hop only: an alias of an alias is not followed.
-    public static func matchingRule(for merchant: String, rules: [MerchantRule], aliases: [MerchantAlias] = []) -> MerchantRule? {
+    ///
+    /// Scope tier (Dec 3, 2026 — M-P13, client half): when
+    /// `cardSuffix` is given, a rule scoped to other accounts is
+    /// skipped outright (same as the server's `ruleScopeApplies`),
+    /// and within a tier a rule scoped to this card beats an
+    /// unscoped one — so the same bank name can carry different
+    /// icons per card without the unscoped rule winning. The
+    /// server half (a scope tier-break in `merchant_rule_match`)
+    /// is a server fix, not this one.
+    public static func matchingRule(for merchant: String, rules: [MerchantRule], aliases: [MerchantAlias] = [], cardSuffix: String? = nil) -> MerchantRule? {
         let merchantKey = key(merchant)
         guard !merchantKey.isEmpty else { return nil }
         let merchantSquash = squash(merchant)
-        if let direct = bestDirectMatch(merchantKey: merchantKey, merchantSquash: merchantSquash, rules: rules) {
+        if let direct = bestDirectMatch(merchantKey: merchantKey, merchantSquash: merchantSquash, rules: rules, cardSuffix: cardSuffix) {
             return direct.rule
         }
-        var best: (rule: MerchantRule, tier: Int, len: Int)?
+        var best: (rule: MerchantRule, tier: Int, scoped: Bool, len: Int)?
         for counterpart in counterpartSpellings(for: merchant, aliases: aliases) {
-            guard let candidate = bestDirectMatch(merchantKey: key(counterpart), merchantSquash: squash(counterpart), rules: rules) else { continue }
-            if best == nil || candidate.tier < best!.tier || (candidate.tier == best!.tier && candidate.len > best!.len) {
+            guard let candidate = bestDirectMatch(merchantKey: key(counterpart), merchantSquash: squash(counterpart), rules: rules, cardSuffix: cardSuffix) else { continue }
+            if best == nil || candidate.tier < best!.tier || (candidate.tier == best!.tier && candidate.scoped && !best!.scoped) || (candidate.tier == best!.tier && candidate.scoped == best!.scoped && candidate.len > best!.len) {
                 best = candidate
             }
         }
         return best?.rule
     }
 
+    /// Whether a rule applies to a row on this card (Dec 3, 2026
+    /// — M-P13): nil / empty scope means all accounts; otherwise
+    /// the row's suffix (last 4, like the server's
+    /// `ruleScopeApplies`) must be in the scope. A nil suffix
+    /// means the row's card is unknown — every rule applies, as
+    /// before.
+    public static func scopeApplies(_ rule: MerchantRule, cardSuffix: String?) -> Bool {
+        guard let scope = rule.scopeSuffixes, !scope.isEmpty else { return true }
+        guard let suffix = cardSuffix else { return true }
+        let wanted = String(suffix.suffix(4))
+        return scope.contains { String($0.suffix(4)) == wanted }
+    }
+
     /// The best DIRECT rule match for a merchant (tiers 0–2), or
     /// nil. Shared by the direct path and the alias tier, so the
     /// two can never disagree about what counts as a match.
-    private static func bestDirectMatch(merchantKey: String, merchantSquash: String, rules: [MerchantRule]) -> (rule: MerchantRule, tier: Int, len: Int)? {
-        var best: (rule: MerchantRule, tier: Int, len: Int)?
+    private static func bestDirectMatch(merchantKey: String, merchantSquash: String, rules: [MerchantRule], cardSuffix: String? = nil) -> (rule: MerchantRule, tier: Int, scoped: Bool, len: Int)? {
+        var best: (rule: MerchantRule, tier: Int, scoped: Bool, len: Int)?
         for rule in rules {
+            // M-P13: a rule scoped to other accounts never matches
+            // this row.
+            guard scopeApplies(rule, cardSuffix: cardSuffix) else { continue }
             let patternKey = key(rule.patternText)
             guard !patternKey.isEmpty else { continue }
             var tier = -1
@@ -132,8 +161,11 @@ public enum MerchantDisplayName {
                 tier = 2
             }
             guard tier >= 0 else { continue }
-            if best == nil || tier < best!.tier || (tier == best!.tier && patternKey.count > best!.len) {
-                best = (rule, tier, patternKey.count)
+            // M-P13: within a tier, a rule scoped to this card
+            // beats an unscoped one; then the longest pattern.
+            let scoped = cardSuffix != nil && !(rule.scopeSuffixes ?? []).isEmpty
+            if best == nil || tier < best!.tier || (tier == best!.tier && scoped && !best!.scoped) || (tier == best!.tier && scoped == best!.scoped && patternKey.count > best!.len) {
+                best = (rule, tier, scoped, patternKey.count)
             }
         }
         return best

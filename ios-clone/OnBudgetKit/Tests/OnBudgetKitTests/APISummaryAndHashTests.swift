@@ -269,19 +269,45 @@ final class SHA256Tests: XCTestCase {
     }
 
     func testManualDedupeHashFormat() {
-        // live.js: SHA-256 of "date|MERCHANT-UPPERCASE|amountCents|suffix".
+        // Dec 3, 2026 — I-F6: the hash carries a fresh nonce per
+        // insert, so two genuinely identical manual purchases
+        // never share a dedupe hash (format:
+        // "date|MERCHANT-UPPERCASE|amountCents|suffix|nonce").
         let insert = ManualTransactionInsert(
             householdId: UUID(), date: "2026-11-02",
             merchant: "amazon", amountCents: 1059, cardSuffix: "1005"
         )
         XCTAssertEqual(insert.merchant, "AMAZON")
-        XCTAssertEqual(insert.dedupeHash, SHA256.hex("2026-11-02|AMAZON|1059|1005"))
+        XCTAssertEqual(insert.dedupeHash, SHA256.hex("2026-11-02|AMAZON|1059|1005|\(insert.nonce)"))
         XCTAssertEqual(insert.dedupeHash.count, 64)
         let other = ManualTransactionInsert(
             householdId: UUID(), date: "2026-11-02",
             merchant: "amazon", amountCents: 1060, cardSuffix: "1005"
         )
         XCTAssertNotEqual(insert.dedupeHash, other.dedupeHash)
+        // Identical inputs, different inserts: the nonce makes the
+        // hashes differ — the second purchase is never swallowed
+        // as a duplicate of the first.
+        let twin = ManualTransactionInsert(
+            householdId: UUID(), date: "2026-11-02",
+            merchant: "amazon", amountCents: 1059, cardSuffix: "1005"
+        )
+        XCTAssertNotEqual(insert.dedupeHash, twin.dedupeHash)
+        XCTAssertNotEqual(insert.nonce, twin.nonce)
+    }
+
+    func testCSVDedupeInsertHashHasNonce() {
+        // Dec 3, 2026 — I-F6: same nonce rule for CSV inserts.
+        let first = CSVTransactionInsert(
+            householdId: UUID(), date: "2026-11-02",
+            merchant: "amazon", amountCents: 1059, cardSuffix: "1005", kind: "charge"
+        )
+        let second = CSVTransactionInsert(
+            householdId: UUID(), date: "2026-11-02",
+            merchant: "amazon", amountCents: 1059, cardSuffix: "1005", kind: "charge"
+        )
+        XCTAssertNotEqual(first.dedupeHash, second.dedupeHash)
+        XCTAssertEqual(first.dedupeHash, SHA256.hex("2026-11-02|AMAZON|1059|1005|\(first.nonce)"))
     }
 
     func testCSVDedupeRowHashFormat() {
