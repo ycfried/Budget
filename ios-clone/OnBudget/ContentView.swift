@@ -37,7 +37,11 @@ struct ContentView: View {
         // Build 64 (C-5): disabled in the .app phase — AppShellView
         // renders the same toast (shell root + inside covers), so
         // leaving the root toast on would render every
-        // confirmation twice.
+        // confirmation twice. (Owner, Dec 2, 2026 — the toast
+        // window: the modifier no longer draws the banner itself,
+        // it drives `ToastWindowPresenter`, so the shell root is
+        // the only driver in the .app phase and this one is the
+        // only driver outside it.)
         .toastOverlay($appState.toast, enabled: appState.phase != .app)
     }
 }
