@@ -28,9 +28,10 @@
 //      first (SQ *, TST*, AMZN MKTP, PYMT, "THE ", store numbers like
 //      #1234); squash both the cleaned merchant name and each candidate
 //      domain (strip www. and the TLD); accept a candidate ONLY when
-//      the correspondence is plain — the squashed merchant core (at
-//      least 4 chars) appears in the squashed domain, or the squashed
-//      domain core appears in the squashed merchant name. Reject
+//      the squashed merchant core CONTAINS the squashed domain core
+//      (merchant-contains-domain only, Dec 3, 2026 — the old
+//      two-way test also accepted domain-contains-merchant, which let
+//      a generic word like MORTGAGE match mortgagecalculator.org). Reject
 //      aggregator / marketplace / search domains (amazon.com, ebay.com,
 //      walmart.com, yelp.com, tripadvisor.com, wikipedia.org,
 //      facebook.com, linkedin.com, ...) UNLESS the merchant itself IS
@@ -126,11 +127,14 @@ function domainCore(host: string): string {
 }
 
 // Plain-correspondence gate + aggregator blocklist. Returns true only
-// when the merchant core and the domain core plainly correspond.
+// when the merchant core CONTAINS the domain core (merchant-contains-
+// domain only, Dec 3, 2026 — the old two-way test also accepted
+// domain-contains-merchant, which let a generic word like MORTGAGE
+// match mortgagecalculator.org).
 function corresponds(merchantCore: string, domain: string): boolean {
   const dCore = domainCore(domain);
   if (!dCore || merchantCore.length < 4 || dCore.length < 4) return false;
-  const plain = merchantCore.includes(dCore) || dCore.includes(merchantCore);
+  const plain = merchantCore.includes(dCore);
   if (!plain) return false;
   if (AGGREGATOR_CORES.has(dCore) && !merchantCore.includes(dCore)) return false;
   return true;

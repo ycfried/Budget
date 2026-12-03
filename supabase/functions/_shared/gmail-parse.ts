@@ -203,11 +203,12 @@ export type ParsedAlert = {
   cardSuffix: string;
   date: string;
   // Parser-declared kind, when the email itself says what it is.
-  // Only the Amex credit/refund path sets 'refund' (a merchant
-  // credit is a refund, never a charge); the bank parser sets
-  // 'purchase' on ParsedBankAlert. The poller trusts 'refund' before
-  // any merchant rule or classifier, so a rule can never re-stamp a
-  // refund as income or a charge. Absent for purchase alerts.
+  // The Amex credit/refund path sets 'refund' (a merchant credit is
+  // a refund, never a charge); the bank parser sets 'purchase' for
+  // purchase alerts and 'refund' for refund-worded alerts (Dec 3,
+  // 2026, I-F5). The poller trusts 'refund' before any merchant rule
+  // or classifier, so a rule can never re-stamp a refund as income
+  // or a charge. Absent for purchase alerts.
   kind?: 'refund' | 'purchase';
 };
 
@@ -487,26 +488,36 @@ export function authResultsPassForBank(authResults: string, bank: BankId): boole
   return domains.some((d) => BANK_ALERT_DOMAINS[bank].some((b) => domainMatchesBase(d, b)));
 }
 
-export type BankAlertKind = 'purchase' | 'declined' | 'fraud' | 'payment_due' | 'deposit_refund' | 'other';
+export type BankAlertKind = 'purchase' | 'declined' | 'fraud' | 'payment_due' | 'deposit_refund' | 'refund' | 'other';
 
-// Classification reads the HEADLINE / first lines of the BODY, not
-// the subject — subjects are generic or threshold-based and vary by
-// bank. The subject is consulted only when the body carries no
-// classification signal at all. Order matters: fraud/verification
-// copy contains the word "purchase", and declined copy contains an
-// amount and a merchant — both must be excluded BEFORE the purchase
-// test, or a fraud check would book as spending.
+// Classification reads the SUBJECT + the HEADLINE (first lines) of
+// the BODY, not the whole body — subjects are generic or
+// threshold-based and vary by bank, and the body footer can mention
+// words ("refund", "dispute") that describe something else entirely.
+// Dec 3, 2026 (I-F5): the old 1200-char body window reached into
+// footer prose, so a genuine purchase alert whose footer mentions
+// "refund" classified as deposit_refund and was dropped. The
+// classification signal in every verified bank sample sits in the
+// first ~100 chars; 400 keeps a 4x margin. Order matters:
+// fraud/verification copy contains the word "purchase", and declined
+// copy contains an amount and a merchant — both must be excluded
+// BEFORE the purchase test, or a fraud check would book as spending.
+// 'refund' is its own kind now (was folded into 'deposit_refund'):
+// a refund-worded alert parses as a refund (see parseBankAlertText);
+// deposits, Zelle receipts and direct deposits stay
+// 'deposit_refund' and stay unparseable.
 export function classifyBankAlert(subject: string, body: string): BankAlertKind {
-  const head = String(body ?? '').slice(0, 1200);
+  const head = `${String(subject ?? '')}\n${String(body ?? '').slice(0, 400)}`;
   const classify = (text: string): BankAlertKind | null => {
     if (/declined/i.test(text)) return 'declined';
     if (/do you recognize|please confirm|confirm (this |your )?(purchase|transaction|activity)|temporarily locked|under review|transaction flagged|verify (your|this)|recognize this purchase/i.test(text)) return 'fraud';
     if (/payment is due|payment due|statement (is )?(ready|available)/i.test(text)) return 'payment_due';
-    if (/deposited|direct deposit|\bzelle\b|refund/i.test(text)) return 'deposit_refund';
+    if (/refund/i.test(text)) return 'refund';
+    if (/deposited|direct deposit|\bzelle\b/i.test(text)) return 'deposit_refund';
     if (/(transaction|purchase|charged|charge of)/i.test(text)) return 'purchase';
     return null;
   };
-  return classify(head) ?? classify(String(subject ?? '')) ?? 'other';
+  return classify(head) ?? 'other';
 }
 
 function bankAlertAmountCents(text: string): number | null {
@@ -542,6 +553,24 @@ function cleanMerchant(raw: string): string | null {
   return m;
 }
 
+// Consume the ALL-CAPS merchant run after a preposition ("at" /
+// "from"): ALL-CAPS words / store numbers throughout, with the FIRST
+// token allowed to be mixed-case (Bitrefill, Pilot_00034). The first
+// lowercase filler word ("in", "on", "Your", "a", "was") ends the
+// merchant — so following prose is never swallowed into the name.
+function merchantCapsRun(after: string): string | null {
+  const kept: string[] = [];
+  for (const rawTok of String(after ?? '').split(/\s+/)) {
+    const tok = rawTok.replace(/^[(*]+/, '').replace(/[,;:*.]+$/, '');
+    if (!tok) break;
+    const isCaps = /^[A-Z0-9][A-Z0-9&'.\-_/]*$/.test(tok) && /[A-Z]/.test(tok);
+    const isFirstMixed = kept.length === 0 && /^[A-Z][A-Za-z0-9&'.\-_/]+$/.test(tok);
+    if (!isCaps && !isFirstMixed) break;
+    kept.push(tok);
+  }
+  return cleanMerchant(kept.join(' '));
+}
+
 function bankAlertMerchant(text: string): string | null {
   // 1. Labelled Merchant: / Where: field (Citi / BofA; Chase table).
   // The value runs to the next labelled field (Amount: / Date: /
@@ -552,28 +581,22 @@ function bankAlertMerchant(text: string): string | null {
     const m = cleanMerchant(labelled[1]);
     if (m) return m;
   }
-  // 2. Prose "at MERCHANT" (Capital One / Discover / Wells Fargo /
-  // US Bank). Consume tokens after "at" while they look like a
-  // merchant: ALL-CAPS words / store numbers throughout, with the
-  // FIRST token allowed to be mixed-case (Bitrefill, Pilot_00034).
-  // The first lowercase filler word ("in", "on", "Your", "a")
-  // ends the merchant — so following prose ("Your purchase came
-  // from a card ending in …") is never swallowed into the name.
-  const atMatch = text.match(/\bat\s+(.+)/);
-  if (atMatch) {
-    const kept: string[] = [];
-    for (const rawTok of atMatch[1].split(/\s+/)) {
-      const tok = rawTok.replace(/^[(*]+/, '').replace(/[,;:*.]+$/, '');
-      if (!tok) break;
-      const isCaps = /^[A-Z0-9][A-Z0-9&'.\-_/]*$/.test(tok) && /[A-Z]/.test(tok);
-      const isFirstMixed = kept.length === 0 && /^[A-Z][A-Za-z0-9&'.\-_/]+$/.test(tok);
-      if (!isCaps && !isFirstMixed) break;
-      kept.push(tok);
-    }
-    const m = cleanMerchant(kept.join(' '));
+  // 2. Prose "from MERCHANT" (refund alerts: "A refund of $24.16
+  //    from WALMART was issued..."). "from a card" / "from your
+  //    account" carry a lowercase word first, so they never match.
+  const fromMatch = text.match(/\bfrom\s+(.+)/);
+  if (fromMatch) {
+    const m = merchantCapsRun(fromMatch[1]);
     if (m) return m;
   }
-  // 3. Uppercase run immediately before the amount (Chase table
+  // 3. Prose "at MERCHANT" (Capital One / Discover / Wells Fargo /
+  // US Bank).
+  const atMatch = text.match(/\bat\s+(.+)/);
+  if (atMatch) {
+    const m = merchantCapsRun(atMatch[1]);
+    if (m) return m;
+  }
+  // 4. Uppercase run immediately before the amount (Chase table
   // layout when the Merchant: label is absent).
   const amountPos = text.search(/\$[\d,]+\.\d{2}/);
   if (amountPos > 0) {
@@ -635,11 +658,12 @@ function bankAlertBodyDate(text: string): string | null {
 export type ParsedBankAlert = ParsedAlert & {
   bank: BankId;
   source: string;
-  kind: 'purchase';
+  kind: 'purchase' | 'refund';
   // True when the wording is a pending authorisation ("pending
   // authorization or purchase") — the charge may not post. The row
   // still inserts as provisional (as all email rows do); this flag
-  // is what the pending-vs-posted dedupe keys on.
+  // is what the pending-vs-posted dedupe keys on. Refunds are never
+  // provisional (a refund alert is a posted credit).
   provisional: boolean;
 };
 
@@ -656,7 +680,18 @@ export function parseBankAlertText(input: {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fallbackDate)) return null;
   const bank = identifyBankAlert(String(input?.from ?? ''), String(input?.authResults ?? ''));
   if (!bank) return null;
-  if (classifyBankAlert(subject, text) !== 'purchase') return null;
+  const classification = classifyBankAlert(subject, text);
+  // Refund alerts from the other banks (Dec 3, 2026, I-F5): before
+  // this fix every non-Amex refund alert was silently dropped
+  // (parseBankAlertText returned null unless the class was
+  // 'purchase'), so the other nine banks contributed zero email
+  // refund rows. A refund-worded alert now parses as kind='refund'
+  // with a NEGATIVE amount; deposits / Zelle / direct deposits
+  // ('deposit_refund') still return null, never stored.
+  if (classification === 'refund') {
+    return parseBankRefundAlert({ subject, body: text, date: fallbackDate, bank });
+  }
+  if (classification !== 'purchase') return null;
   const amountCents = bankAlertAmountCents(text);
   if (!amountCents || amountCents <= 0) return null;
   const merchant = bankAlertMerchant(text);
@@ -672,6 +707,42 @@ export function parseBankAlertText(input: {
     source: BANK_ALERT_SOURCE[bank],
     kind: 'purchase',
     provisional: /pending authorization/i.test(text),
+  };
+}
+
+// Refund alert from a non-Amex bank (Dec 3, 2026, I-F5). Real
+// templates print the refund as a POSITIVE amount ("A refund of
+// $24.16 from WALMART was issued to your account") — the refund
+// wording is what makes it a refund, so the parsed amount is negated
+// here, mirroring the Amex credit path (where the minus sign in the
+// body marks it; a "-$X.XX" body parses to the same negated value
+// because bankAlertAmountCents reads the digits). Merchant comes
+// from the "from MERCHANT" strategy in bankAlertMerchant (labelled
+// Merchant: / Where: still wins when present).
+function parseBankRefundAlert(input: {
+  subject: string;
+  body: string;
+  date: string;
+  bank: BankId;
+}): ParsedBankAlert | null {
+  const subject = String(input?.subject ?? '');
+  const text = String(input?.body ?? '');
+  const fallbackDate = String(input?.date ?? '');
+  const amountCents = bankAlertAmountCents(text);
+  if (!amountCents || amountCents <= 0) return null;
+  const merchant = bankAlertMerchant(text);
+  if (!merchant) return null;
+  const cardSuffix = bankAlertCardSuffix(subject + '\n' + text);
+  const date = bankAlertBodyDate(text) ?? fallbackDate;
+  return {
+    amountCents: -amountCents,
+    merchant,
+    cardSuffix,
+    date,
+    bank: input.bank,
+    source: BANK_ALERT_SOURCE[input.bank],
+    kind: 'refund',
+    provisional: false,
   };
 }
 
