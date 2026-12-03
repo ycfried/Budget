@@ -516,8 +516,12 @@ Deno.serve(async (req) => {
     // so the restoration simulation can add back exactly what this
     // walk netted for one purchase.
     const linkedSpendingPortionByPurchase = (ws: string) => {
+      // §2.4 (Dec 3, 2026): same exclusion as compute-week — an
+      // excluded purchase is not in the map, so its linked refund
+      // cannot net against unrelated charges (exclude_transaction
+      // re-points or excludes the refund; this is defence in depth).
       const purchaseById = new Map(
-        txns.filter((t: any) => inWeek(t, ws) && (t.kind === 'charge' || t.kind === 'fund_charge')).map((t: any) => [t.id, t]),
+        txns.filter((t: any) => inWeek(t, ws) && (t.kind === 'charge' || t.kind === 'fund_charge') && t.excluded !== true && t.state !== 'reversed').map((t: any) => [t.id, t]),
       );
       const refundTotalByPurchase = new Map<string, number>();
       for (const r of txns) {
@@ -536,6 +540,8 @@ Deno.serve(async (req) => {
       const out = new Map<string, number>();
       for (const [purchaseId, totalRefunded] of refundTotalByPurchase) {
         const purchase: any = purchaseById.get(purchaseId);
+        // §2.4 defence in depth (see compute-week): never throw on a stale link.
+        if (!purchase) continue;
         out.set(purchaseId, linkedRefundSpendingPortionCents(
           purchase.kind, purchase.amount_cents, purchase.fund_allocation_cents, totalRefunded,
           purchase.event_fund_id != null,
@@ -617,8 +623,12 @@ Deno.serve(async (req) => {
       return {
         // F-32 (build 64): a NULL household base means "unset" — the
         // $375 default applies until the admin sets a value.
+        // Dec 3, 2026 (E-F7): temp 0 IS genuine — a 0 temp means "no
+        // temp increase", unlike base 0 which is never valid (see the
+        // Dec 2 note above). A snapshot temp of 0 wins over a
+        // later-added live temp; base keeps the !== 0 guard.
         B: snapB != null && snapB !== 0 ? snapB : overrideByWeek.has(ws) ? overrideByWeek.get(ws)! : household.base_allowance_cents ?? 37500,
-        T: snapT != null && snapT !== 0 ? snapT : overrideByWeek.has(ws) ? 0 : tempSum(ws),
+        T: snapT != null ? snapT : overrideByWeek.has(ws) ? 0 : tempSum(ws),
       };
     };
 
@@ -993,30 +1003,32 @@ Deno.serve(async (req) => {
       // the credit shrinks, the remaining cap can go negative — the tag
       // guard then refuses NEW tags, and existing tags stay. Honest, and
       // it self-corrects as the fund recovers.
+      // N-F6 (Dec 3, 2026): the credit is a real upsert now
+      // (upsert_set_aside_credit, supabase/
+      // fund-ledger-set-aside-unique.sql), backed by the partial
+      // unique index on (household_id, week_start) WHERE kind =
+      // 'set_aside' — two concurrent runs can no longer both insert.
+      // PostgREST upsert({ onConflict }) cannot express the partial
+      // index's predicate (Postgres 42P10), so the helper carries it.
       if (opensCurrentWeek) {
-        const existingSetAside = await supabaseAdmin.from('fund_ledger')
-          .select('id, amount_cents').eq('household_id', householdId)
-          .eq('kind', 'set_aside').eq('week_start', currentWeekStart)
-          .maybeSingle();
-        check(existingSetAside, 'fund_ledger set-aside read');
-        if (!existingSetAside.data) {
-          if (currentTopUp > 0) {
-            check(await supabaseAdmin.from('fund_ledger').insert({
-              household_id: householdId, kind: 'set_aside', amount_cents: currentTopUp,
-              week_start: currentWeekStart, note: `Weekly set-aside for week ${currentWeekStart}`, created_by: user.id,
-            }), 'fund_ledger set-aside insert');
-            check(await supabaseAdmin.from('audit_log').insert({
-              household_id: householdId, actor: user.id, actor_name: 'admin',
-              action: 'Weekly set-aside credited',
-              detail: `Weekly set-aside ${currentTopUp} cents credited to the Extra Spending fund for week ${currentWeekStart}.`,
-            }), 'audit_log insert');
-          }
-        } else if (existingSetAside.data.amount_cents !== currentTopUp) {
-          check(await supabaseAdmin.from('fund_ledger').update({ amount_cents: currentTopUp }).eq('id', existingSetAside.data.id), 'fund_ledger set-aside update');
+        const setAsideUp = await supabaseAdmin.rpc('upsert_set_aside_credit', {
+          p_household_id: householdId, p_week_start: currentWeekStart,
+          p_amount_cents: currentTopUp,
+          p_note: `Weekly set-aside for week ${currentWeekStart}`, p_created_by: user.id,
+        });
+        check(setAsideUp, 'fund_ledger set-aside upsert');
+        const setAsideRow = (setAsideUp.data ?? [])[0];
+        if (setAsideRow?.action === 'inserted') {
+          check(await supabaseAdmin.from('audit_log').insert({
+            household_id: householdId, actor: user.id, actor_name: 'admin',
+            action: 'Weekly set-aside credited',
+            detail: `Weekly set-aside ${currentTopUp} cents credited to the Extra Spending fund for week ${currentWeekStart}.`,
+          }), 'audit_log insert');
+        } else if (setAsideRow?.action === 'updated') {
           check(await supabaseAdmin.from('audit_log').insert({
             household_id: householdId, actor: user.id, actor_name: 'admin',
             action: 'Weekly set-aside adjusted',
-            detail: `Weekly set-aside for week ${currentWeekStart} adjusted from ${existingSetAside.data.amount_cents} cents to ${currentTopUp} cents (manual transfers count toward the weekly target).`,
+            detail: `Weekly set-aside for week ${currentWeekStart} adjusted${setAsideRow.old_amount_cents != null ? ` from ${setAsideRow.old_amount_cents} cents` : ''} to ${currentTopUp} cents (manual transfers count toward the weekly target).`,
           }), 'audit_log insert');
         }
       }
@@ -1215,7 +1227,21 @@ Deno.serve(async (req) => {
           // nets like an unlinked refund in the refund's dated week
           // via the open-week walk, never by rewriting locked
           // history here.
-          if (hasSplit(purchase)) {
+          // Dec 3, 2026 (E-F5): the exception is a refund DECIDED
+          // to spending whose REFUND week is locked — the open-week
+          // walk nets 0 in locked weeks, so it nets nowhere at all.
+          // It restores here like any other locked-week refund, but
+          // against the purchase's SPENDING part only (the Tzedaka
+          // part never counted in charges): purchaseAmount below is
+          // the Spending part, fundAllocation 0. A pending refund
+          // still nets nothing, a decided-to-tzedaka refund reduces
+          // the gift total app-side, and a decided-spending refund
+          // dated in an OPEN week already netted via the open-week
+          // walk (skipped in the per-refund loop below), never here.
+          const splitLockedSpending = hasSplit(purchase)
+            && refundList.some((r: any) => decidedSplitRefund.get(r.id) === 'spending'
+              && isWeekLocked(weekStartOf(r.date), currentWeekStart));
+          if (hasSplit(purchase) && !splitLockedSpending) {
             restorationsSkipped.push({ purchase_transaction_id: purchaseId, reason: 'purchase has a split — linked refunds are held for split-refund review' });
             continue;
           }
@@ -1239,8 +1265,14 @@ Deno.serve(async (req) => {
             continue;
           }
           const purchaseWeek = weekStartOf(purchase.date);
-          const purchaseAmount = purchase.amount_cents ?? 0;
-          const fundAllocation = purchase.fund_allocation_cents ?? 0;
+          // E-F5 (Dec 3, 2026): a split purchase restoring here
+          // restores against its Spending part only (chargeContribution
+          // is the split's Spending part; the Tzedaka part never
+          // counted in charges), fundAllocation 0. An all-Tzedaka
+          // split has a Spending part of 0 and is skipped as invalid
+          // below — correct, there is nothing to restore.
+          const purchaseAmount = splitLockedSpending ? chargeContribution(purchase) : purchase.amount_cents ?? 0;
+          const fundAllocation = splitLockedSpending ? 0 : purchase.fund_allocation_cents ?? 0;
           if (purchaseAmount <= 0 || fundAllocation < 0 || fundAllocation > purchaseAmount) {
             restorationsSkipped.push({ purchase_transaction_id: purchaseId, reason: 'invalid purchase amount/fund allocation' });
             continue;
@@ -1357,7 +1389,11 @@ Deno.serve(async (req) => {
             // review item never restores here even if its purchase
             // somehow carries no split any more — its decision (or
             // pending held state) governs it, not the simulation.
-            if (splitReviewRefundIds.has(refund.id)) continue;
+            // E-F5 (Dec 3, 2026): except a refund DECIDED to
+            // spending — and only when its week is locked (an
+            // open-week one already netted via the open-week walk).
+            if (splitReviewRefundIds.has(refund.id) && decidedSplitRefund.get(refund.id) !== 'spending') continue;
+            if (splitReviewRefundIds.has(refund.id) && !isWeekLocked(weekStartOf(refund.date), currentWeekStart)) continue;
             const refundAmount = Math.abs(refund.amount_cents ?? 0);
             const priorTotal = totalFor(cumulative);
             cumulative += refundAmount;
@@ -1391,7 +1427,7 @@ Deno.serve(async (req) => {
             if (inc.heldCents > 0) {
               const heldRes = await supabaseAdmin.from('held_refunds').insert({
                 household_id: householdId, refund_transaction_id: refund.id,
-                purchase_transaction_id: purchaseId, held_cents: inc.heldCents, status: 'pending',
+                purchase_transaction_id: purchaseId, held_cents: inc.heldCents, status: 'held',
               });
               if (heldRes.error && !isUniqueViolation(heldRes.error)) {
                 check(heldRes, 'held_refunds insert');

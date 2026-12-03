@@ -30,6 +30,9 @@ import { readFileSync, existsSync } from 'node:fs';
 import {
   applyUnlinkedRefundCap,
   charityCommittedCents,
+  computeWeek,
+  debtPaymentsAfterClose,
+  debtRulePayment,
   formatCents,
 } from '../engine.mjs';
 
@@ -63,8 +66,8 @@ test('MATH-NEW2 (R4): week-close restoration.mjs is byte-identical to root', () 
   assert.equal(deployed, restoration, 'week-close/restoration.mjs must be byte-identical to root restoration.mjs');
   assert.equal(deployed.includes('needs an owner confirmation'), false,
     'the stale "needs an owner confirmation at integration" flag is gone from the deployed copy too');
-  assert.ok(deployed.includes('owner-confirmed Nov 5,'),
-    'the deployed copy records the Nov 5 owner confirmation');
+  assert.ok(deployed.includes('owner rule Nov 23, 2026'),
+    'the deployed copy records the Nov 23 classification rule (E-F8)');
 });
 
 test('P2-M1: the previously-drifted symbols exist in every copy', () => {
@@ -84,6 +87,47 @@ test('P2-M1: the previously-drifted symbols exist in every copy', () => {
   assert.equal(charityCommittedCents(700000, 1000), 70000);
   assert.deepEqual(applyUnlinkedRefundCap(15897, 476230, false),
     { nettedCents: 15897, excessCents: 0, chargesAfterCents: 460333 });
+});
+
+// --- Dec 3, 2026 audit §2.1 + E-F3: debt mode 'all' + 'allowance' payments --
+// §2.1 BLOCKING: PR #135 put ALL support only in _shared/engine.mjs,
+// which zero files imported — the per-function copies threw on mode
+// 'all' (compute-week/week-close 500). The sync is pinned by the
+// P2-M1 byte-identity test above; these pins prove the synced engine
+// actually behaves: 'all' pays the whole remaining debt (falling back
+// to the base when the debt exceeds it), and computeWeek honours the
+// uncapped flag the callers pass (Available goes negative by the
+// excess — standing debt-model rule, Nov 15).
+// E-F3: the per-function copies filtered debt payments to
+// extra_fund/clear only; 'allowance' payments (Pay from Allowance)
+// were invisible to D. The _shared engine counts them.
+test('Dec 3 §2.1: debtRulePayment mode all pays the whole debt, capped at the base', () => {
+  assert.equal(debtRulePayment({ mode: 'all' }, 37500, 10000), 10000);
+  // 'all' returns the whole debt uncapped; the base cap is computeWeek's
+  // job (min(D, Praw, B) without the uncapped flag). A caller with no
+  // debt figure falls back to the base.
+  assert.equal(debtRulePayment({ mode: 'all' }, 37500, 100000), 100000);
+  assert.equal(debtRulePayment({ mode: 'all' }, 37500, null), 37500);
+});
+
+test('Dec 3 §2.1: computeWeek honours uncappedDebtPayment for mode all', () => {
+  const w = computeWeek({ B: 37500, D: 100000, C: 0, P: 100000, uncappedDebtPayment: true });
+  assert.equal(w.debtPayment, 100000);
+  assert.equal(w.baseAvailable, -62500);
+  assert.equal(w.carriedDebt, 0);
+  // Without the flag the same inputs cap at the base (the old behaviour).
+  const capped = computeWeek({ B: 37500, D: 100000, C: 0, P: 100000 });
+  assert.equal(capped.debtPayment, 37500);
+  assert.equal(capped.baseAvailable, 0);
+});
+
+test('Dec 3 E-F3: debtPaymentsAfterClose counts allowance payments', () => {
+  const payments = [
+    { week_start: '2026-11-22', amount_cents: 5000, source: 'allowance' },
+    { week_start: '2026-11-22', amount_cents: 2000, source: 'extra_fund' },
+    { week_start: '2026-11-22', amount_cents: 9000, source: 'surplus' },
+  ];
+  assert.equal(debtPaymentsAfterClose(payments, '2026-11-15', '2026-11-22'), 7000);
 });
 
 // --- P2-M2: N2 Option A residual — NO ACTION -------------------------------
@@ -114,15 +158,20 @@ test('P2-M2: no-action — simulateWeeks takes initialDebtCents + optional debtR
 });
 
 // --- P2-M3: stale fund-first flags -----------------------------------------
+// E-F8 (Dec 3, 2026): the header no longer frames split ordering as
+// "fund-first (owner-confirmed Nov 5, N1 Option A)" — the Nov 23
+// classification rule (F-1, N1) supersedes it: a refund restores to
+// the classification of the charge it links to. The pins below guard
+// the NEW wording, not the old one.
 test('P2-M3: restoration.mjs no longer asks for owner confirmation of fund-first ordering', () => {
   assert.equal(restoration.includes('needs an owner confirmation'), false,
     'the stale "needs an owner confirmation at integration" flag is gone');
   assert.equal(restoration.includes('needs owner confirmation'), false,
     'no stale confirmation flag remains anywhere in the file');
-  assert.ok(restoration.includes('owner-confirmed'),
-    'the header records the owner confirmation');
-  assert.ok(restoration.includes('(Nov 5, 2026 — N1 Option A, fund-first counted once;'),
-    'the header names the Nov 5 decision (N1 Option A)');
+  assert.ok(restoration.includes('owner rule Nov 23, 2026'),
+    'the header records the Nov 23 owner rule');
+  assert.ok(restoration.includes('Classification, not'),
+    'the header states the classification rule, not fund-first');
   // The same stale flag lived in a test name (engine.test.mjs) — fixed
   // with the header; guard it here so it cannot come back.
   const engineTest = readFileSync(new URL('../test/engine.test.mjs', import.meta.url), 'utf8');

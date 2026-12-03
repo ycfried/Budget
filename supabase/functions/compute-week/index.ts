@@ -104,7 +104,7 @@ import {
   computeWeek, weekStartOf, nyTodayString, addDays, isWeekLocked,
   chargeContribution, hasSplit,
   linkedRefundSpendingPortionCents, restorationDebtCutsAfterClose,
-  debtRulePayment, debtPaymentsAfterClose,
+  debtRulePayment, debtPaymentsAfterClose, debtAdjustmentsAfterClose,
 } from './engine.mjs';
 
 const corsHeaders = {
@@ -445,6 +445,21 @@ Deno.serve(async (req) => {
       }
     }
 
+    // E-F4 (Dec 3, 2026): manual Add/Set debt adjustments, same
+    // window as the payments above — a signed delta, so a Set down
+    // is negative and a Set up is positive. A missing table (the
+    // SQL not applied yet) means no adjustments.
+    let debtAdjustmentsAfter = 0;
+    if (latestCloseBefore) {
+      const adjRes = await supabase
+        .from('debt_adjustments')
+        .select('week_start, amount_cents')
+        .eq('household_id', householdId);
+      if (!adjRes.error) {
+        debtAdjustmentsAfter = debtAdjustmentsAfterClose(adjRes.data ?? [], latestCloseBefore.week_start, weekStart);
+      }
+    }
+
     // Transactions for the household, paged whole-history
     // (fetchHouseholdTxns, B6). FALLBACK: without the migration's
     // linkage column, refunds net by date in their own week.
@@ -520,8 +535,13 @@ Deno.serve(async (req) => {
     // Refunds (verified OR provisional — F-1, Nov 23, 2026: a pending
     // refund counts right away): linked to a purchase in this week
     // (open weeks only), plus unlinked refunds dated in this week.
+    // §2.4 (Dec 3, 2026): an EXCLUDED purchase is not in the window —
+    // its linked refund must not net against unrelated charges (the
+    // refund is re-pointed or excluded with the purchase by
+    // exclude_transaction; this filter is defence in depth so a
+    // stale link can never net here).
     const purchaseIdsInWindow = new Set(
-      windowRows.filter((t: any) => t.kind === 'charge' || t.kind === 'fund_charge').map((t: any) => t.id),
+      windowRows.filter((t: any) => (t.kind === 'charge' || t.kind === 'fund_charge') && t.excluded !== true && t.state !== 'reversed').map((t: any) => t.id),
     );
     // F-1: verified or provisional, not excluded, not reversed. The
     // old posted-only filter (state === 'verified') is gone — a
@@ -545,7 +565,7 @@ Deno.serve(async (req) => {
       // Unlinked refunds (below) still net in full — they have no
       // purchase to classify against.
       const purchaseById = new Map(
-        windowRows.filter((t: any) => t.kind === 'charge' || t.kind === 'fund_charge').map((t: any) => [t.id, t]),
+        windowRows.filter((t: any) => (t.kind === 'charge' || t.kind === 'fund_charge') && t.excluded !== true && t.state !== 'reversed').map((t: any) => [t.id, t]),
       );
       const refundTotalByPurchase = new Map<string, number>();
       for (const t of txns) {
@@ -564,6 +584,9 @@ Deno.serve(async (req) => {
       }
       for (const [purchaseId, totalRefunded] of refundTotalByPurchase) {
         const purchase: any = purchaseById.get(purchaseId);
+        // §2.4 defence in depth: an excluded purchase never reaches
+        // this map, but a stale link must not throw here either.
+        if (!purchase) continue;
         chargesNet -= linkedRefundSpendingPortionCents(
           purchase.kind, purchase.amount_cents, purchase.fund_allocation_cents, totalRefunded,
           purchase.event_fund_id != null,
@@ -649,13 +672,17 @@ Deno.serve(async (req) => {
       // F-32 (build 64): a NULL household base means "unset" — the
       // $375 default applies until the admin sets a value.
       : household.base_allowance_cents ?? 37500;
-    const T = thisClose && thisClose.temp_increase_cents != null && thisClose.temp_increase_cents !== 0
+    // Dec 3, 2026 (E-F7): temp 0 IS genuine — a 0 temp means "no
+    // temp increase", unlike base 0 which is never valid. A snapshot
+    // temp of 0 must win over a later-added live temp, or the week
+    // recomputes with a temp it never had. Base keeps the !== 0 guard.
+    const T = thisClose && thisClose.temp_increase_cents != null
       ? thisClose.temp_increase_cents
       : overrideCents != null
       ? 0
       : tempSum;
     const D = latestCloseBefore
-      ? Math.max(0, (latestCloseBefore.outgoing_debt_cents ?? 0) - restorationCuts - debtPaymentsAfter)
+      ? Math.max(0, (latestCloseBefore.outgoing_debt_cents ?? 0) - restorationCuts - debtPaymentsAfter + debtAdjustmentsAfter)
       : 0;
     const C = Math.max(0, chargesNet);
 

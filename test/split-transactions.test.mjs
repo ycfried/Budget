@@ -109,7 +109,12 @@ test('split: migration creates both tables with the contract shape', () => {
 test('split: migration defines the three RPCs with the contract signatures', () => {
   assert.ok(migration.includes('function public.set_transaction_split(p_transaction_id uuid, p_parts jsonb)'), 'set_transaction_split');
   assert.ok(migration.includes('function public.get_transaction_split(p_transaction_id uuid)'), 'get_transaction_split');
-  assert.ok(migration.includes('function public.decide_split_refund_review(p_review_item_id uuid, p_destination text)'), 'decide_split_refund_review');
+  // R-P8 (Dec 3, 2026, PR #154): decide_split_refund_review was
+  // reformatted to uppercase CREATE OR REPLACE FUNCTION + $function$
+  // when it went admin-only — match case-insensitively so the pin
+  // guards the signature, not the casing.
+  assert.match(migration, /function public\.decide_split_refund_review\(p_review_item_id uuid, p_destination text\)/i, 'decide_split_refund_review');
+  assert.ok(migration.includes("where household_id = v_item.household_id and user_id = auth.uid() and role = 'admin'"), 'decide is admin-only (R-P8)');
   assert.ok(migration.includes('security definer'), 'SECURITY DEFINER RPCs');
   assert.ok(migration.includes("grant execute on function public.set_transaction_split(uuid, jsonb) to authenticated"), 'set grant');
   assert.ok(migration.includes("grant execute on function public.get_transaction_split(uuid) to authenticated"), 'get grant');
@@ -152,6 +157,13 @@ test('split: week-close mirrors compute-week and skips split purchases in restor
   assert.ok(weekCloseTs.includes('decidedSplitRefund.has(t.id)'), 'decided spending refunds join the unlinked walk');
   assert.ok(weekCloseTs.includes('if (linkedPurchase && hasSplit(linkedPurchase)) continue'), 'linked walk skips split purchases');
   assert.ok(weekCloseTs.includes('purchase has a split — linked refunds are held for split-refund review'), 'restoration skips split purchases');
-  assert.ok(weekCloseTs.includes('if (splitReviewRefundIds.has(refund.id)) continue'), 'restoration skips reviewed refunds');
+  // E-F5 (Dec 3, 2026): the blanket skip is gone — a refund DECIDED to
+  // spending whose week is LOCKED restores here against the purchase's
+  // Spending part only; pending / decided-to-tzedaka / open-week
+  // decided-spending refunds still skip (open-week ones already netted
+  // via the open-week walk).
+  assert.ok(weekCloseTs.includes("decidedSplitRefund.get(refund.id) !== 'spending'"), 'restoration skips non-spending reviewed refunds');
+  assert.ok(weekCloseTs.includes("!isWeekLocked(weekStartOf(refund.date), currentWeekStart)"), 'restoration skips open-week reviewed refunds');
+  assert.ok(weekCloseTs.includes('splitLockedSpending'), 'restoration proceeds for locked-week decided-spending split refunds');
   assert.ok(weekCloseTs.includes('.reduce((s: number, t: any) => s + chargeContribution(t), 0)'), 'late charges are split-aware');
 });

@@ -9,15 +9,19 @@
 --   (2) "Add from Allowance" on the Extra Spending card: a ONE-TIME
 --       allowance -> fund transfer. Unlike the weekly set-aside
 --       (which lands in the fund at the week close), a one-time
---       transfer credits the fund IMMEDIATELY and drops this week's
---       Available immediately.
+--       transfer credits the fund IMMEDIATELY — and it counts toward
+--       the weekly set-aside target (Model B, Dec 3, 2026): it drops
+--       this week's Available only by the part above the target when
+--       the set-aside is on, or by the full amount when it is off.
 --
 -- The two new mutations are week-math mutations, so they are counted
 -- in the same three places the other payment sources are — no fourth
 -- mechanism:
---   * debt_balance_cents (§2 below): 'allowance' joins
---     ('extra_fund', 'clear') — a manual allowance payment posted
---     after the latest close reduces the live balance. ('surplus'
+--   * debt_balance_cents (supabase/add-set-debt.sql §1):
+--     'allowance' joins ('extra_fund', 'clear') — a manual
+--     allowance payment posted after the latest close reduces the
+--     live balance — AND manual debt_adjustments (Add/Set) are
+--     included in the same window (E-F4, Dec 3, 2026). ('surplus'
 --     stays excluded: it is already inside the close that recorded
 --     it.)
 --   * engine.mjs debtPaymentsAfterClose + the week-close walk's
@@ -50,11 +54,13 @@
 -- and the week math itself is self-correcting (the close floors
 -- surplus at 0, the debt is genuinely reduced).
 --
--- LIVE HOME: this file is the live home for debt_balance_cents
--- (superseding debt-fund.sql §4 — do NOT re-apply that file's
--- version), pay_debt_from_allowance, transfer_allowance_to_fund,
--- and the fund_ledger kind CHECK. Apply with supabase_sql.py, one
--- statement per call when the first result matters.
+-- LIVE HOME: this file is the live home for
+-- pay_debt_from_allowance, transfer_allowance_to_fund, and the
+-- fund_ledger kind CHECK. debt_balance_cents moved to
+-- supabase/add-set-debt.sql §1 (Dec 3, 2026, E-F4 — it now reads
+-- debt_adjustments; the body that used to live here must NOT be
+-- re-applied). Apply with supabase_sql.py, one statement per call
+-- when the first result matters.
 
 -- §0. The week's allowance capacity, in cents: the base allowance
 -- less the effective weekly debt payment less MAX(weekly set-aside,
@@ -171,43 +177,14 @@ alter table public.debt_payments drop constraint if exists debt_payments_source_
 alter table public.debt_payments add constraint debt_payments_source_check
   check (source in ('extra_fund', 'surplus', 'clear', 'allowance'));
 
--- §2. Current debt balance D (supersedes debt-fund.sql §4 — that
--- file's version must NOT be re-applied): the latest close's
--- outgoing debt, minus restoration cuts and extra_fund / clear /
--- allowance payments posted after that close's week and up to the
--- current week. 'surplus' payments are NOT subtracted here — they
--- are already inside the close that recorded them.
-create or replace function public.debt_balance_cents(p_household_id uuid)
-returns integer
-language plpgsql
-stable
-set search_path = public
-as $$
-declare
-  v_now date := (now() at time zone 'America/New_York')::date;
-  v_cur_week date := v_now - extract(dow from v_now)::int;
-  v_close_week date;
-  v_outgoing integer;
-  v_cuts integer := 0;
-  v_payments integer := 0;
-begin
-  select week_start, outgoing_debt_cents into v_close_week, v_outgoing
-    from public.week_closes
-    where household_id = p_household_id and week_start < v_cur_week
-    order by week_start desc limit 1;
-  if not found then return 0; end if;
-  select coalesce(sum(debt_reduction_cents), 0) into v_cuts
-    from public.restoration_entries
-    where household_id = p_household_id
-      and week_start > v_close_week and week_start <= v_cur_week;
-  select coalesce(sum(amount_cents), 0) into v_payments
-    from public.debt_payments
-    where household_id = p_household_id
-      and source in ('extra_fund', 'clear', 'allowance')
-      and week_start > v_close_week and week_start <= v_cur_week;
-  return greatest(0, v_outgoing - v_cuts - v_payments);
-end;
-$$;
+-- §2. Current debt balance D — MOVED (Dec 3, 2026, E-F4).
+-- debt_balance_cents now lives in supabase/add-set-debt.sql §1,
+-- which adds the manual debt_adjustments to the same window
+-- (E-F4: Add/Set were invisible to every live read until the next
+-- close). Do NOT re-apply the body that used to live here — it
+-- lacks the adjustments. This file keeps pay_debt_from_allowance
+-- (§3) and transfer_allowance_to_fund (§4); the balance function
+-- lives there and only there.
 
 -- §3. Pay debt from this week's allowance (admin only). Parallel
 -- to pay_debt_from_fund (debt-fund.sql §6), but the money comes
@@ -217,8 +194,9 @@ $$;
 -- when it exceeds the remaining debt or this week's Available
 -- (never silently partial, never driving Available negative).
 -- The debt_payments row (source 'allowance', this week) is what
--- the three counting places read: debt_balance_cents (§2),
--- engine.mjs debtPaymentsAfterClose, and the week-close walk.
+-- the three counting places read: debt_balance_cents
+-- (supabase/add-set-debt.sql §1), engine.mjs
+-- debtPaymentsAfterClose, and the week-close walk.
 -- Returns the remaining debt in cents.
 create or replace function public.pay_debt_from_allowance(
   p_household_id uuid, p_amount_cents integer, p_note text, p_available_cents integer)
@@ -270,15 +248,19 @@ grant execute on function public.pay_debt_from_allowance(uuid, integer, text, in
 -- Spending fund (admin only). The fund_ledger row (kind
 -- 'allowance_transfer', positive, this week) credits the fund
 -- IMMEDIATELY — FundSummary.available is the sum of all ledger
--- rows, so no other balance change is needed — and compute-week
--- deducts it from this week's Available immediately. Unlike the
--- weekly set-aside (which lands at the week close), there is no
--- week-close credit step: the row IS the credit. The transfer is
--- refused when it exceeds this week's Available (never driving
--- Available negative). The week-close walk nets it out of the
--- week's earned surplus, so the same dollar never ALSO flows to
--- the fund as surplus at the close. Returns the remaining
--- Available for this week, in cents.
+-- rows, so no other balance change is needed. The transfer counts
+-- toward the weekly set-aside target (Model B, Dec 3, 2026 — N-F1):
+-- it drops this week's Available only by the part above the target
+-- when the set-aside is on (a transfer inside the target moves no
+-- Available at all — the top-up shrinks by the same amount), or by
+-- the full amount when the set-aside is off. Unlike the weekly
+-- set-aside (which lands at the week close), there is no week-close
+-- credit step: the row IS the credit. The transfer is refused when
+-- it exceeds this week's Available (never driving Available
+-- negative). The week-close walk nets it out of the week's earned
+-- surplus, so the same dollar never ALSO flows to the fund as
+-- surplus at the close. Returns the remaining Available for this
+-- week, in cents.
 create or replace function public.transfer_allowance_to_fund(
   p_household_id uuid, p_amount_cents integer, p_note text, p_available_cents integer)
 returns integer
@@ -290,6 +272,11 @@ declare
   v_now date := (now() at time zone 'America/New_York')::date;
   v_cur_week date := v_now - extract(dow from v_now)::int;
   v_capacity integer;
+  v_moved integer;
+  v_target integer;
+  v_mode text;
+  v_live_target integer;
+  v_live_mode text;
 begin
   if auth.uid() is null then raise exception 'not authenticated'; end if;
   if p_amount_cents is null or p_amount_cents <= 0 then raise exception 'amount must be positive'; end if;
@@ -313,7 +300,42 @@ begin
   insert into public.audit_log (household_id, actor, actor_name, action, detail)
   values (p_household_id, auth.uid(), 'admin', 'Allowance transferred to Extra Spending',
           'Transferred ' || p_amount_cents::text || ' cents from this week''s allowance to the Extra Spending fund.');
-  return p_available_cents - p_amount_cents;
+  -- N-F1 (Dec 3, 2026): return the recomputed Model B Available,
+  -- not p_available - amount. Under Model B a transfer counts
+  -- toward the weekly set-aside target, so Available drops only by
+  -- the part of the transfer above the target: the deduction is
+  -- max(target, moved) + debt-from-allowance, so the drop is
+  -- max(target, moved_new) - max(target, moved_old). When the mode
+  -- is off the deduction is just the outflows, so the drop is the
+  -- full amount. p_available_cents is the Available BEFORE this
+  -- transfer (compute-week, with moved_old); v_moved below already
+  -- includes this transfer (inserted above).
+  select coalesce(sum(amount_cents), 0) into v_moved
+    from public.fund_ledger
+   where household_id = p_household_id
+     and kind = 'allowance_transfer' and week_start = v_cur_week;
+  -- Target/mode: this week's snapshot row wins when present (same
+  -- precedence as compute-week), else the live household values.
+  -- A no-row SELECT INTO nulls the variables, so the live read is
+  -- FOUND-guarded, and a NULL snapshot column falls back to live
+  -- exactly as compute-week does (snapshot value wins only when
+  -- non-null).
+  select s.set_aside_cents, s.mode into v_target, v_mode
+    from public.set_aside_week_snapshots s
+   where s.household_id = p_household_id and s.week_start = v_cur_week;
+  if not found or v_target is null or v_mode is null then
+    select h.weekly_set_aside_cents, h.weekly_set_aside_mode into v_live_target, v_live_mode
+      from public.households h where h.id = p_household_id;
+    if v_target is null then v_target := v_live_target; end if;
+    if v_mode is null then v_mode := v_live_mode; end if;
+  end if;
+  if coalesce(v_mode, 'on') = 'on' then
+    return p_available_cents
+      - (greatest(coalesce(v_target, 0), v_moved)
+         - greatest(coalesce(v_target, 0), v_moved - p_amount_cents));
+  else
+    return p_available_cents - p_amount_cents;
+  end if;
 end;
 $$;
 revoke execute on function public.transfer_allowance_to_fund(uuid, integer, text, integer) from public;

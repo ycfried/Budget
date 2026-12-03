@@ -31,6 +31,9 @@
 -- recorded as pending (p_confirmed = false): the row is recorded
 -- only, with no ledger row and no shortfall change, until confirmed.
 -- The fund_topups row and audit row record the whole top-up.
+-- (Canonical live home for the function itself:
+-- supabase/savings-as-spending-fund.sql §(c) — see the note where
+-- the body used to live, below.)
 -- The fund summary needs no change: Available is the ledger sum, so
 -- only the spendable part ever raises it.
 begin;
@@ -61,106 +64,14 @@ create policy "members read own fund topups"
                           where user_id = auth.uid()));
 grant select on public.fund_topups to authenticated;
 
-CREATE OR REPLACE FUNCTION public.add_fund_money(p_household_id uuid, p_amount_cents integer, p_note text, p_client_key text, p_confirmed boolean DEFAULT true)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public'
-AS $function$
-declare
-  v_shortfall integer;
-  v_covered integer;
-  v_added integer;
-  v_after integer;
-  v_key text;
-  v_existing fund_topups%rowtype;
-  v_note text;
-begin
-  if auth.uid() is null then raise exception 'not authenticated'; end if;
-  if p_amount_cents is null or p_amount_cents <= 0 then raise exception 'amount must be positive'; end if;
-  if not exists (select 1 from public.household_members
-                 where household_id = p_household_id
-                   and user_id = auth.uid() and role = 'admin') then
-    raise exception 'admin only';
-  end if;
-  -- Serialize concurrent top-ups against the same household row so
-  -- two simultaneous saves cannot both write the same ledger state.
-  select fund_shortfall_cents into v_shortfall
-    from public.households where id = p_household_id for update;
-  if not found then raise exception 'household not found'; end if;
-  v_shortfall := coalesce(v_shortfall, 0);
-  v_key := nullif(btrim(coalesce(p_client_key, '')), '');
-  if v_key is not null then
-    select * into v_existing from public.fund_topups
-     where household_id = p_household_id and client_key = v_key;
-    if found then
-      -- Idempotent replay: return the stored row, move no money —
-      -- and never confirm a pending row by replaying it.
-      return jsonb_build_object(
-        'amount_cents', v_existing.amount_cents,
-        'shortfall_covered_cents', v_existing.shortfall_covered_cents,
-        'fund_added_cents', v_existing.fund_added_cents,
-        'shortfall_after_cents', v_existing.shortfall_after_cents,
-        'status', v_existing.status,
-        'replayed', true);
-    end if;
-  else
-    -- No key supplied (no client should do this): still record the
-    -- top-up once, under a fresh key, so the row stays unique.
-    v_key := gen_random_uuid()::text;
-  end if;
-  v_note := left(btrim(coalesce(p_note, '')), 120);
-  if coalesce(p_confirmed, true) is false then
-    -- Pending: record the row only. No ledger row, no shortfall
-    -- change — the money counts for nothing until confirmed.
-    insert into public.fund_topups
-      (household_id, client_key, amount_cents, shortfall_covered_cents,
-       fund_added_cents, shortfall_after_cents, note, created_by, status)
-    values (p_household_id, v_key, p_amount_cents, 0, 0, v_shortfall,
-            v_note, auth.uid(), 'pending');
-    insert into public.audit_log (household_id, actor, actor_name, action, detail)
-    values (p_household_id, auth.uid(), 'admin', 'Extra Fund top-up recorded as pending',
-            'Manual top-up ' || p_amount_cents::text || ' cents saved as pending — not in checking yet.'
-            || case when v_note <> '' then ' Note: ' || v_note else '' end);
-    return jsonb_build_object(
-      'amount_cents', p_amount_cents,
-      'shortfall_covered_cents', 0,
-      'fund_added_cents', 0,
-      'shortfall_after_cents', v_shortfall,
-      'status', 'pending',
-      'replayed', false);
-  end if;
-  -- F-01 (Dec 1, 2026): no shortfall-first split. A top-up simply
-  -- raises the cap: the full amount goes to the fund.
-  v_covered := 0;
-  v_added := p_amount_cents;
-  v_after := v_shortfall;
-  insert into public.fund_topups
-    (household_id, client_key, amount_cents, shortfall_covered_cents,
-     fund_added_cents, shortfall_after_cents, note, created_by, status,
-     confirmed_at, confirmed_by)
-  values (p_household_id, v_key, p_amount_cents, v_covered,
-          v_added, v_after, v_note, auth.uid(), 'confirmed',
-          now(), auth.uid());
-  insert into public.fund_ledger (household_id, kind, amount_cents, note, created_by)
-  values (p_household_id, 'adjustment', v_added,
-          'Manual top-up: ' || p_amount_cents::text || ' cents added to fund.'
-          || case when v_note <> '' then ' Note: ' || v_note else '' end,
-          auth.uid());
-  insert into public.audit_log (household_id, actor, actor_name, action, detail)
-  values (p_household_id, auth.uid(), 'admin', 'Extra Fund top-up recorded',
-          'Manual top-up ' || p_amount_cents::text || ' cents: '
-          || v_added::text || ' cents added to fund.'
-          || case when v_note <> '' then ' Note: ' || v_note else '' end);
-  return jsonb_build_object(
-    'amount_cents', p_amount_cents,
-    'shortfall_covered_cents', v_covered,
-    'fund_added_cents', v_added,
-    'shortfall_after_cents', v_after,
-    'status', 'confirmed',
-    'replayed', false);
-end;
-$function$;
-revoke execute on function public.add_fund_money(uuid, integer, text, text, boolean) from public;
-grant execute on function public.add_fund_money(uuid, integer, text, text, boolean) to authenticated;
+-- add_fund_money — REMOVED from this file (Dec 3, 2026, E-F9).
+-- The 5-arg live body (p_confirmed, pending path, v_covered := 0)
+-- used to live here too (synced by PR #154), but the CANONICAL live
+-- home is supabase/savings-as-spending-fund.sql §(c). Two copies of
+-- one function is the drift that produced E-F9: this file's old body
+-- kept the shortfall-first split long after Dec 1 F-01 removed it
+-- live. This file now holds only the fund_topups table DDL above;
+-- the function lives there and only there. Do NOT re-add the body
+-- here.
+
 commit;

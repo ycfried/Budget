@@ -20,30 +20,39 @@
 --      in resolve_duplicate_candidate is removed (the app stopped
 --      sending it true when the toggle was removed Nov 30); the
 --      parameter stays for API compatibility.
---   2. FLAG DISSIMILAR-NAME PAIRS (try_auto_merge_bank_email):
---      when a new bank row has no related email match, email rows
---      matching on household + amount + kind + date (2 days) + card
---      but with unrelated merchant names are flagged as pending
---      duplicate candidates (reason 'bank-email-names-differ') for
---      Review. FLAGGED ONLY - never auto-merged (owner rule Nov 29).
---      TOIREMORG pairs are never flagged (owner ruling Nov 3).
+--   2. FLAG DISSIMILAR-NAME PAIRS (try_auto_merge_bank_email /
+--      try_auto_merge_email_row): when a new row has no related
+--      match, rows matching on household + amount + kind + date
+--      (2 days) + card but with unrelated merchant names are
+--      flagged as pending duplicate candidates (reason
+--      'bank-email-names-differ') for Review. FLAGGED ONLY - never
+--      auto-merged (owner rule Nov 29). TOIREMORG pairs are never
+--      flagged (owner ruling Nov 3).
 --
--- LIVE HOME: this file replaces the three functions below; it is
--- based on the LIVE definitions (fetched via pg_get_functiondef
--- Dec 2, 2026), not on the stale repo copies in
--- auto-merge-bank-email.sql / dedupe-review-queue.sql - do NOT
--- re-apply those files as-is or they will clobber this change.
--- merge_bank_email_pair itself is unchanged (it calls the carry
--- helper); its live home stays supabase/merge-carry-state.sql.
+-- CANONICAL HOME (regenerated Dec 3, 2026, §2.2): this file is the
+-- single live home for all four functions below, built from the LIVE
+-- definitions (pg_get_functiondef, Dec 3, 2026) merged with the
+-- Dec 2 alias/flag logic. The two halves used to live apart — the
+-- alias file had alias, no charity; merge-carry-state.sql had
+-- charity, no alias; all-banks-expense-aware-merge.sql had charity,
+-- no flag — and each apply clobbered the other (Dec 3: live carry
+-- had no merchant_aliases, live try_auto_merge had no flag). Do NOT
+-- re-apply supabase/auto-merge-bank-email.sql,
+-- supabase/dedupe-review-queue.sql, or the §1/§3 bodies of
+-- supabase/merge-carry-state.sql, or the §2/§4 bodies of
+-- supabase/all-banks-expense-aware-merge.sql — those files are
+-- pointers to this one now. merge_bank_email_pair itself is
+-- unchanged (it calls the carry helper); its live home stays
+-- supabase/merge-carry-state.sql.
 --
--- DISPLAY NOTE (verified Dec 2, 2026 - a finding, not a fix):
--- the alias does NOT make the kept bank row display as the email
--- rule's display name. Neither merchant_rule_match (server) nor
--- MerchantDisplayName (app) consults aliases for display, so a
--- kept "COMCAST" row still shows as Comcast. The alias is
--- relatedness evidence (future auto-merge, refund suggestions,
--- Merchants grouping), not a rename. A display fix is a separate
--- decision for the parent/owner.
+-- DISPLAY NOTE: merchant_rule_match (server) does NOT consult
+-- aliases for display, but MerchantDisplayName (app) DOES since
+-- Dec 2, 2026 — a kept bank row shows the email rule's display
+-- name when an alias links the spellings. (An earlier version of
+-- this note said neither consults aliases; the app side is stale
+-- since Dec 2 — fixed Dec 3, 2026.) The alias is relatedness
+-- evidence (future auto-merge, refund suggestions, Merchants
+-- grouping), not a rename.
 --
 -- APPLY: live first via the supabase_sql helper (one function per
 -- call), verify with pg_get_functiondef, then PR to main and merge.
@@ -116,6 +125,18 @@ begin
   if v_fold.kind = 'expense' and v_keep.kind = 'charge' then
     update public.transactions set kind = 'expense' where id = p_keep_id;
     v_carried := array_append(v_carried, 'kind=expense');
+  end if;
+  -- Charity (Dec 2, 2026 — charity-aware merge): same shape as
+  -- expense. The folded row may be a charity gift (marked via
+  -- mark_transaction_charity) while the kept row is a plain charge
+  -- for the SAME purchase. Only the charity case crosses kinds
+  -- (bank_email_merge_check enforces that upstream). The kept row
+  -- takes kind='charity' so the gift is not lost with the fold.
+  -- Kept-row-wins: if the kept row already carries its own kind
+  -- (charity, expense, or anything else), it is untouched.
+  if v_fold.kind = 'charity' and v_keep.kind = 'charge' then
+    update public.transactions set kind = 'charity' where id = p_keep_id;
+    v_carried := array_append(v_carried, 'kind=charity');
   end if;
   select count(*) into v_n from public.recurring_expenses where transaction_id = p_keep_id;
   if v_n = 0 then
@@ -193,10 +214,11 @@ begin
   -- (manual Review merge); NULL when the merge is system-driven
   -- (auto-merge runs as service_role, no JWT).
   -- NOTE: the alias does NOT rewrite the kept row's display name.
-  -- Neither merchant_rule_match (server) nor MerchantDisplayName
-  -- (app) consults aliases for display, so a kept bank row still
-  -- shows its own bank spelling until a rule matches it. The alias
-  -- is relatedness evidence, not a rename.
+  -- merchant_rule_match (server) does NOT consult aliases for
+  -- display, but MerchantDisplayName (app) DOES since Dec 2 — a
+  -- kept bank row shows the email rule's display name when an alias
+  -- links the spellings. The alias is relatedness evidence, not a
+  -- rename.
   if public.merchant_rule_squash(v_keep.merchant) <> public.merchant_rule_squash(v_fold.merchant)
      and position('TOIREMORG' in public.merchant_rule_squash(v_keep.merchant)) = 0
      and position('TOIREMORG' in public.merchant_rule_squash(v_fold.merchant)) = 0 then
@@ -234,8 +256,8 @@ revoke execute on function public.carry_merge_state(uuid, uuid) from authenticat
 revoke execute on function public.carry_merge_state(uuid, uuid) from anon;
 grant execute on function public.carry_merge_state(uuid, uuid) to service_role;
 
--- 2. resolve_duplicate_candidate (p_remember_alias block removed; alias now via carry)
-CREATE OR REPLACE FUNCTION public.resolve_duplicate_candidate(p_candidate_id uuid, p_action text, p_note text, p_remember_alias boolean DEFAULT false)
+-- 2. resolve_duplicate_candidate (p_remember_alias block removed; alias now via carry; N-F3 locked check)
+CREATE OR REPLACE FUNCTION public.resolve_duplicate_candidate(p_candidate_id uuid, p_action text, p_note text, p_remember_alias boolean DEFAULT false, p_confirm_closed_week boolean DEFAULT false)
  RETURNS void
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -246,6 +268,8 @@ declare
   v_dup transactions%rowtype;
   v_canon transactions%rowtype;
   v_note text;
+  v_now date;
+  v_cur_week date;
 begin
   if auth.uid() is null then raise exception 'not authenticated'; end if;
   select * into v_cand from duplicate_candidates where id = p_candidate_id for update;
@@ -264,6 +288,28 @@ begin
   end if;
   v_note := nullif(btrim(coalesce(p_note, '')), '');
   if p_action = 'merge' then
+    -- Closed-Week Guard (Dec 3, 2026, v1): merging excludes the
+    -- duplicate row (removing it from its week's math) and can carry
+    -- user-applied state onto the kept row, so EITHER row's week can
+    -- move. Guard on either week being closed (earliest closed week
+    -- reported); needs the caller's explicit confirmation
+    -- (see closed-week-guard.sql). Before the first write, so a
+    -- refused merge changes nothing.
+    -- N-F3 (Dec 3, 2026): locked weeks are REFUSED, not
+    -- confirm-first — checked BEFORE the closed-week guard
+    -- so a locked week can never be confirmed through.
+    -- Either row's week can move on a merge. (The separate
+    -- branch needs no check: it changes no transaction math.)
+    v_now := (now() at time zone 'America/New_York')::date;
+    v_cur_week := v_now - extract(dow from v_now)::int;
+    if v_cur_week > (v_dup.date - extract(dow from v_dup.date)::int) + 35
+       or v_cur_week > (v_canon.date - extract(dow from v_canon.date)::int) + 35 then
+      raise exception 'week is locked: a locked-week transaction cannot be changed here';
+    end if;
+    perform public.guard_closed_weeks(v_cand.household_id,
+      v_dup.date - extract(dow from v_dup.date)::int,
+      v_canon.date - extract(dow from v_canon.date)::int,
+      p_confirm_closed_week);
     update transactions set excluded = true, state = 'excluded',
       pre_exclusion_state = case
         when v_dup.state <> 'excluded' then v_dup.state
@@ -275,6 +321,11 @@ begin
     -- as the auto-merge (fund tag, fund cover, P2P marker, logo,
     -- refund link, splits, pending requests/review items).
     perform public.carry_merge_state(v_cand.canonical_transaction_id, v_cand.duplicate_transaction_id);
+    -- I-F4(a) (Dec 3, 2026): same flip as the auto-merge above — a
+    -- merge proves the kept purchase is real, so a provisional kept
+    -- row becomes verified instead of staying provisional forever.
+    update transactions set state = 'verified'
+     where id = v_cand.canonical_transaction_id and state = 'provisional';
     -- Refund-link guard (Nov 20, 2026 — Walmart case): a refund
     -- may link to the duplicate row. Move live linked refunds to
     -- the kept canonical row so the refund restores the purchase
@@ -297,6 +348,13 @@ begin
       perform public.repoint_refund_links(v_cand.duplicate_transaction_id, null);
     end if;
 
+    -- Dec 2, 2026: the alias is now created unconditionally by
+    -- carry_merge_state (called above) from the two transaction
+    -- rows' merchants whenever their squash forms differ, so a
+    -- Same Purchase tap in Review always teaches the spellings.
+    -- The old p_remember_alias block is gone; the parameter stays
+    -- in the signature for API compatibility (the app still sends
+    -- it, always false since the Nov 30 toggle removal).
     if v_note is null then v_note := 'merge'; end if;
     update duplicate_candidates
       set status = 'merged', resolved_at = now(), resolved_by = auth.uid(), resolution_note = v_note
@@ -308,13 +366,6 @@ begin
               || ' cents) into canonical ' || v_cand.canonical_transaction_id::text
               || ' (' || coalesce(v_canon.merchant, '') || ' ' || coalesce(v_canon.amount_cents, 0)::text
               || ' cents). Duplicate excluded, not deleted. Note: ' || v_note);
-    -- Dec 2, 2026: the alias is now created unconditionally by
-    -- carry_merge_state (called above) from the two transaction
-    -- rows' merchants whenever their squash forms differ, so a
-    -- Same Purchase tap in Review always teaches the spellings.
-    -- The old p_remember_alias block is gone; the parameter stays
-    -- in the signature for API compatibility (the app still sends
-    -- it, always false since the Nov 30 toggle removal).
     return;
   end if;
   if p_action = 'separate' then
@@ -333,8 +384,8 @@ begin
 end;
 $function$;
 
-revoke execute on function public.resolve_duplicate_candidate(uuid, text, text, boolean) from public;
-grant execute on function public.resolve_duplicate_candidate(uuid, text, text, boolean) to authenticated;
+revoke execute on function public.resolve_duplicate_candidate(uuid, text, text, boolean, boolean) from public;
+grant execute on function public.resolve_duplicate_candidate(uuid, text, text, boolean, boolean) to authenticated;
 
 -- 3. try_auto_merge_bank_email (+ dissimilar-name flag branch)
 CREATE OR REPLACE FUNCTION public.try_auto_merge_bank_email(p_bank_txn_id uuid)
@@ -367,7 +418,7 @@ begin
           'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert')
      and e.amount_cents = v_bank.amount_cents
      and (e.kind = v_bank.kind
-          or (e.kind in ('charge', 'expense') and v_bank.kind in ('charge', 'expense')))
+          or (e.kind in ('charge', 'expense', 'charity') and v_bank.kind in ('charge', 'expense', 'charity')))
      and abs(e.date - v_bank.date) <= 2
      and public.bank_email_merge_check(p_bank_txn_id, e.id, false) = 'ok';
   if v_count = 0 then
@@ -393,7 +444,7 @@ begin
               'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert')
          and e.amount_cents = v_bank.amount_cents
          and (e.kind = v_bank.kind
-              or (e.kind in ('charge', 'expense') and v_bank.kind in ('charge', 'expense')))
+              or (e.kind in ('charge', 'expense', 'charity') and v_bank.kind in ('charge', 'expense', 'charity')))
          and abs(e.date - v_bank.date) <= 2
          and (e.card_suffix = v_bank.card_suffix or e.card_suffix = '0000' or v_bank.card_suffix = '0000')
          and not e.excluded and e.state not in ('excluded', 'reversed')
@@ -429,7 +480,7 @@ begin
             'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert')
        and e.amount_cents = v_bank.amount_cents
        and (e.kind = v_bank.kind
-            or (e.kind in ('charge', 'expense') and v_bank.kind in ('charge', 'expense')))
+            or (e.kind in ('charge', 'expense', 'charity') and v_bank.kind in ('charge', 'expense', 'charity')))
        and abs(e.date - v_bank.date) <= 2
        and public.bank_email_merge_check(p_bank_txn_id, e.id, false) = 'ok'
      order by e.created_at asc limit 1;
@@ -451,7 +502,7 @@ begin
           'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert')
      and e.amount_cents = v_bank.amount_cents
      and (e.kind = v_bank.kind
-          or (e.kind in ('charge', 'expense') and v_bank.kind in ('charge', 'expense')))
+          or (e.kind in ('charge', 'expense', 'charity') and v_bank.kind in ('charge', 'expense', 'charity')))
      and abs(e.date - v_bank.date) <= 2
      and public.bank_email_merge_check(p_bank_txn_id, e.id, false) = 'ok'
    order by e.created_at asc limit 1;
@@ -464,3 +515,117 @@ revoke execute on function public.try_auto_merge_bank_email(uuid) from public;
 revoke execute on function public.try_auto_merge_bank_email(uuid) from authenticated;
 revoke execute on function public.try_auto_merge_bank_email(uuid) from anon;
 grant execute on function public.try_auto_merge_bank_email(uuid) to service_role;
+
+-- 4. try_auto_merge_email_row (+ dissimilar-name flag branch, mirror of §3)
+CREATE OR REPLACE FUNCTION public.try_auto_merge_email_row(p_email_txn_id uuid)
+ RETURNS text
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_email public.transactions%rowtype;
+  v_match record;
+  v_count integer;
+  v_flag record;
+  v_flagged integer;
+  v_n integer;
+begin
+  select * into v_email from public.transactions where id = p_email_txn_id;
+  if not found then return 'not-found'; end if;
+  if v_email.source not in ('amex_alert', 'chase_alert', 'bofa_alert', 'wellsfargo_alert',
+      'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert') then
+    return 'not-email-row';
+  end if;
+  if v_email.excluded or v_email.state = 'excluded' then return 'blocked: email row excluded'; end if;
+  select count(*) into v_count
+    from public.transactions b
+   where b.household_id = v_email.household_id
+     and b.source = 'plaid'
+     and b.amount_cents = v_email.amount_cents
+     and (b.kind = v_email.kind
+          or (b.kind in ('charge', 'expense', 'charity') and v_email.kind in ('charge', 'expense', 'charity')))
+     and abs(b.date - v_email.date) <= 2
+     and public.bank_email_merge_check(b.id, p_email_txn_id, false) = 'ok';
+  if v_count = 0 then
+    -- Dissimilar-name flag (Dec 3, 2026 — mirror of the bank-side
+    -- branch): an email row whose bank twin wears an entirely
+    -- different merchant name never auto-merges, so flag each such
+    -- pair for Review (reason 'bank-email-names-differ').
+    -- FLAGGED ONLY - never auto-merged (owner rule Nov 29).
+    -- TOIREMORG pairs are excluded (owner ruling Nov 3).
+    v_flagged := 0;
+    for v_flag in
+      select b.id as bank_id, b.merchant as bank_merchant
+        from public.transactions b
+       where b.household_id = v_email.household_id
+         and b.source = 'plaid'
+         and b.amount_cents = v_email.amount_cents
+         and (b.kind = v_email.kind
+              or (b.kind in ('charge', 'expense', 'charity') and v_email.kind in ('charge', 'expense', 'charity')))
+         and abs(b.date - v_email.date) <= 2
+         and (b.card_suffix = v_email.card_suffix or b.card_suffix = '0000' or v_email.card_suffix = '0000')
+         and not b.excluded and b.state not in ('excluded', 'reversed')
+         and position('TOIREMORG' in public.merchant_rule_key(b.merchant)) = 0
+         and position('TOIREMORG' in public.merchant_rule_key(v_email.merchant)) = 0
+         and not public.merchants_related_for_merge(v_email.household_id, b.merchant, v_email.merchant,
+               btrim(b.card_suffix::text), btrim(v_email.card_suffix::text))
+         and not exists (select 1 from public.duplicate_candidates c
+                          where (c.canonical_transaction_id = b.id and c.duplicate_transaction_id = p_email_txn_id)
+                             or (c.canonical_transaction_id = p_email_txn_id and c.duplicate_transaction_id = b.id))
+       order by b.created_at asc
+    loop
+      insert into public.duplicate_candidates
+        (household_id, canonical_transaction_id, duplicate_transaction_id, reason,
+         merchant_a, merchant_b, status, resolution_note)
+      values (v_email.household_id, v_flag.bank_id, p_email_txn_id, 'bank-email-names-differ',
+              v_flag.bank_merchant, v_email.merchant, 'pending',
+              'Same date, amount, and card, but the merchant names differ - needs a human decision. Never auto-merged.')
+      on conflict (canonical_transaction_id, duplicate_transaction_id) do nothing;
+      get diagnostics v_n = row_count;
+      v_flagged := v_flagged + v_n;
+    end loop;
+    if v_flagged > 0 then return 'flagged-dissimilar:' || v_flagged::text; end if;
+    return 'no-match';
+  end if;
+  if v_count > 1 then
+    select b.id, b.merchant into v_match
+      from public.transactions b
+     where b.household_id = v_email.household_id
+       and b.source = 'plaid'
+       and b.amount_cents = v_email.amount_cents
+       and (b.kind = v_email.kind
+            or (b.kind in ('charge', 'expense', 'charity') and v_email.kind in ('charge', 'expense', 'charity')))
+       and abs(b.date - v_email.date) <= 2
+       and public.bank_email_merge_check(b.id, p_email_txn_id, false) = 'ok'
+     order by b.created_at asc limit 1;
+    insert into public.duplicate_candidates
+      (household_id, canonical_transaction_id, duplicate_transaction_id, reason,
+       merchant_a, merchant_b, status, resolution_note)
+    values (v_email.household_id, v_match.id, p_email_txn_id, 'auto-merge-ambiguous',
+            v_match.merchant,
+            v_email.merchant,
+            'pending',
+            'Auto-merge refused: more than one bank row matches this email row; needs a human decision.')
+    on conflict (canonical_transaction_id, duplicate_transaction_id) do nothing;
+    return 'ambiguous';
+  end if;
+  select b.id into v_match
+    from public.transactions b
+   where b.household_id = v_email.household_id
+     and b.source = 'plaid'
+     and b.amount_cents = v_email.amount_cents
+     and (b.kind = v_email.kind
+          or (b.kind in ('charge', 'expense', 'charity') and v_email.kind in ('charge', 'expense', 'charity')))
+     and abs(b.date - v_email.date) <= 2
+     and public.bank_email_merge_check(b.id, p_email_txn_id, false) = 'ok'
+   order by b.created_at asc limit 1;
+  perform public.merge_bank_email_pair(v_match.id, p_email_txn_id, 'auto-merge-email-tagged');
+  return 'merged:' || v_match.id::text;
+end;
+$function$;
+
+revoke execute on function public.try_auto_merge_email_row(uuid) from public;
+revoke execute on function public.try_auto_merge_email_row(uuid) from authenticated;
+revoke execute on function public.try_auto_merge_email_row(uuid) from anon;
+grant execute on function public.try_auto_merge_email_row(uuid) to service_role;

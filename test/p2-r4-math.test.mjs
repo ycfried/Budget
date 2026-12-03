@@ -136,8 +136,8 @@ test('MATH-NEW2: the deployed restoration copy no longer asks for owner confirma
   const deployed = fn('week-close/restoration.mjs');
   assert.equal(deployed.includes('needs an owner confirmation'), false,
     'week-close/restoration.mjs must not say the split ordering needs confirmation');
-  assert.ok(deployed.includes('owner-confirmed Nov 5,'),
-    'the deployed copy records the Nov 5 confirmation');
+  assert.ok(deployed.includes('owner rule Nov 23, 2026'),
+    'the deployed copy records the Nov 23 classification rule (E-F8)');
   // Byte identity itself is asserted in test/p2-engine.test.mjs (M1
   // extension); this test pins the drift symptom, that one the cause.
 });

@@ -265,6 +265,8 @@ declare
   v_ref transactions%rowtype;
   v_pur transactions%rowtype;
   v_linked_total integer;
+  v_now date;
+  v_cur_week date;
   v_ref_week date;
   v_pur_week date;
 begin
@@ -317,6 +319,16 @@ begin
   -- still reports its own reason.
   v_ref_week := v_ref.date - extract(dow from v_ref.date)::int;
   v_pur_week := v_pur.date - extract(dow from v_pur.date)::int;
+  -- N-F3 (Dec 3, 2026): locked weeks are REFUSED, not
+  -- confirm-first — a locked week's math is frozen. Checked BEFORE
+  -- the closed-week guard so a locked week can never be confirmed
+  -- through. Both weeks matter: linking moves the refund between
+  -- the refund's week and the purchase's week.
+  v_now := (now() at time zone 'America/New_York')::date;
+  v_cur_week := v_now - extract(dow from v_now)::int;
+  if v_cur_week > v_ref_week + 35 or v_cur_week > v_pur_week + 35 then
+    raise exception 'week is locked: a locked-week transaction cannot be changed here';
+  end if;
   perform public.guard_closed_weeks(v_ref.household_id, v_ref_week, v_pur_week, p_confirm_closed_week);
   update transactions set original_purchase_id = p_purchase_id where id = p_refund_id;
   return p_purchase_id;
@@ -343,6 +355,8 @@ set search_path = public
 as $$
 declare
   v_ref transactions%rowtype;
+  v_now date;
+  v_cur_week date;
   v_ref_week date;
   v_pur_week date;
 begin
@@ -382,6 +396,15 @@ begin
   v_ref_week := v_ref.date - extract(dow from v_ref.date)::int;
   select (date - extract(dow from date)::int) into v_pur_week
     from transactions where id = v_ref.original_purchase_id;
+  -- N-F3 (Dec 3, 2026): locked weeks are REFUSED, not
+  -- confirm-first — checked BEFORE the closed-week guard. The
+  -- purchase week is NULL when the linked purchase row is gone;
+  -- the guard then covers the refund's week alone.
+  v_now := (now() at time zone 'America/New_York')::date;
+  v_cur_week := v_now - extract(dow from v_now)::int;
+  if v_cur_week > v_ref_week + 35 or (v_pur_week is not null and v_cur_week > v_pur_week + 35) then
+    raise exception 'week is locked: a locked-week transaction cannot be changed here';
+  end if;
   perform public.guard_closed_weeks(v_ref.household_id, v_ref_week, v_pur_week, p_confirm_closed_week);
   update transactions set original_purchase_id = null where id = p_refund_id;
 end;

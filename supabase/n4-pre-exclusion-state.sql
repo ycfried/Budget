@@ -94,6 +94,11 @@ declare
   v_now date;
   v_cur_week date;
   v_tx_week date;
+  v_refund transactions%rowtype;
+  v_survivor uuid;
+  v_has_split boolean;
+  v_repointed integer := 0;
+  v_refunds_excluded integer := 0;
 begin
   if auth.uid() is null then raise exception 'not authenticated'; end if;
   select * into v_row from transactions where id = txn_id;
@@ -125,6 +130,73 @@ begin
           else v_row.pre_exclusion_state
         end
     where id = txn_id;
+  -- §2.4 (Dec 3, 2026 — owner rule Nov 23, F-1): a refund linked to
+  -- this purchase must never net against unrelated charges. When the
+  -- excluded row is a purchase, each of its live linked refunds is
+  -- re-pointed to a SURVIVING purchase of the same charge — same
+  -- household, same kind (so the refund keeps its classification),
+  -- same amount, same merchant (squash-compared), same card, with
+  -- room left after that purchase's existing linked refunds — or
+  -- excluded with the purchase when no survivor exists. Split
+  -- purchases are never re-pointed (their refunds are
+  -- review-governed); their refunds are only excluded. The refunds'
+  -- own week needs no second guard call: they move (or leave) as
+  -- part of this one confirmed exclude, not as a separate change.
+  -- The linked walks in compute-week/week-close ALSO skip excluded
+  -- purchases now, so even a stale link can never net here.
+  if v_row.kind = 'charge' or v_row.kind = 'fund_charge' then
+    select exists (select 1 from public.split_allocations where transaction_id = txn_id) into v_has_split;
+    for v_refund in
+      select * from public.transactions
+       where household_id = v_row.household_id
+         and kind = 'refund' and original_purchase_id = txn_id
+         and excluded is distinct from true
+         and state in ('verified', 'provisional')
+    loop
+      v_survivor := null;
+      if not v_has_split then
+        select p.id into v_survivor
+          from public.transactions p
+         where p.household_id = v_row.household_id
+           and p.id <> txn_id
+           and p.kind = v_row.kind
+           and p.excluded is distinct from true and p.state <> 'reversed'
+           and p.amount_cents = v_row.amount_cents
+           and public.merchant_rule_squash(p.merchant) = public.merchant_rule_squash(v_row.merchant)
+           and p.card_suffix is not distinct from v_row.card_suffix
+           and not exists (select 1 from public.split_allocations s where s.transaction_id = p.id)
+           and (p.amount_cents - coalesce(
+                 (select sum(abs(r2.amount_cents)) from public.transactions r2
+                   where r2.original_purchase_id = p.id and r2.kind = 'refund'
+                     and r2.excluded is distinct from true
+                     and r2.state in ('verified', 'provisional')), 0))
+               >= abs(v_refund.amount_cents)
+         order by case when p.date - extract(dow from p.date)::int = v_tx_week then 0 else 1 end,
+                  p.date desc
+         limit 1;
+      end if;
+      if v_survivor is not null then
+        update public.transactions set original_purchase_id = v_survivor where id = v_refund.id;
+        v_repointed := v_repointed + 1;
+      else
+        update public.transactions
+           set excluded = true, state = 'excluded',
+               exclude_reason = 'Purchase excluded — refund has no surviving purchase',
+               pre_exclusion_state = case
+                 when v_refund.state <> 'excluded' then v_refund.state
+                 else v_refund.pre_exclusion_state
+               end
+         where id = v_refund.id;
+        v_refunds_excluded := v_refunds_excluded + 1;
+      end if;
+    end loop;
+    if v_repointed + v_refunds_excluded > 0 then
+      insert into audit_log (household_id, actor, actor_name, action, detail)
+        values (v_row.household_id, auth.uid(), 'admin', 'Linked refunds re-pointed on exclusion',
+                v_repointed::text || ' refund(s) re-pointed to a surviving purchase, '
+                || v_refunds_excluded::text || ' excluded with the purchase.');
+    end if;
+  end if;
   insert into audit_log (household_id, actor, actor_name, action, detail)
     values (v_row.household_id, auth.uid(), 'admin', 'Transaction excluded',
             v_row.merchant || ' ' || v_row.amount_cents::text || ' cents excluded'
