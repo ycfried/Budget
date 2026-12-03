@@ -3476,6 +3476,35 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
 
     // MARK: - Review: refund links
 
+    /// Remove one suggestion from its group, optimistically (Review
+    /// tabs, Dec 2, 2026: `refundSuggestions` is grouped by refund, so
+    /// the Dec 1 branch's flat-list remove cannot apply). The card
+    /// keeps its remaining candidates; a group left with no candidates
+    /// and no picker leaves entirely. Returns the original group and
+    /// its index so a failure can put it back exactly.
+    private func removeSuggestionFromGroup(_ suggestion: RefundSuggestion) -> (group: RefundSuggestionGroup, index: Int)? {
+        guard let index = refundSuggestions.firstIndex(where: { $0.refund.id == suggestion.refund.id }) else { return nil }
+        let group = refundSuggestions[index]
+        let remaining = group.candidates.filter { $0 != suggestion }
+        if remaining.isEmpty && group.pickerCandidates.isEmpty {
+            refundSuggestions.remove(at: index)
+        } else {
+            refundSuggestions[index] = RefundSuggestionGroup(refund: group.refund, candidates: remaining, pickerCandidates: group.pickerCandidates)
+        }
+        return (group, index)
+    }
+
+    /// Put back a group removed by `removeSuggestionFromGroup`: replace
+    /// the (possibly filtered) group still standing for that refund,
+    /// or re-insert at its old spot when it left entirely.
+    private func restoreSuggestionGroup(_ group: RefundSuggestionGroup, at index: Int) {
+        if let current = refundSuggestions.firstIndex(where: { $0.refund.id == group.refund.id }) {
+            refundSuggestions[current] = group
+        } else {
+            refundSuggestions.insert(group, at: min(index, refundSuggestions.count))
+        }
+    }
+
     /// Link one refund to its purchase (audit, Dec 1, 2026):
     /// optimistic, like resolveDuplicate — the old `guarded()`
     /// path held the Link button greyed (0.6 opacity, disabled)
@@ -3497,8 +3526,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .linkRefund(refund: suggestion.refund, purchase: suggestion.purchase))
             return
         }
-        guard let index = refundSuggestions.firstIndex(where: { $0.id == suggestion.id }) else { return }
-        refundSuggestions.remove(at: index)
+        guard let removed = removeSuggestionFromGroup(suggestion) else { return }
         succeed("Refund linked to its purchase.")
         do {
             let applied = try await runGuardedRPC(suggestion.refund, mutation: .linkRefund(refund: suggestion.refund, purchase: suggestion.purchase)) {
@@ -3511,13 +3539,13 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             guard applied else {
                 // Backstop offered the closed-week confirm; the link
                 // did not apply, so the suggestion comes back.
-                refundSuggestions.insert(suggestion, at: min(index, refundSuggestions.count))
+                restoreSuggestionGroup(removed.group, at: removed.index)
                 return
             }
             onWeekMathChanged?()
             await refresh()
         } catch {
-            refundSuggestions.insert(suggestion, at: min(index, refundSuggestions.count))
+            restoreSuggestionGroup(removed.group, at: removed.index)
             toast = Toast(message: userMessage(for: error), kind: .error)
         }
     }
@@ -3596,8 +3624,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// leaves at once with a success toast; a failure brings it
     /// back with a RED toast.
     public func dismissSuggestion(_ suggestion: RefundSuggestion) async {
-        guard let index = refundSuggestions.firstIndex(where: { $0.id == suggestion.id }) else { return }
-        refundSuggestions.remove(at: index)
+        guard let removed = removeSuggestionFromGroup(suggestion) else { return }
         succeed("Suggestion dismissed.")
         Task {
             do {
@@ -3607,7 +3634,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 )
                 await refresh()
             } catch {
-                refundSuggestions.insert(suggestion, at: min(index, refundSuggestions.count))
+                restoreSuggestionGroup(removed.group, at: removed.index)
                 toast = Toast(message: userMessage(for: error), kind: .error)
             }
         }
