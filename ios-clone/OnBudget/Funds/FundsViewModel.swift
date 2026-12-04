@@ -125,7 +125,8 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// the row's week is closed. FundsView and ReviewPageView each
     /// render the native alert from this (T-P2-1: the alert must
     /// live on the presenting surface); Continue calls
-    /// `confirmClosedWeek()`, Cancel nils this.
+    /// `confirmClosedWeek(_:)` with the presented pending, Cancel
+    /// nils this.
     @Published public var pendingClosedWeek: ClosedWeekConfirm?
 
     // MARK: - Closed-week guard (owner, Dec 3, 2026 — v1)
@@ -165,9 +166,14 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         }
     }
 
-    public func confirmClosedWeek() async -> Bool {
-        guard let pending = pendingClosedWeek else { return false }
-        pendingClosedWeek = nil
+    public func confirmClosedWeek(_ pending: ClosedWeekConfirm) async -> Bool {
+        // Dec 4, 2026 (owner — vacation fix): the pending comes in
+        // as the argument (the value the alert presented) — the
+        // published state may already be nil, because the alert's
+        // dismissal clears it before the Continue Task runs. Clear
+        // the state only if it still holds this same pending (a
+        // newer guard may have replaced it while the alert was up).
+        if pendingClosedWeek?.id == pending.id { pendingClosedWeek = nil }
         switch pending.mutation {
         case .delete(let transaction, let reason):
             return await deleteFundTransaction(transaction, reason: reason, confirmClosedWeek: true)

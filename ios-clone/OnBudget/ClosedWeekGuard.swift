@@ -16,8 +16,9 @@ import OnBudgetKit
 // (a `week_closes` row exists for it) BEFORE any optimistic update
 // or toast. Closed → it stores a `ClosedWeekConfirm` and returns
 // false (the sheet stays open); the view renders the native alert
-// from that state. Continue → `confirmClosedWeek()` re-runs the
-// stored mutation with `p_confirm_closed_week=true`. Cancel → the
+// from that state. Continue → `confirmClosedWeek(_:)` re-runs the
+// stored mutation with `p_confirm_closed_week=true` (the pending
+// is passed in — see the protocol note below). Cancel → the
 // alert clears the state and nothing happens. The server's
 // `closed_week` reply is the backstop (race / no pre-check): the
 // catch parses the week range out of the server's own message
@@ -106,12 +107,22 @@ public struct ClosedWeekConfirm: Identifiable {
 /// What a view model must offer for the guard alert. Both mutation
 /// owners (TransactionsViewModel, FundsViewModel) conform; the views
 /// render one shared `.closedWeekGuardAlert` from it.
+/// Dec 4, 2026 (owner — vacation fix, the Link that did nothing):
+/// `confirmClosedWeek` takes the pending confirm AS ITS ARGUMENT —
+/// the value the alert is presenting — and never reads the published
+/// `pendingClosedWeek` state. The alert's dismissal nils that state
+/// (the `isPresented` binding setter) and runs BEFORE the Continue
+/// button's Task body executes, so the old no-arg read always found
+/// nil and returned false: Continue silently did nothing, for every
+/// guarded mutation (link, unlink, reclassify, exclude, delete,
+/// restore, resolve duplicate). Passing the presenting value (which
+/// SwiftUI captures when the alert is shown) removes the race.
 public protocol ClosedWeekConfirming: AnyObject {
     var pendingClosedWeek: ClosedWeekConfirm? { get set }
     /// Re-run the stored mutation with confirm=true. True when the
     /// mutation was accepted (optimistic, like the original call) so
     /// a sheet can dismiss; false when nothing was pending.
-    func confirmClosedWeek() async -> Bool
+    func confirmClosedWeek(_ pending: ClosedWeekConfirm) async -> Bool
 }
 
 /// The pre-check for one row's date (`YYYY-MM-DD`): the week the row
@@ -205,10 +216,10 @@ extension View {
                 set: { if !$0 { confirming.pendingClosedWeek = nil } }
             ),
             presenting: confirming.pendingClosedWeek
-        ) { _ in
+        ) { confirm in
             Button("Continue") {
                 Task {
-                    if await confirming.confirmClosedWeek() { onConfirmed?() }
+                    if await confirming.confirmClosedWeek(confirm) { onConfirmed?() }
                 }
             }
             Button("Cancel", role: .cancel) {}
