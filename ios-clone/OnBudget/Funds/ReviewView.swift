@@ -1126,7 +1126,21 @@ private struct LinkedRefundRow: View {
         return "Unlink this refund? It will count as an unlinked refund again."
     }
 
+    /// "Partial refund" when the refund is less than the purchase
+    /// it is linked to, "Full refund" when it covers the whole
+    /// purchase (Dec 4, 2026 — owner, vacation fix). The refund
+    /// amount is negative, the purchase positive.
+    private func refundCoverageLabel(purchase: Transaction) -> String {
+        abs(linked.refund.amountCents) < purchase.amountCents ? "Partial refund" : "Full refund"
+    }
+
     var body: some View {
+        // Dec 4, 2026 (owner — vacation fix): the Unlink button
+        // sits under the refund amount on the right (amount on
+        // top, Unlink underneath), not as a grey pill beside the
+        // amount. And each row now says whether the refund is
+        // partial or full — the refund against the purchase it
+        // is linked to, on the "→ Linked to" line.
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .top, spacing: 10) {
@@ -1139,28 +1153,30 @@ private struct LinkedRefundRow: View {
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
                     }
-                    Spacer()
-                    Text(MoneyFormat.formatCents(linked.refund.amountCents))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(DesignTokens.ink)
                 }
                 if let purchase = linked.purchase {
-                    Text("→ Linked to \(MoneyFormat.formatCents(purchase.amountCents)) · \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.displayDay(purchase.date))")
+                    Text("→ Linked to \(MoneyFormat.formatCents(purchase.amountCents)) · \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.displayDay(purchase.date)) · \(refundCoverageLabel(purchase: purchase))")
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
                         .padding(.leading, 42)
                 }
             }
-            FundsSmallTertiaryButton("Unlink", isBusy: isBusy) {
-                showUnlinkConfirm = true
+            Spacer()
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(MoneyFormat.formatCents(linked.refund.amountCents))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                FundsSmallTertiaryButton("Unlink", isBusy: isBusy) {
+                    showUnlinkConfirm = true
+                }
+                .appConfirmDialog(
+                    isPresented: $showUnlinkConfirm,
+                    title: "Unlink Refund",
+                    message: unlinkMessage,
+                    primaryTitle: "Unlink",
+                    onPrimary: { onUnlink() }
+                )
             }
-            .appConfirmDialog(
-                isPresented: $showUnlinkConfirm,
-                title: "Unlink Refund",
-                message: unlinkMessage,
-                primaryTitle: "Unlink",
-                onPrimary: { onUnlink() }
-            )
         }
     }
 }
@@ -1460,20 +1476,24 @@ private struct RefundLinkPickerRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(TransactionFormatting.displayMerchant(purchase.merchant))
-                        .font(.system(size: 15, weight: .semibold))
-                    Text("\(MoneyFormat.fmtLong(purchase.date)) · ••\(purchase.cardSuffix)")
-                        .font(.system(size: 13))
-                        .foregroundStyle(DesignTokens.muted)
-                }
-                Spacer()
+        // Dec 4, 2026 (owner — vacation fix): the Link button
+        // sits under the amount on the right, not on its own
+        // line under the merchant name on the left — the
+        // left-side button made every row thick for no reason.
+        // Merchant + date on the left, amount on top-right
+        // with Link underneath: one compact row.
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(TransactionFormatting.displayMerchant(purchase.merchant))
+                    .font(.system(size: 15, weight: .semibold))
+                Text("\(MoneyFormat.fmtLong(purchase.date)) · ••\(purchase.cardSuffix)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 6) {
                 Text(MoneyFormat.formatCents(purchase.amountCents))
                     .font(.system(size: 15, weight: .semibold))
-            }
-            HStack(spacing: 12) {
                 FundsSmallPrimaryButton("Link", isBusy: isLinkBusy) {
                     showLinkConfirm = true
                 }
