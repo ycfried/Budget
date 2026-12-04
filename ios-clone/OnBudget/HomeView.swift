@@ -4217,18 +4217,31 @@ public struct WeeklySheet: View {
                     // sentence is non-nil only when a set-aside is
                     // set, which forces a Base row first) — the old
                     // index-0 attachment explained the wrong row.
+                    // Dec 4, 2026 (owner — vacation fix): the ⓘ
+                    // sits right after the label "Allowance" on
+                    // the left ("Allowance ⓘ … $325.00"), not
+                    // after the amount on the right — "$325.00 ⓘ"
+                    // reads as the icon belonging to the amount
+                    // and looks wrong.
                     if row.label == "Allowance", allowanceInfoSentence != nil {
-                        HStack(spacing: 4) {
-                            sheetRow(label: row.label, value: row.value, detail: row.detail)
-                            Button { showingAllowanceInfo = true } label: {
-                                Image(systemName: "info.circle")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(DesignTokens.primary)
-                                    .hitArea44()
+                        HStack {
+                            HStack(spacing: 4) {
+                                Text(row.label)
+                                    .font(.system(size: 15))
+                                Button { showingAllowanceInfo = true } label: {
+                                    Image(systemName: "info.circle")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.primary)
+                                        .hitArea44()
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("How the allowance is worked out")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("How the allowance is worked out")
+                            Spacer()
+                            Text(row.value)
+                                .font(.system(size: 15, weight: .semibold))
                         }
+                        .padding(.vertical, 10)
                     } else {
                         sheetRow(label: row.label, value: row.value, detail: row.detail)
                     }
