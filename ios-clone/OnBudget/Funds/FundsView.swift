@@ -4039,7 +4039,14 @@ public struct WeeklyBudgetCalculatorContent: View {
     private var suggestionSkeleton: some View {
         VStack(alignment: .leading, spacing: 8) {
             SkeletonBlock(width: 220, height: 22)
-            SkeletonBlock(width: 160, height: 36)
+            // Owner, Dec 5, 2026 — the loaded suggestion now
+            // shows the weekly and monthly figures side by side,
+            // so the skeleton mirrors that pair (two blocks) and
+            // not a single amount.
+            HStack(spacing: 24) {
+                SkeletonBlock(width: 110, height: 36)
+                SkeletonBlock(width: 150, height: 36)
+            }
             SkeletonBlock(width: 260, height: 16)
         }
     }
@@ -4159,16 +4166,35 @@ public struct WeeklyBudgetCalculatorContent: View {
                 // on the Home Spending card — so the answer stands
                 // out. The $0.00 / no-income case renders through
                 // this same text, so it is blue in every state.
-                Text(MoneyFormat.formatCents(max(0, suggestedWeeklyCents)))
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(DesignTokens.primary)
-                // Owner, Dec 3, 2026 — the monthly equivalent of
-                // the weekly suggestion, right next to it: what
-                // to set aside in the bank account each month to
-                // cover this lifestyle. Display-only (weekly ×
-                // 52 ÷ 12); it changes nothing.
-                if suggestedWeeklyCents > 0 {
-                    FundsMuted("About \(MoneyFormat.formatCents(monthlyEquivalentCents)) a month to set aside for this lifestyle.")
+                // Owner, Dec 5, 2026 — the monthly equivalent
+                // sits on the SAME line as the weekly suggestion,
+                // as a big number the same size (28pt bold blue),
+                // not a small sentence. Each figure carries a
+                // small label underneath so the pair reads
+                // clearly: weekly on the left, monthly on the
+                // right. Display-only (weekly × 52 ÷ 12); it
+                // changes nothing. Both numbers are one line
+                // each, with a scale floor so a very large amount
+                // shrinks instead of wrapping or clipping.
+                HStack(alignment: .top, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(MoneyFormat.formatCents(max(0, suggestedWeeklyCents)))
+                            .font(.system(size: 28, weight: .bold))
+                            .foregroundStyle(DesignTokens.primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        FundsMuted("per week")
+                    }
+                    if suggestedWeeklyCents > 0 {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(MoneyFormat.formatCents(monthlyEquivalentCents))
+                                .font(.system(size: 28, weight: .bold))
+                                .foregroundStyle(DesignTokens.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            FundsMuted("per month")
+                        }
+                    }
                 }
                 FundsMuted("About \(MoneyFormat.formatCents(max(0, perPersonCents))) per person each week, for a household of \(householdSize).")
                 // Build 67 (owner, Nov 23, 2026 — "so many words,
