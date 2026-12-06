@@ -547,6 +547,33 @@ extension RPCClient {
         try await callVoid(name: "allocate_fund", params: params)
     }
 
+    /// `return_fund_to_spending(p_household_id, p_amount_cents,
+    /// p_note)` — return money from the Extra Fund to this week's
+    /// Spending (owner, Dec 6, 2026 — Take Money Out destination
+    /// choice, PR #161). Admin only; refuses 'amount must be
+    /// positive', 'admin only', 'insufficient fund: available %
+    /// cents' (no override path — the fund can never go negative
+    /// through it) and 'household not found'. In one transaction
+    /// it writes the negative fund_ledger allocation via
+    /// `allocate_fund` and inserts a permanent `fund_returns` row
+    /// for the current week, so compute-week adds the amount back
+    /// to this week's Available (`fund_returns_cents`) — the money
+    /// is never lost, unlike the old one-way `allocateFund` path.
+    /// NOT a Temporary Increase: a return covers charges after
+    /// base and before temp, and its unspent part earns surplus
+    /// at the close.
+    public func returnFundToSpending(
+        pHouseholdId: UUID,
+        pAmountCents: Int,
+        pNote: String
+    ) async throws {
+        try await callVoid(name: "return_fund_to_spending", params: [
+            "p_household_id": pHouseholdId.uuidString,
+            "p_amount_cents": pAmountCents,
+            "p_note": pNote,
+        ])
+    }
+
     /// `add_fund_money(p_household_id, p_amount_cents, p_note,
     /// p_client_key)` — manual Extra Fund top-up (`r12-add-money.sql`).
     /// Admin only. Shortfall-first split, server-side: the top-up
