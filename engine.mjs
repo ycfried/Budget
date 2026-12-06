@@ -7,6 +7,10 @@
 // Canonical inputs for one week (all cents, all >= 0):
 //   B    base allowance for the week
 //   T    active temporary increment for the week (unused portion earns nothing)
+//   R    fund returns to Spending for the week (Dec 6, 2026 — money
+//        taken out of the Extra Spending fund back into the week's
+//        allowance; covers charges AFTER base and BEFORE temp, and
+//        unlike T its UNUSED portion DOES become surplus)
 //   D    incoming debt carried into the week
 //   C    normal charges for the week (eligible charges net of linked refunds,
 //        floored at 0; a refund that arrives after a week locks follows A4
@@ -17,10 +21,13 @@
 // credit inputs or outputs. The old credit model (and the deferred
 // refund question built on it) is MOOT under the FINAL spec and has
 // been retired, not answered. Dashboard
-// available = base_available + T - C (FINAL A2). Note this formula
-// includes unused T in "available" even though unused T earns no
-// surplus (see the $100-temp / $300-spend fixture: surplus $75,
-// available $175). That is the spec formula, kept literally.
+// available = base_available + T + R - C (FINAL A2, R added Dec 6,
+// 2026). Note this formula includes unused T in "available" even
+// though unused T earns no surplus (see the $100-temp / $300-spend
+// fixture: surplus $75, available $175). That is the spec formula,
+// kept literally. Unused R, unlike unused T, DOES earn surplus (see
+// computeWeek step 7 below) — a return is real money back in the
+// week, not a temporary grant, so it must never be lost at close.
 //
 // Refund restoration lives in restoration.mjs (pure simulation), not
 // here. This file also carries the transaction-counting rules shared
@@ -29,11 +36,12 @@
 // workstream; this engine excludes them by kind string whether or
 // not the database kind check has been extended yet.
 
-export const ENGINE_SPEC = 'FINAL A2/A4 (B,T,D,C only)';
+export const ENGINE_SPEC = 'FINAL A2/A4 (B,T,R,D,C)';
 
 export function computeWeek(input) {
   const B = int(input.B);
   const T = int(input.T);
+  const R = int(input.R);
   const D = int(input.D);
   const C = int(input.C);
   // Unknown fields (including any legacy credit fields a stale caller
@@ -60,6 +68,9 @@ export function computeWeek(input) {
   // can absorb part of the excess through overBase (coveredTemp),
   // so with a temp the debt can end up lower than under %100 —
   // the temp-never-pays-old-debt rule is bent for that week only.
+  // A fund return in the same week does the same through
+  // coveredReturn (Dec 6, 2026) — it covers charges first, so the
+  // excess debt that would have been new debt never forms.
   // Every other caller omits the flag and sees exactly the old
   // numbers.
   const Praw = input.P == null ? D : int(input.P);
@@ -72,24 +83,42 @@ export function computeWeek(input) {
   const coveredBase = Math.min(C, baseAvailable);
   // 4. Charges above base.
   const overBase = C - coveredBase;
-  // 5. Temporary increment covers next (never pays down earlier debt,
-  //    and never covers carriedDebt — it only covers overBase).
-  const coveredTemp = Math.min(overBase, T);
-  // 6. New debt.
-  const newDebt = overBase - coveredTemp;
+  // 5. Fund returns cover next (Dec 6, 2026): AFTER base, BEFORE
+  //    temp. A return is money back in the week, so it covers
+  //    charges the base could not — and, unlike temp, its unused
+  //    portion is NOT lost (see step 7). P above is computed from
+  //    the ORIGINAL B and is unaffected by R: a return never pays
+  //    the incoming debt down, it only adds to this week's
+  //    capacity. (A fund payment toward the debt is a different
+  //    path — debtPaymentsAfterClose reduces D itself.)
+  const coveredReturn = Math.min(overBase, R);
+  // 6. Charges above base + returns.
+  const overReturn = overBase - coveredReturn;
+  // 7. Temporary increment covers next (never pays down earlier debt,
+  //    and never covers carriedDebt — it only covers overReturn).
+  const coveredTemp = Math.min(overReturn, T);
+  // 8. New debt.
+  const newDebt = overReturn - coveredTemp;
 
   const outgoingDebt = carriedDebt + newDebt;
-  const earnedSurplus = baseAvailable - coveredBase;
+  // Earned surplus: unspent base PLUS unspent returns. Unused temp
+  // still earns nothing (step 7) — but an unspent return is real
+  // money that came back into the week, so it flows to debt first
+  // and then to the fund at close, exactly like unspent base. The
+  // money is never lost.
+  const earnedSurplus = baseAvailable - coveredBase + (R - coveredReturn);
   // Dashboard "available this week". Can be negative.
-  const available = baseAvailable + T - C;
+  const available = baseAvailable + T + R - C;
 
   return {
-    B, T, D, C,
+    B, T, R, D, C,
     debtPayment,
     carriedDebt,
     baseAvailable,
     coveredBase,
     overBase,
+    coveredReturn,
+    overReturn,
     coveredTemp,
     newDebt,
     outgoingDebt,

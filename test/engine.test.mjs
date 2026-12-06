@@ -92,6 +92,99 @@ test('incoming debt $50 + $100 temp + spend $450 -> new debt $25', () => {
   assert.equal(w.outgoingDebt, 2500);
 });
 
+// --- Fund returns to Spending (Dec 6, 2026, owner decision) ---------
+// Take Money Out of Extra Spending offers Spending as a destination:
+// the money comes back into the week's allowance as R. R covers
+// charges AFTER base and BEFORE temp — and unlike temp, its UNUSED
+// portion DOES become surplus (a return is real money back in the
+// week, not a temporary grant, so it must never be lost at close).
+// P is computed from the ORIGINAL B and is unaffected by R: a
+// return never pays the incoming debt down (that is the separate
+// pay_debt_from_fund path, which reduces D itself).
+
+test('fund return $100 + no spending -> available $475, surplus $475 (unspent return earns surplus, unlike temp)', () => {
+  const w = computeWeek({ B, T: 0, R: 10000, C: 0 });
+  assert.equal(w.R, 10000);
+  assert.equal(w.coveredReturn, 0);
+  assert.equal(w.available, 47500);
+  assert.equal(w.earnedSurplus, 47500);
+  assert.equal(w.outgoingDebt, 0);
+  // No R passed is the old behaviour — R defaults to 0.
+  const plain = computeWeek({ B, C: 30000 });
+  assert.equal(plain.R, 0);
+  assert.equal(plain.available, 7500);
+  assert.equal(plain.earnedSurplus, 7500);
+});
+
+test('fund return covers charges after base, before temp: $100 return + $100 temp + spend $475 -> temp untouched', () => {
+  const w = computeWeek({ B, T: 10000, R: 10000, C: 47500 });
+  assert.equal(w.coveredBase, 37500);
+  assert.equal(w.coveredReturn, 10000);
+  assert.equal(w.coveredTemp, 0);
+  assert.equal(w.newDebt, 0);
+  assert.equal(w.outgoingDebt, 0);
+  assert.equal(w.earnedSurplus, 0);
+  assert.equal(w.available, 10000);
+});
+
+test('fund return + temp split the over-base charges: $50 return + $100 temp + spend $500 -> $75 temp covers the rest', () => {
+  const w = computeWeek({ B, T: 10000, R: 5000, C: 50000 });
+  assert.equal(w.coveredBase, 37500);
+  assert.equal(w.coveredReturn, 5000);
+  assert.equal(w.overReturn, 7500);
+  assert.equal(w.coveredTemp, 7500);
+  assert.equal(w.newDebt, 0);
+  assert.equal(w.available, 2500);
+  assert.equal(w.earnedSurplus, 0);
+});
+
+test('fund return + temp + overspend beyond both -> new debt is only the remainder', () => {
+  const w = computeWeek({ B, T: 10000, R: 5000, C: 60000 });
+  assert.equal(w.coveredReturn, 5000);
+  assert.equal(w.coveredTemp, 10000);
+  assert.equal(w.newDebt, 7500);
+  assert.equal(w.outgoingDebt, 7500);
+  assert.equal(w.available, -7500);
+  assert.equal(w.earnedSurplus, 0);
+});
+
+test('fund return does NOT reduce the debt or the ALL payment (live Dec 6 shape: B $400, D $261.45 ALL, R $40)', () => {
+  const w = computeWeek({ B: 40000, D: 26145, C: 0, P: 26145, R: 4000, uncappedDebtPayment: true });
+  assert.equal(w.debtPayment, 26145);
+  assert.equal(w.baseAvailable, 13855);
+  assert.equal(w.R, 4000);
+  // Available rises by exactly the return: $138.55 -> $178.55
+  // (before the $75 set-aside deduction, which compute-week
+  // applies on top and the return never reduces).
+  assert.equal(w.available, 17855);
+  assert.equal(w.outgoingDebt, 0);
+  assert.equal(w.earnedSurplus, 17855);
+  // Same week without the return: $138.55 — the $40 difference
+  // is the return alone, and the debt payment is identical.
+  const noReturn = computeWeek({ B: 40000, D: 26145, C: 0, P: 26145, uncappedDebtPayment: true });
+  assert.equal(noReturn.debtPayment, 26145);
+  assert.equal(noReturn.available, 13855);
+});
+
+test('restoration with a fund return: a refund that frees the return restores SURPLUS, not a debt cut', () => {
+  // Purchase week: $475 charges, $100 return covering $100 of
+  // them, no debt. A $150 refund drops charges to $325, so the
+  // return covers nothing and its full $100 becomes surplus on
+  // top of the $50 unspent base — $150 restored as surplus, $0
+  // debt cut. (Without R in the simulation this would misread as
+  // $50 surplus + $100 debt cut, and the fund would lose $100.)
+  const weeks = [
+    { week_start: '2026-10-04', B, T: 0, R: 10000, charges_cents: 47500 },
+    { week_start: '2026-10-11', B, T: 0, charges_cents: 0 },
+  ];
+  const total = computeRestorationTotal({
+    weeks, purchaseWeekStart: '2026-10-04', purchaseAmountCents: 47500,
+    totalRefundedCents: 15000,
+  });
+  assert.equal(total.restoredSurplusCents, 15000);
+  assert.equal(total.debtReductionCents, 0);
+});
+
 test('legacy credit fields sent by a stale caller are ignored, never computed', () => {
   const plain = computeWeek({ B, T: 10000, D: 5000, C: 45000 });
   const stale = computeWeek({ B, T: 10000, D: 5000, C: 45000, R_in: 99999, X: 99999 });

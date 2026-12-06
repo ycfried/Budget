@@ -64,8 +64,10 @@
 //   beyond the original purchase is captured by week-close's held
 //   queue, not by this function.
 //
-// RESPONSE SHAPE (exact — the UI workstream codes against these 8
+// RESPONSE SHAPE (exact — the UI workstream codes against these
 // fields and no others; do not add fields without coordinating):
+// fund_returns_cents (Dec 6, 2026) IS coordinated: the app agent
+// building the Take Money Out destination choice reads it.
 // {
 //   week_start: "YYYY-MM-DD" (Sunday; a supplied week_start must
 //     already be a Sunday, else 400 — P2-B13; omitted → current week),
@@ -77,7 +79,13 @@
 //     debt" is D — see S2_NOTES.md for the mapping and the open
 //     confirmation item),
 //   charges_cents: C (floored net eligible charges),
-//   available_cents: base_available + temp - charges (may be negative),
+//   fund_returns_cents: R — money returned from the Extra Spending
+//     fund to Spending this week (see above). It is inside
+//     available_cents (base + temp + returns − charges); its
+//     unspent part becomes surplus at close, never lost. It does
+//     NOT reduce the incoming debt and does NOT reduce the
+//     set-aside deduction.
+//   available_cents: base_available + temp + returns - charges (may be negative),
 //   week_locked: boolean (28-day open window, FINAL A4),
 //   pending_refund_excluded_cents: F-1 (Nov 23, 2026) — pending
 //     refunds now COUNT toward the week's math, so nothing is
@@ -426,6 +434,27 @@ Deno.serve(async (req) => {
       .filter((t: any) => t.week_start === weekStart)
       .reduce((s: number, t: any) => s + (t.amount_cents ?? 0), 0);
 
+    // Fund returns to Spending for the requested week (Dec 6, 2026 —
+    // owner decision: Take Money Out offers Spending as a
+    // destination). LIVE read, no snapshot column: fund_returns
+    // rows are permanent and the RPC stamps only the CURRENT week,
+    // so a closed week's rows can never grow after the close and a
+    // live read reproduces the close exactly — the same reason the
+    // temp read above is live for open weeks. Best-effort like the
+    // other optional reads: a missing table (the SQL not applied
+    // yet) means no returns, old behaviour. NOT temp_increases:
+    // a return is money back in the week, not a Temporary Increase.
+    let fundReturnSum = 0;
+    const frRes = await supabase
+      .from('fund_returns')
+      .select('week_start, amount_cents')
+      .eq('household_id', householdId);
+    if (!frRes.error) {
+      fundReturnSum = (frRes.data ?? [])
+        .filter((r: any) => r.week_start === weekStart)
+        .reduce((s: number, r: any) => s + (r.amount_cents ?? 0), 0);
+    }
+
     // Weekly allowance overrides (send-live-bundle; SQL in
     // supabase/weekly-allowance-override.sql, owner review only).
     // A row for the requested week replaces base + temp with
@@ -742,7 +771,11 @@ Deno.serve(async (req) => {
       ? D
       : debtRulePayment(debtRule, B, D);
     const uncapped = storedP != null ? storedP > B : allRule;
-    const result = computeWeek({ B, T, D, C, P, ...(uncapped ? { uncappedDebtPayment: true } : {}) });
+    // R (Dec 6, 2026): fund returns to Spending for the week, read
+    // live above. P is computed from the ORIGINAL B and is
+    // unaffected by R — a return never pays the incoming debt down,
+    // it only adds to this week's capacity.
+    const result = computeWeek({ B, T, R: fundReturnSum, D, C, P, ...(uncapped ? { uncappedDebtPayment: true } : {}) });
 
     // Response shape: the fields above plus unlinked_excess_cents
     // (Nov 5, 2026) — the part of unlinked refunds that exceeded the
@@ -752,6 +785,12 @@ Deno.serve(async (req) => {
       week_start: weekStart,
       base_available_cents: result.baseAvailable - totalAllowanceDeductionCents,
       temp_cents: result.T,
+      // Dec 6, 2026: money returned from the Extra Spending fund
+      // to Spending this week (fund_returns rows for the week).
+      // Included in available_cents via result.available (base +
+      // temp + returns − charges); unspent returns become surplus
+      // at close, never lost. NOT a Temporary Increase.
+      fund_returns_cents: result.R,
       carried_debt_cents: result.D,
       debt_payment_cents: result.debtPayment,
       charges_cents: result.C,

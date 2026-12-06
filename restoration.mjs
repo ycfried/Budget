@@ -119,6 +119,12 @@ function int(v, name) {
 // surplus then pays the outgoing debt down first and only the
 // remainder is totalled. When absent, no P is passed (the engine
 // defaults P = D) and the totals are exactly as before.
+// `R` (Dec 6, 2026): a week may carry fund returns to Spending
+// (w.R, default 0) — the simulation reconstructs the weeks as the
+// close walk does, so it must include R like it includes T. A
+// refund that frees a return (charges fall, so the return covers
+// less) restores SURPLUS, not debt — omitting R would misattribute
+// the same refund as a debt cut and the fund would lose it.
 export function simulateWeeks(weeks, initialDebtCents, debtRule) {
   const sorted = [...(weeks ?? [])].sort((a, b) => (a.week_start < b.week_start ? -1 : 1));
   let D = int(initialDebtCents, 'initialDebtCents');
@@ -132,6 +138,7 @@ export function simulateWeeks(weeks, initialDebtCents, debtRule) {
     const result = computeWeek({
       B,
       T: int(w.T, 'T'),
+      R: int(w.R ?? 0, 'R'),
       D,
       C: int(w.charges_cents, 'charges_cents'),
       ...(P === undefined ? {} : { P }),
