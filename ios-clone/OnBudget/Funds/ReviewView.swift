@@ -1339,16 +1339,7 @@ private struct RefundLinkGroupCard: View {
                     }
                 }
                 if group.candidates.count > 1 {
-                    FundsInkOutlineButton("Leave Unlinked", isBusy: isLeaveUnlinkedBusy) {
-                        showLeaveUnlinkedConfirm = true
-                    }
-                    .appConfirmDialog(
-                        isPresented: $showLeaveUnlinkedConfirm,
-                        title: "Leave Unlinked",
-                        message: "Leave this refund unlinked? It still counts against the week it is dated in, so nothing is lost.",
-                        primaryTitle: "Leave Unlinked",
-                        onPrimary: { onLeaveUnlinked() }
-                    )
+                    leaveUnlinkedButton
                 }
             }
             if !group.pickerCandidates.isEmpty {
@@ -1360,6 +1351,29 @@ private struct RefundLinkGroupCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
+    /// The Leave Unlinked action, with its confirm (build 30
+    /// anchoring fix — the confirm hangs off the button). One per
+    /// card: the candidates section shows it when there is more
+    /// than one candidate; the picker section shows it when the
+    /// candidates section does not — so a card never carries two.
+    /// Dec 6, 2026 — the picker had no Leave Unlinked at all: a
+    /// refund with no exact match (only picker charges) offered
+    /// no way to leave it unlinked, so the owner could not find
+    /// the option. The ink outline is clearly distinct from the
+    /// solid blue Link buttons.
+    private var leaveUnlinkedButton: some View {
+        FundsInkOutlineButton("Leave Unlinked", isBusy: isLeaveUnlinkedBusy) {
+            showLeaveUnlinkedConfirm = true
+        }
+        .appConfirmDialog(
+            isPresented: $showLeaveUnlinkedConfirm,
+            title: "Leave Unlinked",
+            message: "Leave this refund unlinked? It still counts against the week it is dated in, so nothing is lost.",
+            primaryTitle: "Leave Unlinked",
+            onPrimary: { onLeaveUnlinked() }
+        )
+    }
+
     /// "Link to a purchase": same-merchant charges the refund could
     /// belong to, newest first, first 20 plus Show More — the Review
     /// page's existing list pattern. A bigger purchase counts as a
@@ -1369,6 +1383,16 @@ private struct RefundLinkGroupCard: View {
             Text("Link to a Purchase")
                 .font(.system(size: 14, weight: .semibold))
             FundsMuted("Same place, same card — pick the purchase this refund belongs to. A bigger purchase counts as a partial refund.")
+            // Dec 6, 2026 — the picker had no way to leave the
+            // refund unlinked: the only Leave Unlinked lived in
+            // the exact-candidates section, which is empty when
+            // there is no exact match. Offer it here, at the top
+            // of the picker (before the long list, so it is seen
+            // without scrolling), whenever the candidates section
+            // does not already show it.
+            if group.candidates.count <= 1 {
+                leaveUnlinkedButton
+            }
             let shown = Array(group.pickerCandidates.prefix(pickerShownCount))
             ForEach(shown) { purchase in
                 RefundLinkPickerRow(
