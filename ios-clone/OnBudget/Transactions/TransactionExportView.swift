@@ -155,10 +155,15 @@ public struct TransactionExportView: View {
     /// applied to the fetched history. The preview and the file
     /// are built from this same array, so the count, the preview,
     /// and the file can never disagree. Live — it updates as the
-    /// user changes any Filter By control.
+    /// user changes any Filter By control. Dec 5, 2026 — audit
+    /// S4: the draft's search rides along, so the maps the list
+    /// uses (display names, fund names) apply here too — the
+    /// no-map overload silently dropped alias-renamed rows the
+    /// list shows (e.g. COMCAST stored, XFINITY shown, searched
+    /// "xfinity").
     private var rowsForScope: [Transaction] {
         guard let allRows else { return [] }
-        return draftFilters.apply(to: allRows)
+        return draftFilters.apply(to: allRows, displayNames: viewModel.displayNameMap(for: allRows), fundNames: viewModel.fundNameMap(for: allRows))
     }
 
     /// The filter summary under "Filter By": the DRAFT's active

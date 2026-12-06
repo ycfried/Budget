@@ -108,4 +108,20 @@ final class LinkedRefundsTests: XCTestCase {
         XCTAssertEqual(rows[0].refund.id, refund.id)
         XCTAssertNil(rows[0].purchase)
     }
+
+    // MARK: - Coverage label (audit P3, three-way)
+
+    /// Dec 5, 2026 — audit P3: the label is three-way, not a
+    /// two-way split — a refund larger than its purchase reads
+    /// "More than the purchase", never "Full refund".
+    func testCoverageLabelIsThreeWay() throws {
+        let purchase = try txn(date: "2026-11-25", merchant: "AMAZON", amount: 10000)
+        let partial = try txn(date: "2026-12-01", merchant: "AMAZON", amount: -5000, kind: "refund", originalPurchaseId: purchase.id)
+        let full = try txn(date: "2026-12-01", merchant: "AMAZON", amount: -10000, kind: "refund", originalPurchaseId: purchase.id)
+        let over = try txn(date: "2026-12-01", merchant: "AMAZON", amount: -15000, kind: "refund", originalPurchaseId: purchase.id)
+        XCTAssertEqual(LinkedRefund(refund: partial, purchase: purchase).coverageLabel, "Partial refund")
+        XCTAssertEqual(LinkedRefund(refund: full, purchase: purchase).coverageLabel, "Full refund")
+        XCTAssertEqual(LinkedRefund(refund: over, purchase: purchase).coverageLabel, "More than the purchase")
+        XCTAssertNil(LinkedRefund(refund: over, purchase: nil).coverageLabel)
+    }
 }

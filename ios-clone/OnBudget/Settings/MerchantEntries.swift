@@ -382,10 +382,16 @@ enum MerchantEntries {
     /// Never suggested: pairs already sharing one entry, pairs
     /// already in `merchant_aliases` (recorded as the same once
     /// already — the section is for unrecorded pairs), pairs the
-    /// owner already answered Separate on, and pairs touching a
-    /// charity-fixed rule (a charity's spellings are never merged
-    /// by suggestion — TOIREMORG vs TOIREMORG CHARITY are two
-    /// separate gifts, owner Nov 3, 2026).
+    /// owner already answered Separate on, and pairs whose BACKING
+    /// rule is charity-fixed. Dec 5, 2026 (audit P4): the guard
+    /// reads only the backing rule — a charity merchant with no
+    /// rule, or whose charity rule is an extra (non-backing) rule,
+    /// can still be suggested. That only unifies a display name,
+    /// never gifts (TOIREMORG vs TOIREMORG CHARITY are two
+    /// separate gifts, owner Nov 3, 2026), and the live pair is
+    /// protected three ways anyway (confirmed alias; both rules
+    /// charity-fixed with display TOIREM; both merchants already
+    /// sharing one entry).
     static func candidates(
         entries: [MerchantEntry],
         aliases: [MerchantAlias],

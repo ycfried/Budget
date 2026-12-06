@@ -296,6 +296,16 @@ public struct TransactionsView: View {
         // source as the views — synced here and on every rename
         // below.
         viewModel.fundNames = appState.fundNames
+        // Dec 5, 2026 — audit S3: Trash was unreachable when every
+        // trashed row sat beyond the loaded pages — the ⋯ menu
+        // gates its Trash row on the loaded-page subset until
+        // loadTrash runs, and loadTrash only ran from the Trash
+        // sheet itself (or after a mutation). Load the whole trash
+        // history with the tab's first load, so the menu gate reads
+        // the real trash state. Detached and best-effort — it never
+        // blocks the reveal, and the menu snapshot refreshes when
+        // it lands (see the trashTransactions onChange above).
+        Task { await viewModel.loadTrash() }
         // Build 99 (loading audit, owner Nov 26, 2026): the
         // Review count loads ALONGSIDE the list now, not after
         // it — the old sequence (list, then review) let the list
@@ -1219,14 +1229,21 @@ public struct TransactionsView: View {
         // not to the skeleton. Dec 5, 2026 (owner — Load More
         // visibility): `showsLoadMore` also requires a non-empty
         // shown list — an empty result never shows the button,
-        // even when older rows are still unloaded.
+        // even when older rows are still unloaded. Dec 5, 2026
+        // (audit P2): while a Load More fetch is in flight the
+        // button reads "Loading…" — taps during the fetch are
+        // ignored by loadMore's guard, and the button used to look
+        // exactly the same while loading, so a second tap silently
+        // did nothing. The label is the feedback; the button is
+        // never greyed out (PrimaryButtonStyle has no disabled
+        // treatment), so it reads as busy, not dead.
         if viewModel.showsLoadMore, reviewReady {
-            Button("Load More") {
+            Button(viewModel.isLoadingMore ? "Loading…" : "Load More") {
                 Task { await viewModel.loadMore() }
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(viewModel.isLoadingMore)
-            .accessibilityLabel("Load more transactions")
+            .accessibilityLabel(viewModel.isLoadingMore ? "Loading more transactions" : "Load more transactions")
         }
     }
 }
@@ -1505,9 +1522,13 @@ public struct TransactionsFilterSheet: View {
                     }
 
                     // Card / Account — the picker value says it.
+                    // Dec 5, 2026 (audit P3): the options come from
+                    // the full history, not the loaded page — a card
+                    // whose rows are all older than page 1 still
+                    // appears (same derivation as the export view).
                     Picker("Card", selection: $draftCard) {
                         Text("All cards").tag("all")
-                        ForEach(viewModel.cardsPresent, id: \.self) { card in
+                        ForEach(viewModel.cardsForFilterSheet, id: \.self) { card in
                             Text(card).tag(card)
                         }
                     }

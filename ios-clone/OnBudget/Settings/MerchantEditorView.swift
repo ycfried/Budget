@@ -994,21 +994,29 @@ final class MerchantEditorViewModel: ObservableObject {
             filters: [.householdId(householdId), .or(names.map { .equal("merchant", $0) })]
         ))
         // M-N4: variant spellings under an includes / prefix rule.
-        // The ilike fetch is a superset pre-filter (LIKE wildcards
-        // escaped); the precise squash match is checked below, so
-        // a contains-but-not-prefix row is never counted for a
-        // prefix rule.
-        if rule.matchType == "includes" || rule.matchType == "prefix" {
-            let stem = rule.patternText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !stem.isEmpty {
-                let escaped = stem
-                    .replacingOccurrences(of: "\\", with: "\\\\")
-                    .replacingOccurrences(of: "%", with: "\\%")
-                    .replacingOccurrences(of: "_", with: "\\_")
+        // Dec 5, 2026 — audit S3: the covered spellings are
+        // computed client-side from the loaded merchant list with
+        // the same squash check the server's re-apply uses, then
+        // rows are fetched for those names. The old ilike
+        // pre-filter used the RAW stem, so a merchant whose squash
+        // contains the stem but whose raw string doesn't (e.g.
+        // "TOIREM.ORG CHARITY" under a TOIREMORG stem) was never
+        // fetched and never counted — the no-change repair falsely
+        // reported "Nothing changed." The precise squash match is
+        // still checked below, so a contains-but-not-prefix row is
+        // never counted for a prefix rule.
+        let stemSquash = MerchantDisplayName.squash(rule.patternText)
+        if (rule.matchType == "includes" || rule.matchType == "prefix"), !stemSquash.isEmpty {
+            let coveredNames = allMerchants.filter { name in
+                let squash = MerchantDisplayName.squash(name)
+                if rule.matchType == "includes" { return squash.contains(stemSquash) }
+                return squash.hasPrefix(stemSquash)
+            }
+            if !coveredNames.isEmpty {
                 let variants: [CoveredRow] = (try? await client.postgrest.fetchAllPages(PostgrestQuery(
                     table: "transactions",
                     columns: "id,merchant,kind,p2p_method,amount_cents,card_suffix",
-                    filters: [.householdId(householdId), .ilike("merchant", "%\(escaped)%")]
+                    filters: [.householdId(householdId), .or(coveredNames.map { .equal("merchant", $0) })]
                 ))) ?? []
                 var seen = Set(rows.map(\.id))
                 for row in variants where seen.insert(row.id).inserted {
@@ -1016,7 +1024,6 @@ final class MerchantEditorViewModel: ObservableObject {
                 }
             }
         }
-        let stemSquash = MerchantDisplayName.squash(rule.patternText)
         return rows.filter { row in
             // Outside the rule's scope: not covered, so never
             // uncovered. A NULL suffix is outside a scoped rule

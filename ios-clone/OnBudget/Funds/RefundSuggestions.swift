@@ -78,6 +78,21 @@ public struct LinkedRefund: Equatable, Identifiable {
         self.refund = refund
         self.purchase = purchase
     }
+
+    /// How much of the purchase the refund covers (Dec 4, 2026 —
+    /// owner, vacation fix; Dec 5, 2026 — audit P3, three-way):
+    /// "Partial refund" when the refund is less than the purchase,
+    /// "Full refund" when it covers the whole purchase, "More than
+    /// the purchase" when it is larger. The refund amount is
+    /// negative, the purchase positive. Nil when the purchase is
+    /// gone (deleted) — the row shows no purchase line then.
+    public var coverageLabel: String? {
+        guard let purchase else { return nil }
+        let refundCents = abs(refund.amountCents)
+        if refundCents < purchase.amountCents { return "Partial refund" }
+        if refundCents == purchase.amountCents { return "Full refund" }
+        return "More than the purchase"
+    }
 }
 
 public enum LinkedRefunds {
