@@ -10,7 +10,9 @@
 --   §2  merge_bank_email_pair: I-F4(a) kept provisional row -> verified.
 --   §3  resolve_duplicate_candidate: I-F4(a) same flip, manual path.
 --   §4  sweep_stale_provisional_transactions (NEW): I-F4(b) 30-day
---       staleness sweep for Plaid provisional rows.
+--       staleness sweep for Plaid provisional rows. Dec 5, 2026
+--       (B-1): merged-canonical exclusion — a decided purchase is
+--       never auto-reversed (see §4 body).
 --   §5  decide_split_refund_review: R-P8 admin-only.
 --   §6  resolve_p2p_review_item: R-P10 household check on transaction.
 --   §7  create_household: A-N3 name required, no default fallback.
@@ -388,6 +390,21 @@ begin
          select 1 from public.duplicate_candidates c
           where c.status = 'pending'
             and (c.canonical_transaction_id = t.id or c.duplicate_transaction_id = t.id)
+       )
+       and not exists (
+         -- B-1 (Dec 5, 2026): a merged candidate's canonical row is a
+         -- decided purchase — two records agreed it happened, the
+         -- same logic as the I-F4(a) flip in the merge paths. The
+         -- staleness sweep must never auto-reverse it, even if a
+         -- pre-Dec-3 merge never flipped it to verified (Croustille
+         -- $7.90 / $19.28 Nov 17, MacKenzie-Childs $233.69 Dec 1:
+         -- merged before the flip deployed, still provisional, the
+         -- sweep would otherwise reverse them ~Dec 18 / ~Jan 1).
+         -- Defence in depth alongside the backfill-flip: a future
+         -- missed flip can never delete a decided purchase.
+         select 1 from public.duplicate_candidates c
+          where c.status = 'merged'
+            and c.canonical_transaction_id = t.id
        )
        and not exists (
          select 1 from public.transactions r

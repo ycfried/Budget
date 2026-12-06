@@ -135,6 +135,8 @@
 -- (which already had the Nov 20 repoint_refund_links call the repo file
 -- lacked) + the carry call + the Build 68 refund-link guard (the
 -- unconditional repoint aborted the merge for non-charge pairs).
+-- Dec 5, 2026 (S-2): I-F4(a) provisional→verified flip synced from
+-- live — this file's copy lacked it, like auto-merge-bank-email.sql.
 -- Everything else is unchanged from live.
 create or replace function public.merge_bank_email_pair(
   p_bank_id uuid, p_email_id uuid, p_reason text)
@@ -165,6 +167,17 @@ begin
   -- (see carry_merge_state above). Runs before the email row is
   -- excluded, while both rows are live.
   perform public.carry_merge_state(p_bank_id, p_email_id);
+  -- I-F4(a) (Dec 3, 2026): the merge proves the kept purchase is
+  -- real (two records agree it happened), so a provisional kept
+  -- row becomes verified instead of staying provisional forever
+  -- (Croustille case, Nov 17, 2026: posted rows merged into
+  -- provisional bank rows that then stayed provisional; no future
+  -- sync event would ever touch them). Synced from live Dec 5,
+  -- 2026 (S-2 repo drift): this flip was live in
+  -- audit-dec03-merchant-ingest-fixes.sql §2 but missing here too,
+  -- so re-applying this file clobbered it.
+  update public.transactions set state = 'verified'
+   where id = p_bank_id and state = 'provisional';
   update public.transactions
      set excluded = true,
          state = 'excluded',
