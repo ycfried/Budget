@@ -219,9 +219,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// the loaded rows are the OLD filter's subset, so re-filtering
     /// them client-side would silently drop rows that match the new
     /// filter but were never fetched. Updated on every successful
-    /// load (all three paths); the week/tzedaka slice in
-    /// `clearSearchAndFilters` resets it to [] (the sliced rows
-    /// stand in for the unfiltered page-1, as today).
+    /// load (all three paths). Leaving week/tzedaka mode refetches
+    /// page 1 (Dec 5, 2026 — audit S2) instead of slicing the
+    /// loaded rows, so this is never reset by hand any more.
     private var loadedServerFilters: [PostgrestFilter] = []
     /// A filter-change refetch already queued (coalescing): the
     /// sheet Reset calls clearSearchAndFilters() then filterChanged()
@@ -319,6 +319,24 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             ]))
         }
         return out
+    }
+
+    /// Refetch page 1 after leaving week/tzedaka mode (Dec 5,
+    /// 2026 — audit S2): the old slice took the first page of the
+    /// week's / gifts' rows and stood it in for the unfiltered
+    /// page 1, so Load More then fetched at a wrong offset —
+    /// duplicate rows appended, genuinely unloaded rows skipped.
+    /// Correctness beats the no-refetch optimisation: the list
+    /// refetches instead. The old rows stay visible until the
+    /// refetch lands (the same no-blank pattern as
+    /// `refetchIfServerFilterChanged`). Coalesced with it through
+    /// `serverRefetchTask` — one Task, one load.
+    private func refetchAfterModeExit() {
+        guard serverRefetchTask == nil else { return }
+        serverRefetchTask = Task { [weak self] in
+            self?.serverRefetchTask = nil
+            await self?.load()
+        }
     }
 
     /// Refetch page 1 when the server-side part of the filters moved
@@ -713,6 +731,38 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         TransactionFilters.cards(in: loadedPage)
     }
 
+    /// Card suffixes in the full history (Dec 5, 2026 — audit
+    /// P3): the Filters sheet's Card picker used to offer only the
+    /// cards on the loaded page, so a card whose rows are all older
+    /// than page 1 could never be filtered to. Same derivation as
+    /// the export view's `cardsInHistory` (full history, not the
+    /// loaded page). Best-effort, once per session — the loaded
+    /// page's cards cover anything newer than the cache.
+    public private(set) var cardsInHistory: [String] = []
+    private var cardsInHistoryLoaded = false
+
+    /// The Card options for the Filters sheet (Dec 5, 2026 —
+    /// audit P3): the full-history cards plus any card on the
+    /// loaded page — a new card's rows land in page 1 before the
+    /// history cache refreshes, so the union never drops it.
+    public var cardsForFilterSheet: [String] {
+        Array(Set(cardsPresent).union(cardsInHistory)).sorted()
+    }
+
+    /// Load the full-history card list once (Dec 5, 2026 — audit
+    /// P3). Best-effort: a failed fetch leaves the picker on the
+    /// loaded page's cards, and the next load retries.
+    public func loadCardsInHistory() async {
+        guard !cardsInHistoryLoaded else { return }
+        do {
+            let all = try await client.postgrest.allTransactions(householdId: householdId)
+            cardsInHistory = TransactionFilters.cards(in: all)
+            cardsInHistoryLoaded = true
+        } catch {
+            // Best-effort — the picker falls back to cardsPresent.
+        }
+    }
+
     /// The count line (live.js:863-886, wording per owner Nov 12,
     /// 2026 — "Total", not "Total shown"): "`N` transactions ·
     /// Total `$X`" (owner, Nov 16, 2026 — build 40: the older-rows
@@ -729,7 +779,20 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         }
         let shown = shownTransactions
         if shown.isEmpty, filters.isSearchOrFilterActive {
-            return "No matching transactions — try a different search, or clear the search and filters."
+            // Dec 5, 2026 — audit P1: the count line and the empty
+            // state say the same thing for the same state (the
+            // count line used to say "No matching transactions —
+            // try a different search…" while the empty state said
+            // "No matching transactions. Try a different search…").
+            // The refunds / charity branches match the empty
+            // state's own branches below.
+            if filters.status == .refunds {
+                return "No refunds in this list yet."
+            }
+            if filters.status == .charity {
+                return "No charity gifts in this list yet — record one from Add, or mark a posted donation as a gift."
+            }
+            return "No matching transactions. Try a different search, or clear the search and filters."
         }
         let total = TransactionFilters.shownTotal(
             for: shown,
@@ -1086,6 +1149,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     await self.loadInstitutionMap()
                     await self.loadMerchantAliases()
                     await self.refreshRuleIcons()
+                    await self.loadCardsInHistory()
                 }
             } catch let error as OnBudgetError {
                 guard !Task.isCancelled else { return }
@@ -1290,15 +1354,15 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         persistFilters()
         searchResetNonce += 1
         if wasWeekMode || wasTzedakaMode {
-            let all = loadedPage
-            loadedPage = Array(all.prefix(pageSize))
-            hasMore = all.count > pageSize
-            loadState = .loaded(loadedPage)
-            // The sliced rows stand in for the unfiltered page-1,
-            // as today — no refetch here. loadedServerFilters
-            // resets to [] (the defaults), so the next discrete
-            // filter change still refetches.
-            loadedServerFilters = []
+            // Dec 5, 2026 — audit S2: leaving week/tzedaka mode
+            // refetches page 1 instead of slicing the loaded list
+            // to it. The sliced rows were the week's / gifts'
+            // newest rows, not the unfiltered page 1, so Load More
+            // then fetched at a wrong offset — duplicate rows
+            // appended, unloaded rows skipped. Correctness beats
+            // the no-refetch optimisation; the old rows stay
+            // visible until the refetch lands.
+            refetchAfterModeExit()
         } else {
             // Normal path: the filters are now the defaults, so a
             // list that was server-filtered must refetch — the
@@ -1460,9 +1524,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // so if the row turns up there the expansion is already
         // set when this returns. Content change, not a refresh:
         // the loaded rows may be a week's (clearSearchAndFilters
-        // only truncates them) — blank to the skeleton while the
-        // full list loads (load() itself no longer blanks a loaded
-        // list; see there).
+        // refetches page 1 on leaving week mode) — blank to the
+        // skeleton while the full list loads (load() itself no
+        // longer blanks a loaded list; see there).
         loadState = .loading
         await load()
         if pendingJumpId == nil { return }
@@ -1490,33 +1554,39 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// LEAVES week mode — isWeekMode was sticky (only
     /// clearSearchAndFilters cleared it), so a filter change inside
     /// the week view kept the week list and the week total. Leaving
-    /// week mode restores the normal paged shape (first page of the
-    /// loaded rows), the same as clearSearchAndFilters.
+    /// week mode refetches page 1 (Dec 5, 2026 — audit S2), the
+    /// same as clearSearchAndFilters.
     /// applyWeekFilter calls this BEFORE setting isWeekMode = true,
     /// so entering week mode is unaffected; the Filters sheet's
     /// Cancel does NOT call this (it restores the snapshot and
     /// persists only), so a Cancel leaves the list — including week
     /// mode — unchanged.
     public func filterChanged() {
-        exitWeekOrTzedakaModeIfNeeded()
+        // Dec 5, 2026 — audit S2: leaving week/tzedaka mode
+        // refetches page 1 instead of slicing the loaded rows
+        // (see clearSearchAndFilters). The refetch is coalesced
+        // with the server-filter refetch below through
+        // serverRefetchTask — one Task, one load.
+        if exitWeekOrTzedakaModeIfNeeded() {
+            refetchAfterModeExit()
+        }
         persistFilters()
         refetchIfServerFilterChanged()
     }
 
-    /// The week/tzedaka exit half of `filterChanged()`, without the
-    /// refetch: applyWeekFilter / applyTzedakaFilter call this
-    /// directly because they load the week's / gift rows themselves
-    /// right after — a refetch here would just be cancelled by
-    /// their load().
-    private func exitWeekOrTzedakaModeIfNeeded() {
-        if isWeekMode || isTzedakaMode {
-            isWeekMode = false
-            isTzedakaMode = false
-            let all = loadedPage
-            loadedPage = Array(all.prefix(pageSize))
-            hasMore = all.count > pageSize
-            loadState = .loaded(loadedPage)
-        }
+    /// The week/tzedaka exit half of `filterChanged()`: clears the
+    /// mode flags only — the refetch is the caller's job (see
+    /// `refetchAfterModeExit`), because applyWeekFilter /
+    /// applyTzedakaFilter / applyFundFilter load the week's / gift
+    /// / fund rows themselves right after, and a refetch here would
+    /// just be cancelled by their load(). Returns true when a mode
+    /// was actually exited.
+    @discardableResult
+    private func exitWeekOrTzedakaModeIfNeeded() -> Bool {
+        guard isWeekMode || isTzedakaMode else { return false }
+        isWeekMode = false
+        isTzedakaMode = false
+        return true
     }
 
     public func persistFilters() {
@@ -1576,8 +1646,11 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// 2026 — display follows aliases): id → the alias-aware row
     /// title, for search matching in `filters.apply`. Built from
     /// the currently loaded rules + aliases; a row with neither
-    /// resolves to its stored merchant, as before.
-    private func displayNameMap(for rows: [Transaction]) -> [UUID: String] {
+    /// resolves to its stored merchant, as before. Internal, not
+    /// private: the export view applies the same map, so the file
+    /// matches the list under a display-name search (Dec 5, 2026
+    /// — audit S4).
+    func displayNameMap(for rows: [Transaction]) -> [UUID: String] {
         Dictionary(uniqueKeysWithValues: rows.map {
             ($0.id, TransactionFormatting.rowTitle(for: $0, rules: merchantRules, aliases: merchantAliases))
         })
@@ -1592,7 +1665,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// fund word. Built from the loaded funds + custom names, like
     /// displayNameMap — and rebuilt on every `shownTransactions`
     /// recompute, so it can never go stale past the next keystroke.
-    private func fundNameMap(for rows: [Transaction]) -> [UUID: String] {
+    /// Internal, not private: the export view applies the same
+    /// map, so the file matches the list under a fund-name search
+    /// (Dec 5, 2026 — audit S4).
+    func fundNameMap(for rows: [Transaction]) -> [UUID: String] {
         var map: [UUID: String] = [:]
         for row in rows {
             if let name = eventFundName(for: row) {
