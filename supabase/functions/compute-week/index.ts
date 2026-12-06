@@ -351,6 +351,19 @@ Deno.serve(async (req) => {
     // never to Extra Spending, so it never counts toward the target.
     let fundTransferCents = 0;
     let debtAllowanceCents = 0;
+    // Owner, Dec 5, 2026 — the set-aside credit already in the fund:
+    // week-close writes the week's top-up into fund_ledger as kind
+    // 'set_aside' when the week opens (or on a late close), so the
+    // fund can already hold part — or all — of the target before the
+    // close. That credit is NOT a manual transfer (it never appears
+    // in allowanceOutCents: it was funded from the PRIOR week's
+    // surplus, netted there), so it must not be folded into
+    // fundTransferCents — but it DOES count toward the target, and
+    // the "already moved" / "more at the close" figures must count
+    // it, or the screen undercounts what's moved and overstates
+    // what's still to come (live, Dec 5: $50 manual + $25 credit
+    // already in the fund read as "$50 moved, $25 more").
+    let setAsideCreditedCents = 0;
     if (!thisClose) {
       const allowPayRes = await supabase
         .from('debt_payments')
@@ -370,14 +383,38 @@ Deno.serve(async (req) => {
       if (!allowTrRes.error) {
         fundTransferCents += (allowTrRes.data ?? []).reduce((s: number, r: any) => s + (r.amount_cents ?? 0), 0);
       }
+      const setAsideCrRes = await supabase
+        .from('fund_ledger')
+        .select('amount_cents')
+        .eq('household_id', householdId)
+        .eq('kind', 'set_aside')
+        .eq('week_start', weekStart);
+      if (!setAsideCrRes.error) {
+        setAsideCreditedCents += (setAsideCrRes.data ?? []).reduce((s: number, r: any) => s + (r.amount_cents ?? 0), 0);
+      }
     }
     const allowanceOutCents = fundTransferCents + debtAllowanceCents;
-    // Model B deduction: the top-up still to come at the close, plus
-    // what already left the allowance. Total = max(set-aside,
-    // transfers) + debt payments from the allowance when ON; just the
-    // outflows when OFF (the target is already 0 then).
-    const setAsideRemainingCents = setAsideOn ? Math.max(0, setAsideCents - fundTransferCents) : 0;
-    const totalAllowanceDeductionCents = setAsideRemainingCents + allowanceOutCents;
+    // Model B deduction (UNCHANGED by the Dec 5 fix): the top-up
+    // still to come at the close, plus what already left the
+    // allowance. Total = max(set-aside, transfers) + debt payments
+    // from the allowance when ON; just the outflows when OFF (the
+    // target is already 0 then). This is the ALLOWANCE side — the
+    // $25 credit above never left this week's allowance (it came
+    // from the prior week's surplus), so the deduction must NOT
+    // subtract it: the allowance still gives up the full target
+    // slice, or the user could spend money the fund already holds.
+    const setAsideDeductionCents = setAsideOn ? Math.max(0, setAsideCents - fundTransferCents) : 0;
+    const totalAllowanceDeductionCents = setAsideDeductionCents + allowanceOutCents;
+    // Model B display (owner, Dec 5, 2026): the top-up still to be
+    // CREDITED at the close — max(0, target − transfers − credited).
+    // Once the credit row is in the ledger the close has nothing
+    // left to add for this week (its upsert SETS the row, never
+    // adds), so the remaining is $0 when the target is already met.
+    // The app reads this plus set_aside_credited_cents for the
+    // status line ("already moved" = transfers + credited).
+    const setAsideRemainingCents = setAsideOn
+      ? Math.max(0, setAsideCents - fundTransferCents - setAsideCreditedCents)
+      : 0;
 
     // Temporary increases for the requested week (server-side).
     const { data: temps, error: tempErr } = await supabase
@@ -726,7 +763,18 @@ Deno.serve(async (req) => {
       // Weekly sheet shows ONE set-aside row for the target
       // (weekly_set_aside_cents) with the already-moved amount
       // (allowance_to_fund_cents) noted inside it — not a second deduction.
+      // Dec 5, 2026: set_aside_remaining_cents is now max(0, target −
+      // transfers − credited) — the credit already in fund_ledger
+      // (kind 'set_aside') counts toward the target, so the remaining
+      // is $0 once the fund already holds the target. The credit
+      // itself is reported as set_aside_credited_cents so the app's
+      // status line can show "already moved" = transfers + credited.
+      // allowance_to_fund_cents stays manual transfers ONLY (the
+      // app splits allowanceOutCents on it) and the Available math
+      // above is unchanged — the credit never left this week's
+      // allowance, so the deduction still counts the full target.
       set_aside_remaining_cents: setAsideRemainingCents,
+      set_aside_credited_cents: setAsideCreditedCents,
       allowance_to_fund_cents: fundTransferCents,
       week_locked: weekLocked,
       pending_refund_excluded_cents: pendingExcluded,
