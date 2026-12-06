@@ -260,6 +260,22 @@ Deno.serve(async (req) => {
       .eq('household_id', householdId);
     if (tempErr) return json({ error: 'temp increase read failed' }, 500);
 
+    // Fund returns to Spending (Dec 6, 2026 — owner decision: Take
+    // Money Out offers Spending as a destination). LIVE read, no
+    // snapshot column: fund_returns rows are permanent and the RPC
+    // stamps only the CURRENT week, so a closed week's rows can
+    // never grow after the close and a live read reproduces the
+    // close exactly. Best-effort: a missing table (the SQL not
+    // applied yet) means no returns, old behaviour. NOT
+    // temp_increases: a return is money back in the week, not a
+    // Temporary Increase.
+    let fundReturns: any[] = [];
+    const frRes = await supabase
+      .from('fund_returns')
+      .select('week_start, amount_cents')
+      .eq('household_id', householdId);
+    if (!frRes.error) fundReturns = frRes.data ?? [];
+
     // Weekly allowance overrides (send-live-bundle; SQL in
     // supabase/weekly-allowance-override.sql, owner review only).
     // A row for a week replaces base + temp with B = override,
@@ -487,6 +503,13 @@ Deno.serve(async (req) => {
     const tempSum = (ws: string) => (temps ?? [])
       .filter((t: any) => t.week_start === ws)
       .reduce((s: number, t: any) => s + (t.amount_cents ?? 0), 0);
+    // Fund returns for a week (Dec 6, 2026): same per-week sum as
+    // tempSum. A return covers charges after base and before temp,
+    // and its unspent part becomes surplus (engine computeWeek) —
+    // so the close's surplus / outgoing debt include R correctly.
+    const returnsSum = (ws: string) => (fundReturns ?? [])
+      .filter((r: any) => r.week_start === ws)
+      .reduce((s: number, r: any) => s + (r.amount_cents ?? 0), 0);
     // Two refund predicates (F-1, Nov 23, 2026). The open-week walk
     // below counts VERIFIED or PROVISIONAL refunds (a pending refund
     // counts right away, like a pending charge). The restoration
@@ -903,7 +926,9 @@ Deno.serve(async (req) => {
       // debt_payment_cents below is then the full debt, and the
       // card's Remaining After This Week reads $0.
       const P = debtRuleMissing ? Dws : debtRulePayment(debtRule, B, Dws);
-      const result = computeWeek({ B, T, D: Dws, C: Math.max(0, Cnet), P, ...(!debtRuleMissing && debtRule?.mode === 'all' ? { uncappedDebtPayment: true } : {}) });
+      // R (Dec 6, 2026): fund returns to Spending for this week.
+      // P is computed from the ORIGINAL B and is unaffected by R.
+      const result = computeWeek({ B, T, R: returnsSum(ws), D: Dws, C: Math.max(0, Cnet), P, ...(!debtRuleMissing && debtRule?.mode === 'all' ? { uncappedDebtPayment: true } : {}) });
 
       // Weekly set-aside, Model B (owner, Dec 3, 2026 — §3.9 as redesigned):
       // the set-aside is the first slice of the week's budget, so the week's
@@ -1424,7 +1449,7 @@ Deno.serve(async (req) => {
               charges += linkedSpendingPortionByPurchase(purchaseWeek).get(purchaseId) ?? 0;
             }
             simWeeks.push({
-              week_start: ws, B, T, charges_cents: Math.max(0, charges),
+              week_start: ws, B, T, R: returnsSum(ws), charges_cents: Math.max(0, charges),
               // Debt payment for this simulated week (Carried Debt
               // fund, build 29): a closed week's STORED payment wins
               // (same snapshot rule as weekPolicy's B/T); otherwise
