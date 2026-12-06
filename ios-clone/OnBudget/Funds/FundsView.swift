@@ -1191,7 +1191,20 @@ public struct FundsView: View {
                         // supabase/weekly-budget-topups.sql is
                         // applied live this reads $0.00.
                         FundsBreakdownRow("Top Ups", value: MoneyFormat.formatCents(viewModel.topUpsCents))
-                        if let delta = viewModel.temporaryAllowanceDeltaCents {
+                        // Dec 5, 2026 — audit P2: a
+                        // temp_increases-only week had no Temporary
+                        // row, so the rows understated the Total by
+                        // the temp. The override delta covers
+                        // override weeks; a plain temp week reads
+                        // debtWeek.tempCents (0 in override weeks by
+                        // server construction, so no double-count) —
+                        // the same fallback WeekResult.sheetRows uses.
+                        let temporaryDelta: Int? = {
+                            if let delta = viewModel.temporaryAllowanceDeltaCents { return delta }
+                            if let temp = viewModel.debtWeek?.tempCents, temp != 0 { return temp }
+                            return nil
+                        }()
+                        if let delta = temporaryDelta {
                             FundsBreakdownRow(
                                 delta > 0 ? "Temporary Increase" : "Temporary Decrease",
                                 value: "\(delta > 0 ? "+" : "−")\(MoneyFormat.formatCents(abs(delta)))"
@@ -3581,8 +3594,11 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// The last set-aside MODE written through to the server
     /// (owner, Dec 3, 2026 — set-aside redesign, Model B): the
     /// same "already" role as the cents above, for the on/off
-    /// switch. Nil until the first Apply or refresh — an unknown
-    /// server mode always saves.
+    /// switch. Nil until the first Apply or refresh — Apply is
+    /// refused while it is nil (Dec 5, 2026 — audit S3, the C-F3
+    /// mirror: an unknown mode used to save as the toggle's
+    /// default ON and could flip the set-aside OFF→ON with no
+    /// user action).
     @State private var lastSetAsideSyncedOn: Bool? = nil
     /// The set-aside on/off selection (owner, Dec 3, 2026 —
     /// Model B): the pending mode, synced from the server by
@@ -4989,7 +5005,11 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// negative amount is otherwise invalid. The Apply is refused
     /// while the server value is still unknown (Dec 3, 2026 —
     /// C-F3: the Funds-page-style guard — an empty field on a
-    /// fresh device must never wipe a real set-aside to $0). The
+    /// fresh device must never wipe a real set-aside to $0) — and
+    /// the same refusal covers the mode (Dec 5, 2026 — audit S3:
+    /// the C-F3 mirror for lastSetAsideSyncedOn — the toggle
+    /// defaults ON, so an unknown mode used to save as ON and
+    /// could flip the set-aside OFF→ON with no user action). The
     /// "already" guard covers amount AND mode — a tap with no
     /// change in either shows the message — and it compares
     /// against the Calculator's own synced values, which are also
@@ -5009,6 +5029,16 @@ public struct WeeklyBudgetCalculatorContent: View {
             setAsideError = "Still loading the saved amount — try again in a moment."
             return
         }
+        // Dec 5, 2026 — audit S3: the C-F3 mirror for the mode.
+        // The toggle defaults ON and is only corrected when the
+        // mode fetch succeeds, so until the refresh lands the
+        // "already" guard below would pass with an unknown mode
+        // and Apply could flip the set-aside OFF→ON with no user
+        // action (or record a wrong mode as synced on success).
+        guard let syncedOn = lastSetAsideSyncedOn else {
+            setAsideError = "Still loading the saved mode — try again in a moment."
+            return
+        }
         let cents: Int
         if trimmed.isEmpty {
             // Dec 3, 2026 — C-F4: empty is not 0, like the Funds
@@ -5022,13 +5052,13 @@ public struct WeeklyBudgetCalculatorContent: View {
             setAsideError = "Enter a valid amount."
             return
         }
-        guard syncedCents != cents || lastSetAsideSyncedOn != setAsideOnSelection else {
+        guard syncedCents != cents || syncedOn != setAsideOnSelection else {
             setAsideError = "That is already the amount set aside for \(fundName)."
             return
         }
         setAsideError = nil
         Task {
-            if await viewModel.saveWeeklySetAside(cents, modeOn: setAsideOnSelection, knownModeOn: lastSetAsideSyncedOn) {
+            if await viewModel.saveWeeklySetAside(cents, modeOn: setAsideOnSelection, knownModeOn: syncedOn) {
                 lastSetAsideSyncedCents = cents
                 lastSetAsideSyncedOn = setAsideOnSelection
                 viewModel.toast = Toast(message: "\(fundName) amount saved.", kind: .success)
