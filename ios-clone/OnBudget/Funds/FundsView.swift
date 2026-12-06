@@ -1208,10 +1208,19 @@ public struct FundsView: View {
                             if let transfers = week.allowanceToFundCents, week.weeklySetAsideCents > 0 {
                                 let moved = min(max(transfers, 0), week.allowanceOutCents)
                                 let deduction = max(week.weeklySetAsideCents, moved)
+                                // Owner, Dec 5, 2026 — the "already
+                                // moved" note counts the set-aside
+                                // already credited to the fund this
+                                // week too (see Models.swift): $50
+                                // moved by hand + a $25 credit reads
+                                // "$75 already moved". The row value
+                                // and the From Allowance split stay on
+                                // the manual-moves figure.
+                                let movedTotal = moved + max(week.setAsideCreditedCents ?? 0, 0)
                                 FundsBreakdownRow(
                                     "Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))",
                                     value: "−\(MoneyFormat.formatCents(deduction))",
-                                    detail: moved > 0 ? "\(MoneyFormat.formatCents(moved)) already moved" : nil
+                                    detail: movedTotal > 0 ? "\(MoneyFormat.formatCents(movedTotal)) already moved" : nil
                                 )
                                 let debtManual = week.allowanceOutCents - moved
                                 if debtManual > 0 {

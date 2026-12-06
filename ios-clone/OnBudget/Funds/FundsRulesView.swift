@@ -675,10 +675,16 @@ public struct SpendingAllowanceSection: View {
     /// paused. The figures come from the week's compute-week
     /// response (PR #153): the target is the week's snapshot
     /// (`weekly_set_aside_cents`), the moved amount is
-    /// `allowance_to_fund_cents`, the top-up still to come is
-    /// `set_aside_remaining_cents`. On an older server the new
-    /// fields are nil and the line reads the target alone, never a
-    /// wrong "nothing moved".
+    /// `allowance_to_fund_cents` PLUS `set_aside_credited_cents`,
+    /// the top-up still to come is `set_aside_remaining_cents`.
+    /// Owner, Dec 5, 2026 — the credit already in the fund counts:
+    /// week-close writes the week's top-up into fund_ledger as
+    /// kind 'set_aside' when the week opens, so a week with $50
+    /// moved by hand and a $25 credit already in the fund reads
+    /// "$75 already moved, $0 more at the close", not "$50 moved,
+    /// $25 more". On an older server the credited field is nil and
+    /// the line falls back to the manual moves alone — the old
+    /// figures, never a wrong "nothing moved".
     private var setAsideStatusLine: String? {
         guard let saved = savedSetAside else { return nil }
         // OFF only when the stored mode is off AND this week's
@@ -700,10 +706,13 @@ public struct SpendingAllowanceSection: View {
         guard let movedRaw = viewModel.debtWeek?.allowanceToFundCents else {
             return "\(MoneyFormat.formatCents(target)) target each week."
         }
-        let moved = max(movedRaw, 0)
+        // Already moved = the manual transfers plus the set-aside
+        // already credited to the fund for this week (Dec 5, 2026).
+        let moved = max(movedRaw, 0) + max(viewModel.debtWeek?.setAsideCreditedCents ?? 0, 0)
         // The remaining top-up straight from the server (PR #153's
-        // set_aside_remaining_cents); on an older server it is nil
-        // and the line computes the same max(0, target − moved).
+        // set_aside_remaining_cents, now max(0, target − moved)
+        // since Dec 5, 2026); on an older server it is nil and the
+        // line computes the same max(0, target − moved).
         let remaining = viewModel.debtWeek?.setAsideRemainingCents ?? max(target - moved, 0)
         if moved > 0 {
             return "\(MoneyFormat.formatCents(target)) target, \(MoneyFormat.formatCents(moved)) already moved, \(MoneyFormat.formatCents(remaining)) more at the close."
