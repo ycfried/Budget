@@ -397,14 +397,23 @@ public enum TransactionFormatting {
 
     /// Search-match highlight (build 41, owner Nov 17, 2026): the
     /// matched part of a row's text gets a soft yellow background
-    /// so the user can see WHY the row matched. Two ways to match,
+    /// so the user can see WHY the row matched. Three ways to match,
     /// mirroring `TransactionFilters.apply`: (1) the query as a
     /// case-insensitive substring ("tenyad" in "Tenyad Kallah
     /// Gemach"); (2) the query's digits inside a number in the text
     /// ("7000" inside the "7,000" run of "$7,000.00" — the comma
-    /// breaks a literal match, so the run's digits are compared).
+    /// breaks a literal match, so the run's digits are compared);
+    /// (3) Dec 5, 2026 (search by fund / type): the query can
+    /// START with the displayed text — "chanukah" starts with the
+    /// fund name "Chanuka", "refunds" starts with the type word
+    /// "refund" — so a literal substring finds nothing and the row
+    /// would match with no visible highlight (the T-14 gap). When
+    /// the query starts with the whole text, the whole text
+    /// highlights. The reverse is a prefix, not a bare containment,
+    /// for the same reason as `apply`: "extra spending" must not
+    /// highlight the plain Spending label.
     /// Only the FIRST match is highlighted. An empty query, or a
-    /// query that matches neither way, returns the text unchanged.
+    /// query that matches no way, returns the text unchanged.
     /// Built as one AttributedString (a `.background` on a Text
     /// segment returns `some View`, which cannot join with `+` —
     /// run 4's compile error) — the row's own font and colour
@@ -418,6 +427,12 @@ public enum TransactionFormatting {
         if let range = text.range(of: trimmed, options: .caseInsensitive),
            let lower = AttributedString.Index(range.lowerBound, within: attributed),
            let upper = AttributedString.Index(range.upperBound, within: attributed) {
+            attributed[lower..<upper].backgroundColor = searchHighlightBackground
+            return Text(attributed)
+        }
+        if !text.isEmpty, trimmed.lowercased().hasPrefix(text.lowercased()),
+           let lower = AttributedString.Index(text.startIndex, within: attributed),
+           let upper = AttributedString.Index(text.endIndex, within: attributed) {
             attributed[lower..<upper].backgroundColor = searchHighlightBackground
             return Text(attributed)
         }
@@ -490,6 +505,21 @@ public enum TransactionFormatting {
         case .expense: return "Expense"
         case .other: return "Other"
         }
+    }
+
+    /// Search words for a row's type (Dec 5, 2026 — search by
+    /// type): the Actions-sheet type label (`typeLabel` above)
+    /// plus the stored kind, plus the words the label misses —
+    /// "charity" for a Tzedaka row (the label reads Tzedaka) and
+    /// "cash back" for a Cashback row (the label has no space).
+    /// `kindLabel` is deliberately NOT here: it collapses most
+    /// kinds to "Transaction", which would make "transaction"
+    /// match nearly every row.
+    public static func kindSearchWords(for transaction: Transaction) -> [String] {
+        var words = [typeLabel(for: transaction), transaction.kind.rawValue]
+        if transaction.kind == .charity { words.append("charity") }
+        if transaction.kind == .cashback { words.append("cash back") }
+        return words
     }
 
     /// Source labels, display only (live.js:347): Bank / By hand /
@@ -888,7 +918,7 @@ public struct TransactionFilters: Equatable {
     /// of any kind, so the excluded rows are findable without
     /// opening Trash.
     public func apply(to transactions: [Transaction]) -> [Transaction] {
-        apply(to: transactions, displayNames: [:])
+        apply(to: transactions, displayNames: [:], fundNames: [:])
     }
 
     /// Same filtering, but the search also matches the resolved
@@ -898,8 +928,14 @@ public struct TransactionFilters: Equatable {
     /// COMCAST. `displayNames` maps transaction id → resolved
     /// title (the caller builds it from its rules + aliases); an
     /// absent entry matches on the stored merchant only, as
-    /// before. The plain `apply(to:)` above is this with no map.
-    public func apply(to transactions: [Transaction], displayNames: [UUID: String]) -> [Transaction] {
+    /// before. Dec 5, 2026 (owner — search by fund / type):
+    /// `fundNames` maps transaction id → the fund the row belongs
+    /// to (the event fund's name, e.g. "Chanuka", or the main
+    /// fund — Spending / Tzedaka / Extra Spending); the query
+    /// also matches the row's type (Refund / Payment / Transfer /
+    /// Income / Tzedaka / Purchase / Fund Charge / Cashback /
+    /// Expense). The plain `apply(to:)` above is this with no maps.
+    public func apply(to transactions: [Transaction], displayNames: [UUID: String] = [:], fundNames: [UUID: String] = [:]) -> [Transaction] {
         if amountRangeInvalid { return [] }
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let week = TransactionFormatting.currentWeekBounds()
@@ -990,7 +1026,28 @@ public struct TransactionFilters: Equatable {
                 let amountDigitsMatch = !queryDigits.isEmpty && String(abs(tx.amountCents)).contains(queryDigits)
                 let merchantDigitsMatch = !queryDigits.isEmpty && (tx.merchant.filter { $0.isNumber }.contains(queryDigits)
                     || (displayNames[tx.id]?.filter { $0.isNumber }.contains(queryDigits) ?? false))
-                guard merchantMatch || dateMatch || amountMatch || amountDigitsMatch || merchantDigitsMatch else { return false }
+                // Dec 5, 2026 (owner — search by fund / type): the
+                // query also matches the fund the row belongs to
+                // and the row's type — "chanukah" finds the Chanuka
+                // rows, "refund" the refunds — even though neither
+                // word is in the merchant name. Either direction
+                // counts, but the reverse is a PREFIX, not a bare
+                // containment: "chanukah" starts with the fund name
+                // "Chanuka" (the live fund is spelled without the
+                // h) and "refunds" starts with "refund" — while
+                // "extra spending" must NOT match the plain Spending
+                // fund just because the query contains "spending".
+                // A plural or a longer spelling still finds its
+                // rows; the match stays a plain substring, never
+                // fuzzy.
+                let fundText = fundNames[tx.id]?.lowercased() ?? ""
+                let fundMatch = !fundText.isEmpty && (fundText.contains(query) || query.hasPrefix(fundText))
+                let kindMatch = TransactionFormatting.kindSearchWords(for: tx)
+                    .contains { word in
+                        let lower = word.lowercased()
+                        return lower.contains(query) || query.hasPrefix(lower)
+                    }
+                guard merchantMatch || dateMatch || amountMatch || amountDigitsMatch || merchantDigitsMatch || fundMatch || kindMatch else { return false }
             }
             return true
         }

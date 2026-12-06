@@ -656,7 +656,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// rows, so a duplicate cannot double-count on screen either.
     public var shownTransactions: [Transaction] {
         if let cached = shownCache { return cached }
-        let result = TransactionDedupe.byHash(filters.apply(to: loadedPage, displayNames: displayNameMap(for: loadedPage)))
+        let result = TransactionDedupe.byHash(filters.apply(to: loadedPage, displayNames: displayNameMap(for: loadedPage), fundNames: fundNameMap(for: loadedPage)))
         shownCache = result
         return result
     }
@@ -1214,9 +1214,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         var hasMore = hasMore
         var pagesFetched = 0
         var emptyBatches = 0
-        while TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows))).count < pageSize, hasMore, pagesFetched < 8, emptyBatches < 2 {
+        while TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows), fundNames: fundNameMap(for: rows))).count < pageSize, hasMore, pagesFetched < 8, emptyBatches < 2 {
             guard !Task.isCancelled else { return (rows, hasMore) }
-            let before = TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows))).count
+            let before = TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows), fundNames: fundNameMap(for: rows))).count
             let batch = await fetchPageBatch(startOffset: rows.count, batchSize: 4, serverFilters: serverFilters)
             guard !Task.isCancelled else { return (rows, hasMore) }
             if batch.isEmpty { return (rows, hasMore) }
@@ -1226,7 +1226,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                 hasMore = page.hasMore
                 if !page.hasMore { break }
             }
-            if TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows))).count == before {
+            if TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows), fundNames: fundNameMap(for: rows))).count == before {
                 emptyBatches += 1
             } else {
                 emptyBatches = 0
@@ -1528,6 +1528,36 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         })
     }
 
+    /// The fund a row belongs to, for search matching (Dec 5, 2026 —
+    /// owner: search by fund name): id → the fund's display name —
+    /// the event fund's name for a tagged row, else the main fund
+    /// the row belongs to (Spending for an untagged charge, Tzedaka
+    /// for a gift, Extra Spending for a fund charge). Other kinds
+    /// belong to no fund and carry no entry, so they never match a
+    /// fund word. Built from the loaded funds + custom names, like
+    /// displayNameMap — and rebuilt on every `shownTransactions`
+    /// recompute, so it can never go stale past the next keystroke.
+    private func fundNameMap(for rows: [Transaction]) -> [UUID: String] {
+        var map: [UUID: String] = [:]
+        for row in rows {
+            if let name = eventFundName(for: row) {
+                map[row.id] = name
+            } else {
+                switch row.kind {
+                case .charge:
+                    map[row.id] = FundSectionID.spending.displayName(customNames: fundNames)
+                case .charity:
+                    map[row.id] = charityName
+                case .fundCharge:
+                    map[row.id] = fundName
+                default:
+                    break
+                }
+            }
+        }
+        return map
+    }
+
     /// Refresh the icon resolver's server lists and look up icons
     /// for merchants on the loaded page that have none (owner,
     /// Dec 1, 2026 — merchant icons). Best-effort and detached
@@ -1580,7 +1610,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         case .all:
             return all
         case .filtered:
-            return filters.apply(to: all, displayNames: displayNameMap(for: all))
+            return filters.apply(to: all, displayNames: displayNameMap(for: all), fundNames: fundNameMap(for: all))
         }
     }
 
