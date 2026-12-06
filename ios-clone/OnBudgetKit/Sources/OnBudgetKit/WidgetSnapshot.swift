@@ -19,10 +19,11 @@
 //     of the charity obligation fulfilled. Optional so snapshots
 //     written before build 35 still decode; a missing figure reads
 //     as a modest fixed accent fill, never an invented number.
-// The app writes the snapshot at the end of HomeViewModel.refresh()
-// when BOTH loads succeeded, and deletes it on sign-out, so the widget
-// can never show another user's numbers. A failed load writes nothing:
-// the previous snapshot stays and goes stale instead.
+// The app writes the snapshot at the end of HomeViewModel.refresh() when BOTH loads
+// succeeded — and rewrites it from `writeWidgetSnapshotIfLoaded` whenever Home appears
+// with data already loaded (Dec 6, 2026 — widget hardening) — and deletes it on
+// sign-out, so the widget can never show another user's numbers. A failed load writes
+// nothing: the previous snapshot stays and goes stale instead.
 //
 // Freshness: a snapshot is stale 1 hour after it was computed, or when
 // its computedAt is in the future (clock skew). The widget shows the
@@ -172,6 +173,33 @@ public enum WidgetSnapshotStore {
         let store = defaults ?? UserDefaults(suiteName: groupID)
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         store?.set(data, forKey: key)
+    }
+
+    /// Build + write the snapshot from already-loaded Home data (Dec 6, 2026 — widget
+    /// hardening): the same figures the hero and Charity cards show — available from
+    /// `WeekResult.availableCents`, spent from `chargesCents`, charity remaining/given/
+    /// committed from the charity summary, custom fund names riding along (build 37).
+    /// This is the write half of `HomeViewModel.writeWidgetSnapshotIfLoaded` — kept here
+    /// (pure Foundation, no app state) so the kit suite can prove the write against a
+    /// throwaway UserDefaults suite. Returns the snapshot written.
+    @discardableResult
+    public static func writeLoadedSnapshot(
+        week: WeekResult, charity: CharitySummary,
+        fundNames: [String: String]?, to defaults: UserDefaults? = nil
+    ) -> WidgetSnapshot {
+        let snapshot = WidgetSnapshot(
+            weekStart: week.weekStart,
+            availableCents: week.availableCents,
+            charityRemainingCents: charity.remainingCents,
+            spentCents: week.chargesCents,
+            charityGivenCents: charity.givenCents,
+            charityCommittedCents: charity.committedCents,
+            // Build 37 (fund rename): the household's custom fund names ride along, so the
+            // widget shows a renamed fund's name too.
+            fundNames: fundNames,
+            computedAt: Date())
+        write(snapshot, to: defaults)
+        return snapshot
     }
 
     public static func writeHouseholdId(_ id: UUID, to defaults: UserDefaults? = nil) {

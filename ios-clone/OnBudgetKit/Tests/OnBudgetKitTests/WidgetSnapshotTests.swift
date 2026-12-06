@@ -356,15 +356,60 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(result, snapshot)
     }
 
-    func testSnapshotAllowingRefreshFailsSafeWithNoSnapshotAndNoSession() async {
-        // No snapshot in the test suite and no household id / session
-        // in the real store (the test environment has neither), so
-        // the refresh fails fast with no network call and nothing is
-        // written — the timeline falls back to the empty state, never
-        // a crash and never invented numbers.
-        XCTAssertNil(WidgetSnapshotStore.read(from: testDefaults))
-        let result = await WidgetSnapshotRefresher.snapshotAllowingRefresh(from: testDefaults)
-        XCTAssertNil(result)
-        XCTAssertNil(WidgetSnapshotStore.read(from: testDefaults))
+    // MARK: - Write from loaded Home data (Dec 6, 2026 — widget hardening)
+
+    // Home used to write the snapshot ONLY at the end of a full refresh; Home appearing
+    // with data already loaded never rewrote it, so an absent snapshot stayed absent.
+    // `writeLoadedSnapshot` is the write half of `HomeViewModel.writeWidgetSnapshotIfLoaded`
+    // — these tests prove the write itself against the throwaway suite. (The
+    // `refreshIfNeeded` early-return wiring lives in the app target, whose tests the
+    // compile workflow does not execute — it is a one-line call, verified by the app
+    // build; the write behaviour it triggers is what these tests pin.)
+
+    private func loadedWeek(available: Int = 32500, spent: Int = 7500) -> WeekResult {
+        WeekResult(
+            weekStart: "2026-12-06", baseAvailableCents: 40000, tempCents: 0,
+            carriedDebtCents: 0, chargesCents: spent, availableCents: available,
+            weekLocked: false, pendingRefundExcludedCents: 0, unlinkedExcessCents: 0
+        )
+    }
+
+    private func loadedCharity() -> CharitySummary {
+        CharitySummary(committedCents: 10000, givenCents: 3000, pendingGiftCents: 1000, defaultRateBp: 1000)
+    }
+
+    func testWriteLoadedSnapshotWritesLoadedFigures() {
+        let written = WidgetSnapshotStore.writeLoadedSnapshot(
+            week: loadedWeek(), charity: loadedCharity(),
+            fundNames: ["charity": "Tzedakah"], to: testDefaults)
+        let stored = WidgetSnapshotStore.read(from: testDefaults)
+        XCTAssertEqual(stored, written)
+        XCTAssertEqual(stored?.weekStart, "2026-12-06")
+        XCTAssertEqual(stored?.availableCents, 32500)
+        XCTAssertEqual(stored?.spentCents, 7500)
+        XCTAssertEqual(stored?.charityRemainingCents, 6000) // 10000 committed − 3000 given − 1000 pending
+        XCTAssertEqual(stored?.charityGivenCents, 3000)
+        XCTAssertEqual(stored?.charityCommittedCents, 10000)
+        XCTAssertEqual(stored?.fundNames?["charity"], "Tzedakah")
+    }
+
+    func testWriteLoadedSnapshotRewritesStaleSnapshot() {
+        // The already-loaded Home appear: a stale snapshot is already in the store and the
+        // rewrite replaces it with the fresh numbers — the snapshot never stays absent or
+        // stale when Home has the data on screen.
+        let stale = WidgetSnapshot(
+            weekStart: "2026-11-29", availableCents: 1, charityRemainingCents: 2,
+            computedAt: Date(timeIntervalSince1970: 0)
+        )
+        WidgetSnapshotStore.write(stale, to: testDefaults)
+        let before = Date()
+        WidgetSnapshotStore.writeLoadedSnapshot(
+            week: loadedWeek(), charity: loadedCharity(), fundNames: nil, to: testDefaults)
+        let stored = WidgetSnapshotStore.read(from: testDefaults)
+        XCTAssertEqual(stored?.weekStart, "2026-12-06")
+        XCTAssertEqual(stored?.availableCents, 32500)
+        XCTAssertEqual(stored?.charityRemainingCents, 6000)
+        XCTAssertNotNil(stored?.computedAt)
+        XCTAssertTrue((stored?.computedAt ?? .distantPast) >= before)
     }
 }

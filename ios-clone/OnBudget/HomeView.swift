@@ -283,8 +283,41 @@ public final class HomeViewModel: ObservableObject {
             await refresh()
             return
         }
-        guard !isLoaded else { return }
+        guard !isLoaded else { writeWidgetSnapshotIfLoaded(); return }
         await refresh()
+    }
+
+    /// Rewrite the widget snapshot from the numbers already on screen (Dec 6, 2026 — widget
+    /// hardening): the snapshot used to be written ONLY at the end of performRefresh(), and
+    /// refreshIfNeeded() returns early when Home is already loaded, so the snapshot was never
+    /// (re)written on Home appear — if absent, it stayed absent until the next refresh. This
+    /// extracts that write so Home appear can re-do it too. No design change, no refresh-path
+    /// change: the same figures, the same both-loads-succeeded rule, the same gated reload.
+    /// Hardening, NOT a proven root-cause fix for the missing snapshot.
+    public func writeWidgetSnapshotIfLoaded() {
+        // Build 51 (widget refresh, owner Nov 20, 2026): the household id is written whenever
+        // it is known — it used to sit inside the both-loads-succeeded block below, so a
+        // failed charity (or week) load meant the id was never stored on that device and the
+        // widget button / background task could never fetch. The id is stable (it only changes
+        // on household switch / sign-out, both of which rewrite it), so writing it
+        // unconditionally is safe.
+        WidgetSnapshotStore.writeHouseholdId(householdId)
+        if case .loaded(let result) = week,
+           case .loaded(let summary) = charity {
+            // Build 40 (widget sync): the household id rides along in the App Group (separate
+            // key — the snapshot itself carries no household identifier), so the widget
+            // extension knows which household to fetch on a sync tap.
+            WidgetSnapshotStore.writeLoadedSnapshot(
+                week: result, charity: summary, fundNames: appState.fundNames)
+            // Build 51: a fresh snapshot means the widget numbers are current, so a lingering
+            // failed-sync mark from an earlier tap no longer applies — clear it, or the button
+            // would stay red after the app itself refreshed.
+            WidgetSyncStateStore.clear()
+            // Build 54: gated — reload only when the snapshot actually changed (a fresh
+            // snapshot here is new, so this reloads; a duplicate refresh with no new data does
+            // not burn the budget).
+            appState.reloadWidgetTimelinesIfSnapshotChanged()
+        }
     }
 
     /// Per-fetch timing (build 140 — Home slow load, owner Dec 1,
@@ -838,53 +871,14 @@ public final class HomeViewModel: ObservableObject {
         }
         Self.logReady("merchantNames", loadStart: loadStart)
 
-        // Widget snapshot (build 17): the two numbers the Home-screen
-        // widget shows — the same figures as the hero and Charity
-        // cards. The SNAPSHOT is written only when BOTH loads
-        // succeeded; a failed load writes nothing, so the previous
-        // snapshot goes stale instead of being overwritten with a
-        // partial one. The widget reloads its timeline from this
-        // write; a bank sync refreshes Home too, so a sync updates
-        // the widget as well.
-        //
-        // Build 51 (widget refresh, owner Nov 20, 2026): the
-        // household id is written whenever it is known — it used to
-        // sit inside the both-loads-succeeded block below, so a
-        // failed charity (or week) load meant the id was never
-        // stored on that device and the widget button / background
-        // task could never fetch. The id is stable (it only changes
-        // on household switch / sign-out, both of which rewrite
-        // it), so writing it unconditionally is safe.
-        WidgetSnapshotStore.writeHouseholdId(householdId)
-        if case .loaded(let result) = week,
-           case .loaded(let summary) = charity {
-            // Build 40 (widget sync): the household id rides along
-            // in the App Group (separate key — the snapshot itself
-            // carries no household identifier), so the widget
-            // extension knows which household to fetch on a sync tap.
-            WidgetSnapshotStore.write(WidgetSnapshot(
-                weekStart: result.weekStart,
-                availableCents: result.availableCents,
-                charityRemainingCents: summary.remainingCents,
-                spentCents: result.chargesCents,
-                charityGivenCents: summary.givenCents,
-                charityCommittedCents: summary.committedCents,
-                // Build 37 (fund rename): the household's custom
-                // fund names ride along, so the widget shows a
-                // renamed fund's name too.
-                fundNames: appState.fundNames,
-                computedAt: Date()))
-            // Build 51: a fresh snapshot means the widget numbers
-            // are current, so a lingering failed-sync mark from an
-            // earlier tap no longer applies — clear it, or the
-            // button would stay red after the app itself refreshed.
-            WidgetSyncStateStore.clear()
-            // Build 54: gated — reload only when the snapshot
-            // actually changed (a fresh snapshot here is new, so
-            // this reloads; a duplicate refresh with no new data
-            // does not burn the budget).
-            appState.reloadWidgetTimelinesIfSnapshotChanged()
-        }
+        // Widget snapshot (build 17): the two numbers the Home-screen widget shows — the
+        // same figures as the hero and Charity cards. Written from the loaded sections by
+        // writeWidgetSnapshotIfLoaded() (Dec 6, 2026 — widget hardening: Home appear with
+        // data already loaded rewrites it too, not just a full refresh). A failed load
+        // writes nothing, so the previous snapshot goes stale instead of being overwritten
+        // with a partial one. The widget reloads its timeline from this write; a bank sync
+        // refreshes Home too, so a sync updates the widget as well.
+        writeWidgetSnapshotIfLoaded()
         Self.logReady("revealed", loadStart: loadStart)
     }
 
