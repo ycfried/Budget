@@ -33,7 +33,10 @@ import OnBudgetKit
 ///   More appends the next 25 (offset) and never refetches what is
 ///   already loaded; the existing rows stay visible while it
 ///   appends. Filters, search, and sort apply client-side to
-///   everything loaded so far.
+///   everything loaded so far. Dec 5, 2026 (owner — Load More
+///   visibility): the button shows only when there is a list to
+///   extend — an empty result (no rows, or no matches) never shows
+///   it, even when older rows are still unloaded.
 /// - Pull-to-refresh + the ⋯ menu's Sync Now: the same manual
 ///   sync (`viewModel.runSync`, Plaid bank + Gmail email halves),
 ///   throttled to one sync at a time (`isSyncing`). Build 69
@@ -51,8 +54,11 @@ import OnBudgetKit
 public struct TransactionsView: View {
     @Bindable var viewModel: TransactionsViewModel
     /// The app shell, for the handoffs it owns: `pendingWeekFilter`
-    /// (Past Weeks / Weekly sheet) and `pendingTransactionJump`
-    /// (Home recent-row tap). Consumed on appear and on change.
+    /// (Past Weeks / Weekly sheet), `pendingTzedakaFilter` (Home
+    /// Tzedaka sheet) and `pendingFundFilter` (a fund card's "Show
+    /// Transactions", Dec 5, 2026 — Item C), plus
+    /// `pendingTransactionJump` (Home recent-row tap). Consumed on
+    /// appear and on change.
     @ObservedObject var appState: AppViewModel
     /// The shell-owned Review view model (build 30): the Review
     /// button's count badge reads `reviewCount` live from it, and
@@ -143,6 +149,7 @@ public struct TransactionsView: View {
             }
             .onChange(of: appState.pendingWeekFilter) { _, _ in consumeHandoffs() }
             .onChange(of: appState.pendingTzedakaFilter) { _, _ in consumeHandoffs() }
+            .onChange(of: appState.pendingFundFilter) { _, _ in consumeHandoffs() }
             .onChange(of: appState.fundNames) { _, names in viewModel.fundNames = names }
             .onChange(of: appState.pendingTransactionJump) { _, _ in consumeHandoffs() }
             .onChange(of: appState.pendingClearTransactionFilters) { _, _ in consumeHandoffs() }
@@ -306,7 +313,10 @@ public struct TransactionsView: View {
         // week handoff below fetches the whole history
         // instead. Loading page 1 first would flash the
         // paged list, then replace it with the week list.
-        if case .idle = viewModel.loadState, appState.pendingWeekFilter == nil {
+        // Dec 5, 2026 (Item C): a pending fund filter skips it
+        // the same way — the fund handoff fetches the fund's
+        // rows instead.
+        if case .idle = viewModel.loadState, appState.pendingWeekFilter == nil, appState.pendingFundFilter == nil {
             await viewModel.load()
         }
         await reviewTask.value
@@ -542,6 +552,8 @@ public struct TransactionsView: View {
     /// search/filters first, same as the jump (audit H-P2-8).
     /// Home Tzedaka sheet (`pendingTzedakaFilter`, build 65):
     /// pre-filter to the Tzedaka rows (gifts + income that accrued).
+    /// A fund card's "Show Transactions" (`pendingFundFilter`,
+    /// Dec 5, 2026 — Item C): pre-filter to that fund's rows.
     private func consumeHandoffs() {
         if let week = appState.pendingWeekFilter {
             appState.pendingWeekFilter = nil
@@ -552,6 +564,10 @@ public struct TransactionsView: View {
         if appState.pendingTzedakaFilter {
             appState.pendingTzedakaFilter = false
             Task { await viewModel.applyTzedakaFilter() }
+        }
+        if let fund = appState.pendingFundFilter {
+            appState.pendingFundFilter = nil
+            Task { await viewModel.applyFundFilter(fund) }
         }
         if let jump = appState.pendingTransactionJump {
             appState.pendingTransactionJump = nil
@@ -1181,15 +1197,16 @@ public struct TransactionsView: View {
             return "No charity gifts in this list yet — record one from Add, or mark a posted donation as a gift."
         }
         if viewModel.filters.isSearchOrFilterActive {
-            // Dec 3, 2026 — T-14: search runs client-side over the
-            // rows loaded so far — it cannot see rows the user never
-            // tapped Load More for (there is no server equivalent
-            // for the merchant/date/amount matching). When more rows
-            // are still unloaded, the no-match copy says so, instead
-            // of reading as "no such transaction exists".
-            if !viewModel.filters.search.trimmingCharacters(in: .whitespaces).isEmpty, viewModel.hasMore {
-                return "No matching transactions in the rows loaded so far — load more below to search the rest, or clear the search and filters."
-            }
+            // Dec 5, 2026 (owner — Load More visibility): an empty
+            // result never offers Load More (see `showsLoadMore`),
+            // so the no-match copy never points at it. The Dec 3
+            // T-14 sentence ("load more below to search the rest")
+            // is gone: it only ever rendered on an empty list,
+            // where Load More no longer appears — and telling the
+            // user to load more to search the rest, under a list
+            // with no rows, is what the owner called funny. To
+            // search older rows, clear the search and tap Load More
+            // on the full list.
             return "No matching transactions. Try a different search, or clear the search and filters."
         }
         return "No transactions here yet — add one by hand above, or connect a bank account and sync."
@@ -1199,8 +1216,11 @@ public struct TransactionsView: View {
     private var loadMoreButton: some View {
         // Build 99 (loading audit): hidden until the page has
         // revealed (`reviewReady`) — it belongs to the loaded list,
-        // not to the skeleton.
-        if case .loaded = viewModel.loadState, reviewReady, viewModel.hasMore {
+        // not to the skeleton. Dec 5, 2026 (owner — Load More
+        // visibility): `showsLoadMore` also requires a non-empty
+        // shown list — an empty result never shows the button,
+        // even when older rows are still unloaded.
+        if viewModel.showsLoadMore, reviewReady {
             Button("Load More") {
                 Task { await viewModel.loadMore() }
             }
@@ -1252,7 +1272,10 @@ public struct SmallGreyOutlineButtonStyle: ButtonStyle {
 ///   No month dropdown, no "This week" toggle, no From/To fields on
 ///   this page.
 /// - Status select: All transactions / Charity gifts / Spending /
-///   Extra Fund / Pending / Posted / Refunds. Card / Account select ("All cards" default).
+///   Extra Fund / Pending / Posted / Refunds — plus one entry per
+///   active event fund (Chanuka…), built from the household's funds
+///   (Dec 5, 2026 — Item C, Half 1), so a new fund's filter appears
+///   with no code change. Card / Account select ("All cards" default).
 /// - Amount: Min / Max side by side (placeholders `$0.00`). Bounds
 ///   compare to the SIGNED amount; either end alone works; blank /
 ///   unparseable = no limit; min > max is a validation state, not an
@@ -1304,8 +1327,18 @@ public struct TransactionsFilterSheet: View {
 
     /// Snapshot taken on open; Cancel restores it.
     @State private var snapshot: TransactionFilters
+    /// The Status picker's selection (Dec 5, 2026 — Item C, Half 1):
+    /// a fixed status, or one event fund. One picker, one list —
+    /// the fund entries sit under the fixed statuses, so a new
+    /// fund's filter appears with no code change and an ended
+    /// fund's entry drops off. Sheet-held like the rest; Apply
+    /// commits it, Reset clears it, Cancel restores the snapshot.
+    private enum StatusPick: Hashable {
+        case status(TransactionStatusFilter)
+        case fund(UUID)
+    }
     /// Sheet-held values: nothing commits until Apply.
-    @State private var draftStatus: TransactionStatusFilter
+    @State private var draftStatusPick: StatusPick
     @State private var draftWhen: WhenSelection
     @State private var draftCard: String
     /// P2P payments only (owner, Nov 29, 2026): one toggle for
@@ -1333,7 +1366,11 @@ public struct TransactionsFilterSheet: View {
         self.fundNames = fundNames
         self.onDismiss = onDismiss
         _snapshot = State(initialValue: viewModel.filters)
-        _draftStatus = State(initialValue: viewModel.filters.status)
+        if let fundId = viewModel.filters.eventFundId {
+            _draftStatusPick = State(initialValue: .fund(fundId))
+        } else {
+            _draftStatusPick = State(initialValue: .status(viewModel.filters.status))
+        }
         _draftWhen = State(initialValue: viewModel.filters.whenSelection)
         _draftCard = State(initialValue: viewModel.filters.card)
         _draftP2P = State(initialValue: viewModel.filters.p2pOnly)
@@ -1403,10 +1440,23 @@ public struct TransactionsFilterSheet: View {
                     // Tzedaka sheet handoff supplies. A list that
                     // arrived pre-filtered to Tzedaka keeps its
                     // status (the picker just shows "Status" until
-                    // another pick is made).
-                    Picker("Status", selection: $draftStatus) {
+                    // another pick is made). Dec 5, 2026 (Item C):
+                    // the same grace for a fund pick — a list that
+                    // arrived pre-filtered to a fund keeps its pick
+                    // while the fund is still active; an ended fund
+                    // just shows "Status" until another pick is made.
+                    Picker("Status", selection: $draftStatusPick) {
                         ForEach(TransactionStatusFilter.allCases.filter { $0 != .tzedaka }, id: \.self) { status in
-                            Text(status.label(customNames: fundNames)).tag(status)
+                            Text(status.label(customNames: fundNames)).tag(StatusPick.status(status))
+                        }
+                        // Dec 5, 2026 (Item C, Half 1): one entry
+                        // per active event fund, under the fixed
+                        // statuses — the list is built from the
+                        // household's funds at open, so a new fund
+                        // appears on its own and an ended fund's
+                        // entry drops off (its rows stay under All).
+                        ForEach(viewModel.filterableEventFunds) { fund in
+                            Text(fund.name).tag(StatusPick.fund(fund.id))
                         }
                     }
                     .pickerStyle(.menu)
@@ -1739,7 +1789,20 @@ public struct TransactionsFilterSheet: View {
             viewModel.showConfirmation("Minimum amount is above the maximum amount.", kind: .error)
             return
         }
-        viewModel.filters.status = draftStatus
+        switch draftStatusPick {
+        case .status(let status):
+            viewModel.filters.status = status
+            viewModel.filters.eventFundId = nil
+            viewModel.filters.eventFundName = nil
+        case .fund(let id):
+            // A fund pick clears a kind-ish status (a Spending
+            // status requires eventFundId == nil, so the two
+            // together match nothing) and records the fund's name
+            // for the chip label.
+            viewModel.filters.status = .all
+            viewModel.filters.eventFundId = id
+            viewModel.filters.eventFundName = viewModel.filterableEventFunds.first(where: { $0.id == id })?.name
+        }
         viewModel.filters.setWhenSelection(draftWhen)
         viewModel.filters.card = draftCard
         viewModel.filters.p2pOnly = draftP2P
@@ -1755,7 +1818,7 @@ public struct TransactionsFilterSheet: View {
     private func reset() {
         viewModel.clearSearchAndFilters()
         let defaults = TransactionFilters()
-        draftStatus = defaults.status
+        draftStatusPick = .status(defaults.status)
         draftWhen = defaults.whenSelection
         draftCard = defaults.card
         draftP2P = defaults.p2pOnly

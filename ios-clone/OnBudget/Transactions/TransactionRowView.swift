@@ -45,7 +45,11 @@ public struct TransactionRowView: View {
     /// The active search query (build 41, owner Nov 17, 2026):
     /// the matched part of the merchant name and the amount is
     /// highlighted, so the user can see why the row matched.
-    /// Empty when no search is active — the row renders unchanged.
+    /// Dec 5, 2026 (search by fund / type): the fund label and
+    /// the Transfer / Expense badges highlight too, and the
+    /// detail's Type row highlights once expanded — a row found
+    /// by "chanukah" or "refund" shows why. Empty when no search
+    /// is active — the row renders unchanged.
     let searchQuery: String
     /// Build 52 (week mode): this charge has a linked refund —
     /// its amount nets to $0 in the header total. Build 53 (owner,
@@ -258,9 +262,12 @@ public struct TransactionRowView: View {
                             // reads here as plain grey text, no
                             // pill (build 42, Version A) —
                             // never a bare "Transfer to" in
-                            // place of the merchant name.
+                            // place of the merchant name. Dec 5,
+                            // 2026 (search by type): the badge
+                            // highlights a type match, like the
+                            // merchant above it.
                             if transaction.kind == .transfer {
-                                Text("Transfer")
+                                TransactionFormatting.highlightedSearchText("Transfer", query: searchQuery)
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(DesignTokens.muted)
                                     .lineLimit(1)
@@ -274,9 +281,11 @@ public struct TransactionRowView: View {
                             // badge the Transfer kind wears, no pill
                             // (build 42, Version A). Without it a
                             // merged expense row looked exactly like
-                            // a purchase until expanded.
+                            // a purchase until expanded. Dec 5,
+                            // 2026 (search by type): the badge
+                            // highlights a type match.
                             if transaction.kind == .expense {
-                                Text("Expense")
+                                TransactionFormatting.highlightedSearchText("Expense", query: searchQuery)
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(DesignTokens.muted)
                                     .lineLimit(1)
@@ -303,9 +312,20 @@ public struct TransactionRowView: View {
                             // core): the small label for which fund
                             // the row is on. Plain grey text like
                             // the other badges — no pill (owner,
-                            // Nov 17, 2026 — Version A).
+                            // Nov 17, 2026 — Version A). Dec 5,
+                            // 2026 (search by fund): the name
+                            // highlights a fund match, like the
+                            // merchant above it — the "· " bullet
+                            // stays a separate Text, so the bare
+                            // fund name is the highlighted text
+                            // (a query that contains the name, e.g.
+                            // "chanukah" for "Chanuka", highlights
+                            // the whole name).
                             if let eventFundName {
-                                Text("· \(eventFundName)")
+                                (Text("· ") + TransactionFormatting.highlightedSearchText(
+                                    eventFundName,
+                                    query: searchQuery
+                                ))
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(DesignTokens.muted)
                                     .lineLimit(1)
@@ -382,6 +402,7 @@ public struct TransactionRowView: View {
                     hasActions: hasActions,
                     isRefunded: isRefunded,
                     splitParts: splitParts,
+                    searchQuery: searchQuery,
                     onActions: onActions
                 )
                 .padding(.top, 2)
@@ -414,13 +435,19 @@ public struct TransactionDetailView: View {
     /// row, so tapping in shows the split. Nil / empty renders
     /// nothing.
     let splitParts: [SplitAllocation]?
+    /// The active search query (Dec 5, 2026 — search by type):
+    /// the Type row's value highlights a type match, so a row
+    /// found by "refund" shows why once expanded. Empty when no
+    /// search is active — the detail renders unchanged.
+    let searchQuery: String
     let onActions: () -> Void
 
-    public init(transaction: Transaction, hasActions: Bool, isRefunded: Bool = false, splitParts: [SplitAllocation]? = nil, onActions: @escaping () -> Void) {
+    public init(transaction: Transaction, hasActions: Bool, isRefunded: Bool = false, splitParts: [SplitAllocation]? = nil, searchQuery: String = "", onActions: @escaping () -> Void) {
         self.transaction = transaction
         self.hasActions = hasActions
         self.isRefunded = isRefunded
         self.splitParts = splitParts
+        self.searchQuery = searchQuery
         self.onActions = onActions
     }
 
@@ -478,13 +505,20 @@ public struct TransactionDetailView: View {
             // with no destination, build 50, owner Nov 20,
             // 2026): that used to be the only Type row, and
             // the direction is part of what the detail says.
-            // One Type row only — never two.
-            detailRow(
-                label: "Type",
-                value: transaction.kind == .transfer
-                    ? TransactionFormatting.transferDetailText(for: transaction)
-                    : TransactionFormatting.typeLabel(for: transaction)
-            )
+            // One Type row only — never two. Dec 5, 2026
+            // (search by type): the value highlights a type
+            // match, like the merchant in the collapsed row.
+            detailRow(label: "Type") {
+                TransactionFormatting.highlightedSearchText(
+                    transaction.kind == .transfer
+                        ? TransactionFormatting.transferDetailText(for: transaction)
+                        : TransactionFormatting.typeLabel(for: transaction),
+                    query: searchQuery
+                )
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(DesignTokens.ink)
+                    .multilineTextAlignment(.trailing)
+            }
             // Split purchase (owner, Dec 1, 2026): the parts,
             // in sort order — the Tzedaka part counts as a gift,
             // the Spending part against the allowance. The row

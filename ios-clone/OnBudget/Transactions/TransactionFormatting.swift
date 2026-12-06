@@ -397,14 +397,23 @@ public enum TransactionFormatting {
 
     /// Search-match highlight (build 41, owner Nov 17, 2026): the
     /// matched part of a row's text gets a soft yellow background
-    /// so the user can see WHY the row matched. Two ways to match,
+    /// so the user can see WHY the row matched. Three ways to match,
     /// mirroring `TransactionFilters.apply`: (1) the query as a
     /// case-insensitive substring ("tenyad" in "Tenyad Kallah
     /// Gemach"); (2) the query's digits inside a number in the text
     /// ("7000" inside the "7,000" run of "$7,000.00" — the comma
-    /// breaks a literal match, so the run's digits are compared).
+    /// breaks a literal match, so the run's digits are compared);
+    /// (3) Dec 5, 2026 (search by fund / type): the query can
+    /// START with the displayed text — "chanukah" starts with the
+    /// fund name "Chanuka", "refunds" starts with the type word
+    /// "refund" — so a literal substring finds nothing and the row
+    /// would match with no visible highlight (the T-14 gap). When
+    /// the query starts with the whole text, the whole text
+    /// highlights. The reverse is a prefix, not a bare containment,
+    /// for the same reason as `apply`: "extra spending" must not
+    /// highlight the plain Spending label.
     /// Only the FIRST match is highlighted. An empty query, or a
-    /// query that matches neither way, returns the text unchanged.
+    /// query that matches no way, returns the text unchanged.
     /// Built as one AttributedString (a `.background` on a Text
     /// segment returns `some View`, which cannot join with `+` —
     /// run 4's compile error) — the row's own font and colour
@@ -418,6 +427,12 @@ public enum TransactionFormatting {
         if let range = text.range(of: trimmed, options: .caseInsensitive),
            let lower = AttributedString.Index(range.lowerBound, within: attributed),
            let upper = AttributedString.Index(range.upperBound, within: attributed) {
+            attributed[lower..<upper].backgroundColor = searchHighlightBackground
+            return Text(attributed)
+        }
+        if !text.isEmpty, trimmed.lowercased().hasPrefix(text.lowercased()),
+           let lower = AttributedString.Index(text.startIndex, within: attributed),
+           let upper = AttributedString.Index(text.endIndex, within: attributed) {
             attributed[lower..<upper].backgroundColor = searchHighlightBackground
             return Text(attributed)
         }
@@ -490,6 +505,21 @@ public enum TransactionFormatting {
         case .expense: return "Expense"
         case .other: return "Other"
         }
+    }
+
+    /// Search words for a row's type (Dec 5, 2026 — search by
+    /// type): the Actions-sheet type label (`typeLabel` above)
+    /// plus the stored kind, plus the words the label misses —
+    /// "charity" for a Tzedaka row (the label reads Tzedaka) and
+    /// "cash back" for a Cashback row (the label has no space).
+    /// `kindLabel` is deliberately NOT here: it collapses most
+    /// kinds to "Transaction", which would make "transaction"
+    /// match nearly every row.
+    public static func kindSearchWords(for transaction: Transaction) -> [String] {
+        var words = [typeLabel(for: transaction), transaction.kind.rawValue]
+        if transaction.kind == .charity { words.append("charity") }
+        if transaction.kind == .cashback { words.append("cash back") }
+        return words
     }
 
     /// Source labels, display only (live.js:347): Bank / By hand /
@@ -681,6 +711,16 @@ public enum WhenSelection: Equatable {
 /// whole household history page (live.js:751-756).
 public struct TransactionFilters: Equatable {
     public var status: TransactionStatusFilter = .all
+    /// One event fund, or nil for any fund (Dec 5, 2026 — Item C,
+    /// Half 1): the fund filter — the row belongs to the fund
+    /// exactly when `eventFundId` matches. The name rides along
+    /// for the chip label; the id is the match. Composes with the
+    /// status above (the Filters sheet clears a kind-ish status
+    /// when a fund is picked, so the two never contradict; a
+    /// state-ish status composes). An ended fund's rows stay
+    /// visible under All — only its filter entry drops off.
+    public var eventFundId: UUID? = nil
+    public var eventFundName: String? = nil
     /// Transaction kind, or nil for any kind (build 61 — export
     /// filter picker, owner Nov 22, 2026: "what kind of
     /// transaction"). The list's `status` covers only a few kinds
@@ -726,7 +766,7 @@ public struct TransactionFilters: Equatable {
     /// True when any search or filter is active (drives the
     /// no-match empty copy).
     public var isSearchOrFilterActive: Bool {
-        status != .all || kind != nil || month != "all" || card != "all" || weekOnly
+        status != .all || eventFundId != nil || kind != nil || month != "all" || card != "all" || weekOnly
             || !fromDate.isEmpty || !toDate.isEmpty
             || minCents != nil || maxCents != nil
             || p2pOnly
@@ -748,6 +788,12 @@ public struct TransactionFilters: Equatable {
     public func activeChips(customNames: [String: String]) -> [(key: String, label: String)] {
         var chips: [(String, String)] = []
         if status != .all { chips.append(("status", status.label(customNames: customNames))) }
+        // Fund (Dec 5, 2026 — Item C): one chip for the fund
+        // filter, labelled with the fund's name, right after the
+        // status chip — the two never sit together (the sheet
+        // clears one when the other is picked), so at most one
+        // of them shows.
+        if eventFundId != nil { chips.append(("fund", eventFundName ?? "Fund")) }
         // Kind (build 61 — export filter picker): the picked kind
         // reads by its export name ("Fund Charge", not the raw
         // enum), right after the status chip.
@@ -780,6 +826,7 @@ public struct TransactionFilters: Equatable {
     public mutating func clearChip(_ key: String) {
         switch key {
         case "status": status = .all
+        case "fund": eventFundId = nil; eventFundName = nil
         case "kind": kind = nil
         case "month": month = "all"
         case "card": card = "all"
@@ -888,7 +935,7 @@ public struct TransactionFilters: Equatable {
     /// of any kind, so the excluded rows are findable without
     /// opening Trash.
     public func apply(to transactions: [Transaction]) -> [Transaction] {
-        apply(to: transactions, displayNames: [:])
+        apply(to: transactions, displayNames: [:], fundNames: [:])
     }
 
     /// Same filtering, but the search also matches the resolved
@@ -898,8 +945,14 @@ public struct TransactionFilters: Equatable {
     /// COMCAST. `displayNames` maps transaction id → resolved
     /// title (the caller builds it from its rules + aliases); an
     /// absent entry matches on the stored merchant only, as
-    /// before. The plain `apply(to:)` above is this with no map.
-    public func apply(to transactions: [Transaction], displayNames: [UUID: String]) -> [Transaction] {
+    /// before. Dec 5, 2026 (owner — search by fund / type):
+    /// `fundNames` maps transaction id → the fund the row belongs
+    /// to (the event fund's name, e.g. "Chanuka", or the main
+    /// fund — Spending / Tzedaka / Extra Spending); the query
+    /// also matches the row's type (Refund / Payment / Transfer /
+    /// Income / Tzedaka / Purchase / Fund Charge / Cashback /
+    /// Expense). The plain `apply(to:)` above is this with no maps.
+    public func apply(to transactions: [Transaction], displayNames: [UUID: String] = [:], fundNames: [UUID: String] = [:]) -> [Transaction] {
         if amountRangeInvalid { return [] }
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let week = TransactionFormatting.currentWeekBounds()
@@ -958,6 +1011,13 @@ public struct TransactionFilters: Equatable {
             case .excluded: break
             case .all: break
             }
+            // Fund (Dec 5, 2026 — Item C): the row belongs to the
+            // fund exactly when its eventFundId matches. Composes
+            // with the status above — the sheet clears a kind-ish
+            // status when a fund is picked, so the two cannot
+            // contradict; a state-ish status (pending / posted)
+            // composes with a fund.
+            if let fundId = eventFundId, tx.eventFundId != fundId { return false }
             // Kind (build 61 — export filter picker): an AND with
             // the status above — a kind pick already clears a
             // kind-ish status (see setKind), so the two cannot
@@ -990,7 +1050,28 @@ public struct TransactionFilters: Equatable {
                 let amountDigitsMatch = !queryDigits.isEmpty && String(abs(tx.amountCents)).contains(queryDigits)
                 let merchantDigitsMatch = !queryDigits.isEmpty && (tx.merchant.filter { $0.isNumber }.contains(queryDigits)
                     || (displayNames[tx.id]?.filter { $0.isNumber }.contains(queryDigits) ?? false))
-                guard merchantMatch || dateMatch || amountMatch || amountDigitsMatch || merchantDigitsMatch else { return false }
+                // Dec 5, 2026 (owner — search by fund / type): the
+                // query also matches the fund the row belongs to
+                // and the row's type — "chanukah" finds the Chanuka
+                // rows, "refund" the refunds — even though neither
+                // word is in the merchant name. Either direction
+                // counts, but the reverse is a PREFIX, not a bare
+                // containment: "chanukah" starts with the fund name
+                // "Chanuka" (the live fund is spelled without the
+                // h) and "refunds" starts with "refund" — while
+                // "extra spending" must NOT match the plain Spending
+                // fund just because the query contains "spending".
+                // A plural or a longer spelling still finds its
+                // rows; the match stays a plain substring, never
+                // fuzzy.
+                let fundText = fundNames[tx.id]?.lowercased() ?? ""
+                let fundMatch = !fundText.isEmpty && (fundText.contains(query) || query.hasPrefix(fundText))
+                let kindMatch = TransactionFormatting.kindSearchWords(for: tx)
+                    .contains { word in
+                        let lower = word.lowercased()
+                        return lower.contains(query) || query.hasPrefix(lower)
+                    }
+                guard merchantMatch || dateMatch || amountMatch || amountDigitsMatch || merchantDigitsMatch || fundMatch || kindMatch else { return false }
             }
             return true
         }
@@ -1055,6 +1136,13 @@ public struct TransactionFilters: Equatable {
     /// refund arm below — the caller only ever passes refunds not
     /// in `shown`, so nothing is subtracted twice.
     ///
+    /// `eventFundId` (Dec 5, 2026 — Item C): when a fund filter is
+    /// on, the shown rows are the fund's tagged charges, so the
+    /// spending total would read $0 (a fund-tagged charge
+    /// contributes 0 — it counts against the fund, not the week).
+    /// The honest total for this list is the plain sum of the
+    /// shown rows, like .excluded.
+    ///
     /// Build 64 (owner rule, Nov 23, 2026 — supersedes the audit's
     /// fund-first logic): a refund restores to the classification
     /// of the charge it links to (fund charge → fund, spending
@@ -1073,7 +1161,8 @@ public struct TransactionFilters: Equatable {
         linkedRefundAmounts: [UUID: Int] = [:],
         splitParts: [UUID: [SplitAllocation]] = [:],
         nonSpendingRefundIds: Set<UUID> = [],
-        spendingSplitRefundIds: Set<UUID> = []
+        spendingSplitRefundIds: Set<UUID> = [],
+        eventFundId: UUID? = nil
     ) -> Int {
         if status == .charity {
             return shown.filter { !$0.isInTrash && $0.kind == .charity }
@@ -1095,6 +1184,13 @@ public struct TransactionFilters: Equatable {
         // read $0 (spendingTotal filters trash out). The honest
         // total for this list is the plain sum of the shown rows.
         if status == .excluded {
+            return shown.reduce(0) { $0 + $1.amountCents }
+        }
+        // Dec 5, 2026 (Item C — fund filter): the shown rows are
+        // the fund's tagged charges, so the spending total would
+        // read $0 (spendingTotal counts a fund-tagged charge as 0).
+        // The honest total is the plain sum of the shown rows.
+        if eventFundId != nil {
             return shown.reduce(0) { $0 + $1.amountCents }
         }
         // Build 53 (audit C6): the spending total lives in
