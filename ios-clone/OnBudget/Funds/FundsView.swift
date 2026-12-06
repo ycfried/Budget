@@ -1882,15 +1882,18 @@ public struct FundsView: View {
                                 // Pay from Allowance (owner, Dec 2,
                                 // 2026 — allowance as a funding
                                 // source): pay the debt down from
-                                // this week's allowance. The grey
-                                // fill is the third distinct
-                                // treatment in this group (ink
-                                // outline Pay from [Fund], slate
-                                // outline Adjust or Clear Debt).
-                                // It hides with no debt, like Pay
-                                // from [Fund]: no button that
+                                // this week's allowance. Owner, Dec
+                                // 6, 2026: the grey fill read as a
+                                // disabled / greyed-out button, so it
+                                // is the brand-blue outline now (the
+                                // third distinct treatment in this
+                                // group: ink outline Pay from [Fund],
+                                // blue outline Pay from Allowance,
+                                // slate outline Adjust or Clear
+                                // Debt). It hides with no debt, like
+                                // Pay from [Fund]: no button that
                                 // cannot work.
-                                FundsTertiaryButton("Pay from Allowance") { openForm = .payDebtFromAllowance }
+                                FundsBlueOutlineButton("Pay from Allowance") { openForm = .payDebtFromAllowance }
                             }
                             // ONE button for Adjust / Clear Debt
                             // (owner, Nov 29, 2026): the slate
@@ -2223,11 +2226,20 @@ public struct FundsView: View {
         // Transactions, so the card gains a section, not a new
         // pattern. The section is last in the card, after
         // Activity, so the established order does not move.
+        // Owner, Dec 6, 2026 ("Again 2 identical buttons.."):
+        // the two rows looked identical (same list icon, same
+        // shape, only the title differed), so Week Breakdown
+        // carries its own icon (calendar — it is organised by
+        // week) and a plain subtitle ("How each week added up"),
+        // making it clearly distinct from Activity &
+        // Transactions at a glance.
         fundsSectionRow(
             title: "Week Breakdown",
             section: .debtBreakdown,
             isAdminOnly: false,
-            hPad: 0
+            hPad: 0,
+            icon: "calendar",
+            subtitle: "How each week added up"
         ) {
             WeekBreakdownView(viewModel: viewModel)
         }
@@ -2246,12 +2258,21 @@ public struct FundsView: View {
     /// the empty space between the title and the chevron respond
     /// too, and the row padding lives inside the Button so the
     /// padded edge toggles as well.
+    ///
+    /// `icon` / `subtitle` (owner, Dec 6, 2026): two rows in one
+    /// card must not look identical — a section that is not a
+    /// list of activity carries its own icon (e.g. "calendar"
+    /// for the per-week breakdown) and a plain one-line subtitle
+    /// saying what it is. Both default to the list row, so the
+    /// other call sites are unchanged.
     @ViewBuilder
     private func fundsSectionRow<Content: View>(
         title: String,
         section: FundsMoreSection,
         isAdminOnly: Bool,
         hPad: CGFloat,
+        icon: String = "list.bullet",
+        subtitle: String? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
         if !isAdminOnly || isAdmin {
@@ -2266,12 +2287,20 @@ public struct FundsView: View {
                     openMore = openMore == section ? nil : section
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "list.bullet")
+                        Image(systemName: icon)
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
-                        Text(TitleCase.apply(to: title))
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(DesignTokens.ink)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(TitleCase.apply(to: title))
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(DesignTokens.ink)
+                            if let subtitle {
+                                Text(subtitle)
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(DesignTokens.muted)
+                                    .lineLimit(1)
+                            }
+                        }
                         Spacer()
                         Image(systemName: "chevron.down")
                             .font(.system(size: 15, weight: .semibold))
@@ -2635,7 +2664,12 @@ public struct DebtActivityView: View {
         // Both sources carry ISO timestamps, so a plain string sort
         // is newest-first. The detail line carries the date; the
         // sort key itself is not shown.
-        var dated: [(Entry, String)] = viewModel.debtPayments.map { payment in
+        // Owner, Dec 6, 2026 ("your call" on $0 as an action): a
+        // $0 payment is not a real action, so $0 payments never
+        // appear in the feed — no "Weekly Payment $0.00" noise.
+        // (Rule changes and manual Add/Set adjustments are not
+        // payments, so they are unaffected.)
+        var dated: [(Entry, String)] = viewModel.debtPayments.filter { $0.amountCents != 0 }.map { payment in
             let label: String
             switch payment.source {
             case "extra_fund": label = "Paid from \(fundName)"
@@ -2667,7 +2701,10 @@ public struct DebtActivityView: View {
         // reconstructed figure). The surplus / fund / clear
         // payments above are the same events the ledger shows;
         // the weekly payment was the one that never appeared.
-        if let week = viewModel.debtWeek, let payment = week.debtPaymentCents {
+        // Owner, Dec 6, 2026: a $0 weekly payment is not an
+        // action, so it never appears — with the rule Off the
+        // current week pays $0 and shows no entry at all.
+        if let week = viewModel.debtWeek, let payment = week.debtPaymentCents, payment != 0 {
             dated.append((Entry(
                 id: "weekly-payment-\(week.weekStart)",
                 title: "Weekly Payment \(MoneyFormat.formatCents(payment))",
@@ -2675,7 +2712,7 @@ public struct DebtActivityView: View {
             ), week.weekStart))
         }
         dated += viewModel.debtHistory.compactMap { close in
-            guard let payment = close.debtPaymentCents,
+            guard let payment = close.debtPaymentCents, payment != 0,
                   close.weekStart != viewModel.debtWeek?.weekStart else { return nil }
             return (Entry(
                 id: "weekly-payment-\(close.weekStart)",

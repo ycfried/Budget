@@ -415,6 +415,50 @@ public struct FundsSlateOutlineButton: View {
     }
 }
 
+/// Brand-blue outline button (owner, Dec 6, 2026 — Overspent
+/// card "Pay from Allowance" and Extra Spending "Show
+/// Transactions"): the same outline shape and sizing as
+/// `FundsInkOutlineButton` / `FundsSlateOutlineButton`, but in
+/// the primary blue #2f6bff (`DesignTokens.primary`) for both
+/// text and border. A grey fill reads as disabled (the Overspent
+/// card's "Pay from Allowance" looked greyed out), and an
+/// outline in a third colour keeps a three-button group
+/// distinct without a fill that reads as off. Same name and
+/// design as the Remove-flow agent's Fix B (Dec 6, 2026), so
+/// both fixes share this one component.
+public struct FundsBlueOutlineButton: View {
+    public let label: String
+    public let isBusy: Bool
+    public let isLarge: Bool
+    public let action: () -> Void
+
+    public init(_ label: String, isBusy: Bool = false, isLarge: Bool = false, action: @escaping () -> Void) {
+        self.label = label
+        self.isBusy = isBusy
+        self.isLarge = isLarge
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Text(TitleCase.apply(to: label))
+                .font(.system(size: isLarge ? 17 : 15, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, isLarge ? 16 : 13)
+                .padding(.horizontal, 18)
+                .background(DesignTokens.surface)
+                .foregroundStyle(DesignTokens.primary)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(DesignTokens.primary, lineWidth: 1.5)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .disabled(isBusy)
+        .opacity(isBusy ? 0.6 : 1.0)
+    }
+}
+
 /// Squarish option control (build 64, C-6 — replaces every
 /// `.pickerStyle(.segmented)` in the Funds screens). Build 69
 /// (owner, Nov 24, 2026 — "This was supposed to become a
