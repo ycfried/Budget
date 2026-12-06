@@ -1497,14 +1497,16 @@ public struct FundsView: View {
                     // Transactions" — this fund's rows (the Extra
                     // Fund filter), prefiltered on the Transactions
                     // page. Every role — it sits outside the admin
-                    // block above. The Divider between the actions
-                    // and this button is load-bearing for the button
-                    // rule: "Take Money Out" above is the same grey
-                    // tertiary, so the two must not sit adjacent —
-                    // the Divider makes this its own row, below the
-                    // actions and above the activity.
+                    // block above. Dec 6, 2026: blue outline, NOT
+                    // the grey tertiary — "Take Money Out" above
+                    // is grey, and two identical grey buttons with
+                    // only a Divider between them still read as
+                    // one control (owner, Dec 6). The blue outline
+                    // is the fourth distinct treatment after Add
+                    // Money (solid blue), Add from Allowance (ink
+                    // outline) and Take Money Out (grey).
                     Divider()
-                    FundsTertiaryButton("Show Transactions") {
+                    FundsBlueOutlineButton("Show Transactions") {
                         appState.showFundTransactions(.extraFund)
                     }
                     .accessibilityIdentifier("funds.extraFund.showTransactions")

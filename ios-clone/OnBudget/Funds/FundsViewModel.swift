@@ -1767,7 +1767,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             return false
         }
         if !row.isPending, !row.isReversed {
-            guard savingsFund != nil, fundSummary != nil else {
+            guard fundSummary != nil else {
                 alertTitle = "Could Not Reverse Top-Up"
                 alertMessage = "Could not load the \(fundName) balance. Try again."
                 return false
@@ -1851,9 +1851,14 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         busyAction = "remove-from-savings"
         defer { busyAction = nil }
         // Unknown balances must not move money by default: the
-        // Savings row has to be known (its tagged spend) and the
-        // fund summary has to have loaded.
-        guard savingsFund != nil, fundSummary != nil else {
+        // fund summary (the ledger) has to have loaded. The
+        // Savings event_funds row is NOT required — the ledger
+        // is the book (Cap = fundSummary.availableCents) and
+        // spent defaults to $0 without the row (Dec 6, 2026:
+        // the live household has no kind='savings' row, so
+        // requiring it made Remove fail even though the
+        // balance was loaded).
+        guard fundSummary != nil else {
             alertTitle = "Could Not Remove From \(fundName)"
             alertMessage = "Could not load the \(fundName) balance. Try again."
             return false
