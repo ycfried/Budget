@@ -17,13 +17,17 @@ final class DebtRuleTests: XCTestCase {
         baseAvailable: Int, temp: Int = 0,
         debt: Int = 0, debtPayment: Int? = nil,
         charges: Int = 0, available: Int = 0,
-        locked: Bool = false
+        locked: Bool = false,
+        weeklySetAsideCents: Int = 0, allowanceOutCents: Int = 0,
+        allowanceToFundCents: Int? = nil
     ) -> WeekResult {
         WeekResult(
             weekStart: "2026-11-15", baseAvailableCents: baseAvailable, tempCents: temp,
             carriedDebtCents: debt, chargesCents: charges, availableCents: available,
             weekLocked: locked, pendingRefundExcludedCents: 0,
-            unlinkedExcessCents: 0, debtPaymentCents: debtPayment
+            unlinkedExcessCents: 0, debtPaymentCents: debtPayment,
+            weeklySetAsideCents: weeklySetAsideCents, allowanceOutCents: allowanceOutCents,
+            allowanceToFundCents: allowanceToFundCents
         )
     }
 
@@ -159,6 +163,76 @@ final class DebtRuleTests: XCTestCase {
         // Stored base unknown.
         XCTAssertNil(weekResult(baseAvailable: 30000, debt: 348546, debtPayment: 10000, available: 30000)
             .debtMathLine(baseAllowanceCents: nil))
+    }
+
+    // MARK: - Home set-aside line (owner, Dec 6, 2026)
+
+    func testSetAsideLine() {
+        // The owner's week: $400 base, $75 set-aside target, $50
+        // moved by hand toward it — the manual move counts toward
+        // the target, so the deduction is $75, not $125.
+        let week = weekResult(baseAvailable: 32500, charges: 0, available: 32500,
+                              weeklySetAsideCents: 7500, allowanceOutCents: 5000,
+                              allowanceToFundCents: 5000)
+        XCTAssertEqual(
+            week.setAsideLine(baseAllowanceCents: 40000),
+            "Base $400.00 − Set Aside $75.00 = $325.00"
+        )
+    }
+
+    func testSetAsideLineMovesPastTarget() {
+        // $100 moved toward a $75 target: the deduction is the
+        // moved amount ($100), so the line reads $100.
+        let week = weekResult(baseAvailable: 30000, charges: 0, available: 30000,
+                              weeklySetAsideCents: 7500, allowanceOutCents: 10000,
+                              allowanceToFundCents: 10000)
+        XCTAssertEqual(
+            week.setAsideLine(baseAllowanceCents: 40000),
+            "Base $400.00 − Set Aside $100.00 = $300.00"
+        )
+    }
+
+    func testSetAsideLineFallsBackToBaseWhenMathWouldNotFit() {
+        // A debt payment also applies: the full math has three
+        // terms, so the line is just the starting allowance —
+        // never a partial sum.
+        let week = weekResult(baseAvailable: 27500, debt: 10000, debtPayment: 5000,
+                              charges: 0, available: 27500,
+                              weeklySetAsideCents: 7500, allowanceOutCents: 5000,
+                              allowanceToFundCents: 5000)
+        XCTAssertEqual(week.setAsideLine(baseAllowanceCents: 40000), "Base $400.00")
+        // A manual debt payment from the allowance also applies.
+        let manual = weekResult(baseAvailable: 27500, charges: 0, available: 27500,
+                                weeklySetAsideCents: 7500, allowanceOutCents: 10000,
+                                allowanceToFundCents: 5000)
+        XCTAssertEqual(manual.setAsideLine(baseAllowanceCents: 40000), "Base $400.00")
+    }
+
+    func testSetAsideLineNilWhenNothingToExplain() {
+        // No set-aside set: the slot stays blank, as before.
+        XCTAssertNil(weekResult(baseAvailable: 40000, charges: 0, available: 40000)
+            .setAsideLine(baseAllowanceCents: 40000))
+        // Stored base unknown.
+        XCTAssertNil(weekResult(baseAvailable: 32500, charges: 0, available: 32500,
+                                weeklySetAsideCents: 7500, allowanceOutCents: 5000,
+                                allowanceToFundCents: 5000)
+            .setAsideLine(baseAllowanceCents: nil))
+    }
+
+    func testSetAsideLineOldServer() {
+        // No transfers figure (old server): the set-aside is the
+        // only deduction, so the two-term line still reads true.
+        let week = weekResult(baseAvailable: 32500, charges: 0, available: 32500,
+                              weeklySetAsideCents: 7500)
+        XCTAssertEqual(
+            week.setAsideLine(baseAllowanceCents: 40000),
+            "Base $400.00 − Set Aside $75.00 = $325.00"
+        )
+        // But an allowance outflow on the old server is stacked on
+        // top of the set-aside, so the line falls back to the base.
+        let stacked = weekResult(baseAvailable: 27500, charges: 0, available: 27500,
+                                 weeklySetAsideCents: 7500, allowanceOutCents: 5000)
+        XCTAssertEqual(stacked.setAsideLine(baseAllowanceCents: 40000), "Base $400.00")
     }
 
     // MARK: - Decoding
