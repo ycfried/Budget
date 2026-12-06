@@ -944,6 +944,36 @@ public struct WeekResult: Equatable, Codable {
               let base = baseAllowanceCents else { return nil }
         return "Base \(MoneyFormat.formatCents(base)) − Debt \(MoneyFormat.formatCents(payment)) = \(MoneyFormat.formatCents(baseAvailableCents))"
     }
+
+    /// The Home bottom-line for the weekly set-aside (owner, Dec 6,
+    /// 2026): the card shows Available $325.00 but the owner knows
+    /// the allowance is $400 — the $75 set-aside is the difference,
+    /// and the card showed neither the $400 base nor the $75. When
+    /// the set-aside is the only deduction from the base (no debt
+    /// payment, no manual debt payment from the allowance), the line
+    /// is the two-term math in the same shape as debtMathLine:
+    /// "Base $400.00 − Set Aside $75.00 = $325.00" (the result is
+    /// baseAvailableCents, before charges, so it reconciles with
+    /// line 1's spent figure exactly like the debt line does). The
+    /// set-aside figure is the Model B target (sheetRows): the
+    /// manual moves count toward it, so the deduction is
+    /// max(target, moved), never target + moved. When a debt
+    /// payment or a manual debt payment also applies, the full math
+    /// has three terms and would not fit on one line (same reason
+    /// debtMathLine returns nil), so the line is just the starting
+    /// allowance — "Base $400.00" — never a partial sum. Nil when
+    /// no set-aside is set (the slot stays blank, as before).
+    public func setAsideLine(baseAllowanceCents: Int?) -> String? {
+        guard weeklySetAsideCents > 0, let base = baseAllowanceCents else { return nil }
+        let moved = min(max(allowanceToFundCents ?? 0, 0), allowanceOutCents)
+        let target = max(weeklySetAsideCents, moved)
+        let debtManual = allowanceOutCents - moved
+        let debtPayment = debtPaymentCents ?? 0
+        if debtPayment == 0 && debtManual == 0 {
+            return "Base \(MoneyFormat.formatCents(base)) − Set Aside \(MoneyFormat.formatCents(target)) = \(MoneyFormat.formatCents(baseAvailableCents))"
+        }
+        return "Base \(MoneyFormat.formatCents(base))"
+    }
 }
 
 /// One row of the Weekly Budget sheet: a label and its amount in cents.

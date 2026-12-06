@@ -2224,7 +2224,17 @@ private struct HomeCardSkeletonBody: View {
         // gesture, so it never opens the Weekly sheet by accident.
         if viewModel.allowanceSet == true,
            (viewModel.purchasesThisWeek ?? 1) == 0, result.chargesCents == 0 {
-            HStack(alignment: .top, spacing: 4) {
+            // Owner, Dec 6, 2026 — the ⓘ was off-center and in the
+            // wrong place: with alignment .top, the button's 44pt
+            // hit-area frame top-aligned with the 14pt text, so the
+            // 16pt icon (centred in the 44pt frame) sat ~14pt below
+            // the text line, floating in the empty space under it.
+            // Centered (the sheet's Allowance-row ⓘ already uses
+            // the default .center alignment), the icon sits right
+            // after the words, on the text line. The 44pt tap
+            // target stays — only the alignment changes, so the row
+            // height is unchanged.
+            HStack(alignment: .center, spacing: 4) {
                 Text("No transactions this week yet.")
                     .font(.system(size: 14))
                     .foregroundStyle(DesignTokens.muted)
@@ -2326,15 +2336,31 @@ private struct HomeCardSkeletonBody: View {
                     // Line 2 of the bottom block, muted grey: the
                     // debt-math line ("Base $400.00 − Debt $50.00
                     // = $350.00") — the same string and logic as
-                    // heroLoadedContent, including the no-debt
-                    // case. No payment this week means no math to
-                    // explain, so the line is blank — the slot
-                    // stays two lines tall either way.
+                    // heroLoadedContent. Owner, Dec 6, 2026: when
+                    // a weekly set-aside is set and there is no
+                    // debt math, the line instead shows the
+                    // set-aside math ("Base $400.00 − Set Aside
+                    // $75.00 = $325.00") or just the starting
+                    // allowance ("Base $400.00") — the card
+                    // showed Available $325.00 with no $400
+                    // anywhere, which read as confusing at first
+                    // sight. No set-aside and no debt math means
+                    // no math to explain, so the line is blank —
+                    // the slot stays two lines tall either way.
+                    // The set-aside line shrinks to fit rather
+                    // than clipping (ONE-LINE HARD RULE); the debt
+                    // line keeps its existing behaviour.
                     if let mathLine = result.debtMathLine(baseAllowanceCents: viewModel.allowanceCents) {
                         Text(mathLine)
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
                             .lineLimit(1)
+                    } else if let setAsideLine = result.setAsideLine(baseAllowanceCents: viewModel.allowanceCents) {
+                        Text(setAsideLine)
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     } else {
                         Text(" ")
                             .font(.system(size: 14))
