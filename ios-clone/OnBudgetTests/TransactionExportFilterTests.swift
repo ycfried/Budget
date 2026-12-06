@@ -361,4 +361,20 @@ final class TransactionExportFilterTests: XCTestCase {
         filters.card = "1005"
         XCTAssertEqual(filters.apply(to: [trashed]).count, 0)
     }
+
+    // MARK: - Display-name search (audit S4)
+
+    /// Dec 5, 2026 — audit S4: the export applies the list's
+    /// search with the display-name map, so a row that READS as
+    /// XFINITY is found by "xfinity" even though its stored
+    /// merchant is COMCAST. The no-map overload misses it — that
+    /// was the export silently dropping alias-renamed rows the
+    /// list shows.
+    func testDisplayNameSearchMatchesAliasRenamedRow() throws {
+        let row = try txn(merchant: "COMCAST", amount: 10000, kind: "charge")
+        var filters = TransactionFilters()
+        filters.search = "xfinity"
+        XCTAssertEqual(filters.apply(to: [row], displayNames: [row.id: "XFINITY"]).count, 1)
+        XCTAssertEqual(filters.apply(to: [row]).count, 0)
+    }
 }
