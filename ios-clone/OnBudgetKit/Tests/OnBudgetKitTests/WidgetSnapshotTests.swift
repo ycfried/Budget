@@ -356,6 +356,18 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(result, snapshot)
     }
 
+    func testSnapshotAllowingRefreshFailsSafeWithNoSnapshotAndNoSession() async {
+        // No snapshot in the test suite and no household id / session
+        // in the real store (the test environment has neither), so
+        // the refresh fails fast with no network call and nothing is
+        // written — the timeline falls back to the empty state, never
+        // a crash and never invented numbers.
+        XCTAssertNil(WidgetSnapshotStore.read(from: testDefaults))
+        let result = await WidgetSnapshotRefresher.snapshotAllowingRefresh(from: testDefaults)
+        XCTAssertNil(result)
+        XCTAssertNil(WidgetSnapshotStore.read(from: testDefaults))
+    }
+
     // MARK: - Write from loaded Home data (Dec 6, 2026 — widget hardening)
 
     // Home used to write the snapshot ONLY at the end of a full refresh; Home appearing
