@@ -332,4 +332,39 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.charityDisplayName, "Charity")
         XCTAssertEqual(snapshot.charityLeftLabel, "Available")
     }
+
+    // MARK: - Self-healing timeline (Dec 6, 2026 — broken widget)
+
+    // The widget rendered skeleton bars / blank when the stored
+    // snapshot was absent, because the timeline read ONLY the stored
+    // snapshot. `snapshotAllowingRefresh` now fetches a fresh one
+    // first when none is stored (the shared refresher, same as the
+    // sync button); a stored snapshot is returned as-is, no fetch.
+
+    func testSnapshotAllowingRefreshReturnsStoredSnapshotWithoutFetching() async {
+        let snapshot = WidgetSnapshot(
+            weekStart: "2026-11-08",
+            availableCents: 37000,
+            charityRemainingCents: 4200,
+            spentCents: 3000,
+            computedAt: Date()
+        )
+        WidgetSnapshotStore.write(snapshot, to: testDefaults)
+        // A stored snapshot is returned as-is — no refresh is
+        // attempted, so this stays offline-safe and fast.
+        let result = await WidgetSnapshotRefresher.snapshotAllowingRefresh(from: testDefaults)
+        XCTAssertEqual(result, snapshot)
+    }
+
+    func testSnapshotAllowingRefreshFailsSafeWithNoSnapshotAndNoSession() async {
+        // No snapshot in the test suite and no household id / session
+        // in the real store (the test environment has neither), so
+        // the refresh fails fast with no network call and nothing is
+        // written — the timeline falls back to the empty state, never
+        // a crash and never invented numbers.
+        XCTAssertNil(WidgetSnapshotStore.read(from: testDefaults))
+        let result = await WidgetSnapshotRefresher.snapshotAllowingRefresh(from: testDefaults)
+        XCTAssertNil(result)
+        XCTAssertNil(WidgetSnapshotStore.read(from: testDefaults))
+    }
 }

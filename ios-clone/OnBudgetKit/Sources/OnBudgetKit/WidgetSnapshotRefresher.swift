@@ -165,4 +165,33 @@ public enum WidgetSnapshotRefresher {
             return false
         }
     }
+
+    /// The snapshot for a timeline render, fetching a fresh one
+    /// first when none is stored (Dec 6, 2026 — broken widget).
+    ///
+    /// The widget used to read ONLY the stored snapshot when
+    /// building a timeline. When the snapshot is absent (never
+    /// written, deleted on sign-out, or the extension's view of the
+    /// App Group is stale), the timeline entries carried nil and
+    /// WidgetKit fell back to the placeholder — grey skeleton bars
+    /// on the large widget, a skeleton pill on the lock-screen
+    /// Spending circle, blank in Today View — even though the
+    /// extension can fetch fresh numbers itself (the sync button
+    /// proves the path). So a render with no stored snapshot now
+    /// fetches one first (the shared refresher, same as the sync
+    /// button); only if that fails do the entries carry nil (the
+    /// empty state), which is the correct behaviour for a signed-out
+    /// user. A stored snapshot is returned as-is — no fetch, no
+    /// extra work, so a healthy widget never pays for a network
+    /// call on a timeline rebuild. `defaults` is injectable so
+    /// tests can use a throwaway suite for the read; the fetch
+    /// itself always uses the real App Group store (it is the only
+    /// store the session and household id live in).
+    public static func snapshotAllowingRefresh(from defaults: UserDefaults? = nil) async -> WidgetSnapshot? {
+        if let existing = WidgetSnapshotStore.read(from: defaults) {
+            return existing
+        }
+        _ = await refreshSnapshot()
+        return WidgetSnapshotStore.read(from: defaults)
+    }
 }
