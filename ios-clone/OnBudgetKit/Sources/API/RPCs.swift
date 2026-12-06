@@ -431,6 +431,14 @@ extension RPCClient {
             "p_purchase_id": pPurchaseId.uuidString,
         ])
     }
+
+    /// Dismiss a late-charge notice (any household member — it
+    /// only hides a notification, not a money action).
+    public func dismissLateChargeNotice(pNoticeId: UUID) async throws {
+        try await callVoid(name: "dismiss_late_charge_notice", params: [
+            "p_notice_id": pNoticeId.uuidString,
+        ])
+    }
 }
 
 // MARK: - Duplicates

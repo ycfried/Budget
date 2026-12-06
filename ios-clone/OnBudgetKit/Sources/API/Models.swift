@@ -2467,6 +2467,105 @@ public struct RefundLinkDismissal: Equatable, Codable {
     }
 }
 
+/// One late charge inside a `late_charge_notices` row's
+/// `late_charges` jsonb: a transaction that arrived after its
+/// week first closed.
+public struct LateChargeItem: Equatable, Codable {
+    public let id: UUID
+    public let merchant: String
+    public let amountCents: Int
+    public let date: String
+    public let kind: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, merchant, date, kind
+        case amountCents = "amount_cents"
+    }
+}
+
+/// One row of `late_charge_notices` (server/late-charge-notice):
+/// a transaction arrived after a week first closed and the
+/// week-close recompute moved that week's totals, so the current
+/// week's allowance/debt moved with it. The app shows one banner
+/// per notice on Home until it is dismissed. Visibility only —
+/// the accounting is unchanged; the notice just says what
+/// arrived, where it landed, and how the numbers moved.
+public struct LateChargeNotice: Equatable, Codable {
+    public let id: UUID
+    public let householdId: UUID
+    public let weekStart: String
+    public let oldOutgoingDebtCents: Int
+    public let newOutgoingDebtCents: Int
+    public let oldSurplusCents: Int
+    public let newSurplusCents: Int
+    public let debtPaymentBeforeCents: Int
+    public let debtPaymentAfterCents: Int
+    public let lateCharges: [LateChargeItem]
+    public let createdAt: String?
+    public let dismissedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case householdId = "household_id"
+        case weekStart = "week_start"
+        case oldOutgoingDebtCents = "old_outgoing_debt_cents"
+        case newOutgoingDebtCents = "new_outgoing_debt_cents"
+        case oldSurplusCents = "old_surplus_cents"
+        case newSurplusCents = "new_surplus_cents"
+        case debtPaymentBeforeCents = "debt_payment_before_cents"
+        case debtPaymentAfterCents = "debt_payment_after_cents"
+        case lateCharges = "late_charges"
+        case createdAt = "created_at"
+        case dismissedAt = "dismissed_at"
+    }
+
+    /// How much the week's overspend (outgoing debt) moved.
+    public var debtDeltaCents: Int { newOutgoingDebtCents - oldOutgoingDebtCents }
+
+    /// How much this week's allowance moved: the debt payment is
+    /// the only part of Available that changes when the debt
+    /// changes (compute-week: available = (B − debtPayment) + T
+    /// − C, then minus set-aside), so the allowance fell by
+    /// (payment_after − payment_before).
+    public var allowanceDeltaCents: Int { debtPaymentBeforeCents - debtPaymentAfterCents }
+
+    /// This week's allowance BEFORE the late charge, from the
+    /// current (after) figure.
+    public func availableBefore(currentAvailableCents: Int) -> Int {
+        currentAvailableCents - allowanceDeltaCents
+    }
+
+    /// The first late charge — the banner links to it.
+    public var firstCharge: LateChargeItem? { lateCharges.first }
+
+    /// Banner title: what arrived. One charge names it; several
+    /// count them.
+    public var bannerTitle: String {
+        if lateCharges.count == 1, let charge = lateCharges.first {
+            let name = charge.merchant.isEmpty ? "A charge" : charge.merchant.uppercased()
+            return "\(name) \(MoneyFormat.formatCents(charge.amountCents)) arrived late"
+        }
+        if lateCharges.count > 1 {
+            return "\(lateCharges.count) charges arrived late"
+        }
+        return "A charge arrived late"
+    }
+
+    /// Banner detail: where it landed and how the numbers moved.
+    /// The allowance part is omitted when the debt payment did
+    /// not change (the allowance did not move, e.g. the debt
+    /// rule is off) — "$325.00 → $325.00" would be noise — and
+    /// when the current week's Available is not loaded yet.
+    public func bannerDetail(currentAvailableCents: Int?) -> String {
+        var parts = ["Week of \(MoneyFormat.fmtLong(weekStart))"]
+        parts.append("Past overspend \(MoneyFormat.formatCents(oldOutgoingDebtCents)) → \(MoneyFormat.formatCents(newOutgoingDebtCents))")
+        if let current = currentAvailableCents, allowanceDeltaCents != 0 {
+            parts.append("Allowance \(MoneyFormat.formatCents(availableBefore(currentAvailableCents: current))) → \(MoneyFormat.formatCents(current))")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
 /// One row of `restoration_entries` (`restoration-snapshots.sql:76-90`):
 /// one per refund event that restored a locked week.
 public struct RestorationEntry: Equatable, Codable {
