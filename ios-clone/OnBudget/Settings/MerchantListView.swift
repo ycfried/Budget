@@ -81,7 +81,10 @@ final class MerchantListViewModel: ObservableObject {
             async let aliasesLoad = context.client.postgrest.merchantAliases(householdId: context.householdId)
             async let merchantsLoad = context.client.postgrest.distinctMerchants(householdId: context.householdId)
             let rules = try await rulesLoad
-            let aliases = try await aliasesLoad
+            // Dec 5, 2026 — audit P2: the aliases read is
+            // best-effort, like loadMerchantRules — a failed read
+            // used to fail the whole page.
+            let aliases = (try? await aliasesLoad) ?? []
             let merchants = try await merchantsLoad
             // The icon resolver reads the rules synchronously
             // (the rule's icon survives a rename — owner, Dec 1,
@@ -306,9 +309,11 @@ struct MerchantListView: View {
                     Text("\(TransactionFormatting.displayMerchant(entry.displayName))\(entry.scopeLabel.map { " \($0)" } ?? "")")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
+                        .lineLimit(1)
                     Text(entry.detailLine)
                         .font(.system(size: 13))
                         .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")

@@ -3606,7 +3606,11 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 return
             }
             onWeekMathChanged?()
-            await refresh()
+            // Dec 5, 2026 — audit S2: the lightweight review
+            // refresh, never the full refresh() — every other
+            // resolver does this (the full reload ran behind every
+            // resolve and froze the page after the toast).
+            await refreshReview(force: true)
         } catch {
             restoreSuggestionGroup(removed.group, at: removed.index)
             toast = Toast(message: userMessage(for: error), kind: .error)
@@ -3710,7 +3714,10 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                     pRefundId: suggestion.refund.id,
                     pPurchaseId: suggestion.purchase.id
                 )
-                await refresh()
+                // Dec 5, 2026 — audit S2: the lightweight review
+                // refresh, never the full refresh() (see linkRefund
+                // above).
+                await refreshReview(force: true)
             } catch {
                 restoreSuggestionGroup(removed.group, at: removed.index)
                 toast = Toast(message: userMessage(for: error), kind: .error)

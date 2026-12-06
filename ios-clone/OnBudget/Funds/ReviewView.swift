@@ -172,7 +172,10 @@ public struct ReviewView: View {
                     mergingConflict = nil
                     Task { await viewModel.mergeRuleConflict(conflict, winningRule: winner) }
                 },
-                onClose: { mergingConflict = nil }
+                onClose: { mergingConflict = nil },
+                // Dec 5, 2026 — audit P5: Merge with no winner
+                // resolves says so in red instead of dead-tapping.
+                onNoWinner: { viewModel.toast = Toast(message: "The selected rule is gone — pick a rule to keep, or close the sheet.", kind: .error) }
             )
             .presentationDetents([.medium])
         }
@@ -973,8 +976,6 @@ public struct ReviewView: View {
                     RefundLinkGroupCard(
                         group: group,
                         isLeaveUnlinkedBusy: viewModel.busyAction == "leave-unlinked-\(group.refund.id.uuidString)",
-                        isLinkBusy: { viewModel.busyAction == "link-\($0.id)" },
-                        isDismissBusy: { viewModel.busyAction == "dismiss-\($0.id)" },
                         onLink: { suggestion in Task { await viewModel.linkRefund(suggestion) } },
                         onDismiss: { suggestion in Task { await viewModel.dismissSuggestion(suggestion) } },
                         onLeaveUnlinked: { Task { await viewModel.leaveRefundUnlinked(group) } },
@@ -1089,12 +1090,8 @@ private struct DecidedRuleConflictRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(merchantRuleConflictLine(for: ruleA))
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(DesignTokens.ink)
-            Text(merchantRuleConflictLine(for: ruleB))
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(DesignTokens.ink)
+            MerchantRuleConflictRuleLines(rule: ruleA)
+            MerchantRuleConflictRuleLines(rule: ruleB)
             Text(statusLine)
                 .font(.system(size: 14))
                 .foregroundStyle(DesignTokens.muted)
@@ -1126,21 +1123,17 @@ private struct LinkedRefundRow: View {
         return "Unlink this refund? It will count as an unlinked refund again."
     }
 
-    /// "Partial refund" when the refund is less than the purchase
-    /// it is linked to, "Full refund" when it covers the whole
-    /// purchase (Dec 4, 2026 — owner, vacation fix). The refund
-    /// amount is negative, the purchase positive.
-    private func refundCoverageLabel(purchase: Transaction) -> String {
-        abs(linked.refund.amountCents) < purchase.amountCents ? "Partial refund" : "Full refund"
-    }
-
     var body: some View {
         // Dec 4, 2026 (owner — vacation fix): the Unlink button
         // sits under the refund amount on the right (amount on
         // top, Unlink underneath), not as a grey pill beside the
         // amount. And each row now says whether the refund is
         // partial or full — the refund against the purchase it
-        // is linked to, on the "→ Linked to" line.
+        // is linked to, on the "→ Linked to" line. Dec 5, 2026
+        // (audit S4): the merchant name and the "→ Linked to"
+        // line are one line each. The coverage label leads the
+        // line, so a long merchant name truncates the date, never
+        // the label the Dec 4 fix added.
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .top, spacing: 10) {
@@ -1149,16 +1142,18 @@ private struct LinkedRefundRow: View {
                         Text(TransactionFormatting.displayMerchant(linked.refund.merchant))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)
+                            .lineLimit(1)
                         Text("Refund · \(MoneyFormat.displayDay(linked.refund.date))")
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
                     }
                 }
                 if let purchase = linked.purchase {
-                    Text("→ Linked to \(MoneyFormat.formatCents(purchase.amountCents)) · \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.displayDay(purchase.date)) · \(refundCoverageLabel(purchase: purchase))")
+                    Text("→ Linked to \(linked.coverageLabel ?? "") · \(MoneyFormat.formatCents(purchase.amountCents)) · \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.displayDay(purchase.date))")
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
                         .padding(.leading, 42)
+                        .lineLimit(1)
                 }
             }
             Spacer()
@@ -1181,19 +1176,50 @@ private struct LinkedRefundRow: View {
     }
 }
 
-/// One rule as a line: "TOIREM" — Shows as TOIREM · Counts as
-/// Charity · Includes. Shared by the pending conflict card and
-/// the decided conflict row — one definition, so the two never
-/// drift. A rule whose row is gone (deleted after the flag was
-/// raised) reads as removed, not blank.
-private func merchantRuleConflictLine(for rule: MerchantRule?) -> String {
-    guard let rule else { return "Rule removed" }
-    var parts: [String] = ["Shows as \(TransactionFormatting.displayMerchant(rule.displayName))"]
+/// One rule in a conflict pair, as two one-line texts (Dec 5,
+/// 2026 — audit S4): the rule line is long by construction
+/// (pattern + display + kind + match), so a single Text wraps
+/// and a bare lineLimit(1) would truncate the kind/match tail.
+/// Line 1 is the pattern and display name; line 2 is the kind
+/// and match — each one line, so the kind/match tail is always
+/// visible. Shared by the pending card, the decided row, and
+/// the merge sheet, so the three never drift. A rule whose row
+/// is gone (deleted after the flag was raised) reads as one
+/// "Rule removed" line, not blank.
+private struct MerchantRuleConflictRuleLines: View {
+    let rule: MerchantRule?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let rule {
+                Text("\"\(rule.patternText)\" — Shows as \(TransactionFormatting.displayMerchant(rule.displayName))")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                    .lineLimit(1)
+                Text(merchantRuleConflictKindLine(for: rule))
+                    .font(.system(size: 14))
+                    .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
+            } else {
+                Text("Rule removed")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The kind + match half of a conflict rule line: "Counts as
+/// Charity · Includes" (kind omitted when the rule has none).
+private func merchantRuleConflictKindLine(for rule: MerchantRule) -> String {
+    var parts: [String] = []
     if let kind = rule.fixedKind {
         parts.append("Counts as \(kind.capitalized)")
     }
     parts.append(rule.matchType == "includes" ? "Includes" : "Exact")
-    return "\"\(rule.patternText)\" — \(parts.joined(separator: " · "))"
+    return parts.joined(separator: " · ")
 }
 
 /// One resolved-duplicate row (build 30 redesign: Title-Cased
@@ -1218,9 +1244,11 @@ private struct ResolvedDuplicateRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(TransactionFormatting.displayMerchant(row.merchantA)) / \(TransactionFormatting.displayMerchant(row.merchantB))")
                     .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
                 Text(statusLine)
                     .font(.system(size: 14))
                     .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
             }
             Spacer()
             if row.status == "separate" {
@@ -1265,8 +1293,6 @@ private struct ResolvedDuplicateRow: View {
 private struct RefundLinkGroupCard: View {
     let group: RefundSuggestionGroup
     let isLeaveUnlinkedBusy: Bool
-    let isLinkBusy: (RefundSuggestion) -> Bool
-    let isDismissBusy: (RefundSuggestion) -> Bool
     let onLink: (RefundSuggestion) -> Void
     let onDismiss: (RefundSuggestion) -> Void
     let onLeaveUnlinked: () -> Void
@@ -1305,8 +1331,6 @@ private struct RefundLinkGroupCard: View {
                     RefundLinkCandidateRow(
                         suggestion: suggestion,
                         warnIndistinguishable: group.hasExactMulti,
-                        isLinkBusy: isLinkBusy(suggestion),
-                        isDismissBusy: isDismissBusy(suggestion),
                         onLink: { onLink(suggestion) },
                         onDismiss: { onDismiss(suggestion) }
                     )
@@ -1376,6 +1400,7 @@ private struct RefundLinkGroupCard: View {
                 .font(.system(size: 14, weight: .bold))
             Text(TransactionFormatting.displayMerchant(transaction.merchant))
                 .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
             labeledRow("Amount", display.text, valueColor: display.color)
             labeledRow("Date", MoneyFormat.fmtLong(transaction.date))
             labeledRow("Card", transaction.cardSuffix.isEmpty ? "—" : "••\(transaction.cardSuffix)")
@@ -1396,12 +1421,15 @@ private struct RefundLinkGroupCard: View {
 
 /// One candidate purchase row inside a grouped refund-link card:
 /// purchase summary plus its own Link / Dismiss, each with its own
-/// confirm.
+/// confirm. Dec 5, 2026 (audit P1, R-P7 twin): the isLinkBusy /
+/// isDismissBusy plumbing is gone — the flags read busy keys
+/// linkRefund / dismissSuggestion never set (both are optimistic
+/// and never call guarded()), so they could never be true. The
+/// picker row keeps its own isLinkBusy: that path DOES set a
+/// busy key (guarded("link-<refund>|<purchase>")).
 private struct RefundLinkCandidateRow: View {
     let suggestion: RefundSuggestion
     let warnIndistinguishable: Bool
-    let isLinkBusy: Bool
-    let isDismissBusy: Bool
     let onLink: () -> Void
     let onDismiss: () -> Void
     @State private var showLinkConfirm = false
@@ -1421,6 +1449,7 @@ private struct RefundLinkCandidateRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(TransactionFormatting.displayMerchant(suggestion.purchase.merchant))
                         .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
                     Text("\(MoneyFormat.fmtLong(suggestion.purchase.date)) · ••\(suggestion.purchase.cardSuffix)")
                         .font(.system(size: 13))
                         .foregroundStyle(DesignTokens.muted)
@@ -1430,7 +1459,7 @@ private struct RefundLinkCandidateRow: View {
                     .font(.system(size: 15, weight: .semibold))
             }
             HStack(spacing: 12) {
-                FundsSmallPrimaryButton("Link", isBusy: isLinkBusy) {
+                FundsSmallPrimaryButton("Link") {
                     showLinkConfirm = true
                 }
                 .appConfirmDialog(
@@ -1440,7 +1469,7 @@ private struct RefundLinkCandidateRow: View {
                     primaryTitle: "Link Refund",
                     onPrimary: { onLink() }
                 )
-                FundsSmallTertiaryButton("Dismiss", isBusy: isDismissBusy) {
+                FundsSmallTertiaryButton("Dismiss") {
                     showDismissConfirm = true
                 }
                 .appConfirmDialog(
@@ -1486,6 +1515,7 @@ private struct RefundLinkPickerRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(TransactionFormatting.displayMerchant(purchase.merchant))
                     .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
                 Text("\(MoneyFormat.fmtLong(purchase.date)) · ••\(purchase.cardSuffix)")
                     .font(.system(size: 13))
                     .foregroundStyle(DesignTokens.muted)
@@ -1547,12 +1577,14 @@ public struct MerchantPairCard: View {
                 Text(TransactionFormatting.displayMerchant(candidate.survivingName))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
+                    .lineLimit(1)
             }
             HStack(spacing: 10) {
                 TransactionIconView(merchant: candidate.mergedName, size: 32)
                 Text(TransactionFormatting.displayMerchant(candidate.mergedName))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
+                    .lineLimit(1)
             }
             Text(candidate.reason)
                 .font(.system(size: 14))
@@ -1621,10 +1653,7 @@ public struct MerchantRuleConflictCard: View {
                 Button { onEditRule(ruleA) } label: {
                     HStack(spacing: 10) {
                         TransactionIconView(merchant: ruleA.displayName, size: 32)
-                        Text(merchantRuleConflictLine(for: ruleA))
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(DesignTokens.ink)
-                            .multilineTextAlignment(.leading)
+                        MerchantRuleConflictRuleLines(rule: ruleA)
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.system(size: 13, weight: .semibold))
@@ -1634,18 +1663,13 @@ public struct MerchantRuleConflictCard: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Text(merchantRuleConflictLine(for: nil))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DesignTokens.muted)
+                MerchantRuleConflictRuleLines(rule: nil)
             }
             if let ruleB {
                 Button { onEditRule(ruleB) } label: {
                     HStack(spacing: 10) {
                         TransactionIconView(merchant: ruleB.displayName, size: 32)
-                        Text(merchantRuleConflictLine(for: ruleB))
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(DesignTokens.ink)
-                            .multilineTextAlignment(.leading)
+                        MerchantRuleConflictRuleLines(rule: ruleB)
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.system(size: 13, weight: .semibold))
@@ -1655,9 +1679,7 @@ public struct MerchantRuleConflictCard: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Text(merchantRuleConflictLine(for: nil))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DesignTokens.muted)
+                MerchantRuleConflictRuleLines(rule: nil)
             }
             Text(conflict.reason)
                 .font(.system(size: 14))
@@ -1698,29 +1720,28 @@ public struct MerchantRuleConflictCard: View {
 /// confirms. The other rule's pattern becomes an extra spelling
 /// of the kept rule — old rows re-apply and new rows match under
 /// the kept name — and nothing is deleted. The first rule is
-/// pre-selected, so Merge always has a winner and is never a
-/// button that does nothing.
+/// pre-selected, so Merge has a winner while either rule still
+/// exists. Dec 5, 2026 (audit P5): if BOTH rules vanish between
+/// opening the sheet and tapping Merge, the tap used to do
+/// nothing at all — it now reports that in a red toast via
+/// onNoWinner instead.
 public struct MergeRuleConflictSheet: View {
     public let conflict: MerchantRuleConflict
     public let ruleA: MerchantRule?
     public let ruleB: MerchantRule?
     public let onMerge: (MerchantRule) -> Void
     public let onClose: () -> Void
+    public let onNoWinner: () -> Void
     @State private var selectedWinnerId: UUID?
 
-    public init(conflict: MerchantRuleConflict, ruleA: MerchantRule?, ruleB: MerchantRule?, onMerge: @escaping (MerchantRule) -> Void, onClose: @escaping () -> Void) {
+    public init(conflict: MerchantRuleConflict, ruleA: MerchantRule?, ruleB: MerchantRule?, onMerge: @escaping (MerchantRule) -> Void, onClose: @escaping () -> Void, onNoWinner: @escaping () -> Void = {}) {
         self.conflict = conflict
         self.ruleA = ruleA
         self.ruleB = ruleB
         self.onMerge = onMerge
         self.onClose = onClose
+        self.onNoWinner = onNoWinner
         self._selectedWinnerId = State(initialValue: ruleA?.id ?? ruleB?.id)
-    }
-
-    /// One rule as a line — see `merchantRuleConflictLine`
-    /// (shared with the conflict card and the decided row).
-    private func ruleLine(for rule: MerchantRule) -> String {
-        merchantRuleConflictLine(for: rule)
     }
 
     public var body: some View {
@@ -1733,10 +1754,7 @@ public struct MergeRuleConflictSheet: View {
                 Button { selectedWinnerId = rule.id } label: {
                     HStack(spacing: 10) {
                         TransactionIconView(merchant: rule.displayName, size: 32)
-                        Text(ruleLine(for: rule))
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(DesignTokens.ink)
-                            .multilineTextAlignment(.leading)
+                        MerchantRuleConflictRuleLines(rule: rule)
                         Spacer()
                         Image(systemName: selectedWinnerId == rule.id ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: 20))
@@ -1749,6 +1767,8 @@ public struct MergeRuleConflictSheet: View {
             Button {
                 if let winner = [ruleA, ruleB].compactMap({ $0 }).first(where: { $0.id == selectedWinnerId }) {
                     onMerge(winner)
+                } else {
+                    onNoWinner()
                 }
             } label: {
                 Text("Merge")
@@ -2074,6 +2094,7 @@ private struct P2PReviewHeader: View {
                 Text(TransactionFormatting.displayMerchant(transaction.merchant))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
+                    .lineLimit(1)
                 Text(MoneyFormat.fmtLong(transaction.date))
                     .font(.system(size: 13))
                     .foregroundStyle(DesignTokens.muted)
@@ -2205,6 +2226,7 @@ private struct DecidedP2PRow: View {
                         Text(TransactionFormatting.displayMerchant(transaction.merchant))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)
+                            .lineLimit(1)
                     } else {
                         Text("Payment Not Found")
                             .font(.system(size: 15, weight: .semibold))
@@ -2213,6 +2235,7 @@ private struct DecidedP2PRow: View {
                     Text(statusLine)
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
@@ -2260,6 +2283,7 @@ public struct DuplicateSide: View {
             if let transaction {
                 Text(TransactionFormatting.displayMerchant(transaction.merchant))
                     .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
                 // The Amount row uses the one shared kind rule
                 // (amountDisplay): money in green with "+",
                 // charity blue, regular kinds ink — never red.
