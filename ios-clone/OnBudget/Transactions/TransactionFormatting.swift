@@ -711,6 +711,16 @@ public enum WhenSelection: Equatable {
 /// whole household history page (live.js:751-756).
 public struct TransactionFilters: Equatable {
     public var status: TransactionStatusFilter = .all
+    /// One event fund, or nil for any fund (Dec 5, 2026 — Item C,
+    /// Half 1): the fund filter — the row belongs to the fund
+    /// exactly when `eventFundId` matches. The name rides along
+    /// for the chip label; the id is the match. Composes with the
+    /// status above (the Filters sheet clears a kind-ish status
+    /// when a fund is picked, so the two never contradict; a
+    /// state-ish status composes). An ended fund's rows stay
+    /// visible under All — only its filter entry drops off.
+    public var eventFundId: UUID? = nil
+    public var eventFundName: String? = nil
     /// Transaction kind, or nil for any kind (build 61 — export
     /// filter picker, owner Nov 22, 2026: "what kind of
     /// transaction"). The list's `status` covers only a few kinds
@@ -756,7 +766,7 @@ public struct TransactionFilters: Equatable {
     /// True when any search or filter is active (drives the
     /// no-match empty copy).
     public var isSearchOrFilterActive: Bool {
-        status != .all || kind != nil || month != "all" || card != "all" || weekOnly
+        status != .all || eventFundId != nil || kind != nil || month != "all" || card != "all" || weekOnly
             || !fromDate.isEmpty || !toDate.isEmpty
             || minCents != nil || maxCents != nil
             || p2pOnly
@@ -778,6 +788,12 @@ public struct TransactionFilters: Equatable {
     public func activeChips(customNames: [String: String]) -> [(key: String, label: String)] {
         var chips: [(String, String)] = []
         if status != .all { chips.append(("status", status.label(customNames: customNames))) }
+        // Fund (Dec 5, 2026 — Item C): one chip for the fund
+        // filter, labelled with the fund's name, right after the
+        // status chip — the two never sit together (the sheet
+        // clears one when the other is picked), so at most one
+        // of them shows.
+        if eventFundId != nil { chips.append(("fund", eventFundName ?? "Fund")) }
         // Kind (build 61 — export filter picker): the picked kind
         // reads by its export name ("Fund Charge", not the raw
         // enum), right after the status chip.
@@ -810,6 +826,7 @@ public struct TransactionFilters: Equatable {
     public mutating func clearChip(_ key: String) {
         switch key {
         case "status": status = .all
+        case "fund": eventFundId = nil; eventFundName = nil
         case "kind": kind = nil
         case "month": month = "all"
         case "card": card = "all"
@@ -994,6 +1011,13 @@ public struct TransactionFilters: Equatable {
             case .excluded: break
             case .all: break
             }
+            // Fund (Dec 5, 2026 — Item C): the row belongs to the
+            // fund exactly when its eventFundId matches. Composes
+            // with the status above — the sheet clears a kind-ish
+            // status when a fund is picked, so the two cannot
+            // contradict; a state-ish status (pending / posted)
+            // composes with a fund.
+            if let fundId = eventFundId, tx.eventFundId != fundId { return false }
             // Kind (build 61 — export filter picker): an AND with
             // the status above — a kind pick already clears a
             // kind-ish status (see setKind), so the two cannot
@@ -1112,6 +1136,13 @@ public struct TransactionFilters: Equatable {
     /// refund arm below — the caller only ever passes refunds not
     /// in `shown`, so nothing is subtracted twice.
     ///
+    /// `eventFundId` (Dec 5, 2026 — Item C): when a fund filter is
+    /// on, the shown rows are the fund's tagged charges, so the
+    /// spending total would read $0 (a fund-tagged charge
+    /// contributes 0 — it counts against the fund, not the week).
+    /// The honest total for this list is the plain sum of the
+    /// shown rows, like .excluded.
+    ///
     /// Build 64 (owner rule, Nov 23, 2026 — supersedes the audit's
     /// fund-first logic): a refund restores to the classification
     /// of the charge it links to (fund charge → fund, spending
@@ -1130,7 +1161,8 @@ public struct TransactionFilters: Equatable {
         linkedRefundAmounts: [UUID: Int] = [:],
         splitParts: [UUID: [SplitAllocation]] = [:],
         nonSpendingRefundIds: Set<UUID> = [],
-        spendingSplitRefundIds: Set<UUID> = []
+        spendingSplitRefundIds: Set<UUID> = [],
+        eventFundId: UUID? = nil
     ) -> Int {
         if status == .charity {
             return shown.filter { !$0.isInTrash && $0.kind == .charity }
@@ -1152,6 +1184,13 @@ public struct TransactionFilters: Equatable {
         // read $0 (spendingTotal filters trash out). The honest
         // total for this list is the plain sum of the shown rows.
         if status == .excluded {
+            return shown.reduce(0) { $0 + $1.amountCents }
+        }
+        // Dec 5, 2026 (Item C — fund filter): the shown rows are
+        // the fund's tagged charges, so the spending total would
+        // read $0 (spendingTotal counts a fund-tagged charge as 0).
+        // The honest total is the plain sum of the shown rows.
+        if eventFundId != nil {
             return shown.reduce(0) { $0 + $1.amountCents }
         }
         // Build 53 (audit C6): the spending total lives in

@@ -2979,13 +2979,18 @@ private struct HomeCardSkeletonBody: View {
     /// Duration), in compact form. The tag icon is the fund's
     /// identity (owner, Nov 29, 2026 — NOT a calendar, which is
     /// Past Weeks' icon, and NOT the Spending card's S mark).
+    /// Dec 5, 2026 (Item C, Half 2): tapping the card opens the
+    /// fund's transactions directly (the direct-tap form of "Show
+    /// Transactions" — the same prefiltered list the Funds page
+    /// button opens), instead of the Funds tab. The fund itself
+    /// is still reachable from the Funds tab.
     private func eventFundCard(_ fund: EventFund) -> some View {
         let spent = viewModel.eventFundSpentCents[fund.id] ?? 0
         let left = fund.leftCents(spent: spent)
         let fraction = fund.amountCents > 0
             ? min(1, max(0, Double(spent) / Double(fund.amountCents)))
             : 0
-        return Button { appState.selectedTab = .funds } label: {
+        return Button { appState.showFundTransactions(.eventFund(id: fund.id, name: fund.name)) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: "tag.fill")
@@ -3036,7 +3041,7 @@ private struct HomeCardSkeletonBody: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .fundCardShadow()
         .accessibilityIdentifier("home.event-fund-\(fund.id.uuidString)")
-        .accessibilityLabel("\(fund.name), \(MoneyFormat.formatCents(left)) left of \(MoneyFormat.formatCents(fund.amountCents)), spent \(MoneyFormat.formatCents(spent)), \(fund.durationLabel), show fund")
+        .accessibilityLabel("\(fund.name), \(MoneyFormat.formatCents(left)) left of \(MoneyFormat.formatCents(fund.amountCents)), spent \(MoneyFormat.formatCents(spent)), \(fund.durationLabel), show transactions")
     }
 
     /// The loading skeleton for one Home Spending fund card —

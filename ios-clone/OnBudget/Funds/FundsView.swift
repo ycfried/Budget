@@ -1084,6 +1084,20 @@ public struct FundsView: View {
                         // height and layout as the other funds.
                         FundsBreakdownRow("Duration", value: fund.durationLabel, icon: "clock")
                     }
+                    // Dec 5, 2026 (Item C, Half 2): "Show
+                    // Transactions" — the fund's rows, prefiltered
+                    // on the Transactions page (rows stay editable
+                    // there). Every role: viewing transactions
+                    // needs no admin gate. The grey tertiary is the
+                    // distinct treatment here — the admin group
+                    // below already holds the primary (Edit Fund),
+                    // the ink outline (End Fund) and the danger
+                    // outline (Delete), so a second blue button
+                    // would break the button rule.
+                    FundsTertiaryButton("Show Transactions") {
+                        appState.showFundTransactions(.eventFund(id: fund.id, name: fund.name))
+                    }
+                    .accessibilityIdentifier("funds.event-fund.showTransactions")
                     if isAdmin {
                         Divider()
                         VStack(alignment: .leading, spacing: 12) {
@@ -1271,6 +1285,18 @@ public struct FundsView: View {
                             onClose: { showCalculator = false }
                         )
                     }
+                    // Dec 5, 2026 (Item C, Half 2): "Show
+                    // Transactions" — this fund's rows (the Spending
+                    // filter, all time), prefiltered on the
+                    // Transactions page. Every role. The grey
+                    // tertiary is the third distinct treatment after
+                    // the primary Calculate and the ink-outline
+                    // Adjust above, so no two buttons in this card
+                    // share a colour or look.
+                    FundsTertiaryButton("Show Transactions") {
+                        appState.showFundTransactions(.spending)
+                    }
+                    .accessibilityIdentifier("funds.spending.showTransactions")
                 }
             } else {
                 // Unreachable once the page is ready — every load
@@ -1445,6 +1471,21 @@ public struct FundsView: View {
                         .tourAnchor(.savingsActions, tour: appState.tour)
                         .id(TourAnchor.savingsActions)
                     }
+                    // Dec 5, 2026 (Item C, Half 2): "Show
+                    // Transactions" — this fund's rows (the Extra
+                    // Fund filter), prefiltered on the Transactions
+                    // page. Every role — it sits outside the admin
+                    // block above. The Divider between the actions
+                    // and this button is load-bearing for the button
+                    // rule: "Take Money Out" above is the same grey
+                    // tertiary, so the two must not sit adjacent —
+                    // the Divider makes this its own row, below the
+                    // actions and above the activity.
+                    Divider()
+                    FundsTertiaryButton("Show Transactions") {
+                        appState.showFundTransactions(.extraFund)
+                    }
+                    .accessibilityIdentifier("funds.extraFund.showTransactions")
                     Divider()
                     fundActivitySection
                 }
@@ -1633,6 +1674,18 @@ public struct FundsView: View {
                         .tourAnchor(.charityActions, tour: appState.tour)
                         .id(TourAnchor.charityActions)
                     }
+                    // Dec 5, 2026 (Item C, Half 2): "Show
+                    // Transactions" — this fund's rows (the Tzedaka
+                    // filter), prefiltered on the Transactions page.
+                    // Every role — it sits outside the admin block
+                    // above. The grey tertiary is the third distinct
+                    // treatment after the primary Add to Tzedaka and
+                    // the ink-outline Record a Donation, so no two
+                    // buttons in this card share a colour or look.
+                    FundsTertiaryButton("Show Transactions") {
+                        appState.showFundTransactions(.tzedaka)
+                    }
+                    .accessibilityIdentifier("funds.charity.showTransactions")
                     Divider()
                     charityActivitySection
                 }

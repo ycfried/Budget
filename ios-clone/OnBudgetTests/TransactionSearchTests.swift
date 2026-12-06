@@ -24,6 +24,7 @@ final class TransactionSearchTests: XCTestCase {
         merchant: String,
         amount: Int = 10000,
         kind: String = "income",
+        state: String = "verified",
         eventFundId: UUID? = nil
     ) throws -> Transaction {
         var json: [String: Any] = [
@@ -34,7 +35,7 @@ final class TransactionSearchTests: XCTestCase {
             "amount_cents": amount,
             "card_suffix": "1636",
             "source": "plaid",
-            "state": "verified",
+            "state": state,
             "kind": kind,
             "fund_allocation_cents": 0,
             "excluded": false,
@@ -198,5 +199,90 @@ final class TransactionSearchTests: XCTestCase {
         XCTAssertTrue(TransactionFormatting.kindSearchWords(for: refund).contains("Refund"))
         let cashback = try txn(merchant: "AMEX", kind: "cashback")
         XCTAssertTrue(TransactionFormatting.kindSearchWords(for: cashback).contains("cash back"))
+    }
+
+    // MARK: - Fund filter (Dec 5, 2026 — Item C, Half 1)
+
+    func testEventFundFilterMatchesOnlyThatFund() throws {
+        // Matching is eventFundId == the fund's id: one fund's rows
+        // only, whatever their merchants say.
+        let chanuka = UUID()
+        let other = UUID()
+        var filters = TransactionFilters()
+        filters.eventFundId = chanuka
+        filters.eventFundName = "Chanuka"
+        let rows = [
+            try txn(merchant: "TARGET", kind: "charge", eventFundId: chanuka),
+            try txn(merchant: "WALMART", kind: "charge", eventFundId: other),
+            try txn(merchant: "AMAZON", kind: "charge"),
+        ]
+        XCTAssertEqual(filters.apply(to: rows).map(\.merchant), ["TARGET"])
+    }
+
+    func testEventFundFilterComposesWithState() throws {
+        // A state-ish status composes with a fund filter.
+        let fundId = UUID()
+        var filters = TransactionFilters()
+        filters.eventFundId = fundId
+        filters.status = .pending
+        let pending = try txn(merchant: "TARGET", kind: "charge", state: "provisional", eventFundId: fundId)
+        let posted = try txn(merchant: "WALMART", kind: "charge", eventFundId: fundId)
+        XCTAssertEqual(filters.apply(to: [pending, posted]).map(\.merchant), ["TARGET"])
+    }
+
+    func testSpendingStatusStillExcludesFundTaggedRows() throws {
+        // Regression pin (Dec 1, 2026): a fund-tagged charge counts
+        // against its fund, not weekly spending — the Spending
+        // filter must not pick it up, and the fund filter is the way
+        // to see it.
+        let fundId = UUID()
+        var filters = TransactionFilters()
+        filters.status = .spending
+        let tagged = try txn(merchant: "TARGET", kind: "charge", eventFundId: fundId)
+        let plain = try txn(merchant: "WALMART", kind: "charge")
+        XCTAssertEqual(filters.apply(to: [tagged, plain]).map(\.merchant), ["WALMART"])
+        filters.status = .all
+        filters.eventFundId = fundId
+        XCTAssertEqual(filters.apply(to: [tagged, plain]).map(\.merchant), ["TARGET"])
+    }
+
+    func testFundRowsStayVisibleUnderAll() throws {
+        // An ended fund's rows stay under All — only its filter
+        // entry drops off.
+        let fundId = UUID()
+        let filters = TransactionFilters()
+        let tagged = try txn(merchant: "TARGET", kind: "charge", eventFundId: fundId)
+        XCTAssertEqual(filters.apply(to: [tagged]).count, 1)
+    }
+
+    func testFundChipAndClear() throws {
+        // The fund filter drives the active state and carries its
+        // own chip, labelled with the fund's name; clearing the chip
+        // clears the filter.
+        var filters = TransactionFilters()
+        XCTAssertFalse(filters.isSearchOrFilterActive)
+        filters.eventFundId = UUID()
+        filters.eventFundName = "Chanuka"
+        XCTAssertTrue(filters.isSearchOrFilterActive)
+        XCTAssertEqual(filters.activeChips.map { $0.key }, ["fund"])
+        XCTAssertEqual(filters.activeChips.map { $0.label }, ["Chanuka"])
+        filters.clearChip("fund")
+        XCTAssertNil(filters.eventFundId)
+        XCTAssertNil(filters.eventFundName)
+        XCTAssertFalse(filters.isSearchOrFilterActive)
+    }
+
+    func testShownTotalForFundFilter() throws {
+        // The fund list's total is the plain sum of the shown rows —
+        // the spending total would read $0 (a fund-tagged charge
+        // contributes 0 to weekly spending), which is exactly why
+        // the fund branch exists.
+        let fundId = UUID()
+        let rows = [
+            try txn(merchant: "TARGET", amount: 10000, kind: "charge", eventFundId: fundId),
+            try txn(merchant: "WALMART", amount: 5000, kind: "charge", eventFundId: fundId),
+        ]
+        XCTAssertEqual(TransactionFilters.shownTotal(for: rows, status: .all, eventFundId: fundId), 15000)
+        XCTAssertEqual(TransactionFilters.shownTotal(for: rows, status: .all), 0)
     }
 }

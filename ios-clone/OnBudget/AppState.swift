@@ -387,6 +387,26 @@ public final class AppViewModel: ObservableObject {
     /// Transactions screen once consumed.
     @Published public var pendingTzedakaFilter = false
 
+    /// Which fund a "Show Transactions" tap points at (Dec 5, 2026 —
+    /// Item C, Half 2): a main fund (Spending / Tzedaka / Extra
+    /// Spending — the Transactions status filter) or one event fund
+    /// (Chanuka — the fund filter, by id). The name rides along so
+    /// the Transactions screen can label the filter chip without
+    /// waiting for the funds to load.
+    public enum FundTransactionsTarget: Equatable {
+        case spending
+        case tzedaka
+        case extraFund
+        case eventFund(id: UUID, name: String)
+    }
+
+    /// Handoff from a fund card's "Show Transactions" (Dec 5, 2026 —
+    /// Item C): open Transactions pre-filtered to that fund. Same
+    /// pattern as `pendingTzedakaFilter` — cleared by the
+    /// Transactions screen once consumed, with `suppressNextTabReset`
+    /// so the tab switch does not clear it.
+    @Published public var pendingFundFilter: FundTransactionsTarget?
+
     /// A "Show Transactions" tap from a sheet that must run AFTER
     /// the sheet is fully dismissed (owner, Nov 26, 2026 — the
     /// Tzedaka sheet lingered over the Transactions tab because
@@ -904,6 +924,7 @@ public final class AppViewModel: ObservableObject {
         pendingTransactionJump = id
         pendingWeekFilter = nil
         pendingTzedakaFilter = false
+        pendingFundFilter = nil
         suppressNextTabReset = true
         selectedTab = .transactions
     }
@@ -916,6 +937,7 @@ public final class AppViewModel: ObservableObject {
         pendingClearTransactionFilters = true
         pendingWeekFilter = nil
         pendingTzedakaFilter = false
+        pendingFundFilter = nil
         pendingTransactionJump = nil
         suppressNextTabReset = true
         selectedTab = .transactions
@@ -988,6 +1010,7 @@ public final class AppViewModel: ObservableObject {
                 pendingShowReview = true
                 pendingWeekFilter = nil
                 pendingTzedakaFilter = false
+                pendingFundFilter = nil
                 pendingTransactionJump = nil
                 suppressNextTabReset = true
                 selectedTab = .transactions
@@ -1004,6 +1027,7 @@ public final class AppViewModel: ObservableObject {
     public func showTransactionsForWeek(_ weekStart: String) {
         pendingWeekFilter = weekStart
         pendingTzedakaFilter = false
+        pendingFundFilter = nil
         pendingTransactionJump = nil
         suppressNextTabReset = true
         selectedTab = .transactions
@@ -1016,6 +1040,21 @@ public final class AppViewModel: ObservableObject {
     public func showTzedakaTransactions() {
         pendingTzedakaFilter = true
         pendingWeekFilter = nil
+        pendingFundFilter = nil
+        pendingTransactionJump = nil
+        suppressNextTabReset = true
+        selectedTab = .transactions
+    }
+
+    /// A fund card's "Show Transactions" (Dec 5, 2026 — Item C):
+    /// Transactions pre-filtered to that fund — the status filter
+    /// for a main fund, the fund filter for an event fund. Same
+    /// pattern as `showTzedakaTransactions`: one handoff flag,
+    /// cleared by the Transactions screen once consumed.
+    public func showFundTransactions(_ target: FundTransactionsTarget) {
+        pendingFundFilter = target
+        pendingWeekFilter = nil
+        pendingTzedakaFilter = false
         pendingTransactionJump = nil
         suppressNextTabReset = true
         selectedTab = .transactions

@@ -114,6 +114,15 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         return funds
     }
 
+    /// The event funds the Filters sheet offers (Dec 5, 2026 —
+    /// Item C, Half 1): the active event funds — the same list a
+    /// purchase can be tagged to — so a new fund's filter appears
+    /// with no code change and an ended fund's entry drops off
+    /// (its rows stay under All). The Savings fund is not here: it
+    /// is not an event fund in the filter sense (its rows read
+    /// under Extra Spending).
+    public var filterableEventFunds: [EventFund] { activeEventFunds }
+
     /// The name of the event fund a row is tagged to, when it is.
     public func eventFundName(for transaction: Transaction) -> String? {
         guard let id = transaction.eventFundId else { return nil }
@@ -280,6 +289,13 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         ]))
         case .all: break
         }
+        // Dec 5, 2026 (Item C — fund filter): the server fetches
+        // only the fund's rows, so the page arrives full instead
+        // of the auto-fill loop fetching unfiltered pages to find
+        // a handful of tagged rows. The client re-filters with
+        // `filters.apply(to:)` afterwards, so over-matching would
+        // be safe — this is exact.
+        if let fundId = f.eventFundId { out.append(.equal("event_fund_id", fundId.uuidString)) }
         if let kind = f.kind { out.append(.equal("kind", kind.rawValue)) }
         if f.month != "all" { out.append(.like("date", "\(f.month)*")) }
         if f.card != "all" { out.append(.equal("card_suffix", f.card)) }
@@ -721,7 +737,8 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             linkedRefundAmounts: isWeekMode ? hiddenLinkedRefundAmounts : [:],
             splitParts: splitParts,
             nonSpendingRefundIds: nonSpendingRefundIds,
-            spendingSplitRefundIds: spendingSplitRefundIds
+            spendingSplitRefundIds: spendingSplitRefundIds,
+            eventFundId: filters.eventFundId
         )
         // A negative net total is money in overall, so it reads
         // "+$X" (MoneyFormat.netTotalText); the line stays muted —
@@ -835,7 +852,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // blanks. Only a first load (no data yet) sets .loading and
         // shows the skeleton. A mode/filter CHANGE blanks explicitly
         // at its call site (applyWeekFilter / applyTzedakaFilter /
-        // applyTransactionJump set .loading first), because there the
+        // applyFundFilter / applyTransactionJump set .loading first), because there the
         // old rows are the WRONG data, not a refresh of the same
         // list. Same pattern as loadMore, which never blanks.
         let isRefresh: Bool = {
@@ -1354,6 +1371,44 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // full list, not the gifts — blank to the skeleton while
         // the gifts load (load() itself no longer blanks a loaded
         // list; see there).
+        loadState = .loading
+        await load()
+    }
+
+    /// A fund card's "Show Transactions" (Dec 5, 2026 — Item C,
+    /// Half 2): open Transactions pre-filtered to that fund — the
+    /// status filter for a main fund (Spending / Extra Spending),
+    /// the fund filter for an event fund (Chanuka). Same shape as
+    /// applyTzedakaFilter: reset, set the filter, exit week /
+    /// tzedaka mode, load. Tzedaka delegates to
+    /// applyTzedakaFilter (its full-history mode). The shell
+    /// clears `pendingFundFilter` once consumed.
+    public func applyFundFilter(_ target: AppViewModel.FundTransactionsTarget) async {
+        if target == .tzedaka {
+            await applyTzedakaFilter()
+            return
+        }
+        // Audit (Dec 1, 2026 — stale-search race, see
+        // clearSearchAndFilters): a debounced search still in
+        // flight would land after this reset and re-apply the
+        // old query on top of the fund list.
+        searchTask?.cancel()
+        filters = TransactionFilters()
+        persistFilters()
+        searchResetNonce += 1
+        if target == .spending {
+            filters.status = .spending
+        } else if target == .extraFund {
+            filters.status = .extraFund
+        } else if case .eventFund(let id, let name) = target {
+            filters.eventFundId = id
+            filters.eventFundName = name
+        }
+        exitWeekOrTzedakaModeIfNeeded()
+        // Content change, not a refresh: the loaded rows are the
+        // full list, not the fund's — blank to the skeleton while
+        // the fund's rows load (load() itself no longer blanks a
+        // loaded list; see there).
         loadState = .loading
         await load()
     }
