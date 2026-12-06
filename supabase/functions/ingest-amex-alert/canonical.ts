@@ -969,6 +969,38 @@ export function merchantsSimilarForReview(a: string, b: string): boolean {
   return longestCommonSubstringLength(sa, sb) >= 8;
 }
 
+// --- Pending→posted amount-changed match (Dec 6, 2026 — MacKenzie-Childs) ---
+// Review-only similarity for a posted charge whose amount CHANGED when it
+// posted. The bank may also shorten the merchant name ("MACKENZIE-CHILDS"
+// → "MC KENZIE"), so the standard similar-name bar (longest common
+// substring ≥ 8, or 2+ shared words) misses it — "CKENZIE" is only
+// 7 chars and the names share no whole word. For a REVIEW-ONLY flag
+// (a human decides; a false positive costs a tap, never a wrong merge)
+// a shared substring of 6+ chars is enough, combined with the same
+// card + 7-day window + different amount that Pass 4 already requires.
+// Identical squashed names are the strongest signal (same merchant,
+// amount changed). Never used for auto-merge.
+export function merchantsAmountChangedPendingPostedMatch(a: string, b: string): boolean {
+  const sa = merchantRuleSquash(a);
+  const sb = merchantRuleSquash(b);
+  if (!sa || !sb) return false;
+  if (sa.length < 4 || sb.length < 4) return false;
+  // A "*" suffix names a person (Cash App "CASH APP*MOTTI BROOK") —
+  // two rows naming different people are never the same purchase, so
+  // they must not be flagged even though the shared "CASHAPP" prefix
+  // (and the two shared words CASH/APP) clear the similarity bars.
+  const starSuffix = (s: string): string | null => {
+    const i = s.indexOf('*');
+    return i >= 0 ? merchantRuleSquash(s.slice(i + 1)) : null;
+  };
+  const pa = starSuffix(a);
+  const pb = starSuffix(b);
+  if (pa && pb && pa !== pb) return false;
+  if (sa === sb) return true;
+  if (merchantsSimilarForReview(a, b)) return true;
+  return longestCommonSubstringLength(sa, sb) >= 6;
+}
+
 // --- Pending→posted date preservation (build 65, Nov 23, 2026) ---
 // The Nordstrom $158.97 purchase was made Nov 19 as pending and
 // counted in that week; when it posted Nov 22, plaid-sync
@@ -1167,7 +1199,7 @@ export function pickCanonicalPair(
 export async function flagLookalikes(
   supabaseAdmin: SupaAdmin,
   householdId: string,
-  newRow: LookalikeRow & { date: string; amount_cents: number; card_suffix: string },
+  newRow: LookalikeRow & { date: string; amount_cents: number; card_suffix: string; state?: string | null },
 ): Promise<number> {
   try {
     if (isToiremorgMerchant(newRow.merchant)) return 0;
@@ -1346,6 +1378,51 @@ export async function flagLookalikes(
         );
         if (await alreadyHasCandidate(canonical.id, duplicate.id)) continue;
         if (await insertCandidate(canonical, duplicate, 'identical-charge')) flagged += 1;
+      }
+    }
+    // Pass 4 — pending→posted amount-changed (Dec 6, 2026 — MacKenzie-Childs):
+    // a posted charge whose amount CHANGED when it posted (Apple Pay
+    // authorization $233.69 → final capture $182.50) never matches its
+    // pending predecessor on any amount-carrying path (hash, window,
+    // lookalike passes 1–3 all require the amount), and Plaid sent no
+    // pending_transaction_id link. The merchant name changed too
+    // ("MACKENZIE-CHILDS" → "MC KENZIE"), so even the similar-name
+    // check misses it. The pair is counted twice until a human spots
+    // it. This pass flags it for REVIEW ONLY — never auto-merge
+    // (standing no-fuzzy-matching rule). Same card, pending dated no
+    // more than 7 days before the posted date, similar merchant by
+    // the looser 6-char shared-substring bar, different amount. A
+    // genuinely new charge with no provisional predecessor still
+    // inserts its own row; two different purchases at the same
+    // merchant stay separate unless the human says otherwise.
+    // Gated on a verified Plaid arrival: a pending row must not
+    // consume a provisional predecessor.
+    // ORIENTATION (deliberate, do NOT use pickCanonicalPair here):
+    // the posted row is canonical (it survives a merge — it is the
+    // final verified charge) and the pending row is the duplicate
+    // (it is excluded on merge, and carry_merge_state moves its
+    // user-applied state — fund tag, P2P marker, logo — onto the
+    // posted row). pickCanonicalPair would orient it the wrong way
+    // (earlier-created provisional row as canonical), so a merge
+    // would keep the $233.69 pending and exclude the $182.50 posted.
+    if (flagged < 5 && newRow.source === 'plaid' && newRow.state === 'verified' && newRow.card_suffix !== '0000') {
+      const { data: pendingRows } = await supabaseAdmin.from('transactions')
+        .select('id, merchant, source, created_at, excluded, state, card_suffix')
+        .eq('household_id', householdId)
+        .eq('source', 'plaid').eq('state', 'provisional').eq('excluded', false)
+        .eq('card_suffix', newRow.card_suffix)
+        .neq('amount_cents', newRow.amount_cents)
+        .gte('date', addDaysToDate(newRow.date, -PLAID_PENDING_POST_WINDOW_DAYS))
+        .lte('date', newRow.date)
+        .order('created_at', { ascending: true })
+        .limit(20);
+      for (const r of pendingRows ?? []) {
+        if (flagged >= 5) break;
+        if (r.excluded === true || r.state === 'excluded') continue;
+        if (isToiremorgMerchant(r.merchant)) continue;
+        if (!merchantsAmountChangedPendingPostedMatch(newRow.merchant, r.merchant)) continue;
+        if (await alreadyHasCandidate(newRow.id, r.id)) continue;
+        if (await insertCandidate(newRow, { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at }, 'pending-posted-amount-changed')) flagged += 1;
       }
     }
     return flagged;
