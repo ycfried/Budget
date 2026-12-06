@@ -277,6 +277,8 @@ declare
   v_mode text;
   v_live_target integer;
   v_live_mode text;
+  v_new_credit integer;
+  v_old_credit integer;
 begin
   if auth.uid() is null then raise exception 'not authenticated'; end if;
   if p_amount_cents is null or p_amount_cents <= 0 then raise exception 'amount must be positive'; end if;
@@ -328,6 +330,40 @@ begin
       from public.households h where h.id = p_household_id;
     if v_target is null then v_target := v_live_target; end if;
     if v_mode is null then v_mode := v_live_mode; end if;
+  end if;
+  -- Dec 5, 2026 — reconcile the week's set-aside credit row (Model B
+  -- invariant: the fund holds max(target, transfers) for the week,
+  -- never the sum). week-close writes the credit when the week opens,
+  -- from the transfers made SO FAR — a manual transfer tapped AFTER
+  -- the week opened would otherwise stack on top of the full credit
+  -- (week opens with a $75 credit, $50 moved by hand → the fund
+  -- would hold $125 against a $75 target, and the close of THIS week
+  -- credits the NEXT week, so nothing would ever reconcile it back).
+  -- The credit row is SET to max(0, target − transfers) — the same
+  -- set-semantics as week-close's upsert_set_aside_credit, never an
+  -- add — so a re-run or a second transfer converges on the same
+  -- total. When the mode is off the credit is 0. Only an EXISTING
+  -- row is touched: the close owns creating the row, and no $0 row
+  -- is ever inserted here. The transfer itself is untouched — only
+  -- the automatic credit shrinks, so the manual move stays in the
+  -- fund and the week's total stays max(target, transfers). v_moved
+  -- above already includes this transfer (inserted first).
+  if coalesce(v_mode, 'on') = 'on' then
+    v_new_credit := greatest(0, coalesce(v_target, 0) - v_moved);
+  else
+    v_new_credit := 0;
+  end if;
+  select amount_cents into v_old_credit
+    from public.fund_ledger
+   where household_id = p_household_id
+     and kind = 'set_aside' and week_start = v_cur_week;
+  if found and v_old_credit <> v_new_credit then
+    update public.fund_ledger set amount_cents = v_new_credit
+     where household_id = p_household_id
+       and kind = 'set_aside' and week_start = v_cur_week;
+    insert into public.audit_log (household_id, actor, actor_name, action, detail)
+    values (p_household_id, auth.uid(), 'admin', 'Weekly set-aside adjusted',
+            'Weekly set-aside for week ' || v_cur_week::text || ' adjusted from ' || v_old_credit::text || ' cents to ' || v_new_credit::text || ' cents (manual transfers count toward the weekly target).');
   end if;
   if coalesce(v_mode, 'on') = 'on' then
     return p_available_cents
