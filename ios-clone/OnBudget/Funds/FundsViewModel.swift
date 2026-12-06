@@ -3745,6 +3745,17 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                     pPurchaseId: suggestion.purchase.id
                 )
             }
+            // Dec 6, 2026 — the picker path: a refund with no exact
+            // match has no candidates, only picker charges, so the
+            // loop above dismisses nothing and the card would stay
+            // after the refresh. Dismiss each picker pair too, so
+            // the group is gone and the refund stays unlinked.
+            for purchase in group.pickerCandidates {
+                try await context.client.rpcs.dismissRefundLinkSuggestion(
+                    pRefundId: group.refund.id,
+                    pPurchaseId: purchase.id
+                )
+            }
             succeed("Left unlinked.")
             await refreshReview(force: true)
         }

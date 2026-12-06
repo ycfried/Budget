@@ -264,6 +264,30 @@ final class RefundSuggestionTests: XCTestCase {
         XCTAssertEqual(compute(refunds: [refund], purchases: [purchase], dismissals: [dismissed]).count, 0)
     }
 
+    func testDismissingAllPickerPairsRemovesGroup() throws {
+        // Dec 6, 2026 — Leave Unlinked on the picker: the $9.56
+        // refund has no exact match, only nine picker charges (the
+        // owner's $7.04 case exactly). Dismissing every picker pair
+        // — what leaveRefundUnlinked does — must remove the whole
+        // group, so the card leaves Pending Review and the refund
+        // stays unlinked.
+        let (refunds, purchases) = try liveShape()
+        let refund956 = refunds.first { $0.amountCents == -956 }!
+        let group956 = compute(refunds: refunds, purchases: purchases)
+            .first { $0.refund.amountCents == -956 }!
+        XCTAssertEqual(group956.candidates.count, 0)
+        XCTAssertEqual(group956.pickerCandidates.count, 9)
+        var dismissals: [RefundLinkDismissal] = []
+        for purchase in group956.pickerCandidates {
+            dismissals.append(try dismissal(refundId: refund956.id, purchaseId: purchase.id))
+        }
+        let groups = compute(refunds: refunds, purchases: purchases, dismissals: dismissals)
+        XCTAssertFalse(groups.contains { $0.refund.amountCents == -956 }, "Leaving unlinked removes the picker card")
+        // The other refund's group is untouched — dismissals are
+        // keyed by (refund, purchase), never by purchase alone.
+        XCTAssertTrue(groups.contains { $0.refund.amountCents == -1059 })
+    }
+
     func testGroupsSortedNewestRefundFirst() throws {
         let older = try txn(date: "2026-11-20", merchant: "AMAZON", amount: -500, kind: "refund")
         let newer = try txn(date: "2026-12-01", merchant: "AMAZON", amount: -500, kind: "refund")
