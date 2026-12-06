@@ -190,6 +190,21 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// True exactly when the probe row came back on the latest fetch
     /// (older rows exist on the server).
     public private(set) var hasMore: Bool = false
+
+    /// Load More shows only when there is a list to extend (Dec 5,
+    /// 2026 — owner: "load more should only exist if there's a long
+    /// list and we can't show it all at once… if there are no
+    /// transactions the load more button is funny"). An empty result
+    /// — no rows at all, or a search/filter that matches nothing —
+    /// never shows it, even when older rows are still unloaded:
+    /// the probe row proves older rows exist, not that the shown
+    /// list can grow. Without this the button sat under an empty
+    /// list whenever a no-match search ran over a partially loaded
+    /// page (`hasMore` true, `shownTransactions` empty).
+    public var showsLoadMore: Bool {
+        guard case .loaded = loadState else { return false }
+        return hasMore && !shownTransactions.isEmpty
+    }
     /// The server filters the currently loaded rows were fetched
     /// with. A filter change that moves this value must refetch —
     /// the loaded rows are the OLD filter's subset, so re-filtering

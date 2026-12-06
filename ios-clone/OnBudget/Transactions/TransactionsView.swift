@@ -33,7 +33,10 @@ import OnBudgetKit
 ///   More appends the next 25 (offset) and never refetches what is
 ///   already loaded; the existing rows stay visible while it
 ///   appends. Filters, search, and sort apply client-side to
-///   everything loaded so far.
+///   everything loaded so far. Dec 5, 2026 (owner — Load More
+///   visibility): the button shows only when there is a list to
+///   extend — an empty result (no rows, or no matches) never shows
+///   it, even when older rows are still unloaded.
 /// - Pull-to-refresh + the ⋯ menu's Sync Now: the same manual
 ///   sync (`viewModel.runSync`, Plaid bank + Gmail email halves),
 ///   throttled to one sync at a time (`isSyncing`). Build 69
@@ -1181,15 +1184,16 @@ public struct TransactionsView: View {
             return "No charity gifts in this list yet — record one from Add, or mark a posted donation as a gift."
         }
         if viewModel.filters.isSearchOrFilterActive {
-            // Dec 3, 2026 — T-14: search runs client-side over the
-            // rows loaded so far — it cannot see rows the user never
-            // tapped Load More for (there is no server equivalent
-            // for the merchant/date/amount matching). When more rows
-            // are still unloaded, the no-match copy says so, instead
-            // of reading as "no such transaction exists".
-            if !viewModel.filters.search.trimmingCharacters(in: .whitespaces).isEmpty, viewModel.hasMore {
-                return "No matching transactions in the rows loaded so far — load more below to search the rest, or clear the search and filters."
-            }
+            // Dec 5, 2026 (owner — Load More visibility): an empty
+            // result never offers Load More (see `showsLoadMore`),
+            // so the no-match copy never points at it. The Dec 3
+            // T-14 sentence ("load more below to search the rest")
+            // is gone: it only ever rendered on an empty list,
+            // where Load More no longer appears — and telling the
+            // user to load more to search the rest, under a list
+            // with no rows, is what the owner called funny. To
+            // search older rows, clear the search and tap Load More
+            // on the full list.
             return "No matching transactions. Try a different search, or clear the search and filters."
         }
         return "No transactions here yet — add one by hand above, or connect a bank account and sync."
@@ -1199,8 +1203,11 @@ public struct TransactionsView: View {
     private var loadMoreButton: some View {
         // Build 99 (loading audit): hidden until the page has
         // revealed (`reviewReady`) — it belongs to the loaded list,
-        // not to the skeleton.
-        if case .loaded = viewModel.loadState, reviewReady, viewModel.hasMore {
+        // not to the skeleton. Dec 5, 2026 (owner — Load More
+        // visibility): `showsLoadMore` also requires a non-empty
+        // shown list — an empty result never shows the button,
+        // even when older rows are still unloaded.
+        if viewModel.showsLoadMore, reviewReady {
             Button("Load More") {
                 Task { await viewModel.loadMore() }
             }
