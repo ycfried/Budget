@@ -155,6 +155,16 @@ begin
       end
       where id = v_cand.duplicate_transaction_id;
 
+    -- I-F4(a) (Dec 3, 2026): same flip as the auto-merge above — a
+    -- merge proves the kept purchase is real, so a provisional kept
+    -- row becomes verified instead of staying provisional forever.
+    -- Synced from live Dec 5, 2026 (S-2 repo drift): this flip was
+    -- live in audit-dec03-merchant-ingest-fixes.sql §3 and in
+    -- bank-email-alias-on-merge.sql §2 but missing here, so
+    -- re-applying this file clobbered it.
+    update transactions set state = 'verified'
+     where id = v_cand.canonical_transaction_id and state = 'provisional';
+
     if v_note is null then v_note := 'merge'; end if;
     update duplicate_candidates
       set status = 'merged', resolved_at = now(), resolved_by = auth.uid(), resolution_note = v_note

@@ -185,6 +185,17 @@ begin
          state = case when state = 'excluded' then coalesce(pre_exclusion_state, 'verified') else state end,
          pre_exclusion_state = null
    where id = p_bank_id and (excluded or state = 'excluded');
+  -- I-F4(a) (Dec 3, 2026): the merge proves the kept purchase is
+  -- real (two records agree it happened), so a provisional kept
+  -- row becomes verified instead of staying provisional forever
+  -- (Croustille case, Nov 17, 2026: posted rows merged into
+  -- provisional bank rows that then stayed provisional; no future
+  -- sync event would ever touch them). Synced from live Dec 5,
+  -- 2026 (S-2 repo drift): this flip was live in
+  -- audit-dec03-merchant-ingest-fixes.sql §2 but missing here, so
+  -- re-applying this file clobbered it.
+  update public.transactions set state = 'verified'
+   where id = p_bank_id and state = 'provisional';
   update public.transactions
      set excluded = true,
          state = 'excluded',
