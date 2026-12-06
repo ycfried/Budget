@@ -112,8 +112,8 @@ async function fetchHouseholdTxns(
   client: any, householdId: string, withLinkage: boolean,
 ): Promise<{ rows: any[]; error: any }> {
   const cols = withLinkage
-    ? 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, original_purchase_id, event_fund_id, created_at'
-    : 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, event_fund_id, created_at';
+    ? 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, original_purchase_id, event_fund_id, created_at, merchant'
+    : 'id, date, amount_cents, kind, state, excluded, fund_allocation_cents, event_fund_id, created_at, merchant';
   const rows: any[] = [];
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {
@@ -837,6 +837,37 @@ Deno.serve(async (req) => {
     }
     const pendingLateAfterRun = absorbingWeek ? 0 : unpostedLate;
 
+    // Late-charge notices (Dec 6, 2026): capture the current
+    // week's incoming debt and debt payment BEFORE the walk
+    // recomputes any closed week, so a recompute that changes a
+    // closed week's totals can report the before/after on this
+    // week's allowance. D and the payment mirror compute-week
+    // exactly (latest close before this week, minus restoration
+    // cuts / debt payments after it, plus adjustments after it).
+    // The latest close is fixed here (before the walk): a week
+    // closed for the FIRST time in this run is expected, not a
+    // late arrival, so it must not move the notice's before/after.
+    const latestCloseBeforeRun = closes
+      .filter((c: any) => c.week_start < currentWeekStart)
+      .sort((a: any, b: any) => (a.week_start < b.week_start ? 1 : -1))[0] ?? null;
+    const lateNoticeBefore = (() => {
+      if (!latestCloseBeforeRun) return null;
+      const cuts = restorationDebtCutsAfterClose(restorationEntries, latestCloseBeforeRun.week_start, currentWeekStart);
+      const pays = debtPaymentsAfterClose(debtPaymentRows, latestCloseBeforeRun.week_start, currentWeekStart);
+      const adjs = debtAdjustmentsAfterClose(debtAdjustmentRows, latestCloseBeforeRun.week_start, currentWeekStart);
+      const dBefore = Math.max(0, (latestCloseBeforeRun.outgoing_debt_cents ?? 0) - cuts - pays + adjs);
+      const bCurrent = weekPolicy(currentWeekStart).B;
+      const allRule = !debtRuleMissing && debtRule?.mode === 'all';
+      const pBefore = debtRuleMissing ? dBefore : debtRulePayment(debtRule, bCurrent, dBefore);
+      const payBefore = computeWeek({ B: bCurrent, T: 0, D: dBefore, C: 0, P: pBefore, ...(allRule ? { uncappedDebtPayment: true } : {}) }).debtPayment;
+      return { bCurrent, allRule, dBefore, payBefore, cuts, pays, adjs, lastWs: latestCloseBeforeRun.week_start };
+    })();
+    // Recomputed closed weeks whose totals changed because a
+    // transaction arrived after the week first closed. One entry
+    // per changed week; several late transactions in one week
+    // share that week's entry (no per-transaction spam).
+    const lateChanges: { ws: string; oldDebt: number; newDebt: number; oldSurplus: number; newSurplus: number; late: any[] }[] = [];
+
     let weeksClosed = 0, releasesDone = 0, heldLegacy = 0;
     const closedWeekStarts: string[] = [];
     const unlinkedExcessByWeek: { week_start: string; unlinked_excess_cents: number }[] = [];
@@ -937,6 +968,28 @@ Deno.serve(async (req) => {
         debt_payment_cents: P,
         created_at: existingClose?.created_at ?? new Date().toISOString(),
       });
+      // Late-charge notice (Dec 6, 2026): a RECOMPUTE of a week
+      // that already had a close row changed its totals. Only a
+      // newly arrived transaction counts — a change with no late
+      // transaction (e.g. a user exclusion, a rule change) is
+      // something the owner did knowingly, not a silent arrival,
+      // so it creates no notice. Locked weeks never recompute
+      // (they `continue` above), so they can never land here.
+      if (existingClose) {
+        const oldDebt = existingClose.outgoing_debt_cents ?? 0;
+        const oldSurplus = existingClose.surplus_cents ?? 0;
+        if (outgoingStored !== oldDebt || fundBoundSurplus !== oldSurplus) {
+          const closeCreatedAt = existingClose.created_at ? new Date(existingClose.created_at).getTime() : 0;
+          const late = txns.filter((t: any) =>
+            weekStartOf(t.date) === ws
+            && t.created_at && new Date(t.created_at).getTime() > closeCreatedAt
+            && t.state !== 'reversed' && t.excluded !== true
+            && (t.kind === 'charge' || t.kind === 'fund_charge' || t.kind === 'refund'));
+          if (late.length > 0) {
+            lateChanges.push({ ws, oldDebt, newDebt: outgoingStored, oldSurplus, newSurplus: fundBoundSurplus, late });
+          }
+        }
+      }
       // Surplus-to-debt payment ledger (build 29): one 'surplus'
       // row per week. A partial unique index on (household_id,
       // week_start) WHERE source = 'surplus' keeps re-runs
@@ -1190,6 +1243,62 @@ Deno.serve(async (req) => {
     // Persist release-driven shortfall before restoration, so a
     // restoration failure never loses the release shortfall.
     await persistShortfall();
+
+    // Late-charge notices (Dec 6, 2026): record one notice per
+    // recomputed week whose totals changed because a transaction
+    // arrived after the week first closed. The notice carries the
+    // week's before/after (overspend + surplus), the late
+    // transactions, and the effect on THIS week's debt payment
+    // (before/after) — so the app can show what arrived, where it
+    // landed, and how the allowance moved. The payment after uses
+    // the latest close's UPDATED outgoing debt (the recompute's
+    // propagated effect); the payment before uses the stored one.
+    // A recompute that changed nothing creates no notice, and the
+    // partial unique index makes a repeat detection of the same
+    // resulting state a no-op (23505 ignored, like restoration
+    // entries). This is visibility only — no accounting changes.
+    if (lateChanges.length > 0 && lateNoticeBefore) {
+      const lastAfter = closeByWeek.get(lateNoticeBefore.lastWs);
+      const dAfter = Math.max(0, (lastAfter?.outgoing_debt_cents ?? 0) - lateNoticeBefore.cuts - lateNoticeBefore.pays + lateNoticeBefore.adjs);
+      const pAfterRaw = debtRuleMissing ? dAfter : debtRulePayment(debtRule, lateNoticeBefore.bCurrent, dAfter);
+      const payAfter = computeWeek({ B: lateNoticeBefore.bCurrent, T: 0, D: dAfter, C: 0, P: pAfterRaw, ...(lateNoticeBefore.allRule ? { uncappedDebtPayment: true } : {}) }).debtPayment;
+      const isUniqueViolation = (e: any) => e?.code === '23505';
+      const fmtMoney = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+      for (const ch of lateChanges) {
+        const lateSummary = ch.late.map((t: any) => ({
+          id: t.id,
+          merchant: t.merchant ?? '',
+          amount_cents: t.amount_cents ?? 0,
+          date: t.date,
+          kind: t.kind,
+        }));
+        const ins = await supabaseAdmin.from('late_charge_notices').insert({
+          household_id: householdId, week_start: ch.ws,
+          old_outgoing_debt_cents: ch.oldDebt, new_outgoing_debt_cents: ch.newDebt,
+          old_surplus_cents: ch.oldSurplus, new_surplus_cents: ch.newSurplus,
+          debt_payment_before_cents: lateNoticeBefore.payBefore, debt_payment_after_cents: payAfter,
+          late_charges: lateSummary,
+        });
+        if (ins.error && !isUniqueViolation(ins.error)) {
+          check(ins, 'late_charge_notices insert');
+        }
+        if (!ins.error) {
+          const names = ch.late.map((t: any) => `${fmtMoney(Math.abs(t.amount_cents ?? 0))} ${((t.merchant ?? '').trim() || 'charge')} (${t.date})`).join(', ');
+          const debtPart = ch.newDebt !== ch.oldDebt
+            ? `overspend ${fmtMoney(ch.oldDebt)} → ${fmtMoney(ch.newDebt)}`
+            : null;
+          const surplusPart = ch.newSurplus !== ch.oldSurplus
+            ? `surplus ${fmtMoney(ch.oldSurplus)} → ${fmtMoney(ch.newSurplus)}`
+            : null;
+          const changed = [debtPart, surplusPart].filter(Boolean).join(', ');
+          check(await supabaseAdmin.from('audit_log').insert({
+            household_id: householdId, actor: user.id, actor_name: 'admin',
+            action: 'Late charge changed a closed week',
+            detail: `Late arrival${ch.late.length > 1 ? 's' : ''} (${names}) changed week ${ch.ws}: ${changed}.`,
+          }), 'audit_log late charge notice insert');
+        }
+      }
+    }
 
     // ---- Restoration phase (post-walk; see header on failure) ----
     let restorations = 0, heldCreated = 0;
