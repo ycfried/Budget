@@ -1447,7 +1447,7 @@ async function upsertPlaidTx(
   // never auto-merged. Best-effort: never fails the sync.
   await flagLookalikes(supabaseAdmin, householdId, {
     id: inserted.id, merchant: displayMerchant, date, amount_cents: signed,
-    card_suffix: suffix, source: 'plaid', created_at: inserted.created_at,
+    card_suffix: suffix, source: 'plaid', created_at: inserted.created_at, state,
   });
   // P2P review queue (owner, Nov 30, 2026): a new row that looks
   // like a person-to-person transfer is flagged once for a human
