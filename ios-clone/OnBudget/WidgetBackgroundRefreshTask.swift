@@ -79,7 +79,14 @@ enum WidgetBackgroundRefreshTask {
             Task { @MainActor in completer.complete(success: false) }
         }
         Task {
-            let ok = await WidgetSnapshotRefresher.refreshSnapshot()
+            // Dec 6, 2026 — broken widget: refreshSnapshot() returns
+            // the fetched snapshot IN MEMORY (nil when the fetch
+            // failed). The old Bool return forced every caller to
+            // re-read the App Group, so a fetch that succeeded but
+            // whose suite write did not round-trip still looked like
+            // a failure.
+            let snapshot = await WidgetSnapshotRefresher.refreshSnapshot()
+            let ok = snapshot != nil
             if ok {
                 WidgetCenter.shared.reloadAllTimelines()
             }

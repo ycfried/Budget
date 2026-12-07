@@ -24,7 +24,7 @@
 // (a rename does not change the numbers, and the names are already
 // pushed there on rename). When there is no session / no household
 // id / the fetch fails (signed out, token expired, offline), it
-// returns false and writes nothing — the widget keeps showing its
+// returns nil and writes nothing — the widget keeps showing its
 // last-known numbers with the stale dot, never a blank.
 //
 // Background refresh (build 43, owner Nov 17, 2026): the widget
@@ -61,13 +61,18 @@ public enum WidgetBackgroundRefresh {
 }
 
 /// Fetches fresh dashboard numbers and writes a new widget snapshot.
-/// Returns false when there was nothing fresh to write (no session /
-/// no household / fetch failed) — the caller reloads nothing in
-/// that case and the last snapshot stands.
+/// Returns the fetched snapshot, or nil when there was nothing fresh
+/// to write (no session / no household / fetch failed) — the caller
+/// reloads nothing in that case and the last snapshot stands.
+/// The snapshot is returned IN MEMORY, not just written to the App
+/// Group: the caller builds its timeline from this value, so a fetch
+/// that succeeds still shows numbers even if the App Group write
+/// does not round-trip (Dec 6, 2026 — broken widget: the old Bool
+/// return forced every caller to re-read the suite, and a suite that
+/// silently drops the write left the timeline with nil).
 public enum WidgetSnapshotRefresher {
     @discardableResult
-    public static func refreshSnapshot() async -> Bool {
-        guard let householdId = WidgetSnapshotStore.readHouseholdId() else { return false }
+    public static func refreshSnapshot() async -> WidgetSnapshot? {
         // The session in the shared App Group Keychain item (build
         // 64, audit F-17): the app's default store IS this item, and
         // when Face ID unlock is on the mirror keeps it in sync —
@@ -75,15 +80,31 @@ public enum WidgetSnapshotRefresher {
         // writes. No session → signed out (or the app has never
         // saved one) → nothing fresh to fetch.
         let store = KeychainSessionStore()
-        guard store.load() != nil else { return false }
+        guard let session = store.load() else { return nil }
         // Build 51 (widget refresh): this client must NOT clear the
         // persisted session on a refused refresh. It shares the App
         // Group Keychain item with the app — clearing here would
         // delete the app's session too and stick the widget until
         // the app is opened again. A refused refresh still fails
-        // this fetch (false), but the shared item survives for a
+        // this fetch (nil), but the shared item survives for a
         // later tap / background run.
         let client = SupabaseClient(store: store, clearsSessionOnRefusedRefresh: false)
+        // Household id: the App Group key first (written by the app
+        // on every Home load). When it is absent — never written, or
+        // the suite is not shared — resolve the household from the
+        // server via the session instead of failing: one household
+        // per person, so the membership row is the household. The
+        // resolved id is remembered in the suite for next time
+        // (best-effort; a nil suite drops it silently).
+        let householdId: UUID
+        if let stored = WidgetSnapshotStore.readHouseholdId() {
+            householdId = stored
+        } else {
+            guard let membership = try? await client.postgrest.loadMembership(userId: session.user.id),
+                  let resolved = membership?.householdId else { return nil }
+            householdId = resolved
+            WidgetSnapshotStore.writeHouseholdId(householdId)
+        }
         do {
             let week = try await client.functions.computeWeek(householdId: householdId)
             async let income = client.postgrest.activeCharityIncome(householdId: householdId)
@@ -150,7 +171,7 @@ public enum WidgetSnapshotRefresher {
             // (a rename pushes them there immediately, and a Home
             // refresh rewrites them) — a sync must not drop them.
             let fundNames = WidgetSnapshotStore.read()?.fundNames
-            WidgetSnapshotStore.write(WidgetSnapshot(
+            let snapshot = WidgetSnapshot(
                 weekStart: week.weekStart,
                 availableCents: week.availableCents,
                 charityRemainingCents: committed - givenTotal - pendingTotal,
@@ -159,10 +180,15 @@ public enum WidgetSnapshotRefresher {
                 charityCommittedCents: committed,
                 fundNames: fundNames,
                 computedAt: Date()
-            ))
-            return true
+            )
+            // Best-effort write to the App Group (a nil suite drops
+            // it silently); the snapshot is returned in memory
+            // regardless, so the timeline does not depend on the
+            // write round-tripping.
+            WidgetSnapshotStore.write(snapshot)
+            return snapshot
         } catch {
-            return false
+            return nil
         }
     }
 
@@ -183,15 +209,22 @@ public enum WidgetSnapshotRefresher {
     /// empty state), which is the correct behaviour for a signed-out
     /// user. A stored snapshot is returned as-is — no fetch, no
     /// extra work, so a healthy widget never pays for a network
-    /// call on a timeline rebuild. `defaults` is injectable so
-    /// tests can use a throwaway suite for the read; the fetch
-    /// itself always uses the real App Group store (it is the only
-    /// store the session and household id live in).
-    public static func snapshotAllowingRefresh(from defaults: UserDefaults? = nil) async -> WidgetSnapshot? {
+    /// call on a timeline rebuild. The fetched snapshot is returned
+    /// IN MEMORY (Dec 6, 2026 — root-cause fix): the old code
+    /// re-read the suite after fetching, so a fetch that succeeded
+    /// but whose suite write did not round-trip still returned nil.
+    /// `defaults` is injectable so tests can use a throwaway suite
+    /// for the read; the fetch itself always uses the real App Group
+    /// store (it is the only store the session and household id live
+    /// in). `refresh` is injectable so tests can stub the fetch; the
+    /// Provider passes none (the real fetch).
+    public static func snapshotAllowingRefresh(
+        from defaults: UserDefaults? = nil,
+        refresh: (() async -> WidgetSnapshot?)? = nil
+    ) async -> WidgetSnapshot? {
         if let existing = WidgetSnapshotStore.read(from: defaults) {
             return existing
         }
-        _ = await refreshSnapshot()
-        return WidgetSnapshotStore.read(from: defaults)
+        return await (refresh?() ?? refreshSnapshot())
     }
 }

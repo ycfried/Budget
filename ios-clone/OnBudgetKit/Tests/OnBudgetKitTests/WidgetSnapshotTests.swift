@@ -368,6 +368,64 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertNil(WidgetSnapshotStore.read(from: testDefaults))
     }
 
+    func testSnapshotAllowingRefreshReturnsFetchedSnapshotInMemory() async {
+        // Dec 6, 2026 — broken widget: the old code fetched fresh
+        // numbers and then RE-READ the suite, so a fetch that
+        // succeeded but whose suite write did not round-trip still
+        // returned nil and the timeline stayed on the placeholder.
+        // The fetched snapshot is now returned IN MEMORY: the stub
+        // below returns numbers WITHOUT writing them to the suite,
+        // and the result must still be those numbers.
+        let fetched = WidgetSnapshot(
+            weekStart: "2026-12-06",
+            availableCents: 37041,
+            charityRemainingCents: 30478,
+            spentCents: 2564,
+            computedAt: Date()
+        )
+        XCTAssertNil(WidgetSnapshotStore.read(from: testDefaults))
+        let result = await WidgetSnapshotRefresher.snapshotAllowingRefresh(from: testDefaults) { fetched }
+        XCTAssertEqual(result, fetched)
+        // The stub wrote nothing to the suite — the result came from
+        // memory, not from a re-read.
+        XCTAssertNil(WidgetSnapshotStore.read(from: testDefaults))
+    }
+
+    func testSnapshotAllowingRefreshReturnsNilWhenFetchFails() async {
+        // No stored snapshot and the fetch fails (signed out,
+        // offline): nil, nothing written — the timeline falls back
+        // to the empty state, never a crash and never invented
+        // numbers.
+        XCTAssertNil(WidgetSnapshotStore.read(from: testDefaults))
+        let result = await WidgetSnapshotRefresher.snapshotAllowingRefresh(from: testDefaults) { nil }
+        XCTAssertNil(result)
+        XCTAssertNil(WidgetSnapshotStore.read(from: testDefaults))
+    }
+
+    func testSnapshotAllowingRefreshPrefersStoredSnapshotOverFetch() async {
+        // A stored snapshot is returned as-is — the fetch is never
+        // attempted, so a healthy widget never pays for a network
+        // call on a timeline rebuild. The stub would return different
+        // numbers (99999); the result must be the stored 37000.
+        let stored = WidgetSnapshot(
+            weekStart: "2026-11-08",
+            availableCents: 37000,
+            charityRemainingCents: 4200,
+            spentCents: 3000,
+            computedAt: Date()
+        )
+        WidgetSnapshotStore.write(stored, to: testDefaults)
+        let result = await WidgetSnapshotRefresher.snapshotAllowingRefresh(from: testDefaults) {
+            WidgetSnapshot(
+                weekStart: "2026-12-06",
+                availableCents: 99999,
+                charityRemainingCents: 0,
+                computedAt: Date()
+            )
+        }
+        XCTAssertEqual(result, stored)
+    }
+
     // MARK: - Write from loaded Home data (Dec 6, 2026 — widget hardening)
 
     // Home used to write the snapshot ONLY at the end of a full refresh; Home appearing
