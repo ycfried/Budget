@@ -74,11 +74,12 @@ public struct ReviewView: View {
     /// the tab.
     @State private var decidedRuleConflictsExpanded = false
     @State private var decidedRuleConflictsShownCount = 20
-    /// Linked Refunds starts EXPANDED (owner, Dec 2, 2026 —
-    /// Review tabs): the list is the reason the Decided tab
-    /// exists — the owner asked to SEE the linked refunds, so the
-    /// rows show at once, first 20 + Show More like the other
-    /// decided lists.
+    /// Linked Refunds starts COLLAPSED (owner, Dec 7, 2026):
+    /// same pattern as Resolved Duplicates and Decided Rule
+    /// Conflicts — the list dominated the Decided tab. (It
+    /// started expanded on Dec 2, when the owner asked to SEE
+    /// the linked refunds.)
+    @State private var linkedRefundsExpanded = false
     @State private var linkedRefundsShownCount = 20
 
     public init(viewModel: FundsViewModel, tab: ReviewTab = .pending) {
@@ -999,42 +1000,78 @@ public struct ReviewView: View {
     /// refund with the purchase it is linked to, and an Unlink
     /// action on each row (the existing `unlink_refund` RPC — the
     /// server refuses when the refund already restored a week, and
-    /// that refusal surfaces as a red toast). Expanded by default,
-    /// unlike the other decided sections: this list is the reason
-    /// the Decided tab exists. First 20 + Show More, newest refund
-    /// first.
+    /// that refusal surfaces as a red toast). Collapsed by
+    /// default (owner, Dec 7, 2026): same pattern as Resolved
+    /// Duplicates and Decided Rule Conflicts — tap the header to
+    /// expand, INSTANT, no animation. First 20 + Show More,
+    /// newest refund first.
     private var linkedRefundsSection: some View {
-        ReviewSectionCard(
-            icon: "link",
-            title: "Linked Refunds",
-            count: viewModel.linkedRefunds.count
-        ) {
-            if let error = viewModel.refundLinksError {
-                FundsErrorBox(error)
-            } else if viewModel.linkedRefunds.isEmpty {
-                FundsMuted("No refunds linked to a purchase yet.")
-            } else {
-                let shown = Array(viewModel.linkedRefunds.prefix(linkedRefundsShownCount))
-                if viewModel.linkedRefunds.count > shown.count {
-                    FundsMuted("Showing the first \(shown.count) of \(viewModel.linkedRefunds.count) linked refunds.")
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                linkedRefundsExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "link")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                    Text("Linked Refunds")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Spacer()
+                    Text("\(viewModel.linkedRefunds.count) linked")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                        .rotationEffect(.degrees(linkedRefundsExpanded ? 180 : 0))
                 }
-                ForEach(shown) { linked in
-                    LinkedRefundRow(
-                        linked: linked,
-                        isBusy: viewModel.busyAction == "unlink-\(linked.refund.id.uuidString)",
-                        onUnlink: { Task { await viewModel.unlinkLinkedRefund(linked) } }
-                    )
-                    if linked.id != shown.last?.id {
-                        Divider()
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // Same as Resolved Duplicates: the subtitle is visible
+            // while collapsed (the default), so the section says
+            // what is behind it without opening it.
+            if !linkedRefundsExpanded {
+                FundsMuted(viewModel.linkedRefunds.isEmpty
+                    ? "No refunds linked to a purchase yet."
+                    : "Tap to see the linked refunds.")
+            }
+            if linkedRefundsExpanded {
+                if let error = viewModel.refundLinksError {
+                    FundsErrorBox(error)
+                } else if viewModel.linkedRefunds.isEmpty {
+                    FundsMuted("No refunds linked to a purchase yet.")
+                } else {
+                    let shown = Array(viewModel.linkedRefunds.prefix(linkedRefundsShownCount))
+                    if viewModel.linkedRefunds.count > shown.count {
+                        FundsMuted("Showing the first \(shown.count) of \(viewModel.linkedRefunds.count) linked refunds.")
                     }
-                }
-                if viewModel.linkedRefunds.count > shown.count {
-                    FundsSmallTertiaryButton("Show More") {
-                        linkedRefundsShownCount += 20
+                    ForEach(shown) { linked in
+                        LinkedRefundRow(
+                            linked: linked,
+                            isBusy: viewModel.busyAction == "unlink-\(linked.refund.id.uuidString)",
+                            onUnlink: { Task { await viewModel.unlinkLinkedRefund(linked) } }
+                        )
+                        if linked.id != shown.last?.id {
+                            Divider()
+                        }
+                    }
+                    if viewModel.linkedRefunds.count > shown.count {
+                        FundsSmallTertiaryButton("Show More") {
+                            linkedRefundsShownCount += 20
+                        }
                     }
                 }
             }
         }
+        .padding(14)
+        .background(DesignTokens.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
     }
 
 }
