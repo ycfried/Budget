@@ -1639,6 +1639,21 @@ public struct PostgrestClient {
         ))
     }
 
+    /// Undismissed late-charge notices, newest first, max 10
+    /// (server/late-charge-notice): a transaction arrived after a
+    /// week first closed and the recompute moved that week's
+    /// totals. Best-effort on Home — a failed fetch leaves no
+    /// banner rather than failing Home.
+    public func lateChargeNotices(householdId: UUID) async throws -> [LateChargeNotice] {
+        try await fetch(PostgrestQuery(
+            table: "late_charge_notices",
+            columns: "id,household_id,week_start,old_outgoing_debt_cents,new_outgoing_debt_cents,old_surplus_cents,new_surplus_cents,debt_payment_before_cents,debt_payment_after_cents,late_charges,created_at,dismissed_at",
+            filters: [.householdId(householdId), .isNull("dismissed_at", true)],
+            orders: [PostgrestOrder("created_at", ascending: false)],
+            limit: 10
+        ))
+    }
+
     /// Restoration entries, newest first, max 100 (live.js:1817-1819).
     public func restorationEntries(householdId: UUID) async throws -> [RestorationEntry] {
         try await fetch(PostgrestQuery(

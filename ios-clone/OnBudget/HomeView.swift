@@ -135,6 +135,14 @@ public final class HomeViewModel: ObservableObject {
     /// nothing is broken (or the fetch failed — a failed fetch leaves
     /// no banner rather than failing Home).
     @Published public var gmailErrorMessage: String?
+    /// Undismissed late-charge notices (Dec 6, 2026 — the McKenzie
+    /// charge arrived after the Nov 29 week closed and moved the
+    /// past overspend and the allowance with no signal at all):
+    /// a transaction landed in a closed week and the recompute
+    /// changed that week's totals. Best-effort, like the Gmail
+    /// banner — a failed fetch leaves the previous list, never
+    /// fails Home. Newest first; the banner shows the first.
+    @Published public var lateChargeNotices: [LateChargeNotice] = []
     /// Active event spending funds (owner, Nov 29, 2026 — a fund
     /// must pop up on Home as soon as it exists, like on Funds).
     /// Best-effort, like the Plaid map: a failed fetch leaves the
@@ -463,6 +471,12 @@ public final class HomeViewModel: ObservableObject {
         }
         let merchantAliasesTask = Task<[MerchantAlias]?, Never> {
             try? await client.postgrest.merchantAliases(householdId: householdId)
+        }
+        // Late-charge notices (Dec 6, 2026): best-effort like the
+        // merchant names — a failed fetch leaves the previous
+        // list, never fails Home.
+        let lateChargeNoticesTask = Task<[LateChargeNotice]?, Never> {
+            try? await client.postgrest.lateChargeNotices(householdId: householdId)
         }
         let splitCharityTask = Task<(given: Int, pending: Int), Never> {
             do {
@@ -820,6 +834,14 @@ public final class HomeViewModel: ObservableObject {
         // real error connection, never on a load failure.
         gmailErrorMessage = GmailErrorBanner.message(for: gmailConnections ?? [])
 
+        // Late-charge notices (Dec 6, 2026): best-effort — a
+        // failed fetch leaves the previous list, never fails Home.
+        // The banner only ever appears on a real notice, never on
+        // a load failure.
+        if let notices = await lateChargeNoticesTask.value {
+            lateChargeNotices = notices
+        }
+
         // Active event funds (owner, Nov 29, 2026): best-effort —
         // a failed fetch leaves the previous list, never fails
         // Home. A fund that ended (or passed its end date) drops
@@ -880,6 +902,24 @@ public final class HomeViewModel: ObservableObject {
         // refreshes Home too, so a sync updates the widget as well.
         writeWidgetSnapshotIfLoaded()
         Self.logReady("revealed", loadStart: loadStart)
+    }
+
+    // MARK: - Late-charge notices
+
+    /// Dismiss a late-charge notice (Dec 6, 2026): the notice
+    /// leaves at once; a failure brings it back with a RED toast
+    /// (the Funds dismissSuggestion pattern). Dismissing only
+    /// hides the notification — the money is untouched, and the
+    /// transaction itself stays where it is.
+    public func dismissLateChargeNotice(_ notice: LateChargeNotice) async {
+        guard let index = lateChargeNotices.firstIndex(of: notice) else { return }
+        lateChargeNotices.remove(at: index)
+        do {
+            try await client.rpcs.dismissLateChargeNotice(pNoticeId: notice.id)
+        } catch {
+            lateChargeNotices.insert(notice, at: index)
+            appState.showToast("Could not dismiss the notice. Try again.", kind: .error)
+        }
     }
 
 
@@ -3732,6 +3772,62 @@ private struct HomeCardSkeletonBody: View {
             // carries the Reconnect button. The banner only ever
             // appears on a real error connection, never on a load
             // failure, and it sits above both Home layouts.
+            // Dec 6, 2026 (the McKenzie charge): when a charge
+            // arrived after its week closed and moved the past
+            // overspend and this week's allowance, Home says so
+            // out loud too — what arrived, where it landed, and
+            // how the numbers moved. Brand-blue info style, not
+            // error red: nothing failed, a charge just arrived
+            // late. Tap jumps to the charge (so it can be
+            // excluded if it is a mistake); X dismisses the
+            // notice. Only the newest undismissed notice shows;
+            // one notice per late-charge event, never one per
+            // transaction.
+            if let notice = viewModel.lateChargeNotices.first {
+                let currentAvailable: Int? = {
+                    if case .loaded(let result) = viewModel.week { return result.availableCents }
+                    return nil
+                }()
+                HStack(alignment: .top, spacing: 8) {
+                    Button {
+                        if let charge = notice.firstCharge {
+                            appState.jumpToTransaction(charge.id)
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(notice.bannerTitle)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(DesignTokens.primary)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(notice.bannerDetail(currentAvailableCents: currentAvailable))
+                                .font(.system(size: 13))
+                                .foregroundStyle(DesignTokens.ink)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(notice.bannerTitle). \(notice.bannerDetail(currentAvailableCents: currentAvailable)). Tap to view the transaction.")
+                    Button {
+                        Task { await viewModel.dismissLateChargeNotice(notice) }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss this notice.")
+                }
+                .padding(12)
+                .background(DesignTokens.infoBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
             if let gmailError = viewModel.gmailErrorMessage {
                 Button {
                     appState.showSettings = true
