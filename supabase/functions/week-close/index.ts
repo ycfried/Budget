@@ -165,9 +165,10 @@ Deno.serve(async (req) => {
       .eq('id', householdId)
       .single();
     if (hhErr || !household) return json({ error: 'household not found' }, 404);
-    // Weekly set-aside, Model B (owner, Dec 3, 2026 — set-aside redesign):
-    // the set-aside is the WEEKLY TARGET going to Extra Spending; manual
-    // "Add from Allowance" transfers count toward it. The amount + mode in
+    // Weekly set-aside (owner, Dec 3, 2026 — set-aside redesign, as
+    // reversed Dec 7, 2026): the set-aside is the WEEKLY TARGET going
+    // to Extra Spending; manual "Add from Allowance" transfers are
+    // ADDITIONAL to it. The amount + mode in
     // effect when a week STARTED is locked for that whole week
     // (set_aside_week_snapshots); a mid-week change only affects the NEXT
     // week. A snapshot row's absence (pre-redesign week) falls back to the
@@ -433,10 +434,12 @@ Deno.serve(async (req) => {
         allowanceOutByWeek.set(p.week_start, (allowanceOutByWeek.get(p.week_start) ?? 0) + p.amount_cents);
       }
     }
-    // Model B split (Dec 3, 2026): only the fund transfers count toward
-    // the set-aside target. A manual debt payment from the allowance goes
-    // to the debt fund, never to Extra Spending.
-    const fundTransferByWeek = new Map<string, number>();
+    // Dec 7, 2026: manual transfers are ADDITIONAL to the set-aside
+    // target (owner reversal of Model B) — they are netted from the
+    // surplus here via allowanceOutByWeek, and the top-up below is
+    // the FULL target, never reduced by them. A manual debt payment
+    // from the allowance goes to the debt fund, never to Extra
+    // Spending.
     const allowTrRes = await supabase
       .from('fund_ledger')
       .select('week_start, amount_cents')
@@ -445,7 +448,6 @@ Deno.serve(async (req) => {
     if (!allowTrRes.error) {
       for (const r of (allowTrRes.data ?? [])) {
         allowanceOutByWeek.set(r.week_start, (allowanceOutByWeek.get(r.week_start) ?? 0) + r.amount_cents);
-        fundTransferByWeek.set(r.week_start, (fundTransferByWeek.get(r.week_start) ?? 0) + r.amount_cents);
       }
     }
 
@@ -930,23 +932,26 @@ Deno.serve(async (req) => {
       // P is computed from the ORIGINAL B and is unaffected by R.
       const result = computeWeek({ B, T, R: returnsSum(ws), D: Dws, C: Math.max(0, Cnet), P, ...(!debtRuleMissing && debtRule?.mode === 'all' ? { uncappedDebtPayment: true } : {}) });
 
-      // Weekly set-aside, Model B (owner, Dec 3, 2026 — §3.9 as redesigned):
-      // the set-aside is the first slice of the week's budget, so the week's
-      // surplus is computed from the allowance NET of it — the same dollar
-      // is never credited twice. Only the week whose close opens the CURRENT
-      // week is netted: older weeks in a catch-up run are history (their
-      // surpluses were already released). The amount netted is the TOP-UP
-      // for the new week — max(0, set-aside - manual transfers already made
-      // to the fund this week) — because a manual transfer already put that
-      // money in the fund, so the surplus only funds the remainder. The
-      // set-aside + mode come from the new week's snapshot (locked when the
-      // week opened), never the live values. When the week overspent,
-      // earnedSurplus is already 0, so the netting changes nothing and the
-      // set-aside credit below still stands (see there).
+      // Weekly set-aside (owner, Dec 3, 2026 — §3.9 as redesigned,
+      // as reversed Dec 7, 2026): the set-aside is the first slice
+      // of the week's budget, so the week's surplus is computed from
+      // the allowance NET of it — the same dollar is never credited
+      // twice. Only the week whose close opens the CURRENT week is
+      // netted: older weeks in a catch-up run are history (their
+      // surpluses were already released). The amount netted is the
+      // TOP-UP for the new week — the FULL target when the mode is
+      // on. Manual transfers are ADDITIONAL to the target (owner,
+      // Dec 7, 2026), so they are netted separately below via
+      // allowanceOutByWeek, never subtracted from the top-up. The
+      // set-aside + mode come from the new week's snapshot (locked
+      // when the week opened), never the live values. When the week
+      // overspent, earnedSurplus is already 0, so the netting
+      // changes nothing and the set-aside credit below still stands
+      // (see there).
       const opensCurrentWeek = addDays(ws, 7) === currentWeekStart;
       const currentSetAside = setAsideForWeek(currentWeekStart);
       const currentTopUp = currentSetAside.mode === 'on'
-        ? Math.max(0, currentSetAside.amount - (fundTransferByWeek.get(currentWeekStart) ?? 0))
+        ? currentSetAside.amount
         : 0;
       const earnedAfterSetAside = opensCurrentWeek
         ? Math.max(0, result.earnedSurplus - currentTopUp)
@@ -1078,22 +1083,22 @@ Deno.serve(async (req) => {
             'debt_payments surplus delete');
         }
       }
-      // Weekly set-aside credit, Model B (owner, Dec 3, 2026 — §3.9 as
-      // redesigned): when this close opens the current week, the fund
-      // holds the week's set-aside TARGET — manual transfers plus the
-      // top-up — so it is available to tag against during the new week.
-      // RECONCILED on every run, not insert-once: a manual transfer made
-      // after the week opened shrinks the top-up (the transfer already
-      // put that money in the fund), so the credit row is updated down
-      // to max(0, set-aside - transfers); a transfer reversed (or a
-      // set-aside raised for a later week) grows it back. The row is
-      // keyed by (household, kind 'set_aside', week_start), so the same
-      // week is never credited twice — the total for the week is always
-      // max(set-aside, transfers), never the sum. When the mode is off
-      // there is no credit (top-up 0). The credit stands even when the
-      // week overspent (surplus $0 above): it was the week's budget
-      // allocation, and the surplus was already net of it, so the same
-      // dollar is never credited twice.
+      // Weekly set-aside credit (owner, Dec 3, 2026 — §3.9 as
+      // redesigned, as reversed Dec 7, 2026): when this close opens
+      // the current week, the fund holds the week's set-aside TARGET
+      // as the credit — manual transfers are ADDITIONAL to it, so
+      // the fund holds target + transfers for the week, and the
+      // credit is available to tag against during the new week.
+      // RECONCILED on every run, not insert-once: the credit row is
+      // SET to the full target (or 0 when the mode is off). A
+      // transfer made after the week opened no longer shrinks it;
+      // a set-aside raised for a later week grows it back. The row
+      // is keyed by (household, kind 'set_aside', week_start), so
+      // the same week is never credited twice. When the mode is off
+      // there is no credit (top-up 0). The credit stands even when
+      // the week overspent (surplus $0 above): it was the week's
+      // budget allocation, and the surplus was already net of it, so
+      // the same dollar is never credited twice.
       // Edge: if purchases were already tagged against a higher cap and
       // the credit shrinks, the remaining cap can go negative — the tag
       // guard then refuses NEW tags, and existing tags stay. Honest, and
@@ -1123,7 +1128,7 @@ Deno.serve(async (req) => {
           check(await supabaseAdmin.from('audit_log').insert({
             household_id: householdId, actor: user.id, actor_name: 'admin',
             action: 'Weekly set-aside adjusted',
-            detail: `Weekly set-aside for week ${currentWeekStart} adjusted${setAsideRow.old_amount_cents != null ? ` from ${setAsideRow.old_amount_cents} cents` : ''} to ${currentTopUp} cents (manual transfers count toward the weekly target).`,
+            detail: `Weekly set-aside for week ${currentWeekStart} adjusted${setAsideRow.old_amount_cents != null ? ` from ${setAsideRow.old_amount_cents} cents` : ''} to ${currentTopUp} cents (manual transfers are additional to the weekly target).`,
           }), 'audit_log insert');
         }
       }
