@@ -583,13 +583,20 @@ public struct AppShellView: View {
                     // Build 69 (owner, Nov 24, 2026): Sign Out sits
                     // right under Settings with nothing between
                     // them — too easy to tap by accident. A divider
-                    // separates it, and it keeps its destructive
-                    // red (#dc2626, not the system role red).
+                    // separates it.
+                    // Dec 7, 2026 (owner: "Sign out should be
+                    // red"): the old `.foregroundStyle(errorText)`
+                    // on this Button rendered BLACK — a native Menu
+                    // item ignores foregroundStyle, so the #dc2626
+                    // never showed. `role: .destructive` is the only
+                    // way a Menu item renders red (system red, not
+                    // exactly #dc2626 — a platform limit, not a
+                    // choice; the in-app Sign Out button still uses
+                    // FundsDangerButton #dc2626).
                     Divider()
-                    Button("Sign Out") {
+                    Button("Sign Out", role: .destructive) {
                         Task { await appState.signOut() }
                     }
-                    .foregroundStyle(DesignTokens.errorText)
                 } label: {
                     Image(systemName: "person.circle")
                         .font(.system(size: 28))
