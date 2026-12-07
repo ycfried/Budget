@@ -100,9 +100,11 @@ public enum WidgetSnapshotRefresher {
         if let stored = WidgetSnapshotStore.readHouseholdId() {
             householdId = stored
         } else {
-            guard let membership = try? await client.postgrest.loadMembership(userId: session.user.id),
-                  let resolved = membership?.householdId else { return nil }
-            householdId = resolved
+            // loadMembership returns nil when there is no row (and
+            // try? flattens that with a thrown error) — either way
+            // there is no household to fetch for.
+            guard let membership = try? await client.postgrest.loadMembership(userId: session.user.id) else { return nil }
+            householdId = membership.householdId
             WidgetSnapshotStore.writeHouseholdId(householdId)
         }
         do {
@@ -225,6 +227,11 @@ public enum WidgetSnapshotRefresher {
         if let existing = WidgetSnapshotStore.read(from: defaults) {
             return existing
         }
-        return await (refresh?() ?? refreshSnapshot())
+        // No ?? here: an async call is not allowed in the
+        // nil-coalescing autoclosure.
+        if let refresh {
+            return await refresh()
+        }
+        return await refreshSnapshot()
     }
 }
