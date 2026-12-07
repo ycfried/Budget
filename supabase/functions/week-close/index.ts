@@ -296,7 +296,7 @@ Deno.serve(async (req) => {
     let closes: any[] = [];
     const closesRes = await supabase
       .from('week_closes')
-      .select('week_start, surplus_cents, outgoing_debt_cents, late_adjustment_cents, base_allowance_cents, temp_increase_cents, debt_payment_cents, created_at')
+      .select('week_start, surplus_cents, outgoing_debt_cents, late_adjustment_cents, base_allowance_cents, temp_increase_cents, debt_payment_cents, created_at, updated_at')
       .eq('household_id', householdId);
     if (closesRes.error) {
       const retry = await supabase
@@ -985,6 +985,7 @@ Deno.serve(async (req) => {
         temp_increase_cents: T,
         late_adjustment_cents: lateWs,
         debt_payment_cents: P,
+        updated_at: new Date().toISOString(),
       });
       closeByWeek.set(ws, {
         week_start: ws, surplus_cents: fundBoundSurplus,
@@ -1000,16 +1001,32 @@ Deno.serve(async (req) => {
       // something the owner did knowingly, not a silent arrival,
       // so it creates no notice. Locked weeks never recompute
       // (they `continue` above), so they can never land here.
+      // Attribution fix (Dec 6, 2026): "late" is measured against
+      // the stored close's LAST RECOMPUTE (updated_at), not its
+      // first creation (created_at). The baseline being compared
+      // is the stored close — the latest recompute — which already
+      // includes every transaction that existed when it ran. A
+      // transaction created after the first close but before that
+      // recompute is already in the baseline, so it cannot explain
+      // a change vs the baseline; listing it misattributes a
+      // user-caused change (e.g. an exclusion or a fund tag) to a
+      // late arrival. updated_at falls back to created_at for
+      // closes written before the column existed. A charge tagged
+      // to an event fund is also excluded: it contributes 0 to
+      // weekly spending (engine chargeContribution), so its
+      // arrival cannot move this week's totals.
       if (existingClose) {
         const oldDebt = existingClose.outgoing_debt_cents ?? 0;
         const oldSurplus = existingClose.surplus_cents ?? 0;
         if (outgoingStored !== oldDebt || fundBoundSurplus !== oldSurplus) {
-          const closeCreatedAt = existingClose.created_at ? new Date(existingClose.created_at).getTime() : 0;
+          const closeCutoff = existingClose.updated_at ?? existingClose.created_at;
+          const closeCutoffAt = closeCutoff ? new Date(closeCutoff).getTime() : 0;
           const late = txns.filter((t: any) =>
             weekStartOf(t.date) === ws
-            && t.created_at && new Date(t.created_at).getTime() > closeCreatedAt
+            && t.created_at && new Date(t.created_at).getTime() > closeCutoffAt
             && t.state !== 'reversed' && t.excluded !== true
-            && (t.kind === 'charge' || t.kind === 'fund_charge' || t.kind === 'refund'));
+            && (t.kind === 'charge' || t.kind === 'fund_charge' || t.kind === 'refund')
+            && !((t.kind === 'charge' || t.kind === 'fund_charge') && t.event_fund_id != null));
           if (late.length > 0) {
             lateChanges.push({ ws, oldDebt, newDebt: outgoingStored, oldSurplus, newSurplus: fundBoundSurplus, late });
           }
