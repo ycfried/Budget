@@ -2532,8 +2532,9 @@ public struct LateChargeItem: Equatable, Codable {
 /// a transaction arrived after a week first closed and the
 /// week-close recompute moved that week's totals, so the current
 /// week's allowance/debt moved with it. The app shows one banner
-/// per notice on Home until it is dismissed. Visibility only —
-/// the accounting is unchanged; the notice just says what
+/// per notice on Home until it is dismissed — or 7 days pass
+/// (Dec 7, 2026, owner: auto-expiry, client-side). Visibility
+/// only — the accounting is unchanged; the notice just says what
 /// arrived, where it landed, and how the numbers moved.
 public struct LateChargeNotice: Equatable, Codable {
     public let id: UUID
@@ -2582,6 +2583,22 @@ public struct LateChargeNotice: Equatable, Codable {
 
     /// The first late charge — the banner links to it.
     public var firstCharge: LateChargeItem? { lateCharges.first }
+
+    /// Auto-expiry (Dec 7, 2026 — owner): a banner that is never
+    /// tapped or dismissed disappears on its own after 7 days, so
+    /// a stale notice does not sit on Home forever. Client-side
+    /// only (no server change): Home hides notices older than 7
+    /// days. An unparseable or missing createdAt never expires
+    /// (fail-open — the banner stays rather than vanishing on a
+    /// date-format surprise).
+    public var isExpired: Bool {
+        guard let createdAt else { return false }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let created = formatter.date(from: createdAt)
+            ?? ISO8601DateFormatter().date(from: createdAt) else { return false }
+        return Date().timeIntervalSince(created) > 7 * 24 * 60 * 60
+    }
 
     /// Banner title: what arrived. One charge names it; several
     /// count them.
