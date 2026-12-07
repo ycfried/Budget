@@ -43,6 +43,27 @@ struct OnBudgetApp: App {
         TransactionIconLookup.warmServerIconLists()
     }
 
+    /// Mirror the Appearance setting into the App Group (owner,
+    /// Dec 7, 2026 — widget dark mode): the widget extension
+    /// cannot read the app's standard UserDefaults, so the app
+    /// writes its Light / Dark / System choice into the shared
+    /// container (WidgetSnapshotStore, same "hb-appearance" key)
+    /// and the widget renders in that scheme. Timelines reload
+    /// only when the stored value actually changed — a launch
+    /// with an unchanged setting costs no reload budget, and a
+    /// change in Settings re-renders the widget at once. Called
+    /// on launch (below) so a Dark already set before this build
+    /// syncs the first time the app opens, and on every change of
+    /// `appearanceRaw`. The `-uitest-dark-mode` flag is NOT
+    /// mirrored: it lives in the app process's launch arguments,
+    /// which the widget extension never sees, and the dark-mode
+    /// UI test asserts on the app, not the widget.
+    private func syncAppearanceToWidget() {
+        guard WidgetSnapshotStore.readAppearance() != appearanceRaw else { return }
+        WidgetSnapshotStore.writeAppearance(appearanceRaw)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
@@ -84,6 +105,17 @@ struct OnBudgetApp: App {
                     // reloads once; see AppViewModel).
                     appState.reloadWidgetTimelinesIfSnapshotChanged()
                     WidgetBackgroundRefreshTask.schedule()
+                    // Dec 7, 2026 (widget dark mode): mirror the
+                    // Appearance setting into the App Group so the
+                    // widget renders in the app's scheme. Reloads
+                    // timelines only when the stored value changed.
+                    syncAppearanceToWidget()
+                }
+                // Dec 7, 2026 (widget dark mode): the user changed
+                // Light / Dark / System in Settings — mirror it to
+                // the App Group and re-render the widget at once.
+                .onChange(of: appearanceRaw) { _, _ in
+                    syncAppearanceToWidget()
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {

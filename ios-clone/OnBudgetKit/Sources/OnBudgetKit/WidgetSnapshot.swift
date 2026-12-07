@@ -213,6 +213,29 @@ public enum WidgetSnapshotStore {
         return UUID(uuidString: string)
     }
 
+    /// The app's Appearance choice (owner, Dec 7, 2026 — widget
+    /// dark mode): the widget extension cannot read the app's
+    /// standard UserDefaults, so the app mirrors its Light / Dark /
+    /// System setting into the shared container under this key —
+    /// the same key string as AppearanceStore.key in the app
+    /// target ("hb-appearance"), so the two can never drift apart
+    /// by typo. The widget reads it here and applies it with
+    /// `.preferredColorScheme`, so the widget mirrors whatever the
+    /// app is — Dark in the app means Dark on the widget, even
+    /// when the device itself is Light. Absent (nothing stored
+    /// yet) means System — the widget follows the device.
+    public static let appearanceKey = "hb-appearance"
+
+    public static func writeAppearance(_ rawValue: String, to defaults: UserDefaults? = nil) {
+        let store = defaults ?? UserDefaults(suiteName: groupID)
+        store?.set(rawValue, forKey: appearanceKey)
+    }
+
+    public static func readAppearance(from defaults: UserDefaults? = nil) -> String? {
+        let store = defaults ?? UserDefaults(suiteName: groupID)
+        return store?.string(forKey: appearanceKey)
+    }
+
     public static func read(from defaults: UserDefaults? = nil) -> WidgetSnapshot? {
         let store = defaults ?? UserDefaults(suiteName: groupID)
         guard let data = store?.data(forKey: key) else { return nil }

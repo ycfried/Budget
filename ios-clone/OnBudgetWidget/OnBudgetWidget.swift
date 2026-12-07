@@ -409,6 +409,29 @@ struct WidgetView: View {
     /// Nov 15, 2026) is gone — the widget reads as the app now.
     private var background: Color { DesignTokens.background }
 
+    /// The colour scheme the widget renders in (owner, Dec 7,
+    /// 2026 — widget dark mode: "whatever the app is.. the widget
+    /// should mirror"). The app mirrors its Light / Dark / System
+    /// setting into the App Group (WidgetSnapshotStore, key
+    /// "hb-appearance"); the widget reads it here. Dark / Light
+    /// force that scheme; System — or nothing stored yet — returns
+    /// nil, so the widget follows the device, exactly like the app.
+    /// Applied at the root of `body`, so every family (Home sizes
+    /// + lock-screen circles, both widget kinds) and the empty
+    /// state all resolve the adaptive DesignTokens in the app's
+    /// scheme. The lock-screen views carry no container background
+    /// (the system draws those), but their ink/deep text and rings
+    /// still resolve through this scheme — in Dark Mode the ink
+    /// becomes white, so the circles stay readable on the dark
+    /// lock screen.
+    private var effectiveColorScheme: ColorScheme? {
+        switch WidgetSnapshotStore.readAppearance() {
+        case "dark": return .dark
+        case "light": return .light
+        default: return nil
+        }
+    }
+
     /// The Home deep link (build 54): applied to the widget's
     /// CONTENT only — wordmark, dates, figures, footer — never to
     /// the refresh button. Tapping the content opens HOME
@@ -440,10 +463,16 @@ struct WidgetView: View {
         // system's redaction would still blank the real text.)
         // The sample placeholder (no snapshot ever loaded) keeps
         // the redaction and the skeletons.
+        // Dec 7, 2026 (widget dark mode): `.preferredColorScheme`
+        // on both branches, so the whole widget — every family,
+        // the empty state, placeholders — renders in the app's
+        // scheme (see `effectiveColorScheme` above).
         if entry.isRealData {
             content.unredacted()
+                .preferredColorScheme(effectiveColorScheme)
         } else {
             content
+                .preferredColorScheme(effectiveColorScheme)
         }
     }
 
