@@ -2182,6 +2182,12 @@ struct MerchantEditorView: View {
                         }
                     }
                 }
+                // Full width, like the loaded Matches card (its
+                // radio rows end in a Spacer). Without this the
+                // card hugs its content (~254pt) and renders as
+                // a tiny slab next to the full-width blocks
+                // (owner, Dec 7, 2026 — skeleton looked tiny).
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .background(DesignTokens.surface)
                 .overlay(
