@@ -181,9 +181,18 @@ public struct TransactionsView: View {
             // refusal can land after its sheet already dismissed
             // (the optimistic reclassify fires the RPC in the
             // background); with no sheet up, this is the surface
-            // that shows it. While a sheet is up, the sheet's own
-            // attachment wins.
-            .closedWeekGuardAlert(confirming: viewModel)
+            // that shows it.
+            // Dec 7, 2026 (reclassify glitch, build 149 video):
+            // "while a sheet is up, the sheet's own attachment
+            // wins" was WRONG — when the guard fired from inside
+            // the Actions sheet, THIS attachment presented over
+            // the list, the sheet dismissed, and Continue on this
+            // alert did nothing (the row stayed Payment, no
+            // toast). So this attachment is disabled while the
+            // Actions sheet or the Trash cover is up, leaving the
+            // sheet's own attachment as the only live one; it
+            // only presents when no sheet is up (the backstop).
+            .closedWeekGuardAlert(confirming: viewModel, isEnabled: actionsTransaction == nil && !showingTrash)
             .onChange(of: searchText) { _, new in
                 viewModel.applySearch(new)
             }
