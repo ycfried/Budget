@@ -205,14 +205,31 @@ extension View {
     /// — the alert must live on the presenting sheet/page itself,
     /// never the parent (T-P2-1: a parent's alert never surfaces
     /// above a presented sheet).
+    ///
+    /// Dec 7, 2026 (reclassify glitch, build 149 video): that
+    /// T-P2-1 claim is WRONG for this alert. When the guard fires
+    /// from inside the Actions sheet, the PARENT's attachment
+    /// presents over the list and the sheet dismisses — the
+    /// sheet's own attachment does NOT win, as the comment
+    /// claimed. Continue on the parent's alert then does nothing
+    /// (the row stays Payment, no toast): the sheet-dismissal
+    /// breaks the Continue → mutation chain. So a parent that
+    /// also hosts sheets must pass `isEnabled: false` while one
+    /// of those sheets is up, leaving the sheet's own attachment
+    /// as the only live one. The parent's attachment stays for
+    /// the backstop only (a `closed_week` refusal landing after
+    /// its sheet already dismissed, when no sheet is up).
+    /// Default true, so existing single-surface call sites are
+    /// unaffected.
     func closedWeekGuardAlert<Confirming: ClosedWeekConfirming>(
         confirming: Confirming,
-        onConfirmed: (() -> Void)? = nil
+        onConfirmed: (() -> Void)? = nil,
+        isEnabled: Bool = true
     ) -> some View {
         alert(
             "Closed Week",
             isPresented: Binding(
-                get: { confirming.pendingClosedWeek != nil },
+                get: { isEnabled && confirming.pendingClosedWeek != nil },
                 set: { if !$0 { confirming.pendingClosedWeek = nil } }
             ),
             presenting: confirming.pendingClosedWeek
