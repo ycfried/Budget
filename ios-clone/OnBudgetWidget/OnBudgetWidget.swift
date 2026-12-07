@@ -232,10 +232,19 @@ struct Provider: TimelineProvider {
     /// widget keeps its empty state (and the sync button / opening
     /// the app are the recovery paths), never a crash and never
     /// invented numbers.
+    /// Dec 7, 2026 — blank white widget: only reload when the
+    /// fetched snapshot actually landed in the App Group (the
+    /// write round-tripped). A fetch that succeeds in memory but
+    /// whose suite write is silently dropped would otherwise
+    /// reload into another getTimeline that still reads nil and
+    /// starts yet another fetch — an infinite reload loop that
+    /// burns WidgetKit's reload budget and leaves the widget
+    /// blank. A dropped write keeps the empty state (and the sync
+    /// button / opening the app are the recovery paths).
     private static func refreshInBackground() {
         Task {
             let fetched = await WidgetSnapshotRefresher.snapshotAllowingRefresh()
-            if fetched != nil {
+            if fetched != nil, WidgetSnapshotStore.read() != nil {
                 WidgetCenter.shared.reloadAllTimelines()
             }
         }
