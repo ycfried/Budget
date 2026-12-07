@@ -22,4 +22,20 @@ public enum SpendingProgress {
         guard capacityCents > 0 else { return 0 }
         return Double(chargesCents) / Double(capacityCents)
     }
+
+    /// Remaining share of the weekly allowance for the Home hero's
+    /// progress circle (owner, Dec 7, 2026 — the ring shows how much
+    /// is LEFT, not how much was spent): available / (available +
+    /// charges), clamped 0...1. The allowance is available + charges
+    /// (the full effective weekly allowance, INCLUDING fund returns —
+    /// the old spent/capacity denominator, baseAvailable + temp,
+    /// ignored returns, so it overstated "used"). Over budget
+    /// (available < 0) reads 0 — nothing left. A zero allowance
+    /// reads 0 (no allowance set yet).
+    public static func remainingFraction(availableCents: Int, chargesCents: Int) -> Double {
+        if availableCents < 0 { return 0 }
+        let allowance = availableCents + chargesCents
+        guard allowance > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(availableCents) / Double(allowance)))
+    }
 }
