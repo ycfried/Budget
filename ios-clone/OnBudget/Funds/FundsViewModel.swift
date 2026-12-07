@@ -3793,12 +3793,13 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     }
 
     /// Leave a refund unlinked on purpose: dismiss every candidate
-    /// pair for it, so it stops being suggested. The refund itself
-    /// is untouched — it still nets against the week it is dated in,
-    /// so leaving it unlinked loses nothing. The safe choice when
-    /// several identical purchases match and the app cannot tell
-    /// them apart. A wrongly left-unlinked refund can still be
-    /// hand-linked from Actions → Link to Purchase.
+    /// and picker pair for it, so it stops being suggested and
+    /// leaves the list at once. The refund itself is untouched —
+    /// it still nets against the week it is dated in, so leaving it
+    /// unlinked loses nothing. The safe choice when several
+    /// identical purchases match and the app cannot tell them apart.
+    /// A wrongly left-unlinked refund can still be hand-linked from
+    /// Actions → Link to Purchase.
     public func leaveRefundUnlinked(_ group: RefundSuggestionGroup) async {
         await guarded("leave-unlinked-\(group.refund.id.uuidString)", title: "Could Not Leave Unlinked") {
             for suggestion in group.candidates {
@@ -3818,6 +3819,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                     pPurchaseId: purchase.id
                 )
             }
+            // Dec 7, 2026 — the card leaves the list at once: the
+            // button sat greyed through the refresh while the refund
+            // was still listed, reading as dead after the "Left
+            // unlinked." toast. The refresh that follows confirms
+            // it from the server (the dismissals above keep it gone).
+            refundSuggestions.removeAll { $0.refund.id == group.refund.id }
             succeed("Left unlinked.")
             await refreshReview(force: true)
         }

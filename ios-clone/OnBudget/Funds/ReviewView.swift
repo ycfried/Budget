@@ -1397,9 +1397,11 @@ private struct RefundLinkGroupCard: View {
     /// refund with no exact match (only picker charges) offered
     /// no way to leave it unlinked, so the owner could not find
     /// the option. The ink outline is clearly distinct from the
-    /// solid blue Link buttons.
+    /// solid blue Link buttons. Dec 7, 2026 — compact, not
+    /// full-width: the big outlined button was too large and ugly
+    /// for this secondary action.
     private var leaveUnlinkedButton: some View {
-        FundsInkOutlineButton("Leave Unlinked", isBusy: isLeaveUnlinkedBusy) {
+        FundsInkOutlineButton("Leave Unlinked", isBusy: isLeaveUnlinkedBusy, isCompact: true) {
             showLeaveUnlinkedConfirm = true
         }
         .appConfirmDialog(
