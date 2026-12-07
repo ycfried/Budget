@@ -346,4 +346,75 @@ final class TransactionIconLookupTests: XCTestCase {
         XCTAssertEqual(plain.logoUrl, "http://example.com/logo.png")
         XCTAssertNil(plain.plaidLogoURL)
     }
+
+    // MARK: - Icon lag (owner, Dec 6, 2026 — the MacKenzie-Childs
+    // logo took minutes to appear in the list: the display name
+    // "MACKENZIE" had no curated entry, the server-curated
+    // "mackenzie childs" does not match the single word, the
+    // rule was created after the list loaded so the list's rule
+    // snapshot was stale, and nothing re-rendered the rows when
+    // the snapshot changed — the icon only appeared after a
+    // reload or an unrelated lookup bump. The fix: a curated
+    // entry so the name resolves synchronously, and a refresh
+    // bump whenever the rule set changes.)
+
+    /// The live MC KENZIE rule (household 647d1f23): exact,
+    /// display MACKENZIE, icon mackenzie-childs.com, unscoped.
+    private func mcKenzieRule() -> MerchantRule {
+        let json = """
+        {"id":"3e96dad1-373d-4ca2-a1e6-f375ef667b08","household_id":"647d1f23-606f-43af-92e5-1de2f1f34377","pattern_text":"MC KENZIE","match_type":"exact","display_name":"MACKENZIE","icon_domain":"mackenzie-childs.com","source_merchant":"MC KENZIE"}
+        """.data(using: .utf8)!
+        return try! JSONDecoder().decode(MerchantRule.self, from: json)
+    }
+
+    func testMacKenzieResolvesFromCuratedMap() {
+        // The display name the list passes ("MACKENZIE") now
+        // resolves synchronously — no rule and no internet
+        // lookup needed, so the row renders the logo as soon
+        // as the favicon loads.
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "MACKENZIE"), "mackenzie-childs.com")
+        XCTAssertEqual(TransactionIconLookup.resolvedDomain(for: "MACKENZIE"), "mackenzie-childs.com")
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "MACKENZIE")?.absoluteString,
+            "https://www.google.com/s2/favicons?sz=128&domain=mackenzie-childs.com"
+        )
+    }
+
+    func testRuleIconDomainResolvesForPostedRow() {
+        // The posted row (display "MACKENZIE", card ••1005,
+        // no Plaid logo) resolves through its rule: the rule's
+        // display name matches the row's display name, so the
+        // rule's icon domain wins.
+        TransactionIconLookup.setRuleIconRules([mcKenzieRule()])
+        defer { TransactionIconLookup.ruleIconRules = [] }
+        XCTAssertEqual(
+            TransactionIconLookup.ruleIconDomain(for: "MACKENZIE", cardSuffix: "1005"),
+            "mackenzie-childs.com"
+        )
+        // End to end: the row's icon URL is the MacKenzie-Childs
+        // favicon, with no Plaid logo and no marker.
+        XCTAssertEqual(
+            TransactionIconLookup.iconURL(for: "MACKENZIE", marker: nil, logoURL: nil, cardSuffix: "1005")?.absoluteString,
+            "https://www.google.com/s2/favicons?sz=128&domain=mackenzie-childs.com"
+        )
+    }
+
+    func testSetRuleIconRulesBumpsRefreshOnChange() async {
+        // A changed rule set bumps the shared icon-refresh
+        // observable, so list rows re-render with any newly
+        // resolvable icon immediately. An identical set is a
+        // no-op — no churn on every load.
+        TransactionIconLookup.ruleIconRules = []
+        // Flush any bump still queued from an earlier test.
+        await MainActor.run { }
+        let baseline = TransactionIconLookup.iconRefresh.version
+        TransactionIconLookup.setRuleIconRules([mcKenzieRule()])
+        await MainActor.run { }
+        XCTAssertEqual(TransactionIconLookup.iconRefresh.version, baseline + 1)
+        // Same rules again: no bump.
+        TransactionIconLookup.setRuleIconRules([mcKenzieRule()])
+        await MainActor.run { }
+        XCTAssertEqual(TransactionIconLookup.iconRefresh.version, baseline + 1)
+        TransactionIconLookup.ruleIconRules = []
+    }
 }
