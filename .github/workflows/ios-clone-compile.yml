@@ -59,11 +59,16 @@ jobs:
       # (the rest of the app bundle still only builds).
       # Review tabs, Dec 2, 2026: the LinkedRefundsTests class
       # rides the same step — same reason, same minimal cost.
-      - name: App unit tests - RefundSuggestionTests and LinkedRefundsTests
+      # Icon lag, Dec 6, 2026: TransactionIconLookupTests rides
+      # it too — the icon-resolution tests pin the fix, and
+      # they are pure logic (no network, no UI), so the added
+      # slot time is minimal.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests and TransactionIconLookupTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
             -derivedDataPath ios-clone/CloudResults/DerivedData \
             -only-testing:OnBudgetTests/RefundSuggestionTests \
             -only-testing:OnBudgetTests/LinkedRefundsTests \
+            -only-testing:OnBudgetTests/TransactionIconLookupTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
