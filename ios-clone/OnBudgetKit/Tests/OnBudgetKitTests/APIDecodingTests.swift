@@ -127,6 +127,33 @@ final class APIDecodingTests: XCTestCase {
                        ["Base Allowance", "Set Aside for Extra Spending", "Allowance", "Spent", "Balance"])
     }
 
+    func testWeekResultDecodesFundReturnsCents() throws {
+        // Fund returns (owner, Dec 6, 2026 — Take Money Out
+        // destination choice, PR #161): a new server reports the
+        // money returned from the Extra Spending fund to Spending
+        // this week, and the sheet shows it as its own addition
+        // row. An old-server payload carries no
+        // `fund_returns_cents` key — it still decodes, with no
+        // return in effect.
+        let week: WeekResult = try decode("""
+        {"week_start": "2026-11-08", "base_available_cents": 40000,
+         "temp_cents": 0, "carried_debt_cents": 0,
+         "charges_cents": 1000, "available_cents": 41500,
+         "fund_returns_cents": 2500, "week_locked": false,
+         "pending_refund_excluded_cents": 0, "unlinked_excess_cents": 0}
+        """)
+        XCTAssertEqual(week.fundReturnsCents, 2500)
+        XCTAssertEqual(week.sheetRows(baseAllowanceCents: 40000).map(\.label),
+                       ["Base Allowance", "Returned from Extra Spending", "Allowance", "Spent", "Balance"])
+        let oldWeek: WeekResult = try decode("""
+        {"week_start": "2026-11-08", "base_available_cents": 37500,
+         "temp_cents": 0, "carried_debt_cents": 0, "charges_cents": 1059,
+         "available_cents": 36441, "week_locked": false,
+         "pending_refund_excluded_cents": 0, "unlinked_excess_cents": 0}
+        """)
+        XCTAssertEqual(oldWeek.fundReturnsCents, 0)
+    }
+
     // MARK: - Weekly sheet reconciliation (phone feedback, Nov 11, 2026;
     // web v69, PR #64 Fix 1 + PR #65)
 
@@ -159,16 +186,18 @@ final class APIDecodingTests: XCTestCase {
         debt: Int = 0, charges: Int = 0, available: Int = 0,
         locked: Bool = false, unlinkedExcess: Int = 0,
         setAside: Int = 0, allowanceOut: Int = 0,
-        toFund: Int? = nil, remaining: Int? = nil, credited: Int? = nil
+        toFund: Int? = nil, remaining: Int? = nil, credited: Int? = nil,
+        returns: Int = 0, debtPayment: Int? = nil
     ) -> WeekResult {
         WeekResult(
             weekStart: "2026-11-08", baseAvailableCents: baseAvailable, tempCents: temp,
             carriedDebtCents: debt, chargesCents: charges, availableCents: available,
             weekLocked: locked, pendingRefundExcludedCents: 0,
             unlinkedExcessCents: unlinkedExcess, overrideCents: override,
+            debtPaymentCents: debtPayment,
             weeklySetAsideCents: setAside, allowanceOutCents: allowanceOut,
             allowanceToFundCents: toFund, setAsideRemainingCents: remaining,
-            setAsideCreditedCents: credited
+            setAsideCreditedCents: credited, fundReturnsCents: returns
         )
     }
 
@@ -185,6 +214,35 @@ final class APIDecodingTests: XCTestCase {
             WeekSheetRow(label: "Spent", cents: 1059),
             WeekSheetRow(label: "Balance", cents: 36441),
         ])
+    }
+
+    func testWeekSheetRowsFundReturnAddsUp() throws {
+        // $25.00 returned from Extra Spending to Spending: the
+        // base stays $400.00, the return is its own addition row,
+        // and the rows add up to the Allowance row
+        // (40000 + 2500 = 42500).
+        let rows = weekResult(baseAvailable: 40000, charges: 1000, available: 41500, returns: 2500)
+            .sheetRows(baseAllowanceCents: 40000)
+        XCTAssertEqual(rows, [
+            WeekSheetRow(label: "Base Allowance", cents: 40000),
+            WeekSheetRow(label: "Returned from Extra Spending", cents: 2500),
+            WeekSheetRow(label: "Allowance", cents: 42500),
+            WeekSheetRow(label: "Spent", cents: 1000),
+            WeekSheetRow(label: "Balance", cents: 41500),
+        ])
+    }
+
+    func testWeekHeroLinesWithFundReturn() throws {
+        // A return in the week adds a term the two-term hero
+        // lines cannot carry, so neither prints its "=
+        // baseAvailable" math — the debt line is nil and the
+        // set-aside line falls back to just the starting
+        // allowance; the Weekly sheet's rows explain the week
+        // instead.
+        let debtWeek = weekResult(baseAvailable: 13855, debt: 26145, charges: 0, available: 16355, returns: 2500, debtPayment: 26145)
+        XCTAssertNil(debtWeek.debtMathLine(baseAllowanceCents: 40000))
+        let setAsideWeek = weekResult(baseAvailable: 32500, charges: 0, available: 35000, setAside: 7500, returns: 2500)
+        XCTAssertEqual(setAsideWeek.setAsideLine(baseAllowanceCents: 40000), "Base $400.00")
     }
 
     func testWeekSheetRowsOverrideIncrease() throws {

@@ -2,6 +2,16 @@ import Foundation
 import SwiftUI
 import OnBudgetKit
 
+/// Where Take Money Out sends the money (owner, Dec 6, 2026 —
+/// "Make it go back to the spending or to pay off debt.. both
+/// options would be nice.."): back to this week's Spending, or
+/// toward the carried debt. The sheet defaults to Spending, so
+/// the Remove button always works without a prior choice.
+public enum FundReturnDestination: Hashable {
+    case spending
+    case debt
+}
+
 /// View model for the Funds tab, the Review area, and Trash
 /// (live web v66, CLONE_SPEC §§9, 11).
 ///
@@ -1814,29 +1824,42 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
 
     // MARK: - Remove from Savings (owner, Dec 1, 2026 — Savings is a spending fund)
     //
-    // Take Money Out is a CAP reduction, not a waterfall: one
-    // `allocate_fund` call writes a negative ledger entry, which
-    // lowers the cap (Available). It refuses when the amount
-    // exceeds the REMAINING cap (Cap − Spent) — tagging beyond the
-    // cap is allowed, so Remaining can be below Available, and
-    // money that is already spent cannot be taken out. There is
-    // no Pending step and no debt step any more (the old
-    // Available → Pending → Carried Debt waterfall is gone with
-    // the shortfall-first split, F-01). The RPC still guards on
-    // Available with an override path; this method never passes an
-    // override, and the Remaining guard here is stricter than the
-    // RPC's whenever Spent > 0. "Designate as Savings" and the
-    // member fund-request path are gone with it: money enters the
-    // fund through top-ups and surplus releases only, and a
-    // purchase leaves weekly spending by tagging it to Savings
-    // in the Actions sheet's Spending Fund picker.
+    // Take Money Out is a CAP reduction, not a waterfall: the
+    // amount leaves the fund (a negative ledger entry lowers the
+    // cap / Available) and goes somewhere the owner chooses
+    // (owner, Dec 6, 2026 — "Make it go back to the spending or
+    // to pay off debt.. both options would be nice.."). It refuses
+    // when the amount exceeds the REMAINING cap (Cap − Spent) —
+    // tagging beyond the cap is allowed, so Remaining can be below
+    // Available, and money that is already spent cannot be taken
+    // out. There is no Pending step and no debt step any more (the
+    // old Available → Pending → Carried Debt waterfall is gone
+    // with the shortfall-first split, F-01). Neither RPC takes an
+    // override — Take Money Out never overrides — and the
+    // Remaining guard here is stricter than the RPCs' whenever
+    // Spent > 0. "Designate as Savings" and the member fund-request
+    // path are gone with it: money enters the fund through top-ups
+    // and surplus releases only, and a purchase leaves weekly
+    // spending by tagging it to Savings in the Actions sheet's
+    // Spending Fund picker.
 
     /// "Remove from Savings" (Take Money Out): the Savings card's
     /// single remove button. Admin only; refuses when the amount
     /// exceeds the remaining cap. Returns true only when the whole
     /// amount was removed, so the caller clears the typed input
     /// on success only (F-P1-4).
-    public func removeFromSavings(amountCents: Int, note: String) async -> Bool {
+    ///
+    /// Destination (owner, Dec 6, 2026): `.spending` returns the
+    /// money to this week's Spending via `returnFundToSpending`
+    /// (a permanent `fund_returns` row, so compute-week adds it
+    /// back to Available); `.debt` pays the carried debt down via
+    /// the existing `payDebtFromFund` (a `debt_payments` row with
+    /// source 'extra_fund'). Neither path is the old one-way
+    /// `allocateFund` call — that lost the money (it left the fund
+    /// and arrived nowhere). The debt destination additionally
+    /// refuses when there is no debt, or when the amount exceeds
+    /// the remaining debt (never silently partial).
+    public func removeFromSavings(amountCents: Int, note: String, destination: FundReturnDestination = .spending) async -> Bool {
         guard context.isAdmin else {
             alertTitle = "Admin Only"
             alertMessage = "Only the admin can remove money from \(fundName)."
@@ -1873,18 +1896,48 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             }
             return false
         }
+        // Debt destination: the amount must also fit the remaining
+        // debt — the RPC refuses past it, but the plain in-sheet
+        // error here names the debt figure before anything moves.
+        // (When the debt has not loaded yet the RPC is the guard:
+        // it refuses with no debt to pay, surfaced below.)
+        if destination == .debt, let debt = debtBalanceCents {
+            guard debt > 0 else {
+                alertTitle = "Could Not Remove From \(fundName)"
+                alertMessage = "There is no \(debtName) to pay."
+                return false
+            }
+            guard amountCents <= debt else {
+                alertTitle = "Could Not Remove From \(fundName)"
+                alertMessage = "Only \(MoneyFormat.formatCents(debt)) of \(debtName) is left — the payment cannot be larger than the debt."
+                return false
+            }
+        }
         let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let ledgerNote = cleanNote.isEmpty ? "Removed from \(fundName)" : "Removed from \(fundName) — \(cleanNote)"
         do {
-            // The RPC guards on Available with an override path;
-            // no override is ever passed here — the Remaining guard
-            // above already refused anything past what is left.
-            try await context.client.rpcs.allocateFund(
-                pHouseholdId: context.householdId,
-                pAmountCents: amountCents,
-                pNote: ledgerNote,
-                pOverrideReason: nil
-            )
+            // No override is ever passed — the Remaining guard
+            // above already refused anything past what is left,
+            // and the debt guard above refused anything past the
+            // debt. The RPCs' own guards can still fire (a
+            // concurrent spend between the check and the call):
+            // surface them as a plain refusal, never the override
+            // path — Take Money Out never overrides.
+            switch destination {
+            case .spending:
+                try await context.client.rpcs.returnFundToSpending(
+                    pHouseholdId: context.householdId,
+                    pAmountCents: amountCents,
+                    pNote: ledgerNote
+                )
+            case .debt:
+                _ = try await context.client.rpcs.payDebtFromFund(
+                    pHouseholdId: context.householdId,
+                    pAmountCents: amountCents,
+                    pNote: ledgerNote,
+                    pOverrideReason: nil
+                )
+            }
         } catch let error as OnBudgetError {
             // The RPC's own Available guard can still fire (a
             // concurrent spend between the check and the call):
@@ -1904,7 +1957,16 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             await refresh()
             return false
         }
-        succeed("Removed \(MoneyFormat.formatCents(amountCents)) from \(fundName).")
+        switch destination {
+        case .spending:
+            succeed("Returned \(MoneyFormat.formatCents(amountCents)) to Spending.")
+        case .debt:
+            succeed("Paid \(MoneyFormat.formatCents(amountCents)) toward the debt.")
+        }
+        // Either destination moves the week math (Spending raises
+        // this week's Available; Debt lowers the debt and, under
+        // rule ALL, this week's payment), so the week recomputes.
+        onWeekMathChanged?()
         await refresh()
         return true
     }

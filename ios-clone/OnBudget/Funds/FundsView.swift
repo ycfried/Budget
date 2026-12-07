@@ -1210,6 +1210,21 @@ public struct FundsView: View {
                                 value: "\(delta > 0 ? "+" : "−")\(MoneyFormat.formatCents(abs(delta)))"
                             )
                         }
+                        // Fund returns (owner, Dec 6, 2026 — Take
+                        // Money Out destination choice, PR #161):
+                        // money returned from the Extra Spending
+                        // fund to Spending this week — its own
+                        // addition row, mirroring
+                        // WeekResult.sheetRows, so the rows add up
+                        // to the Total below (base + temp + returns
+                        // − deductions). Never folded into the base
+                        // or the temp.
+                        if let returns = viewModel.debtWeek?.fundReturnsCents, returns > 0 {
+                            FundsBreakdownRow(
+                                "Returned from \(FundSectionID.fund.displayName(customNames: appState.fundNames))",
+                                value: "+\(MoneyFormat.formatCents(returns))"
+                            )
+                        }
                         if let payment = viewModel.debtWeek?.debtPaymentCents, payment > 0 {
                             FundsBreakdownRow("Less \(FundSectionID.debt.displayName(customNames: appState.fundNames)) Payment", value: "−\(MoneyFormat.formatCents(payment))")
                         }
@@ -1343,13 +1358,17 @@ public struct FundsView: View {
 
     /// This week's TOTAL allowance for the breakdown row only:
     /// the week's base available (base less this week's debt
-    /// payment) plus any temporary amount — the same figure the
-    /// face used to show, and the same figure as the Home hero's
-    /// effective allowance. Falls back to the stored base while
-    /// the week's figures are still loading.
+    /// payment) plus any temporary amount, plus any money returned
+    /// from the Extra Spending fund to Spending this week (owner,
+    /// Dec 6, 2026 — the return is already inside compute-week's
+    /// Available, so the Total must carry it or the rows above
+    /// would not add up to it) — the same figure the face used
+    /// to show, and the same figure as the Home hero's effective
+    /// allowance. Falls back to the stored base while the week's
+    /// figures are still loading.
     private var spendingTotalCents: Int? {
         if let week = viewModel.debtWeek {
-            return week.baseAvailableCents + week.tempCents
+            return week.baseAvailableCents + week.tempCents + week.fundReturnsCents
         }
         return viewModel.baseAllowanceCents
     }
@@ -2363,6 +2382,20 @@ public struct RemoveFromSavingsSheet: View {
     @State private var amountText = ""
     @State private var noteText = ""
     @State private var removeError: String?
+    /// Where the money goes (owner, Dec 6, 2026 — "Make it go
+    /// back to the spending or to pay off debt.. both options
+    /// would be nice.."): Spending is the pre-selected default,
+    /// so Remove always works without a prior choice — no
+    /// greyed-out buttons, ever.
+    @State private var destination: FundReturnDestination = .spending
+    /// The "Pay off debt" option shows exactly when there is
+    /// debt to pay: the Funds view model already loads the debt
+    /// for the Overspent card, so a $0 balance hides the option
+    /// outright (never a disabled/greyed-out row). While the
+    /// debt has not loaded yet the option still shows — the
+    /// view model then refuses with "no debt to pay" in-sheet
+    /// if there turns out to be none.
+    private var showsDebtOption: Bool { viewModel.debtBalanceCents != 0 }
     /// The ⓘ beside the live figures opens the cap explanation
     /// (build 43, owner Nov 17, 2026 — long explanations live
     /// behind ⓘ, not inline). Owner, Dec 1, 2026: Take Money Out
@@ -2418,6 +2451,23 @@ public struct RemoveFromSavingsSheet: View {
             DollarTextField(text: $amountText, maxWidth: .infinity, minHeight: 48)
             FundsTextField("Note", text: $noteText)
                 .autocorrectionDisabled()
+            if showsDebtOption {
+                // Owner, Dec 6, 2026 — Take Money Out destination
+                // choice: one unified slider (SquarishPicker, the
+                // Funds screens' option control — build 64 C-6),
+                // NOT two buttons: the button rule forbids two
+                // adjacent buttons sharing a colour/treatment, and
+                // a single slider with a sliding selected segment
+                // reads as one choice, not two actions. Both
+                // labels fit on one line, never wrap or clip.
+                VStack(alignment: .leading, spacing: 8) {
+                    FundsMuted("Where should it go?")
+                    SquarishPicker(
+                        [(.spending, "Back to Spending"), (.debt, "Pay off debt")],
+                        selection: $destination
+                    )
+                }
+            }
             if let removeError {
                 FundsErrorBox(removeError)
             }
@@ -2441,10 +2491,17 @@ public struct RemoveFromSavingsSheet: View {
         .frame(width: horizontalSizeClass == .regular ? 600 : nil)
         // Build 43 (owner, Nov 17, 2026): the cap explanation
         // behind the ⓘ above — what taking money out does, in full.
+        // Owner, Dec 6, 2026: the amount no longer just "lowers
+        // the cap" — it goes back to this week's Spending, or pays
+        // down the debt when that destination is chosen.
         .alert(TitleCase.apply(to: "Remove from \(fundName)"), isPresented: $showCapInfo) {
             Button("OK") {}
         } message: {
-            Text("The amount lowers the cap. It refuses when there is not enough left — money already spent against the cap cannot be taken out. No transaction row is created.")
+            if showsDebtOption {
+                Text("The amount goes back to this week's Spending, or pays down the debt — whichever you choose above. It refuses when there is not enough left — money already spent against the cap cannot be taken out. No transaction row is created.")
+            } else {
+                Text("The amount goes back to this week's Spending. It refuses when there is not enough left — money already spent against the cap cannot be taken out. No transaction row is created.")
+            }
         }
     }
 
@@ -2457,7 +2514,7 @@ public struct RemoveFromSavingsSheet: View {
         Task {
             // Clear only on success — on failure the typed input
             // stays beside the error (F-P1-4).
-            if await viewModel.removeFromSavings(amountCents: cents, note: noteText) {
+            if await viewModel.removeFromSavings(amountCents: cents, note: noteText, destination: destination) {
                 amountText = ""
                 noteText = ""
                 onClose()

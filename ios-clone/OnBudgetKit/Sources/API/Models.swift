@@ -614,6 +614,17 @@ public struct WeekResult: Equatable, Codable {
     public let weekStart: String
     public let baseAvailableCents: Int
     public let tempCents: Int
+    /// Money returned from the Extra Spending fund to Spending
+    /// this week, in cents (owner, Dec 6, 2026 — Take Money Out
+    /// destination choice, PR #161): compute-week sends it as
+    /// `fund_returns_cents`, the sum of this week's `fund_returns`
+    /// rows. It is already inside `availableCents` (base + temp +
+    /// returns − charges) — the sheet shows it as its own addition
+    /// row so the reconciliation adds up, never folded into the
+    /// base or the temp. It does NOT reduce the incoming debt and
+    /// does NOT reduce the set-aside deduction. 0 on older servers
+    /// (no `fund_returns_cents` key).
+    public let fundReturnsCents: Int
     /// The weekly-allowance override for this week, when the override
     /// actually drives B (`compute-week/index.ts:385`, PR #65, live
     /// Nov 11, 2026) — null when no override row exists or a stored
@@ -694,6 +705,7 @@ public struct WeekResult: Equatable, Codable {
         case weekStart = "week_start"
         case baseAvailableCents = "base_available_cents"
         case tempCents = "temp_cents"
+        case fundReturnsCents = "fund_returns_cents"
         case overrideCents = "override_cents"
         case carriedDebtCents = "carried_debt_cents"
         case debtPaymentCents = "debt_payment_cents"
@@ -715,6 +727,7 @@ public struct WeekResult: Equatable, Codable {
         case weekStart = "week_start"
         case baseAvailableCents = "base_available_cents"
         case tempCents = "temp_cents"
+        case fundReturnsCents = "fund_returns_cents"
         case overrideCents = "override_cents"
         case carriedDebtCents = "carried_debt_cents"
         case debtPaymentCents = "debt_payment_cents"
@@ -745,6 +758,7 @@ public struct WeekResult: Equatable, Codable {
         self.weekStart = flat.weekStart
         self.baseAvailableCents = flat.baseAvailableCents
         self.tempCents = flat.tempCents
+        self.fundReturnsCents = flat.fundReturnsCents
         self.overrideCents = flat.overrideCents
         self.carriedDebtCents = flat.carriedDebtCents
         self.debtPaymentCents = flat.debtPaymentCents
@@ -765,11 +779,13 @@ public struct WeekResult: Equatable, Codable {
         carriedDebtCents: Int, chargesCents: Int, availableCents: Int,
         weekLocked: Bool, pendingRefundExcludedCents: Int, unlinkedExcessCents: Int,
         overrideCents: Int? = nil, debtPaymentCents: Int? = nil, weeklySetAsideCents: Int = 0, allowanceOutCents: Int = 0,
-        allowanceToFundCents: Int? = nil, setAsideRemainingCents: Int? = nil, setAsideCreditedCents: Int? = nil
+        allowanceToFundCents: Int? = nil, setAsideRemainingCents: Int? = nil, setAsideCreditedCents: Int? = nil,
+        fundReturnsCents: Int = 0
     ) {
         self.weekStart = weekStart
         self.baseAvailableCents = baseAvailableCents
         self.tempCents = tempCents
+        self.fundReturnsCents = fundReturnsCents
         self.overrideCents = overrideCents
         self.carriedDebtCents = carriedDebtCents
         self.debtPaymentCents = debtPaymentCents
@@ -788,8 +804,8 @@ public struct WeekResult: Equatable, Codable {
     /// The Weekly Budget sheet's rows (live.js v69 `openWeeklySheet`,
     /// PR #64 Fix 1 + PR #65): the reconciliation lines appear exactly
     /// when they change the number, and the Allowance row follows
-    /// them — it is the total they add up to (Base + Temporary −
-    /// Debt Payment − Set Aside − From Allowance), so the math flows
+    /// them — it is the total they add up to (Base + Temporary +
+    /// Returns − Debt Payment − Set Aside − From Allowance), so the math flows
     /// top to bottom and a normal week still reads Allowance / Spent
     /// / Balance. `baseAllowanceCents` is the
     /// stored base from the household row (nil when that read failed —
@@ -823,12 +839,13 @@ public struct WeekResult: Equatable, Codable {
         let tempDelta = overrideDelta != 0 ? overrideDelta : tempCents
         let hasTemp = tempDelta > 0
         let hasTempDecrease = tempDelta < 0
+        let hasReturns = fundReturnsCents > 0
         let hasDebt = carriedDebtCents > 0
         let debtPayment = debtPaymentCents
         let hasDebtPayment = (debtPayment ?? 0) > 0
         let debtRemaining = max(0, carriedDebtCents - (debtPayment ?? 0))
         var rows: [WeekSheetRow] = []
-        if let base = baseAllowanceCents, hasTemp || hasTempDecrease || hasDebt || weeklySetAsideCents > 0 || allowanceOutCents > 0 {
+        if let base = baseAllowanceCents, hasTemp || hasTempDecrease || hasReturns || hasDebt || weeklySetAsideCents > 0 || allowanceOutCents > 0 {
             rows.append(WeekSheetRow(label: "Base Allowance", cents: base))
         }
         if hasTemp {
@@ -836,6 +853,17 @@ public struct WeekResult: Equatable, Codable {
         }
         if hasTempDecrease {
             rows.append(WeekSheetRow(label: "Temporary Decrease", cents: -tempDelta, isDeduction: true))
+        }
+        // Fund returns (owner, Dec 6, 2026 — Take Money Out
+        // destination choice, PR #161): money returned from the
+        // Extra Spending fund to Spending this week — its own
+        // addition row, after the temp lines and before the debt
+        // deduction, so the rows still add up to the Allowance row
+        // (base + temp + returns − deductions). The base stays
+        // the stored base; the return is never folded into it or
+        // into the temp.
+        if hasReturns {
+            rows.append(WeekSheetRow(label: "Returned from \(fundName)", cents: fundReturnsCents))
         }
         if hasDebtPayment {
             rows.append(WeekSheetRow(label: "Debt Payment", cents: debtPayment!, isDeduction: true))
@@ -937,9 +965,13 @@ public struct WeekResult: Equatable, Codable {
     /// lineLimit(1) and no shrink, so it would clip). The Weekly
     /// sheet's rows explain the week instead. Same for allowance
     /// outflows (owner, Dec 2, 2026): a debt payment from the
-    /// allowance or a one-time transfer needs its own term.
+    /// allowance or a one-time transfer needs its own term. Same
+    /// for a fund return (owner, Dec 6, 2026): the return raises
+    /// Available above the base minus the payment, so the two-term
+    /// line would not add up — the Weekly sheet's rows explain
+    /// the week instead.
     public func debtMathLine(baseAllowanceCents: Int?) -> String? {
-        guard weeklySetAsideCents == 0, allowanceOutCents == 0,
+        guard weeklySetAsideCents == 0, allowanceOutCents == 0, fundReturnsCents == 0,
               let payment = debtPaymentCents, payment > 0,
               let base = baseAllowanceCents else { return nil }
         return "Base \(MoneyFormat.formatCents(base)) − Debt \(MoneyFormat.formatCents(payment)) = \(MoneyFormat.formatCents(baseAvailableCents))"
@@ -969,6 +1001,15 @@ public struct WeekResult: Equatable, Codable {
         let target = max(weeklySetAsideCents, moved)
         let debtManual = allowanceOutCents - moved
         let debtPayment = debtPaymentCents ?? 0
+        // Owner, Dec 6, 2026 — a fund return in the same week adds
+        // a term the two-term line cannot carry (the return raises
+        // Available above the base minus the set-aside), so the
+        // line falls back to just the starting allowance — the same
+        // treatment as a debt payment or a manual debt payment in
+        // the week. The Weekly sheet's rows explain the week.
+        if fundReturnsCents > 0 {
+            return "Base \(MoneyFormat.formatCents(base))"
+        }
         if debtPayment == 0 && debtManual == 0 {
             return "Base \(MoneyFormat.formatCents(base)) − Set Aside \(MoneyFormat.formatCents(target)) = \(MoneyFormat.formatCents(baseAvailableCents))"
         }
@@ -1003,6 +1044,7 @@ private struct WeekResultFlat: Decodable {
     let weekStart: String
     let baseAvailableCents: Int
     let tempCents: Int
+    let fundReturnsCents: Int
     let overrideCents: Int?
     let carriedDebtCents: Int
     let debtPaymentCents: Int?
@@ -1021,6 +1063,7 @@ private struct WeekResultFlat: Decodable {
         case weekStart = "week_start"
         case baseAvailableCents = "base_available_cents"
         case tempCents = "temp_cents"
+        case fundReturnsCents = "fund_returns_cents"
         case overrideCents = "override_cents"
         case carriedDebtCents = "carried_debt_cents"
         case debtPaymentCents = "debt_payment_cents"
@@ -1048,6 +1091,7 @@ private struct WeekResultFlat: Decodable {
         self.weekStart = try container.decode(String.self, forKey: .weekStart)
         self.baseAvailableCents = try container.decode(Int.self, forKey: .baseAvailableCents)
         self.tempCents = try container.decode(Int.self, forKey: .tempCents)
+        self.fundReturnsCents = try container.decodeIfPresent(Int.self, forKey: .fundReturnsCents) ?? 0
         self.overrideCents = try container.decodeIfPresent(Int.self, forKey: .overrideCents)
         self.carriedDebtCents = try container.decode(Int.self, forKey: .carriedDebtCents)
         self.debtPaymentCents = try container.decodeIfPresent(Int.self, forKey: .debtPaymentCents)
@@ -1069,6 +1113,7 @@ private struct WeekResultFlat: Decodable {
         self.weekStart = try container.decode(String.self, forKey: .weekStart)
         self.baseAvailableCents = try container.decode(Int.self, forKey: .baseAvailableCents)
         self.tempCents = try container.decode(Int.self, forKey: .tempCents)
+        self.fundReturnsCents = try container.decodeIfPresent(Int.self, forKey: .fundReturnsCents) ?? 0
         self.overrideCents = try container.decodeIfPresent(Int.self, forKey: .overrideCents)
         self.carriedDebtCents = try container.decode(Int.self, forKey: .carriedDebtCents)
         self.debtPaymentCents = try container.decodeIfPresent(Int.self, forKey: .debtPaymentCents)
