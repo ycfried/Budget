@@ -124,6 +124,15 @@ public enum TransactionIconLookup {
         ("tj maxx", "tjmaxx.com"),
         ("tjmaxx", "tjmaxx.com"),
         ("homegoods", "homegoods.com"),
+        // MacKenzie-Childs (owner, Dec 6, 2026 — the icon
+        // lagged minutes in the list: the display name
+        // "MACKENZIE" has no curated entry, the server-curated
+        // "mackenzie childs" does not match the single word,
+        // and the rule / internet-lookup path is async. A
+        // curated entry makes the display name resolve
+        // synchronously, so the row renders the logo as soon
+        // as the favicon loads instead of waiting on a lookup.
+        ("mackenzie", "mackenzie-childs.com"),
         ("carter", "carters.com"),
         ("erie", "erieinsurance.com"),
         ("nordstrom", "nordstrom.com"),
@@ -661,10 +670,20 @@ public enum TransactionIconLookup {
     /// wore the new name). The view models fill this from
     /// `merchant_rules` on load (the list load and the editor
     /// load both do); the resolver reads it synchronously.
+    /// Owner, Dec 6, 2026 (icon lag): a rule created AFTER the
+    /// list loaded left the list's snapshot stale, and nothing
+    /// re-rendered the rows when the snapshot changed — the
+    /// icon only appeared after a reload or an unrelated lookup
+    /// bump. So a changed rule set bumps the shared
+    /// icon-refresh observable: any row whose icon now resolves
+    /// re-renders immediately, instead of waiting. An identical
+    /// set is a no-op (no churn on every load).
     public static var ruleIconRules: [MerchantRule] = []
 
     public static func setRuleIconRules(_ rules: [MerchantRule]) {
+        guard rules != ruleIconRules else { return }
         ruleIconRules = rules
+        bumpIconRefresh()
     }
 
     /// The server-curated list (global), fetched once a day and
