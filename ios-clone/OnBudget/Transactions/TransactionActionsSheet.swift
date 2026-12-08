@@ -1365,6 +1365,37 @@ public struct TransactionActionsSheet: View {
         }
     }
 
+    /// The beat the post-save teardown waits before dismissing
+    /// this sheet and reloading the list (Dec 8, 2026): the same
+    /// 0.35s the saved toast already uses.
+    static let postSaveTeardownDelay: Duration = .milliseconds(350)
+
+    /// Defers the post-save teardown (forced reload + dismiss)
+    /// until the editor sheet has finished dismissing, so the two
+    /// sheets never tear down simultaneously. save() calls onSaved()
+    /// from inside save(), BEFORE the Save button dismisses the
+    /// editor sheet — dismissing this sheet and starting a forced
+    /// reload in that same moment tears down BOTH sheets at once
+    /// and blanks the Transactions list for ~400ms (the forced
+    /// load cancels the in-flight fetch in the same runloop).
+    /// The reload is fire-and-forget (its own Task) so the dismiss
+    /// is never blocked by the fetch, and the reload stays forced
+    /// (build 140 Xfinity lesson); only the timing moves.
+    /// The remove path uses the same helper: removeRule() calls
+    /// onRemoved() from inside removeRule(), before the confirm
+    /// button dismisses the editor — the same double teardown.
+    static func schedulePostSaveTeardown(
+        delay: Duration = postSaveTeardownDelay,
+        reload: @escaping () async -> Void,
+        dismiss: @escaping () -> Void
+    ) {
+        Task {
+            try? await Task.sleep(for: delay)
+            Task { await reload() }
+            dismiss()
+        }
+    }
+
     /// Build the merchant editor's view model for this row.
     /// The Actions sheet prefetches it on open (see the
     /// prefetch `.task` on the body) and the Edit Merchant tap
@@ -1381,15 +1412,16 @@ public struct TransactionActionsSheet: View {
             fromTransaction: true,
             showToast: { message, kind in viewModel.showConfirmation(message, kind: kind) },
             onSaved: {
-                // Build 140: forced — the save just mutated the
-                // rows, so the reload must refetch, never join an
-                // in-flight load's pre-save snapshot.
-                Task { await viewModel.load(force: true) }
-                onDismiss()
+                TransactionActionsSheet.schedulePostSaveTeardown(
+                    reload: { await viewModel.load(force: true) },
+                    dismiss: onDismiss
+                )
             },
             onRemoved: {
-                Task { await viewModel.load(force: true) }
-                onDismiss()
+                TransactionActionsSheet.schedulePostSaveTeardown(
+                    reload: { await viewModel.load(force: true) },
+                    dismiss: onDismiss
+                )
             },
             onWeekMathChanged: { viewModel.onWeekMathChanged?() }
         )
