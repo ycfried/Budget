@@ -494,7 +494,10 @@ public struct PayDebtFromAllowanceForm: View {
 // weekly set-aside (which lands at the week close), this credits
 // the fund IMMEDIATELY and drops this week's Available
 // immediately. Modeled on PayDebtForm: the amount field, a note,
-// a preview, and a centered confirmation alert. The cap is
+// a preview, and a centered confirmation dialog
+// (appConfirmDialog — solid brand-blue primary + tertiary-outline
+// Cancel, per the Dec 7 two-button rule; a fullScreenCover, so it
+// stays centered on iPad like the old .alert it replaced). The cap is
 // visible — this week's Available is shown above the field —
 // and the form refuses above it (the view model checks again,
 // and the RPC refuses above it, plus its server-side capacity
@@ -618,19 +621,17 @@ public struct AddFromAllowanceForm: View {
                 }
             }
         }
-        .alert(
-            "Add to \(fundName) from Allowance",
-            isPresented: $showConfirm
-        ) {
-            Button(TitleCase.apply(to: "Add to \(fundName)")) {
+        .appConfirmDialog(
+            isPresented: $showConfirm,
+            title: "Add to \(fundName) from Allowance",
+            message: confirmText ?? previewText ?? "Add \(MoneyFormat.formatCents(pendingCents ?? 0)) to \(fundName)?",
+            primaryTitle: "Add to \(fundName)",
+            tone: .primary,
+            secondaryTitle: "Cancel",
+            onPrimary: {
                 Task { await record() }
             }
-            Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
-        } message: {
-            if let pendingCents {
-                Text(confirmText ?? previewText ?? "Add \(MoneyFormat.formatCents(pendingCents)) to \(fundName)?")
-            }
-        }
+        )
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
