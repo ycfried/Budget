@@ -14,6 +14,12 @@ import OnBudgetKit
 ///   item 12: the old page-links row (Review / Weeks / Export /
 ///   More pills + the circular sync icon) is gone — its actions
 ///   live only in the ⋯ menu now.
+/// - Count line: "`N` transactions · Total `$X`" — one quiet
+///   muted line, CENTERED (owner, Nov 16, 2026 — build 40: the
+///   older-rows tail is gone and the line is centered). Dec 7,
+///   2026 (owner): it sits right under the title, above the
+///   search box — it tells you what you are looking at before
+///   you search.
 /// - Search box (owner, Nov 12, 2026): standard iOS search look —
 ///   system-grey filled field, magnifier inside on the left, short
 ///   "Search transactions" placeholder, no explainer underneath.
@@ -23,9 +29,6 @@ import OnBudgetKit
 ///   Filters apply client-side to the rows already loaded, so a
 ///   search or filter change needs no refetch.
 /// - Active-filter chips: one removable chip per applied filter.
-/// - Count line: "`N` transactions · Total `$X`" — one quiet
-///   muted line, CENTERED (owner, Nov 16, 2026 — build 40: the
-///   older-rows tail is gone and the line is centered).
 /// - List: pages of 25 (owner, Nov 15, 2026 — the list loaded
 ///   everything at once and felt slow). Fetch asks for `pageSize +
 ///   1`; the probe row decides whether Load More shows — a page of
@@ -248,9 +251,12 @@ public struct TransactionsView: View {
             ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
+                // Dec 7, 2026 (owner): the count line sits right
+                // under the title, above the search box — it tells
+                // you what you are looking at before you search.
+                countLine
                 searchBox
                 activeChips
-                countLine
                 needsReviewBanner
                 listContent
                 loadMoreButton
@@ -879,8 +885,8 @@ public struct TransactionsView: View {
         } else {
             // Owner, Nov 12, 2026: one quiet muted line, tighter wording
             // ("Total", not "Total shown"), smaller than before; the
-            // VStack's 14pt spacing gives it air from the field above
-            // and the list below. Owner, Nov 16, 2026 (build 40): the
+            // VStack's 14pt spacing gives it air from the title
+            // above and the search box below. Owner, Nov 16, 2026 (build 40): the
             // older-rows tail is gone from the text, and the line is
             // CENTERED (it was left-aligned) — same quiet muted style
             // and size, just centered on the page.
