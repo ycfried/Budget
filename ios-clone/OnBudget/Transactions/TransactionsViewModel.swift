@@ -276,6 +276,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         case .posted: out.append(.equal("state", TransactionState.verified.rawValue))
         case .refunds: out.append(.equal("kind", TransactionKind.refund.rawValue))
         case .charity, .tzedaka: out.append(.equal("kind", TransactionKind.charity.rawValue))
+        // Build 155 (owner, Dec 8, 2026 — Income filter): exact —
+        // kind income only; the client re-filters with apply(to:).
+        case .income: out.append(.equal("kind", TransactionKind.income.rawValue))
         case .spending: out.append(.equal("kind", TransactionKind.charge.rawValue))
         case .extraFund: out.append(.equal("kind", TransactionKind.fundCharge.rawValue))
         // Build 140 (owner, Dec 2, 2026 — Excluded filter):
