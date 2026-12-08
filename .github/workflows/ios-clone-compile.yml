@@ -72,7 +72,12 @@ jobs:
       # (save-teardown stagger) ride it too — the new regression
       # tests pin the Dec 8 fixes, and they are pure logic
       # (no network, no UI), so the added slot time is minimal.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests and TransactionActionsSheetTests
+      # Widget dark mode, Dec 8, 2026: WidgetPaletteTests rides
+      # it too — the explicit-resolution tests pin the fix, and
+      # they are pure logic (colour resolution against explicit
+      # trait collections, no network, no UI), so the added slot
+      # time is minimal.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests and WidgetPaletteTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -84,4 +89,5 @@ jobs:
             -only-testing:OnBudgetTests/TransactionExportFilterTests \
             -only-testing:OnBudgetTests/MerchantEditorUnsavedGuardTests \
             -only-testing:OnBudgetTests/TransactionActionsSheetTests \
+            -only-testing:OnBudgetTests/WidgetPaletteTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building

@@ -437,7 +437,7 @@ struct WidgetView: View {
     /// must match the loaded bar that fills the same column).
     private func skeletonBar(width: CGFloat? = nil, height: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: 6)
-            .fill(DesignTokens.skeleton)
+            .fill(WidgetPalette.skeleton)
             .frame(width: width, height: height)
     }
 
@@ -445,7 +445,9 @@ struct WidgetView: View {
     /// widget restyle): plain white, matching the app's current
     /// post-maturity-pass look. The pale blue tint #f2f7ff (owner,
     /// Nov 15, 2026) is gone — the widget reads as the app now.
-    private var background: Color { DesignTokens.background }
+    /// Dec 8, 2026 (widget dark mode fix): resolved explicitly via
+    /// WidgetPalette, so Dark gives black even when the device is Light.
+    private var background: Color { WidgetPalette.background }
 
     /// The colour scheme the widget renders in (owner, Dec 7,
     /// 2026 — widget dark mode: "whatever the app is.. the widget
@@ -454,20 +456,21 @@ struct WidgetView: View {
     /// "hb-appearance"); the widget reads it here. Dark / Light
     /// force that scheme; System — or nothing stored yet — returns
     /// nil, so the widget follows the device, exactly like the app.
-    /// Applied at the root of `body`, so every family (Home sizes
-    /// + lock-screen circles, both widget kinds) and the empty
-    /// state all resolve the adaptive DesignTokens in the app's
+    /// Dec 8, 2026: this now delegates to `WidgetPalette.scheme`,
+    /// the single source of truth — the palette resolves the colours
+    /// explicitly from the same stored value, because
+    /// `.preferredColorScheme` alone did not darken the widget (the
+    /// dynamic DesignTokens providers resolve against the device
+    /// trait collection in a WidgetKit render). Applied at the root
+    /// of `body`, so every family (Home sizes + lock-screen circles,
+    /// both widget kinds) and the empty state all render in the app's
     /// scheme. The lock-screen views carry no container background
     /// (the system draws those), but their ink/deep text and rings
     /// still resolve through this scheme — in Dark Mode the ink
     /// becomes white, so the circles stay readable on the dark
     /// lock screen.
     private var effectiveColorScheme: ColorScheme? {
-        switch WidgetSnapshotStore.readAppearance() {
-        case "dark": return .dark
-        case "light": return .light
-        default: return nil
-        }
+        WidgetPalette.scheme
     }
 
     /// The Home deep link (build 54): applied to the widget's
@@ -646,7 +649,7 @@ struct WidgetView: View {
             configuration.label
                 .background(
                     Circle()
-                        .fill(DesignTokens.pale)
+                        .fill(WidgetPalette.pale)
                         .opacity(configuration.isPressed ? 1 : 0)
                 )
         }
@@ -668,28 +671,28 @@ struct WidgetView: View {
                     // "Updating…" footer.
                     ZStack {
                         Circle()
-                            .fill(DesignTokens.paleBlue)
+                            .fill(WidgetPalette.paleBlue)
                             .frame(width: 28, height: 28)
                         ProgressView()
                             .progressViewStyle(.circular)
                             // Build 58: brand blue, not muted — the
                             // spinner is the in-flight mark and must be
                             // visible at a glance next to "Updating…".
-                            .tint(DesignTokens.primary)
+                            .tint(WidgetPalette.primary)
                             .frame(width: 22, height: 22)
                     }
                 } else if isMarkVisible(.succeeded) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(DesignTokens.success)
+                        .foregroundStyle(WidgetPalette.success)
                 } else if isMarkVisible(.failed) {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DesignTokens.errorText)
+                        .foregroundStyle(WidgetPalette.errorText)
                 } else {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DesignTokens.muted)
+                        .foregroundStyle(WidgetPalette.muted)
                 }
             }
             // The syncing mark is 28pt (disc + spinner); the idle
@@ -736,7 +739,7 @@ struct WidgetView: View {
             } else {
                 Text(range)
                     .font(font)
-                    .foregroundStyle(DesignTokens.primary)
+                    .foregroundStyle(WidgetPalette.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
@@ -775,7 +778,7 @@ struct WidgetView: View {
         let overBudget = snapshot.availableCents < 0
         return ZStack {
             Circle()
-                .stroke(DesignTokens.paleBlue, lineWidth: actualLineWidth)
+                .stroke(WidgetPalette.paleBlue, lineWidth: actualLineWidth)
             // While loading there is no real spent figure to show:
             // the placeholder snapshot's 70% arc is sample data, so
             // the ring stays a plain pale-blue track with a skeleton bar
@@ -784,7 +787,7 @@ struct WidgetView: View {
                 Circle()
                     .trim(from: 0, to: fraction)
                     .stroke(
-                        overBudget ? DesignTokens.heroOverBudget : DesignTokens.deep,
+                        overBudget ? WidgetPalette.heroOverBudget : WidgetPalette.deep,
                         style: StrokeStyle(lineWidth: actualLineWidth, lineCap: fraction >= 1 ? .butt : .round)
                     )
                     .rotationEffect(.degrees(-90))
@@ -805,10 +808,10 @@ struct WidgetView: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundStyle(WidgetPalette.ink)
                     Text("used")
                         .font(.system(size: actualSize * 0.125))
-                        .foregroundStyle(DesignTokens.muted)
+                        .foregroundStyle(WidgetPalette.muted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
@@ -831,7 +834,7 @@ struct WidgetView: View {
         } else {
             Text(text)
                 .font(.caption)
-                .foregroundStyle(DesignTokens.muted)
+                .foregroundStyle(WidgetPalette.muted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
@@ -845,7 +848,7 @@ struct WidgetView: View {
     private func figureSubline(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 13))
-            .foregroundStyle(DesignTokens.muted)
+            .foregroundStyle(WidgetPalette.muted)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
     }
@@ -961,7 +964,7 @@ struct WidgetView: View {
                 Spacer(minLength: 0)
                 Text("Updating…")
                     .font((compact ? Font.caption : Font.subheadline).weight(.bold))
-                    .foregroundStyle(DesignTokens.primary)
+                    .foregroundStyle(WidgetPalette.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
@@ -976,16 +979,16 @@ struct WidgetView: View {
                 if stale {
                     Text(staleText(computedAt: snapshot.computedAt, now: now))
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(DesignTokens.muted)
+                        .foregroundStyle(WidgetPalette.muted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 } else {
                     Circle()
-                        .fill(DesignTokens.success)
+                        .fill(WidgetPalette.success)
                         .frame(width: 7, height: 7)
                     Text(asOfString(snapshot.computedAt))
                         .font(.caption2)
-                        .foregroundStyle(DesignTokens.muted)
+                        .foregroundStyle(WidgetPalette.muted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
@@ -996,15 +999,15 @@ struct WidgetView: View {
                 if stale {
                     Text(staleText(computedAt: snapshot.computedAt, now: now))
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(DesignTokens.muted)
+                        .foregroundStyle(WidgetPalette.muted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 } else {
                     Circle()
-                        .fill(DesignTokens.success)
+                        .fill(WidgetPalette.success)
                         .frame(width: 7, height: 7)
                     Text(asOfString(snapshot.computedAt))
-                        .foregroundStyle(DesignTokens.muted)
+                        .foregroundStyle(WidgetPalette.muted)
                 }
             }
             .font(.caption)
@@ -1057,7 +1060,7 @@ struct WidgetView: View {
                 figureLabel("Available")
                 figure(
                     cents: snapshot.availableCents,
-                    color: snapshot.availableCents < 0 ? DesignTokens.errorText : DesignTokens.deep,
+                    color: snapshot.availableCents < 0 ? WidgetPalette.errorText : WidgetPalette.deep,
                     size: 22
                 )
                 if isPlaceholder {
@@ -1065,21 +1068,21 @@ struct WidgetView: View {
                 } else {
                     progressBar(
                         fraction: snapshot.spentFraction ?? 0,
-                        fill: snapshot.availableCents < 0 ? DesignTokens.heroOverBudget : DesignTokens.deep,
-                        track: DesignTokens.paleBlue)
+                        fill: snapshot.availableCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.deep,
+                        track: WidgetPalette.paleBlue)
                 }
             }
             .widgetURL(transactionsURL)
             VStack(alignment: .leading, spacing: 2) {
                 figureLabel(snapshot.charityLeftLabel)
-                figure(cents: snapshot.charityRemainingCents, color: DesignTokens.primary, size: 22)
+                figure(cents: snapshot.charityRemainingCents, color: WidgetPalette.primary, size: 22)
                 if isPlaceholder {
                     skeletonBar(height: 8)
                 } else {
                     progressBar(
                         fraction: snapshot.charityGivenFraction ?? 0,
-                        fill: DesignTokens.primary,
-                        track: DesignTokens.paleBlue)
+                        fill: WidgetPalette.primary,
+                        track: WidgetPalette.paleBlue)
                 }
             }
             .widgetURL(tzedakaURL)
@@ -1130,7 +1133,7 @@ struct WidgetView: View {
                     figureLabel("Available")
                     figure(
                         cents: snapshot.availableCents,
-                        color: snapshot.availableCents < 0 ? DesignTokens.errorText : DesignTokens.deep,
+                        color: snapshot.availableCents < 0 ? WidgetPalette.errorText : WidgetPalette.deep,
                         size: 28
                     )
                     if isPlaceholder {
@@ -1138,8 +1141,8 @@ struct WidgetView: View {
                     } else {
                         progressBar(
                             fraction: snapshot.spentFraction ?? 0,
-                            fill: snapshot.availableCents < 0 ? DesignTokens.heroOverBudget : DesignTokens.deep,
-                            track: DesignTokens.paleBlue)
+                            fill: snapshot.availableCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.deep,
+                            track: WidgetPalette.paleBlue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1147,14 +1150,14 @@ struct WidgetView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 1) {
                     figureLabel(snapshot.charityLeftLabel)
-                    figure(cents: snapshot.charityRemainingCents, color: DesignTokens.primary, size: 28)
+                    figure(cents: snapshot.charityRemainingCents, color: WidgetPalette.primary, size: 28)
                     if isPlaceholder {
                         skeletonBar(height: 8)
                     } else {
                         progressBar(
                             fraction: snapshot.charityGivenFraction ?? 0,
-                            fill: DesignTokens.primary,
-                            track: DesignTokens.paleBlue)
+                            fill: WidgetPalette.primary,
+                            track: WidgetPalette.paleBlue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1220,7 +1223,7 @@ struct WidgetView: View {
                     figureLabel("Available")
                     figure(
                         cents: snapshot.availableCents,
-                        color: snapshot.availableCents < 0 ? DesignTokens.errorText : DesignTokens.deep,
+                        color: snapshot.availableCents < 0 ? WidgetPalette.errorText : WidgetPalette.deep,
                         size: 36
                     )
                     if let spent = snapshot.spentCents, !isPlaceholder {
@@ -1240,8 +1243,8 @@ struct WidgetView: View {
                         // so the two bars are the same length.
                         progressBar(
                             fraction: snapshot.spentFraction ?? 0,
-                            fill: snapshot.availableCents < 0 ? DesignTokens.heroOverBudget : DesignTokens.deep,
-                            track: DesignTokens.paleBlue)
+                            fill: snapshot.availableCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.deep,
+                            track: WidgetPalette.paleBlue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1252,7 +1255,7 @@ struct WidgetView: View {
             Divider()
             VStack(alignment: .leading, spacing: 2) {
                 figureLabel(snapshot.charityLeftLabel)
-                figure(cents: snapshot.charityRemainingCents, color: DesignTokens.primary, size: 36)
+                figure(cents: snapshot.charityRemainingCents, color: WidgetPalette.primary, size: 36)
                 if let given = snapshot.charityGivenCents, !isPlaceholder {
                     figureSubline("Given \(MoneyFormat.formatCents(given))")
                 }
@@ -1267,8 +1270,8 @@ struct WidgetView: View {
                     // length by construction.
                     progressBar(
                         fraction: snapshot.charityGivenFraction ?? 0,
-                        fill: DesignTokens.primary,
-                        track: DesignTokens.paleBlue)
+                        fill: WidgetPalette.primary,
+                        track: WidgetPalette.paleBlue)
                 }
             }
             .widgetURL(tzedakaURL)
@@ -1340,7 +1343,7 @@ struct WidgetView: View {
                     figureLabel("Available")
                     figure(
                         cents: snapshot.availableCents,
-                        color: snapshot.availableCents < 0 ? DesignTokens.errorText : DesignTokens.deep,
+                        color: snapshot.availableCents < 0 ? WidgetPalette.errorText : WidgetPalette.deep,
                         size: 44
                     )
                     if let spent = snapshot.spentCents, !isPlaceholder {
@@ -1351,8 +1354,8 @@ struct WidgetView: View {
                     } else {
                         progressBar(
                             fraction: snapshot.spentFraction ?? 0,
-                            fill: snapshot.availableCents < 0 ? DesignTokens.heroOverBudget : DesignTokens.deep,
-                            track: DesignTokens.paleBlue)
+                            fill: snapshot.availableCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.deep,
+                            track: WidgetPalette.paleBlue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1360,7 +1363,7 @@ struct WidgetView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 2) {
                     figureLabel(snapshot.charityLeftLabel)
-                    figure(cents: snapshot.charityRemainingCents, color: DesignTokens.primary, size: 44)
+                    figure(cents: snapshot.charityRemainingCents, color: WidgetPalette.primary, size: 44)
                     if let given = snapshot.charityGivenCents, !isPlaceholder {
                         figureSubline("Given \(MoneyFormat.formatCents(given))")
                     }
@@ -1376,8 +1379,8 @@ struct WidgetView: View {
                         // construction.
                         progressBar(
                             fraction: snapshot.charityGivenFraction ?? 0,
-                            fill: DesignTokens.primary,
-                            track: DesignTokens.paleBlue)
+                            fill: WidgetPalette.primary,
+                            track: WidgetPalette.paleBlue)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1447,7 +1450,7 @@ struct WidgetView: View {
             HStack {
                 Text(spendingLabel(for: snapshot))
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(DesignTokens.muted)
+                    .foregroundStyle(WidgetPalette.muted)
                     .unredacted()
                 Spacer()
                 if isPlaceholder {
@@ -1458,13 +1461,13 @@ struct WidgetView: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                        .foregroundStyle(snapshot.availableCents < 0 ? DesignTokens.errorText : DesignTokens.deep)
+                        .foregroundStyle(snapshot.availableCents < 0 ? WidgetPalette.errorText : WidgetPalette.deep)
                 }
             }
             HStack {
                 Text(charityLabel(for: snapshot))
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(DesignTokens.muted)
+                    .foregroundStyle(WidgetPalette.muted)
                     .unredacted()
                 Spacer()
                 if isPlaceholder {
@@ -1475,7 +1478,7 @@ struct WidgetView: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                        .foregroundStyle(DesignTokens.primary)
+                        .foregroundStyle(WidgetPalette.primary)
                 }
             }
         }
@@ -1522,12 +1525,12 @@ struct WidgetView: View {
         let overBudget = snapshot.availableCents < 0
         return ZStack {
             Circle()
-                .stroke(DesignTokens.paleBlue, lineWidth: 4)
+                .stroke(WidgetPalette.paleBlue, lineWidth: 4)
             if !isPlaceholder {
                 Circle()
                     .trim(from: 0, to: fraction)
                     .stroke(
-                        overBudget ? DesignTokens.heroOverBudget : DesignTokens.deep,
+                        overBudget ? WidgetPalette.heroOverBudget : WidgetPalette.deep,
                         style: StrokeStyle(lineWidth: 4, lineCap: fraction >= 1 ? .butt : .round)
                     )
                     .rotationEffect(.degrees(-90))
@@ -1541,13 +1544,13 @@ struct WidgetView: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                        .foregroundStyle(overBudget ? DesignTokens.errorText : DesignTokens.deep)
+                        .foregroundStyle(overBudget ? WidgetPalette.errorText : WidgetPalette.deep)
                 }
                 Text("SPENDING")
                     .font(.system(size: 8, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .foregroundStyle(DesignTokens.deep)
+                    .foregroundStyle(WidgetPalette.deep)
                     .unredacted()
             }
         }
@@ -1572,12 +1575,12 @@ struct WidgetView: View {
         let fraction = snapshot.charityGivenFraction ?? 0
         return ZStack {
             Circle()
-                .stroke(DesignTokens.paleBlue, lineWidth: 4)
+                .stroke(WidgetPalette.paleBlue, lineWidth: 4)
             if !isPlaceholder {
                 Circle()
                     .trim(from: 0, to: fraction)
                     .stroke(
-                        DesignTokens.primary,
+                        WidgetPalette.primary,
                         style: StrokeStyle(lineWidth: 4, lineCap: fraction >= 1 ? .butt : .round)
                     )
                     .rotationEffect(.degrees(-90))
@@ -1591,13 +1594,13 @@ struct WidgetView: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                        .foregroundStyle(DesignTokens.primary)
+                        .foregroundStyle(WidgetPalette.primary)
                 }
                 Text("TZEDAKA")
                     .font(.system(size: 8, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .foregroundStyle(DesignTokens.primary)
+                    .foregroundStyle(WidgetPalette.primary)
                     .unredacted()
             }
         }
@@ -1612,10 +1615,10 @@ struct WidgetView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Open the app to refresh")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(DesignTokens.ink)
+                .foregroundStyle(WidgetPalette.ink)
             Text("Weekly and charity balances will show here.")
                 .font(.system(size: 12))
-                .foregroundStyle(DesignTokens.muted)
+                .foregroundStyle(WidgetPalette.muted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
@@ -1686,10 +1689,10 @@ struct WidgetView: View {
             VStack(alignment: .leading, spacing: 6) {
             Text("Open the app to refresh")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(DesignTokens.ink)
+                .foregroundStyle(WidgetPalette.ink)
             Text("Your weekly and charity balances will show here.")
                 .font(.caption)
-                .foregroundStyle(DesignTokens.muted)
+                .foregroundStyle(WidgetPalette.muted)
             Spacer(minLength: 0)
             }
             .widgetURL(homeURL)
