@@ -578,6 +578,12 @@ public enum TransactionStatusFilter: String, Equatable, CaseIterable {
     case pending
     case posted
     case refunds
+    /// Build 155 (owner, Dec 8, 2026 — "No income filter"): the
+    /// income rows had no status of their own — the Filters sheet
+    /// offered every other kind-ish status but not Income. Offered
+    /// in the picker like the other statuses (unlike .tzedaka,
+    /// which the picker filters out).
+    case income
     /// Build 140 (owner, Dec 2, 2026 — Excluded filter): the rows
     /// every other status hides — excluded / Trash rows only.
     /// Offered in the Filters sheet picker like the other
@@ -600,6 +606,10 @@ public enum TransactionStatusFilter: String, Equatable, CaseIterable {
         case .pending: return "Pending"
         case .posted: return "Posted"
         case .refunds: return "Refunds"
+        /// Build 155 (owner, Dec 8, 2026 — "No income filter"): the
+        /// income rows had no status of their own — the Filters sheet
+        /// offered every other kind-ish status but not Income.
+        case .income: return "Income"
         case .excluded: return "Excluded"
         case .tzedaka: return "Tzedaka"
         }
@@ -865,9 +875,9 @@ public struct TransactionFilters: Equatable {
 
     /// Pick a kind (build 61 — export filter picker): the kind
     /// subsumes the kind-ish statuses, so picking one clears a
-    /// kind-ish status (refunds / charity / spending / extra fund)
-    /// — otherwise kind + status AND to an empty set (a kind of
-    /// Income with a Spending status matches nothing, and the user
+    /// kind-ish status (refunds / charity / spending / extra fund /
+    /// income) — otherwise kind + status AND to an empty set (a kind
+    /// of Income with a Spending status matches nothing, and the user
     /// sees an empty export for a pick that should match). A
     /// state-ish status (pending / posted / excluded) composes
     /// with a kind and is left alone; picking "All kinds" (nil)
@@ -876,7 +886,7 @@ public struct TransactionFilters: Equatable {
         self.kind = kind
         if kind != nil {
             switch status {
-            case .refunds, .charity, .spending, .extraFund, .tzedaka: status = .all
+            case .refunds, .charity, .spending, .extraFund, .income, .tzedaka: status = .all
             case .all, .pending, .posted, .excluded: break
             }
         }
@@ -981,6 +991,13 @@ public struct TransactionFilters: Equatable {
             case .posted: guard tx.state == .verified else { return false }
             case .refunds: guard tx.kind == .refund else { return false }
             case .charity: guard tx.kind == .charity else { return false }
+            // Build 155 (owner, Dec 8, 2026 — "No income filter"):
+            // income rows only — like the other kind-ish statuses.
+            // Income rows carry no event fund, and the Filters
+            // sheet clears the fund pick when a status is picked
+            // (see TransactionsView apply), so the two never
+            // contradict here.
+            case .income: guard tx.kind == .income else { return false }
             // Spending (owner, Dec 1, 2026 — the Chanuka rows):
             // a charge tagged to an event fund counts against
             // the fund, not weekly spending — spendingTotal
@@ -1184,6 +1201,15 @@ public struct TransactionFilters: Equatable {
         // read $0 (spendingTotal filters trash out). The honest
         // total for this list is the plain sum of the shown rows.
         if status == .excluded {
+            return shown.reduce(0) { $0 + $1.amountCents }
+        }
+        // Build 155 (owner, Dec 8, 2026 — Income filter): the shown
+        // rows are income only, so the spending total would read $0
+        // (spendingTotal counts only charges / fund charges /
+        // refunds). The honest total is the plain sum of the shown
+        // rows — money in, so a negative sum reads "+$X" via
+        // netTotalText on the count line.
+        if status == .income {
             return shown.reduce(0) { $0 + $1.amountCents }
         }
         // Dec 5, 2026 (Item C — fund filter): the shown rows are

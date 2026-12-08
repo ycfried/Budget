@@ -139,6 +139,64 @@ final class TransactionExportFilterTests: XCTestCase {
         XCTAssertEqual(result.first?.merchant, "AMAZON")
     }
 
+    // MARK: - Income status (build 155, owner Dec 8, 2026 — "No income filter")
+
+    func testIncomeStatusKeepsOnlyIncomeRows() throws {
+        // The Income status matches income rows only — every other
+        // kind stays out, including charity and refunds.
+        let rows = try oneOfEachKind()
+        var filters = TransactionFilters()
+        filters.status = .income
+        let result = filters.apply(to: rows)
+        XCTAssertEqual(result.count, 1)
+        XCTAssertEqual(result.first?.merchant, "CHECK DEPOSIT")
+    }
+
+    func testIncomeStatusOfferedInFiltersPicker() throws {
+        // The Filters sheet picker offers every status except
+        // .tzedaka — Income must be in that list, labelled "Income".
+        let offered = TransactionStatusFilter.allCases.filter { $0 != .tzedaka }
+        XCTAssertTrue(offered.contains(.income))
+        XCTAssertEqual(TransactionStatusFilter.income.label, "Income")
+        XCTAssertEqual(TransactionStatusFilter.income.label(customNames: [:]), "Income")
+    }
+
+    func testKindPickClearsIncomeStatus() throws {
+        // Income is a kind-ish status: picking a kind clears it,
+        // so kind + status cannot AND to an empty set (same rule
+        // as refunds / charity / spending / extra fund).
+        var filters = TransactionFilters()
+        filters.status = .income
+        filters.setKind(.charge)
+        XCTAssertEqual(filters.kind, .charge)
+        XCTAssertEqual(filters.status, .all)
+        let rows = try oneOfEachKind()
+        XCTAssertEqual(filters.apply(to: rows).first?.merchant, "AMAZON")
+    }
+
+    func testIncomeStatusTotalIsPlainSum() throws {
+        // The count line's total for an income-only list is the
+        // plain sum of the shown income rows — the spending total
+        // would read $0 (it counts only charges / fund charges /
+        // refunds), and the list would contradict itself.
+        let rows = try oneOfEachKind()
+        var filters = TransactionFilters()
+        filters.status = .income
+        let shown = filters.apply(to: rows)
+        XCTAssertEqual(TransactionFilters.shownTotal(for: shown, status: .income), -300000)
+        // And the other kind-ish statuses still match as before.
+        for (status, merchant) in [
+            (TransactionStatusFilter.charity, "TOIREMORG"),
+            (.spending, "AMAZON"),
+            (.extraFund, "EXTRA FUND"),
+            (.refunds, "NORDSTROM"),
+        ] as [(TransactionStatusFilter, String)] {
+            var f = TransactionFilters()
+            f.status = status
+            XCTAssertEqual(f.apply(to: rows).first?.merchant, merchant, "status \(status)")
+        }
+    }
+
     func testPickingAllKindsLeavesStatusAlone() throws {
         var filters = TransactionFilters()
         filters.status = .charity
