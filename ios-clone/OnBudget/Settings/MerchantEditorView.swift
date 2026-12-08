@@ -536,9 +536,13 @@ final class MerchantEditorViewModel: ObservableObject {
     /// `rel=icon` link whose target answers 200 (the same
     /// liveness check the server's lookup runs — a site like
     /// mackenzie-childs.com has no `/favicon.ico` but a real
-    /// icon at its declared link). A site with neither keeps the
-    /// monogram: the save refuses the domain with a red toast
-    /// instead of saving an icon that can never render.
+    /// icon at its declared link), or Google's favicon service
+    /// serves it (Dec 8, 2026 — Market Maven: the site's own
+    /// files are dead but s2 has the real logo, and the rows
+    /// render from s2, so the gate must agree with the
+    /// display). A site with none of those keeps the monogram:
+    /// the save refuses the domain with a red toast instead of
+    /// saving an icon that can never render.
     private func websiteHasFavicon(_ domain: String) async -> Bool {
         let session = URLSession(configuration: .default)
         func ok(_ urlString: String) async -> Bool {
@@ -591,7 +595,30 @@ final class MerchantEditorViewModel: ObservableObject {
             else { target = "https://\(domain)/\(href)" }
             if await ok(target) { return true }
         }
-        return false
+        // Google favicon-service fallback (Dec 8, 2026 — Market
+        // Maven): the site's own icon files can be dead while
+        // Google's service still serves the real logo
+        // (marketmavenmd.com: /favicon.ico 404, declared icon
+        // 404, but s2 returns the 128×128 logo). The display
+        // path renders from s2 (TransactionIconLookup.
+        // faviconURL), so a domain s2 can serve must pass the
+        // gate — otherwise a domain the rows would render is
+        // refused at save.
+        return await Self.googleFaviconExists(for: domain)
+    }
+
+    /// Google favicon-service check: only a 2xx response
+    /// carrying a decodable image counts (build 53, audit C1:
+    /// s2 answers a 404 WITH a decodable 16×16 globe PNG for
+    /// a nonexistent domain, so the status decides — a 404
+    /// globe body must not pass). The session is injectable
+    /// so tests can stub s2 without the network.
+    static func googleFaviconExists(for domain: String, session: URLSession = .shared) async -> Bool {
+        guard let url = TransactionIconLookup.faviconURL(forDomain: domain),
+              let (data, response) = try? await session.data(from: url),
+              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              UIImage(data: data) != nil else { return false }
+        return true
     }
 
     /// The success toast, fired a beat after the sheet
