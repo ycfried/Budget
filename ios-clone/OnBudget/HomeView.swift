@@ -3818,9 +3818,15 @@ private struct HomeCardSkeletonBody: View {
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
+                            // Dec 8, 2026 (owner): the chevron and
+                            // the X are a matched pair — same glyph
+                            // size, same 28x28 frame — so the two
+                            // controls at the banner's right end
+                            // occupy the same visual footprint.
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(DesignTokens.muted)
+                                .frame(width: 28, height: 28)
                         }
                     }
                     .buttonStyle(.plain)
@@ -3829,7 +3835,7 @@ private struct HomeCardSkeletonBody: View {
                         Task { await viewModel.dismissLateChargeNotice(notice) }
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(DesignTokens.muted)
                             .frame(width: 28, height: 28)
                     }
