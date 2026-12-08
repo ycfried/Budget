@@ -169,26 +169,27 @@ final class DebtRuleTests: XCTestCase {
 
     func testSetAsideLine() {
         // The owner's week: $400 base, $75 set-aside target, $50
-        // moved by hand toward it — the manual move counts toward
-        // the target, so the deduction is $75, not $125.
-        let week = weekResult(baseAvailable: 32500, charges: 0, available: 32500,
+        // moved by hand — additive (owner, Dec 7, 2026 — PR #164):
+        // the manual move is ADDITIONAL to the target, so the
+        // deduction is $125, not $75.
+        let week = weekResult(baseAvailable: 27500, charges: 0, available: 27500,
                               weeklySetAsideCents: 7500, allowanceOutCents: 5000,
                               allowanceToFundCents: 5000)
         XCTAssertEqual(
             week.setAsideLine(baseAllowanceCents: 40000),
-            "Base $400.00 − Set Aside $75.00 = $325.00"
+            "Base $400.00 − Set Aside $125.00 = $275.00"
         )
     }
 
     func testSetAsideLineMovesPastTarget() {
-        // $100 moved toward a $75 target: the deduction is the
-        // moved amount ($100), so the line reads $100.
-        let week = weekResult(baseAvailable: 30000, charges: 0, available: 30000,
+        // $100 moved by hand on top of a $75 target: the deduction
+        // is $175, so the line reads $175.
+        let week = weekResult(baseAvailable: 22500, charges: 0, available: 22500,
                               weeklySetAsideCents: 7500, allowanceOutCents: 10000,
                               allowanceToFundCents: 10000)
         XCTAssertEqual(
             week.setAsideLine(baseAllowanceCents: 40000),
-            "Base $400.00 − Set Aside $100.00 = $300.00"
+            "Base $400.00 − Set Aside $175.00 = $225.00"
         )
     }
 

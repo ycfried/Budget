@@ -149,24 +149,22 @@ public enum WeekBreakdownBuilder {
         // after this week's clears, already clamped at 0.
         let dws = week.carriedDebtCents
         // Base Allowance, recovered from the server's net figure
-        // (Dec 3, 2026 — H-N2): baseAvailableCents is B − payment
-        // − totalDeduction, where the Model B deduction is
-        // max(target, moved) + debtAllowance when the set-aside is
-        // ON, or the whole allowanceOut when it is OFF. The target
-        // is weeklySetAsideCents (0 when OFF), the moves are
+        // (Dec 3, 2026 — H-N2; additive since Dec 7, 2026 — PR
+        // #164, owner Dec 8, 2026): baseAvailableCents is B −
+        // payment − totalDeduction, where the deduction is
+        // target + moved + debtAllowance when the set-aside is ON,
+        // or the whole allowanceOut when it is OFF. The target is
+        // weeklySetAsideCents (0 when OFF), the moves are
         // allowanceToFundCents, and the debt-allowance payments
         // are allowanceOut − moves — all on WeekResult, the same
-        // split the Weekly sheet's rows use. The old
-        // baseAvailable + payment + target recovered B only when
-        // no manual move exceeded the target and no debt payment
-        // came from the allowance. On an older server (no
+        // split the Weekly sheet's rows use. On an older server (no
         // allowance_to_fund_cents key) the stacked Model A math
         // applies: target + allowanceOut.
         let setAsideDeduction: Int
         let debtAllowance: Int
         if let transfers = week.allowanceToFundCents {
             let moved = min(max(transfers, 0), week.allowanceOutCents)
-            setAsideDeduction = max(week.weeklySetAsideCents, moved)
+            setAsideDeduction = week.weeklySetAsideCents + moved
             debtAllowance = max(0, week.allowanceOutCents - moved)
         } else {
             setAsideDeduction = week.weeklySetAsideCents
@@ -202,12 +200,12 @@ public enum WeekBreakdownBuilder {
             lines.append(WeekBreakdownLine(label: "Temporary Increase", amountCents: temp, signed: true))
         }
         // The set-aside line prints the same total the base was
-        // recovered with (Dec 3, 2026 — H-N2): max(target, moved),
-        // not the target alone — so the lines reconcile in exactly
-        // the cases Model B was built for. Shown only when the
-        // set-aside is on with a target (weeklySetAsideCents > 0);
-        // when it is off, the manual moves are plain allowance
-        // outflows, not a set-aside.
+        // recovered with (Dec 3, 2026 — H-N2; additive since Dec 7,
+        // 2026 — PR #164): target + moved, not the target alone —
+        // so the lines reconcile. Shown only when the set-aside is
+        // on with a target (weeklySetAsideCents > 0); when it is
+        // off, the manual moves are plain allowance outflows, not a
+        // set-aside.
         if week.weeklySetAsideCents > 0 {
             lines.append(WeekBreakdownLine(label: "Set Aside for Extra Spending", amountCents: setAsideDeduction))
         }
@@ -269,7 +267,15 @@ public enum WeekBreakdownBuilder {
             // deduction, so the spending recovery below subtracts
             // it; without it the recovery overstated spending on
             // set-aside weeks (overspent branch) or was impossible
-            // at all (non-overspent branch).
+            // at all (non-overspent branch). Deliberately NOT the
+            // additive target + moved: these are CLOSED weeks, and
+            // weeks closed before Dec 7, 2026 were deducted under
+            // Model B (max) — the Nov 29 week has a $50 manual
+            // transfer against its $75 target, so + would understate
+            // its recovered spending by $50. Weeks closing Dec 13
+            // or later (additive server) need target + moved here;
+            // that version-aware split is a separate decision, not
+            // this fix.
             let moved = fundLedger
                 .filter { $0.kind == "allowance_transfer" && $0.weekStart == close.weekStart }
                 .reduce(0) { $0 + $1.amountCents }

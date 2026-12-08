@@ -4639,11 +4639,12 @@ public struct WeeklySheet: View {
                 Text(label)
                     .font(.system(size: 15))
                 // Owner, Dec 3, 2026 — set-aside redesign, Model B
-                // (PR #153): the set-aside row notes the
-                // already-moved amount INSIDE it ("$50.00 already
-                // moved") — a small muted second line under the
-                // label, never a second deduction row. The value
-                // stays on the first line.
+                // (PR #153); additive since Dec 7, 2026 (PR #164):
+                // the set-aside row notes its split INSIDE it
+                // ("$75.00 weekly target + $50.00 moved by hand") —
+                // a small muted second line under the label, never a
+                // second deduction row. The value stays on the first
+                // line.
                 if let detail {
                     Text(detail)
                         .font(.system(size: 13))

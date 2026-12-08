@@ -183,14 +183,15 @@ final class WeekBreakdownTests: XCTestCase {
         XCTAssertEqual(lines["Debt at End of Week"], 15000)
     }
 
-    /// Model B (Dec 3, 2026 — H-N2): manual moves past the target
-    /// still reconcile — $100 moved toward a $75 target deducts
-    /// $100, so Base Allowance reads $400, and the Set Aside line
-    /// reads the $100 total, not the $75 target.
+    /// Additive (Dec 7, 2026 — PR #164, reversal of Model B):
+    /// manual moves are ADDITIONAL to the target — $100 moved by
+    /// hand on top of a $75 target deducts $175, so Base Allowance
+    /// reads $400, and the Set Aside line reads the $175 total,
+    /// not the $75 target.
     func testCurrentWeekBaseWithMovesPastTarget() {
         let result = week(
-            weekStart: "2026-11-29", baseAvailableCents: 25000, tempCents: 0,
-            carriedDebtCents: 20000, chargesCents: 10000, availableCents: 15000,
+            weekStart: "2026-11-29", baseAvailableCents: 17500, tempCents: 0,
+            carriedDebtCents: 20000, chargesCents: 10000, availableCents: 7500,
             debtPaymentCents: 5000, weeklySetAsideCents: 7500,
             allowanceOutCents: 10000, allowanceToFundCents: 10000
         )
@@ -200,17 +201,18 @@ final class WeekBreakdownTests: XCTestCase {
         XCTAssertNotNil(breakdown)
         let lines = linesDict(breakdown!)
         XCTAssertEqual(lines["Base Allowance"], 40000)
-        XCTAssertEqual(lines["Set Aside for Extra Spending"], 10000)
+        XCTAssertEqual(lines["Set Aside for Extra Spending"], 17500)
     }
 
-    /// Model B (Dec 3, 2026 — H-N2): a manual debt payment from
-    /// the allowance is part of the deduction too — $50 moved
-    /// toward a $75 target plus a $20 Pay-from-Allowance deducts
-    /// $95, so Base Allowance reads $400.
+    /// Additive (Dec 7, 2026 — PR #164): a manual debt payment
+    /// from the allowance is part of the deduction too — $50 moved
+    /// by hand on top of a $75 target plus a $20 Pay-from-Allowance
+    /// deducts $145, so Base Allowance reads $400. The Set Aside
+    /// line reads the $125 set-aside part ($75 + $50).
     func testCurrentWeekBaseWithDebtPaymentFromAllowance() {
         let result = week(
-            weekStart: "2026-11-29", baseAvailableCents: 25500, tempCents: 0,
-            carriedDebtCents: 20000, chargesCents: 10000, availableCents: 15500,
+            weekStart: "2026-11-29", baseAvailableCents: 20500, tempCents: 0,
+            carriedDebtCents: 20000, chargesCents: 10000, availableCents: 10500,
             debtPaymentCents: 5000, weeklySetAsideCents: 7500,
             allowanceOutCents: 7000, allowanceToFundCents: 5000
         )
@@ -220,7 +222,7 @@ final class WeekBreakdownTests: XCTestCase {
         XCTAssertNotNil(breakdown)
         let lines = linesDict(breakdown!)
         XCTAssertEqual(lines["Base Allowance"], 40000)
-        XCTAssertEqual(lines["Set Aside for Extra Spending"], 7500)
+        XCTAssertEqual(lines["Set Aside for Extra Spending"], 12500)
     }
 
     /// Model B (Dec 3, 2026 — H-N2): set-aside OFF — the $100

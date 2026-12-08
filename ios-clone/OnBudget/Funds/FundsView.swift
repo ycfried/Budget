@@ -1228,18 +1228,19 @@ public struct FundsView: View {
                         if let payment = viewModel.debtWeek?.debtPaymentCents, payment > 0 {
                             FundsBreakdownRow("Less \(FundSectionID.debt.displayName(customNames: appState.fundNames)) Payment", value: "−\(MoneyFormat.formatCents(payment))")
                         }
-                        // Weekly set-aside, Model B (Dec 3, 2026 —
+                        // Weekly set-aside, additive (owner, Dec 7,
+                        // 2026 — reversal of Model B, PR #164; owner,
+                        // Dec 8, 2026 — the $75 row is confusing;
                         // FD-A2, mirroring WeekResult.sheetRows):
                         // the Total is already net of the set-aside
                         // AND of the allowance outflows (compute-week
                         // deducts both from baseAvailable), so the
                         // rows must show the same split or they do
                         // not add up to it. The Set Aside row is the
-                        // total deduction max(target, moved) — the
-                        // target in the common case, the moved amount
-                        // when the moves pass it — with the
-                        // already-moved amount noted INSIDE it, never
-                        // a second deduction; the From Allowance row
+                        // total deduction target + moved — the target
+                        // in the common case plus the manual moves —
+                        // with the split noted INSIDE it, never a
+                        // second deduction; the From Allowance row
                         // shows only the manual debt payments
                         // (allowanceOut − transfers). Mode OFF reads
                         // target 0, so the moves are plain From
@@ -1249,20 +1250,18 @@ public struct FundsView: View {
                         if let week = viewModel.debtWeek {
                             if let transfers = week.allowanceToFundCents, week.weeklySetAsideCents > 0 {
                                 let moved = min(max(transfers, 0), week.allowanceOutCents)
-                                let deduction = max(week.weeklySetAsideCents, moved)
-                                // Owner, Dec 5, 2026 — the "already
-                                // moved" note counts the set-aside
-                                // already credited to the fund this
-                                // week too (see Models.swift): $50
-                                // moved by hand + a $25 credit reads
-                                // "$75 already moved". The row value
-                                // and the From Allowance split stay on
-                                // the manual-moves figure.
-                                let movedTotal = moved + max(week.setAsideCreditedCents ?? 0, 0)
+                                // Additive (owner, Dec 7, 2026 — PR
+                                // #164; owner, Dec 8, 2026): the
+                                // manual moves are ADDITIONAL to the
+                                // target, so the deduction is target
+                                // + moved — mirroring
+                                // WeekResult.sheetRows, so the two
+                                // never disagree.
+                                let deduction = week.weeklySetAsideCents + moved
                                 FundsBreakdownRow(
                                     "Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))",
                                     value: "−\(MoneyFormat.formatCents(deduction))",
-                                    detail: movedTotal > 0 ? "\(MoneyFormat.formatCents(movedTotal)) already moved" : nil
+                                    detail: moved > 0 ? "\(MoneyFormat.formatCents(week.weeklySetAsideCents)) weekly target + \(MoneyFormat.formatCents(moved)) moved by hand" : nil
                                 )
                                 let debtManual = week.allowanceOutCents - moved
                                 if debtManual > 0 {
