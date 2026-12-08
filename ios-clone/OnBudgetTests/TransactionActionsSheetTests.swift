@@ -185,4 +185,52 @@ final class TransactionActionsSheetTests: XCTestCase {
         let transaction = try JSONDecoder().decode(Transaction.self, from: data)
         XCTAssertEqual(TransactionFormatting.typeLabel(for: transaction), "Expense")
     }
+
+    // MARK: - Post-save teardown stagger (Dec 8, 2026)
+
+    /// The stagger beat: the same 0.35s the saved toast already
+    /// uses — long enough for the editor sheet's dismissal
+    /// animation to finish before this sheet dismisses and the
+    /// list reloads.
+    func testPostSaveTeardownDelayIs350ms() {
+        XCTAssertEqual(
+            TransactionActionsSheet.postSaveTeardownDelay,
+            .milliseconds(350)
+        )
+    }
+
+    /// Scheduling must NOT dismiss or reload synchronously —
+    /// that simultaneous teardown is what blanked the list.
+    /// Immediately after scheduling, nothing has run.
+    func testPostSaveTeardownDoesNotRunSynchronously() {
+        let reloaded = Flag()
+        let dismissed = Flag()
+        TransactionActionsSheet.schedulePostSaveTeardown(
+            delay: .milliseconds(200),
+            reload: { reloaded.value = true },
+            dismiss: { dismissed.value = true }
+        )
+        XCTAssertFalse(reloaded.value)
+        XCTAssertFalse(dismissed.value)
+    }
+
+    /// After the delay both the reload and the dismiss have run
+    /// (the reload is fire-and-forget, so the dismiss is never
+    /// blocked by the fetch — both land in the same window).
+    func testPostSaveTeardownRunsReloadAndDismissAfterDelay() async {
+        let reloadExpectation = expectation(description: "reload runs after the delay")
+        let dismissExpectation = expectation(description: "dismiss runs after the delay")
+        TransactionActionsSheet.schedulePostSaveTeardown(
+            delay: .milliseconds(50),
+            reload: { reloadExpectation.fulfill() },
+            dismiss: { dismissExpectation.fulfill() }
+        )
+        await fulfillment(of: [reloadExpectation, dismissExpectation], timeout: 2.0)
+    }
+}
+
+/// Thread-safe flag for the stagger tests: the teardown closures
+/// run on a Task, so the box must be Sendable.
+private final class Flag: @unchecked Sendable {
+    var value = false
 }
