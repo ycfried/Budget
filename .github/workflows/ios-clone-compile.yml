@@ -66,7 +66,13 @@ jobs:
       # rides it too — the s2-fallback tests pin the fix, and
       # they are pure logic (stubbed URLSession, no network,
       # no UI), so the added slot time is minimal.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests and MerchantEditorFaviconTests
+      # Build 155, Dec 8, 2026: TransactionExportFilterTests
+      # (Income filter), MerchantEditorUnsavedGuardTests
+      # (unsaved-changes guard) and TransactionActionsSheetTests
+      # (save-teardown stagger) ride it too — the new regression
+      # tests pin the Dec 8 fixes, and they are pure logic
+      # (no network, no UI), so the added slot time is minimal.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests and TransactionActionsSheetTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -75,4 +81,7 @@ jobs:
             -only-testing:OnBudgetTests/LinkedRefundsTests \
             -only-testing:OnBudgetTests/TransactionIconLookupTests \
             -only-testing:OnBudgetTests/MerchantEditorFaviconTests \
+            -only-testing:OnBudgetTests/TransactionExportFilterTests \
+            -only-testing:OnBudgetTests/MerchantEditorUnsavedGuardTests \
+            -only-testing:OnBudgetTests/TransactionActionsSheetTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
