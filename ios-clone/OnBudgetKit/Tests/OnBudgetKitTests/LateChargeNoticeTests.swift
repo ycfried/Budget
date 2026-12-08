@@ -164,4 +164,67 @@ final class LateChargeNoticeTests: XCTestCase {
             "Week of Nov 29, 2026 · Past overspend $261.45 → $78.95 · Allowance $63.55 → $246.05"
         )
     }
+
+    // MARK: - Auto-expiry (Dec 7, 2026 — owner)
+
+    /// A notice with a createdAt this many seconds in the past.
+    private func noticeCreated(secondsAgo: TimeInterval) -> LateChargeNotice {
+        let created = ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -secondsAgo))
+        let base = mcKenzieNotice()
+        return LateChargeNotice(
+            id: base.id, householdId: base.householdId, weekStart: base.weekStart,
+            oldOutgoingDebtCents: base.oldOutgoingDebtCents,
+            newOutgoingDebtCents: base.newOutgoingDebtCents,
+            oldSurplusCents: base.oldSurplusCents, newSurplusCents: base.newSurplusCents,
+            debtPaymentBeforeCents: base.debtPaymentBeforeCents,
+            debtPaymentAfterCents: base.debtPaymentAfterCents,
+            lateCharges: base.lateCharges, createdAt: created, dismissedAt: nil
+        )
+    }
+
+    func testNoticeOlderThanSevenDaysIsExpired() {
+        // 8 days old — past the 7-day auto-expiry, so Home hides it.
+        XCTAssertTrue(noticeCreated(secondsAgo: 8 * 24 * 60 * 60).isExpired)
+    }
+
+    func testNoticeYoungerThanSevenDaysIsNotExpired() {
+        // 1 day old — well inside the 7-day window, so Home shows it.
+        XCTAssertFalse(noticeCreated(secondsAgo: 24 * 60 * 60).isExpired)
+    }
+
+    func testNoticeJustInsideSevenDaysIsNotExpired() {
+        // 6 days 23 hours old — still inside the window.
+        XCTAssertFalse(noticeCreated(secondsAgo: (6 * 24 + 23) * 60 * 60).isExpired)
+    }
+
+    func testNoticeMissingCreatedAtNeverExpires() {
+        // Fail-open: no createdAt means the banner stays rather
+        // than vanishing on a missing date.
+        let base = mcKenzieNotice()
+        let notice = LateChargeNotice(
+            id: base.id, householdId: base.householdId, weekStart: base.weekStart,
+            oldOutgoingDebtCents: base.oldOutgoingDebtCents,
+            newOutgoingDebtCents: base.newOutgoingDebtCents,
+            oldSurplusCents: base.oldSurplusCents, newSurplusCents: base.newSurplusCents,
+            debtPaymentBeforeCents: base.debtPaymentBeforeCents,
+            debtPaymentAfterCents: base.debtPaymentAfterCents,
+            lateCharges: base.lateCharges, createdAt: nil, dismissedAt: nil
+        )
+        XCTAssertFalse(notice.isExpired)
+    }
+
+    func testNoticeUnparseableCreatedAtNeverExpires() {
+        // Fail-open: a date format surprise must not hide the banner.
+        let base = mcKenzieNotice()
+        let notice = LateChargeNotice(
+            id: base.id, householdId: base.householdId, weekStart: base.weekStart,
+            oldOutgoingDebtCents: base.oldOutgoingDebtCents,
+            newOutgoingDebtCents: base.newOutgoingDebtCents,
+            oldSurplusCents: base.oldSurplusCents, newSurplusCents: base.newSurplusCents,
+            debtPaymentBeforeCents: base.debtPaymentBeforeCents,
+            debtPaymentAfterCents: base.debtPaymentAfterCents,
+            lateCharges: base.lateCharges, createdAt: "not-a-date", dismissedAt: nil
+        )
+        XCTAssertFalse(notice.isExpired)
+    }
 }

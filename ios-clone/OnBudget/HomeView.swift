@@ -837,9 +837,13 @@ public final class HomeViewModel: ObservableObject {
         // Late-charge notices (Dec 6, 2026): best-effort — a
         // failed fetch leaves the previous list, never fails Home.
         // The banner only ever appears on a real notice, never on
-        // a load failure.
+        // a load failure. Dec 7, 2026 (owner): a banner that is
+        // never tapped or dismissed disappears on its own after
+        // 7 days — expired notices are hidden here so a stale
+        // one does not sit on Home (client-side; no server
+        // change).
         if let notices = await lateChargeNoticesTask.value {
-            lateChargeNotices = notices
+            lateChargeNotices = notices.filter { !$0.isExpired }
         }
 
         // Active event funds (owner, Nov 29, 2026): best-effort —
@@ -3782,7 +3786,10 @@ private struct HomeCardSkeletonBody: View {
             // excluded if it is a mistake); X dismisses the
             // notice. Only the newest undismissed notice shows;
             // one notice per late-charge event, never one per
-            // transaction.
+            // transaction. Dec 7, 2026 (owner): the tap was not
+            // obvious, so a chevron now says the banner opens
+            // the charge; a banner never tapped or dismissed
+            // disappears on its own after 7 days.
             if let notice = viewModel.lateChargeNotices.first {
                 let currentAvailable: Int? = {
                     if case .loaded(let result) = viewModel.week { return result.availableCents }
@@ -3794,17 +3801,26 @@ private struct HomeCardSkeletonBody: View {
                             appState.jumpToTransaction(charge.id)
                         }
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(notice.bannerTitle)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(DesignTokens.primary)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(notice.bannerDetail(currentAvailableCents: currentAvailable))
-                                .font(.system(size: 13))
-                                .foregroundStyle(DesignTokens.ink)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                        // Dec 7, 2026 (owner): the banner reads
+                        // as plain text, so it did not look
+                        // tappable — the chevron says it opens
+                        // the late charge.
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(notice.bannerTitle)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(notice.bannerDetail(currentAvailableCents: currentAvailable))
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(DesignTokens.ink)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(DesignTokens.muted)
                         }
                     }
                     .buttonStyle(.plain)
