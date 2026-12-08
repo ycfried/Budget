@@ -101,6 +101,28 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(WidgetSnapshotStore.read(from: testDefaults), fresh)
     }
 
+    // MARK: - Appearance mirror (owner, Dec 7, 2026 — widget dark mode)
+
+    func testAppearanceReadIsNilBeforeAnyWrite() {
+        XCTAssertNil(WidgetSnapshotStore.readAppearance(from: testDefaults))
+    }
+
+    func testAppearanceRoundTripsThroughStore() {
+        WidgetSnapshotStore.writeAppearance("dark", to: testDefaults)
+        XCTAssertEqual(WidgetSnapshotStore.readAppearance(from: testDefaults), "dark")
+        WidgetSnapshotStore.writeAppearance("light", to: testDefaults)
+        XCTAssertEqual(WidgetSnapshotStore.readAppearance(from: testDefaults), "light")
+        WidgetSnapshotStore.writeAppearance("system", to: testDefaults)
+        XCTAssertEqual(WidgetSnapshotStore.readAppearance(from: testDefaults), "system")
+    }
+
+    func testAppearanceKeyMatchesAppSettingKey() {
+        // The widget and the app must agree on the key by
+        // construction, not by two copies of a string drifting
+        // apart: the store key IS the app's AppearanceStore key.
+        XCTAssertEqual(WidgetSnapshotStore.appearanceKey, "hb-appearance")
+    }
+
     // MARK: - Donut (build 28)
 
     private func snapshot(spent: Int?, available: Int) -> WidgetSnapshot {
