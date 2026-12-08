@@ -2312,9 +2312,8 @@ private struct HomeCardSkeletonBody: View {
     /// them (audit H-P1-4).
     @ViewBuilder
     private func heroBodyAmountDonut(_ result: WeekResult, simple: Bool = false) -> some View {
-        let capacity = result.baseAvailableCents + result.tempCents
-        let overBudget = SpendingProgress.isOverBudget(chargesCents: result.chargesCents, capacityCents: capacity)
-        let fraction = SpendingProgress.fraction(chargesCents: result.chargesCents, capacityCents: capacity)
+        let overBudget = result.availableCents < 0
+        let fraction = SpendingProgress.remainingFraction(availableCents: result.availableCents, chargesCents: result.chargesCents)
         if simple {
             // Build 71: the simple hero renders the ONE shared
             // Home card body (HomeCardLoadedBody) — the same view
@@ -2340,7 +2339,7 @@ private struct HomeCardSkeletonBody: View {
                     ? "\(FundSectionID.spending.displayName(customNames: appState.fundNames)), over allowance by \(MoneyFormat.string(cents: -result.availableCents)), show breakdown"
                     : "\(FundSectionID.spending.displayName(customNames: appState.fundNames)), \(MoneyFormat.string(cents: result.availableCents)) left this week, show breakdown",
                 donut: {
-                    spendingDonut(fraction: fraction, overBudget: overBudget, size: heroDonutSize, showUsedLabel: true)
+                    spendingDonut(fraction: fraction, overBudget: overBudget, size: heroDonutSize, showLeftLabel: true)
                 },
                 bottomLine1: {
                     // Dec 1, 2026: line 1 of the fixed two-line
@@ -2431,7 +2430,7 @@ private struct HomeCardSkeletonBody: View {
                                 : "\(FundSectionID.spending.displayName(customNames: appState.fundNames)), \(MoneyFormat.string(cents: result.availableCents)) left this week, show breakdown"
                         )
                     Spacer()
-                    spendingDonut(fraction: fraction, overBudget: overBudget, size: heroDonutSize, showUsedLabel: false)
+                    spendingDonut(fraction: fraction, overBudget: overBudget, size: heroDonutSize, showLeftLabel: false)
                 }
                 // Spent line + % used + chevron. While no allowance is
                 // set the line reads "Not set".
@@ -2439,7 +2438,7 @@ private struct HomeCardSkeletonBody: View {
                     if viewModel.allowanceSet != false {
                         Text("\(MoneyFormat.string(cents: result.chargesCents)) spent")
                         Text("·")
-                        Text(usedPercentText(result: result, capacity: capacity))
+                        Text(leftPercentText(result: result))
                     } else {
                         Text("Not set")
                     }
@@ -2455,20 +2454,21 @@ private struct HomeCardSkeletonBody: View {
     }
 
     /// Progress circle, like the widget's donut (build 46, owner
-    /// Nov 18, 2026): the spent slice in Spending deep blue
-    /// #1d4ed8, over budget the muted red #991b1b (full ring), the
-    /// remaining slice pale light blue #dbeafe, the spent percentage
-    /// in the centre. Same colours as OnBudgetWidget.donut, so the
-    /// card and the widget can never drift apart — audit (home,
-    /// Dec 1, 2026): they HAD drifted, the card's spent slice was
-    /// primary #2f6bff (the Tzedaka blue) while the widget's is
-    /// deep #1d4ed8 (the Spending colour, matching the card's own
-    /// amount and name). Deep here, like the widget. Build 64
-    /// (P-6): the ring is THIN now — 5pt on iPhone and iPad (was
-    /// 12/14pt) — a hairline track, not a thick coloured band. In
-    /// the simpler Home the centre also carries "used" under the
-    /// percentage, like the mockup's ring (59% over "used").
-    private func spendingDonut(fraction: Double, overBudget: Bool, size: CGFloat, showUsedLabel: Bool = false) -> some View {
+    /// Nov 18, 2026): the remaining slice in Spending deep blue
+    /// #1d4ed8, over budget the ring is empty (0% left) and the
+    /// amount reads red, the spent slice pale light blue #dbeafe,
+    /// the remaining percentage in the centre. Same colours as
+    /// OnBudgetWidget.donut, so the card and the widget can never
+    /// drift apart — audit (home, Dec 1, 2026): they HAD drifted,
+    /// the card's spent slice was primary #2f6bff (the Tzedaka
+    /// blue) while the widget's is deep #1d4ed8 (the Spending
+    /// colour, matching the card's own amount and name). Deep here,
+    /// like the widget. Build 64 (P-6): the ring is THIN now — 5pt
+    /// on iPhone and iPad (was 12/14pt) — a hairline track, not a
+    /// thick coloured band. In the simpler Home the centre also
+    /// carries "left" under the percentage, like the mockup's ring
+    /// (59% over "left").
+    private func spendingDonut(fraction: Double, overBudget: Bool, size: CGFloat, showLeftLabel: Bool = false) -> some View {
         let lineWidth: CGFloat = 5
         let percent = Int((fraction * 100).rounded())
         return ZStack {
@@ -2481,7 +2481,7 @@ private struct HomeCardSkeletonBody: View {
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: fraction >= 1 ? .butt : .round)
                 )
                 .rotationEffect(.degrees(-90))
-            if showUsedLabel {
+            if showLeftLabel {
                 VStack(spacing: 0) {
                     Text("\(percent)%")
                         .font(.system(size: size * 0.22, weight: .bold))
@@ -2489,7 +2489,7 @@ private struct HomeCardSkeletonBody: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .foregroundStyle(DesignTokens.ink)
-                    Text("used")
+                    Text("left")
                         .font(.system(size: size * 0.125))
                         .foregroundStyle(DesignTokens.muted)
                 }
@@ -2504,14 +2504,15 @@ private struct HomeCardSkeletonBody: View {
         }
         .frame(width: size, height: size)
         .accessibilityIdentifier("home.heroDonut")
-        .accessibilityLabel("\(percent) percent of the weekly allowance used")
+        .accessibilityLabel("\(percent) percent of the weekly allowance left")
     }
 
-    private func usedPercentText(result: WeekResult, capacity: Int) -> String {
-        if result.chargesCents == 0 { return "0% used" }
-        if capacity <= 0 { return "Over allowance" }
-        let percent = Int((Double(result.chargesCents) / Double(capacity) * 100).rounded())
-        return percent > 100 ? "Over allowance" : "\(percent)% used"
+    private func leftPercentText(result: WeekResult) -> String {
+        if result.availableCents < 0 { return "Over allowance" }
+        let allowance = result.availableCents + result.chargesCents
+        guard allowance > 0 else { return "0% left" }
+        let percent = Int((Double(result.availableCents) / Double(allowance) * 100).rounded())
+        return "\(percent)% left"
     }
 
     // MARK: Simpler Home — fund card + quiet rows
@@ -2534,7 +2535,6 @@ private struct HomeCardSkeletonBody: View {
         switch section {
         case .spending:
             guard case .loaded(let result) = viewModel.week else { return nil }
-            let capacity = result.baseAvailableCents + result.tempCents
             return (
                 // Build 70 (owner, Nov 24, 2026): the label is
                 // "Available", matching the hero's label above the
@@ -2542,7 +2542,7 @@ private struct HomeCardSkeletonBody: View {
                 // same word the Savings card already uses.
                 label: "Available",
                 amountText: MoneyFormat.amountText(cents: result.availableCents, isMoneyIn: false),
-                subText: "\(MoneyFormat.string(cents: result.chargesCents)) spent · \(usedPercentText(result: result, capacity: capacity))",
+                subText: "\(MoneyFormat.string(cents: result.chargesCents)) spent · \(leftPercentText(result: result))",
                 givenCents: nil
             )
         case .charity:
