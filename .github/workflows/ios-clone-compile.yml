@@ -62,7 +62,11 @@ jobs:
       # it too — the icon-resolution tests pin the fix, and
       # they are pure logic (no network, no UI), so the added
       # slot time is minimal.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests and TransactionIconLookupTests
+      # Favicon gate, Dec 8, 2026: MerchantEditorFaviconTests
+      # rides it too — the s2-fallback tests pin the fix, and
+      # they are pure logic (stubbed URLSession, no network,
+      # no UI), so the added slot time is minimal.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests and MerchantEditorFaviconTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -70,4 +74,5 @@ jobs:
             -only-testing:OnBudgetTests/RefundSuggestionTests \
             -only-testing:OnBudgetTests/LinkedRefundsTests \
             -only-testing:OnBudgetTests/TransactionIconLookupTests \
+            -only-testing:OnBudgetTests/MerchantEditorFaviconTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
