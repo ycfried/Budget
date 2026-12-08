@@ -63,6 +63,9 @@ jobs:
       # it too — the icon-resolution tests pin the fix, and
       # they are pure logic (no network, no UI), so the added
       # slot time is minimal.
+      # TEMP (build 155 branch check only — revert at merge):
+      # TransactionExportFilterTests rides it too, so the new
+      # Income-status regression tests actually execute.
       - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests and TransactionIconLookupTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
@@ -71,4 +74,5 @@ jobs:
             -only-testing:OnBudgetTests/RefundSuggestionTests \
             -only-testing:OnBudgetTests/LinkedRefundsTests \
             -only-testing:OnBudgetTests/TransactionIconLookupTests \
+            -only-testing:OnBudgetTests/TransactionExportFilterTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
