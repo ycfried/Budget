@@ -308,29 +308,37 @@ public struct FundsInkOutlineButton: View {
     public let label: String
     public let isBusy: Bool
     public let isLarge: Bool
+    /// Compact (Dec 7, 2026 — Leave Unlinked): sizes to content
+    /// instead of full width, at small-button size — for a secondary
+    /// action that must not read as prominent as a full-width
+    /// button. Ink outline identity is unchanged, so it stays
+    /// clearly a working button and clearly distinct from solid
+    /// blue Link.
+    public let isCompact: Bool
     public let action: () -> Void
 
-    public init(_ label: String, isBusy: Bool = false, isLarge: Bool = false, action: @escaping () -> Void) {
+    public init(_ label: String, isBusy: Bool = false, isLarge: Bool = false, isCompact: Bool = false, action: @escaping () -> Void) {
         self.label = label
         self.isBusy = isBusy
         self.isLarge = isLarge
+        self.isCompact = isCompact
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
             Text(TitleCase.apply(to: label))
-                .font(.system(size: isLarge ? 17 : 15, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, isLarge ? 16 : 13)
-                .padding(.horizontal, 18)
+                .font(.system(size: isLarge ? 17 : (isCompact ? 14 : 15), weight: .semibold))
+                .frame(maxWidth: isCompact ? nil : .infinity)
+                .padding(.vertical, isLarge ? 16 : (isCompact ? 8 : 13))
+                .padding(.horizontal, isCompact ? 12 : 18)
                 .background(DesignTokens.surface)
                 .foregroundStyle(DesignTokens.ink)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: isCompact ? 8 : 10)
                         .stroke(DesignTokens.ink, lineWidth: 1.5)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: isCompact ? 8 : 10))
         }
         .disabled(isBusy)
         .opacity(isBusy ? 0.6 : 1.0)
