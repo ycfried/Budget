@@ -361,6 +361,21 @@ public enum WidgetSyncStateStore {
 /// every Home refresh, which re-reads the snapshot and rebuilds
 /// this timeline.
 ///
+/// Dec 7, 2026 — widget doesn't auto-update: the span is now 6
+/// hourly entries (~5 hours, was 24 / next day). The timeline
+/// expiry is what drives the provider's stale self-heal (a rebuild
+/// finding a stale snapshot fetches fresh numbers) — with a 24h
+/// span the widget could sit on a day-old snapshot (owner, Dec 7,
+/// 2026: his wife's widget showed "Updated 25h ago") because
+/// nothing rebuilt the timeline. A 6h span still always has a
+/// valid entry, so the build-35 placeholder-stuck failure cannot
+/// recur; it just rebuilds — and self-heals when stale — several
+/// times a day instead of once. A 5-minute auto-update is not
+/// feasible (WidgetKit budgets reloads; see the Dec 7 Monday
+/// note) — ~5 hours is the closest reliable cadence the timeline
+/// itself can drive, on top of app opens, the background task,
+/// and the sync button.
+///
 /// Pure Foundation, so the package tests cover it; the Provider in
 /// the widget target (no test target of its own) just maps these
 /// entries onto `WidgetEntry`.
@@ -375,20 +390,20 @@ public struct WidgetTimelineEntry: Sendable {
 }
 
 public enum WidgetTimeline {
-    /// One entry per hour — 24 entries cover a full day.
-    public static let entryCount = 24
+    /// One entry per hour — 6 entries cover ~5 hours.
+    public static let entryCount = 6
     /// Entries are one hour apart, matching the snapshot's 1-hour
     /// staleness rule: the amber dot flips at the first hourly
     /// boundary after the snapshot goes stale.
     public static let entryInterval: TimeInterval = 3600
 
-    /// The 24 hourly entry dates starting at `start` (inclusive):
-    /// `start`, `start + 1h`, …, `start + 23h`.
+    /// The 6 hourly entry dates starting at `start` (inclusive):
+    /// `start`, `start + 1h`, …, `start + 5h`.
     public static func entryDates(from start: Date) -> [Date] {
         (0..<entryCount).map { start.addingTimeInterval(TimeInterval($0) * entryInterval) }
     }
 
-    /// The 24 hourly entries starting at `start`, each carrying the
+    /// The 6 hourly entries starting at `start`, each carrying the
     /// same snapshot (read once by the caller). A nil snapshot means
     /// the widget has never loaded one — the view then shows its
     /// "Open the app" empty state, never sample data.
@@ -401,5 +416,20 @@ public enum WidgetTimeline {
     /// exactly when the last hourly entry becomes current.
     public static func reloadAfterDate(from start: Date) -> Date {
         start.addingTimeInterval(TimeInterval(entryCount - 1) * entryInterval)
+    }
+
+    /// Whether a timeline rebuild should fetch fresh numbers in the
+    /// background (Dec 7, 2026 — widget doesn't auto-update).
+    /// Fetch when there is no snapshot, or when the stored snapshot
+    /// is stale (>1h old, the same rule the view uses for the amber
+    /// dot). A fresh snapshot fetches nothing, so a healthy widget
+    /// never pays for a network call on a rebuild. The provider
+    /// calls this on every getTimeline / getSnapshot; the fetch
+    /// itself (refreshSnapshot) and the landed-guard reload live
+    /// in the provider, which has no test target of its own — this
+    /// decision is the part the package tests pin.
+    public static func shouldFetchFreshSnapshot(stored: WidgetSnapshot?, at date: Date = Date()) -> Bool {
+        guard let stored else { return true }
+        return stored.isStale(at: date)
     }
 }

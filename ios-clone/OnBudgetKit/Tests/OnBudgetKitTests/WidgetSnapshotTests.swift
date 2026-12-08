@@ -196,14 +196,18 @@ final class WidgetSnapshotTests: XCTestCase {
 
     // Build 35 returned a single entry expiring after 15 minutes,
     // so the widget fell back to the grey placeholder 4×/hour and
-    // got stuck on it overnight. Build 36 returns 24 hourly
-    // entries over the next day, so a valid entry always exists.
+    // got stuck on it overnight. Build 36 returns hourly entries
+    // over the next day, so a valid entry always exists. Dec 7,
+    // 2026 — widget doesn't auto-update: the span is now 6 hourly
+    // entries (~5 hours), so the timeline expiry drives the
+    // provider's stale self-heal several times a day instead of
+    // once (a 24h span let the widget sit on a day-old snapshot).
 
-    func testTimelineHasTwentyFourHourlyEntries() {
+    func testTimelineHasSixHourlyEntries() {
         let start = Date(timeIntervalSince1970: 1_763_000_000)
         let dates = WidgetTimeline.entryDates(from: start)
-        XCTAssertEqual(dates.count, 24)
-        XCTAssertEqual(WidgetTimeline.entryCount, 24)
+        XCTAssertEqual(dates.count, 6)
+        XCTAssertEqual(WidgetTimeline.entryCount, 6)
         XCTAssertEqual(WidgetTimeline.entryInterval, 3600)
     }
 
@@ -220,12 +224,12 @@ final class WidgetSnapshotTests: XCTestCase {
         }
     }
 
-    func testTimelineSpansTwentyFourHours() {
+    func testTimelineSpansSixHours() {
         let start = Date(timeIntervalSince1970: 1_763_000_000)
         let dates = WidgetTimeline.entryDates(from: start)
-        // First entry now, last entry 23 hours later: the timeline
-        // covers a full day (24 hourly slots, not a single expiry).
-        XCTAssertEqual(dates.last?.timeIntervalSince(start) ?? -1, 23 * 3600, accuracy: 0.001)
+        // First entry now, last entry 5 hours later: the timeline
+        // covers ~5 hours (6 hourly slots, not a single expiry).
+        XCTAssertEqual(dates.last?.timeIntervalSince(start) ?? -1, 5 * 3600, accuracy: 0.001)
     }
 
     func testTimelineReloadDateIsLastEntryDate() {
@@ -244,9 +248,9 @@ final class WidgetSnapshotTests: XCTestCase {
             computedAt: start
         )
         let entries = WidgetTimeline.entries(from: start, snapshot: snapshot)
-        XCTAssertEqual(entries.count, 24)
+        XCTAssertEqual(entries.count, 6)
         // Every entry carries the SAME snapshot (read once), so no
-        // hour of the day shows different numbers than any other.
+        // hour of the span shows different numbers than any other.
         XCTAssertTrue(entries.allSatisfy { $0.snapshot == snapshot })
         XCTAssertEqual(entries.map(\.date), WidgetTimeline.entryDates(from: start))
     }
@@ -254,7 +258,7 @@ final class WidgetSnapshotTests: XCTestCase {
     func testTimelineEntriesCarryNilSnapshotWhenNoneExists() {
         let start = Date(timeIntervalSince1970: 1_763_000_000)
         let entries = WidgetTimeline.entries(from: start, snapshot: nil)
-        XCTAssertEqual(entries.count, 24)
+        XCTAssertEqual(entries.count, 6)
         XCTAssertTrue(entries.allSatisfy { $0.snapshot == nil })
     }
 
@@ -266,7 +270,7 @@ final class WidgetSnapshotTests: XCTestCase {
         // first entry; the second entry is EXACTLY one hour later,
         // and the rule is strictly-after-1-hour, so that entry is
         // still fresh; staleness flips at the third entry (2 hours)
-        // and holds for the rest of the day.
+        // and holds for the rest of the span.
         let start = Date(timeIntervalSince1970: 1_763_000_000)
         let snapshot = WidgetSnapshot(
             weekStart: "2026-11-08",
@@ -278,7 +282,60 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertFalse(snapshot.isStale(at: entries[0].date))
         XCTAssertFalse(snapshot.isStale(at: entries[1].date))
         XCTAssertTrue(snapshot.isStale(at: entries[2].date))
-        XCTAssertTrue(snapshot.isStale(at: entries[23].date))
+        XCTAssertTrue(snapshot.isStale(at: entries[5].date))
+    }
+
+    // MARK: - Stale self-heal (Dec 7, 2026 — widget doesn't auto-update)
+
+    // The provider fetches fresh numbers on a timeline rebuild when
+    // there is no snapshot, or when the stored snapshot is stale
+    // (>1h old). A fresh snapshot fetches nothing. This decision is
+    // the part the package tests pin (the provider itself has no
+    // test target); the fetch + landed-guard reload live there.
+
+    func testShouldFetchWhenNoSnapshot() {
+        XCTAssertTrue(WidgetTimeline.shouldFetchFreshSnapshot(stored: nil, at: Date(timeIntervalSince1970: 1_763_000_000)))
+    }
+
+    func testShouldNotFetchWhenSnapshotFresh() {
+        let start = Date(timeIntervalSince1970: 1_763_000_000)
+        let snapshot = WidgetSnapshot(
+            weekStart: "2026-11-08",
+            availableCents: 37000,
+            charityRemainingCents: 4200,
+            computedAt: start
+        )
+        XCTAssertFalse(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start))
+        XCTAssertFalse(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start.addingTimeInterval(1800)))
+        XCTAssertFalse(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start.addingTimeInterval(3599)))
+    }
+
+    func testShouldFetchWhenSnapshotStale() {
+        let start = Date(timeIntervalSince1970: 1_763_000_000)
+        let snapshot = WidgetSnapshot(
+            weekStart: "2026-11-08",
+            availableCents: 37000,
+            charityRemainingCents: 4200,
+            computedAt: start
+        )
+        // Just past the 1-hour rule.
+        XCTAssertTrue(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start.addingTimeInterval(3601)))
+        // Two hours, and the Chaya case: 25 hours stale.
+        XCTAssertTrue(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start.addingTimeInterval(2 * 3600)))
+        XCTAssertTrue(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start.addingTimeInterval(25 * 3600)))
+    }
+
+    func testShouldFetchWhenSnapshotComputedInFuture() {
+        // Clock skew: a computedAt in the future is stale by the
+        // isStale rule, so a rebuild fetches rather than serving it.
+        let start = Date(timeIntervalSince1970: 1_763_000_000)
+        let snapshot = WidgetSnapshot(
+            weekStart: "2026-11-08",
+            availableCents: 37000,
+            charityRemainingCents: 4200,
+            computedAt: start.addingTimeInterval(3600)
+        )
+        XCTAssertTrue(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start))
     }
 
     // MARK: - Fund names (build 37 — fund rename)

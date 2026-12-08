@@ -34,9 +34,11 @@
 // usage and battery. That timing is iOS's, not ours: the
 // earliestBeginDate below is a HINT only, and this is NOT a timer —
 // nothing here runs on a fixed schedule, and no part of the app
-// may describe it as one. The 24 hourly timeline entries stay as
+// may describe it as one. The 6 hourly timeline entries stay as
 // the fallback (the widget never goes blank), and the sync button
-// stays as the on-demand path.
+// stays as the on-demand path. (Dec 7, 2026 — was 24 entries;
+// the timeline is now ~5 hours so the provider's stale self-heal
+// runs several times a day.)
 
 import Foundation
 
