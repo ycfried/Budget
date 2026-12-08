@@ -688,14 +688,12 @@ public struct WeekResult: Equatable, Codable {
     /// compute-week sends it as `set_aside_credited_cents`, the sum
     /// of this week's fund_ledger rows of kind 'set_aside'
     /// (week-close's top-up, written when the week opened). The
-    /// status line's "already moved" is transfers + credited, and
-    /// the Weekly sheet's Set Aside row notes the same total
-    /// inside it. It is NOT part of `allowanceOutCents` — the
+    /// Funds editor's status line's "already moved" is transfers +
+    /// credited. It is NOT part of `allowanceOutCents` — the
     /// credit was funded from the PRIOR week's surplus, so it must
     /// never be folded into the manual-moves figure the app splits
     /// allowanceOutCents on. Nil on older servers (no key) — the
-    /// line and the sheet then fall back to transfers alone, the
-    /// old figures.
+    /// line then falls back to transfers alone, the old figures.
     public let setAsideCreditedCents: Int?
     public let weekLocked: Bool
     public let pendingRefundExcludedCents: Int
@@ -870,41 +868,42 @@ public struct WeekResult: Equatable, Codable {
         } else if hasDebt && debtPayment == nil {
             rows.append(WeekSheetRow(label: "Carried Debt", cents: carriedDebtCents, isDeduction: true))
         }
-        // Weekly set-aside, Model B (owner, Dec 3, 2026 — set-aside
-        // redesign, PR #153): the set-aside is the WEEKLY TARGET
-        // going to the fund — manual transfers count toward it, so
-        // the sheet shows ONE set-aside row for the target
-        // (`weekly_set_aside_cents`), with the already-moved amount
-        // (`allowance_to_fund_cents`) noted INSIDE it — not a
-        // second deduction. The row's value is the total deduction
-        // max(target, moved): it equals the target in the common
-        // case ($50 moved toward a $75 target), and the moved
-        // amount when the moves pass the target ($100 moved), so
-        // the rows always add up to the server's Available. The
-        // From Allowance row shows only the manual debt payments
-        // (allowanceOut − transfers), never the fund moves.
-        // The rows still add up: Base − Debt Payment − target −
-        // debtManual = Allowance (the server's Available). The
-        // Model B rows apply only when the server sends the
-        // transfers figure AND the week's set-aside is positive;
-        // otherwise the old Model A rows (Set Aside −setAside,
-        // From Allowance −allowanceOut) — which still add up under
-        // the old server's stacked math, and when the set-aside is
-        // off or $0 (the manual moves are just From Allowance).
+        // Weekly set-aside, additive (owner, Dec 7, 2026 —
+        // reversal of Model B, PR #164; owner, Dec 8, 2026 — the
+        // $75 row is confusing): the set-aside is the WEEKLY
+        // TARGET going to the fund, and manual transfers are
+        // ADDITIONAL to it — so the sheet shows ONE set-aside row
+        // for the total deduction target + moved
+        // (`weekly_set_aside_cents` + `allowance_to_fund_cents`),
+        // with the split noted INSIDE it — not a second deduction.
+        // The rows still add up: Base − Debt Payment − (target +
+        // moved) − debtManual = Allowance (the server's
+        // Available). The From Allowance row shows only the manual
+        // debt payments (allowanceOut − transfers), never the fund
+        // moves. The additive rows apply only when the server
+        // sends the transfers figure AND the week's set-aside is
+        // positive; otherwise the old Model A rows (Set Aside
+        // −setAside, From Allowance −allowanceOut) — which still
+        // add up under the old server's stacked math, and when the
+        // set-aside is off or $0 (the manual moves are just From
+        // Allowance).
         if let transfers = allowanceToFundCents, weeklySetAsideCents > 0 {
             let moved = min(max(transfers, 0), allowanceOutCents)
-            let target = max(weeklySetAsideCents, moved)
-            // Owner, Dec 5, 2026 — the "already moved" note counts
-            // the set-aside already credited to the fund this week
-            // too (setAsideCreditedCents, the kind='set_aside'
-            // ledger rows): $50 moved by hand + a $25 credit already
-            // in the fund reads "$75 already moved", not "$50". The
-            // row's VALUE and the From Allowance split below stay on
-            // the manual-moves figure — the credit never left this
-            // week's allowance, so it must not enter the split.
-            let movedTotal = moved + max(setAsideCreditedCents ?? 0, 0)
-            let detail = movedTotal > 0 ? "\(MoneyFormat.formatCents(movedTotal)) already moved" : nil
-            rows.append(WeekSheetRow(label: "Set Aside for \(fundName)", cents: target, isDeduction: true, detail: detail))
+            // Additive (owner, Dec 7, 2026 — reversal of Model B,
+            // PR #164; owner, Dec 8, 2026 — the $75 row is
+            // confusing): manual transfers are ADDITIONAL to the
+            // weekly target, so the row's value is the full
+            // deduction target + moved ($75 + $50 = $125), and the
+            // rows add up to the Allowance. The detail breaks the
+            // total down so the $75 target stays visible. The
+            // set-aside credit (setAsideCreditedCents) is part of
+            // the target already in the fund — it never enters the
+            // deduction, which is always the full target.
+            let total = weeklySetAsideCents + moved
+            let detail = moved > 0
+                ? "\(MoneyFormat.formatCents(weeklySetAsideCents)) weekly target + \(MoneyFormat.formatCents(moved)) moved by hand"
+                : nil
+            rows.append(WeekSheetRow(label: "Set Aside for \(fundName)", cents: total, isDeduction: true, detail: detail))
             let debtManual = allowanceOutCents - moved
             if debtManual > 0 {
                 rows.append(WeekSheetRow(label: "From Allowance", cents: debtManual, isDeduction: true))
@@ -987,9 +986,9 @@ public struct WeekResult: Equatable, Codable {
     /// "Base $400.00 − Set Aside $75.00 = $325.00" (the result is
     /// baseAvailableCents, before charges, so it reconciles with
     /// line 1's spent figure exactly like the debt line does). The
-    /// set-aside figure is the Model B target (sheetRows): the
-    /// manual moves count toward it, so the deduction is
-    /// max(target, moved), never target + moved. When a debt
+    /// set-aside figure is the additive total (sheetRows): the
+    /// target plus the manual moves, so the deduction is
+    /// target + moved ($75 + $50 = $125). When a debt
     /// payment or a manual debt payment also applies, the full math
     /// has three terms and would not fit on one line (same reason
     /// debtMathLine returns nil), so the line is just the starting
@@ -998,7 +997,7 @@ public struct WeekResult: Equatable, Codable {
     public func setAsideLine(baseAllowanceCents: Int?) -> String? {
         guard weeklySetAsideCents > 0, let base = baseAllowanceCents else { return nil }
         let moved = min(max(allowanceToFundCents ?? 0, 0), allowanceOutCents)
-        let target = max(weeklySetAsideCents, moved)
+        let target = weeklySetAsideCents + moved
         let debtManual = allowanceOutCents - moved
         let debtPayment = debtPaymentCents ?? 0
         // Owner, Dec 6, 2026 — a fund return in the same week adds
@@ -1027,9 +1026,9 @@ public struct WeekSheetRow: Equatable {
     /// unchanged (audit H-P2-2).
     public let isDeduction: Bool
     /// A muted subline under the label (owner, Dec 3, 2026 —
-    /// set-aside redesign, Model B): the already-moved amount
-    /// inside the set-aside row ("$50.00 already moved"). Nil on
-    /// every other row.
+    /// set-aside redesign; additive since Dec 7, 2026 — PR #164):
+    /// the set-aside row's split ("$75.00 weekly target + $50.00
+    /// moved by hand"). Nil on every other row.
     public let detail: String?
 
     public init(label: String, cents: Int, isDeduction: Bool = false, detail: String? = nil) {
