@@ -1584,6 +1584,7 @@ Deno.serve(async (req) => {
               const heldRes = await supabaseAdmin.from('held_refunds').insert({
                 household_id: householdId, refund_transaction_id: refund.id,
                 purchase_transaction_id: purchaseId, held_cents: inc.heldCents, status: 'held',
+                refund_id: refund.id, original_purchase_id: purchaseId,
               });
               if (heldRes.error && !isUniqueViolation(heldRes.error)) {
                 check(heldRes, 'held_refunds insert');
@@ -1594,6 +1595,7 @@ Deno.serve(async (req) => {
             const entryRes = await supabaseAdmin.from('restoration_entries').insert({
               household_id: householdId, week_start: currentWeekStart,
               purchase_transaction_id: purchaseId, refund_transaction_id: refund.id,
+              refund_id: refund.id, original_purchase_id: purchaseId,
               restored_surplus_cents: postedSurplus,
               debt_reduction_cents: postedDebt,
               fund_credit_cents: postedFund,
