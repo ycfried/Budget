@@ -79,6 +79,11 @@ final class TransactionActionsSheetTests: XCTestCase {
     // and its subline says what it does — into the recurring living
     // costs. Build 75 shortened the subline to fit one line
     // (owner, Nov 25, 2026) — "out of weekly spending" dropped.
+    // Dec 8, 2026 (build 155): the live wording is "A recurring
+    // living cost" — the test still expected the pre-shortening
+    // "Count it as a recurring living cost" and was never executed
+    // in CI until this class joined the -only-testing list, so the
+    // staleness went unnoticed. The test now pins the live wording.
     func testExpenseLabelAndSubline() {
         XCTAssertEqual(
             TransactionActionsSheet.kindLabel(.expense, charityName: "Tzedaka"),
@@ -86,7 +91,7 @@ final class TransactionActionsSheetTests: XCTestCase {
         )
         XCTAssertEqual(
             TransactionActionsSheet.kindSubline(.expense),
-            "Count it as a recurring living cost"
+            "A recurring living cost"
         )
     }
 
