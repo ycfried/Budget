@@ -180,6 +180,31 @@ final class MerchantEditorViewModel: ObservableObject {
     private var loadedScope: [String]?
     private var loadedIconDomain: String?
 
+    /// Whether the form differs from the loaded state — i.e.
+    /// closing now would discard something Save would actually
+    /// write (owner, Dec 8, 2026 — the KAHANS rename: the
+    /// editor closed on X / swipe-down with "KAHANS" typed and
+    /// the edit vanished silently, no warning, no toast). The
+    /// comparisons mirror save()'s no-change checks, so the
+    /// guard prompts exactly when there is something to lose:
+    /// a retype of the same name (any case, extra spaces) is
+    /// not dirty, and a frequency picked while the kind is not
+    /// Expense is not dirty either (Save stores nil there).
+    var isDirty: Bool {
+        let display = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if MerchantDisplayName.key(display) != MerchantDisplayName.key(loadedDisplay) { return true }
+        if matchType != loadedMatch { return true }
+        if matchType == "includes",
+           MerchantDisplayName.key(matchWords.trimmingCharacters(in: .whitespacesAndNewlines)) != MerchantDisplayName.key(loadedWords) { return true }
+        if fixedKind != loadedKind { return true }
+        let effectiveFrequency = fixedKind == "expense" ? expenseFrequency : nil
+        if effectiveFrequency != loadedFrequency { return true }
+        if selectedMethod?.ruleValue != loadedMethod { return true }
+        if (scopeSuffixes ?? []).sorted() != (loadedScope ?? []).sorted() { return true }
+        if effectiveIconDomain != loadedIconDomain { return true }
+        return false
+    }
+
     /// The id of the rule this editor session's rename just
     /// taught (owner, Dec 2, 2026 — the Elba/Zelle save: the
     /// rename changes the row's name, so a later load() in the
@@ -444,7 +469,9 @@ final class MerchantEditorViewModel: ObservableObject {
 
     /// Reset the form from the loaded entry (on open, and after a
     /// mutation, so the form always shows the saved state).
-    private func resetFormFromEntry() {
+    /// Internal, not private: the unsaved-guard tests establish a
+    /// loaded snapshot through it (owner, Dec 8, 2026).
+    func resetFormFromEntry() {
         guard let entry else { return }
         displayName = entry.displayName
         matchType = entry.matchType
@@ -1386,10 +1413,14 @@ struct MerchantEditorView: View {
     @ObservedObject var viewModel: MerchantEditorViewModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// The unsaved-changes confirm (owner, Dec 8, 2026 — the
+    /// KAHANS rename): shown when the form is dirty and the
+    /// user taps X or swipes down.
+    @State private var showUnsavedConfirm = false
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(title: "Merchant") { dismiss() }
+            SheetHeader(title: "Merchant") { requestDismiss() }
             if viewModel.isLoading {
                 ScrollView {
                     editorSkeleton
@@ -1449,6 +1480,39 @@ struct MerchantEditorView: View {
         .frame(width: horizontalSizeClass == .regular ? 560 : nil)
         .editorSheetSizing(horizontalSizeClass: horizontalSizeClass)
         .toastOverlay($viewModel.toast)
+        // Unsaved-changes guard (owner, Dec 8, 2026 — the
+        // KAHANS rename): a dirty form cannot be swiped away —
+        // the swipe routes through the same confirm as the X,
+        // so neither path can silently discard an edit. A clean
+        // form swipes away at once.
+        .interactiveDismissDisabled(viewModel.isDirty)
+        // The three-way confirm: Save runs save() and dismisses
+        // only on success (a failed save stays open, with the
+        // in-sheet error, exactly like the Save button);
+        // Discard closes and drops the edits; Keep Editing stays
+        // in the form. A native action sheet, not appConfirmDialog
+        // — that dialog only carries two buttons, and this guard
+        // needs three. Save reads brand blue, Discard reads
+        // destructive red, and Keep Editing is the separated
+        // system Cancel — the options are told apart by colour
+        // as well as by words (owner, Dec 7, 2026 popup rule).
+        .confirmationDialog(
+            "Unsaved Changes",
+            isPresented: $showUnsavedConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Save") {
+                Task {
+                    if await viewModel.save() { dismiss() }
+                }
+            }
+            Button("Discard", role: .destructive) {
+                dismiss()
+            }
+            Button("Keep Editing", role: .cancel) { }
+        } message: {
+            Text("You have changes that haven't been saved yet.")
+        }
         // The rule data may already be loaded — the Actions
         // sheet prefetches it when it opens (owner, Dec 1,
         // 2026 — the merchant editor opened blank on first
@@ -1489,6 +1553,21 @@ struct MerchantEditorView: View {
             Task {
                 if await viewModel.removeRule() { dismiss() }
             }
+        }
+    }
+
+    /// Close, guarded when the form is dirty (owner, Dec 8,
+    /// 2026 — the KAHANS rename: X / swipe-down discarded a
+    /// typed rename silently). A clean form closes at once; a
+    /// dirty form asks first — Save, Discard, or Keep Editing.
+    /// The Nov 24 "back button IS the cancel" rule is about not
+    /// needing a Cancel button — the X still dismisses, it just
+    /// asks first when there is something to lose.
+    private func requestDismiss() {
+        if viewModel.isDirty {
+            showUnsavedConfirm = true
+        } else {
+            dismiss()
         }
     }
 
