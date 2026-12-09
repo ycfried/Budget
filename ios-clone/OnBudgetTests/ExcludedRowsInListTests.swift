@@ -29,7 +29,7 @@ final class ExcludedRowsInListTests: XCTestCase {
         state: String = "verified",
         excluded: Bool = false,
         p2pMethod: String? = nil
-    ) throws -> Transaction {
+    ) throws -> OnBudgetKit.Transaction {
         var json: [String: Any] = [
             "id": UUID().uuidString,
             "household_id": UUID().uuidString,
@@ -54,7 +54,7 @@ final class ExcludedRowsInListTests: XCTestCase {
         ]
         if let p2pMethod { json["p2p_method"] = p2pMethod }
         let data = try JSONSerialization.data(withJSONObject: json)
-        return try JSONDecoder().decode(Transaction.self, from: data)
+        return try JSONDecoder().decode(OnBudgetKit.Transaction.self, from: data)
     }
 
     /// Resolve a SwiftUI Color to its "#rrggbb" hex (sRGB) —
