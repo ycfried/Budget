@@ -1131,14 +1131,21 @@ public struct FundsBreakdownRow: View {
     /// already-moved amount inside it, mirroring the Weekly
     /// sheet's `sheetRow` detail — never a second deduction row).
     public let detail: String?
+    /// Optional ⓘ after the label (owner, Dec 9, 2026 — the
+    /// Weekly sheet / Funds breakdown rows): opens the row's info
+    /// popup. The icon is an InfoGlyphButton — its 44×44 tap
+    /// area lives in an overlay, so the row stays one line of
+    /// text tall. Nil on every other use of this row: no icon.
+    public let onInfo: (() -> Void)?
 
-    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false, icon: String? = nil, detail: String? = nil) {
+    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false, icon: String? = nil, detail: String? = nil, onInfo: (() -> Void)? = nil) {
         self.label = label
         self.value = value
         self.isNegative = isNegative
         self.isInflow = isInflow
         self.icon = icon
         self.detail = detail
+        self.onInfo = onInfo
     }
 
     public var body: some View {
@@ -1149,8 +1156,13 @@ public struct FundsBreakdownRow: View {
                     .foregroundStyle(DesignTokens.muted)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(label)
-                    .foregroundStyle(DesignTokens.muted)
+                HStack(spacing: 4) {
+                    Text(label)
+                        .foregroundStyle(DesignTokens.muted)
+                    if let onInfo {
+                        InfoGlyphButton(action: onInfo, accessibilityLabel: "About \(label)")
+                    }
+                }
                 if let detail {
                     Text(detail)
                         .font(.system(size: 13))

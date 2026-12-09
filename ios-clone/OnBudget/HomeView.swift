@@ -4306,44 +4306,12 @@ public struct WeeklySheet: View {
         return rows
     }
 
-    /// The ⓘ beside the Set Aside row (owner, Dec 9, 2026): the
-    /// row is tappable, and the ⓘ signals it — tapping the row or
-    /// the icon opens the breakdown popup (a brief plain-words
-    /// explanation plus the Debt / Extra Spending split). Nil when
-    /// nothing was set aside: nothing new to explain, so no icon
-    /// at all. The explanation names only the destinations that
-    /// actually took money, so a debt-free week never claims money
-    /// went to debt.
-    @State private var showingSetAsideInfo = false
-
-    private var setAsideInfoMessage: String? {
-        guard week.setAsideTotalCents > 0 else { return nil }
-        let fundName = FundSectionID.fund.displayName(customNames: appState.fundNames)
-        let debt = week.setAsideDebtCents
-        let extra = week.setAsideExtraSpendingCents
-        let explanation: String
-        if debt > 0, extra > 0 {
-            explanation = "Money that left your allowance at the start of this week, to pay down your debt and to fund \(fundName). It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
-        } else if debt > 0 {
-            explanation = "Money that left your allowance at the start of this week to pay down your debt. It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
-        } else {
-            explanation = "Money that left your allowance at the start of this week to fund \(fundName). It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
-        }
-        var lines = [explanation, ""]
-        if debt > 0 {
-            lines.append("Debt Payment: \(MoneyFormat.formatCents(debt))")
-        }
-        if extra > 0 {
-            let moved = week.setAsideMovedCents
-            if moved > 0 {
-                lines.append("Extra Spending: \(MoneyFormat.formatCents(extra)) (\(MoneyFormat.formatCents(week.weeklySetAsideCents)) weekly target + \(MoneyFormat.formatCents(moved)) moved by hand)")
-            } else {
-                lines.append("Extra Spending: \(MoneyFormat.formatCents(extra))")
-            }
-        }
-        lines.append("Total set aside: \(MoneyFormat.formatCents(week.setAsideTotalCents))")
-        return lines.joined(separator: "\n")
-    }
+    /// Every row carries the same ⓘ (owner, Dec 9, 2026): the
+    /// row is tappable, and the ⓘ signals it — tapping the row
+    /// or the icon opens that row's info popup. The popup
+    /// content is built by the shared `RowInfo` factory, so the
+    /// sheet and the Funds breakdown can never disagree.
+    @State private var showingRowInfo: RowInfoContent?
 
     /// The Funds view model, built on first need (see
     /// makeFundsViewModel). Nil only before the household is
@@ -4387,40 +4355,34 @@ public struct WeeklySheet: View {
             VStack(spacing: 0) {
                 ForEach(weeklyNumbersRows.indices, id: \.self) { index in
                     let row = weeklyNumbersRows[index]
-                    // Owner, Dec 9, 2026: the ⓘ belongs to the
-                    // "Set Aside" row — it is the tappable one,
-                    // and the icon signals it. The ⓘ sits right
-                    // after the label on the left ("Set Aside ⓘ …
+                    // Owner, Dec 9, 2026: every row carries the
+                    // same ⓘ, and the whole row is tappable — the
+                    // icon signals it. The ⓘ sits right after
+                    // the label on the left ("Set Aside ⓘ …
                     // −$203.95"), not after the amount on the
                     // right — "$203.95 ⓘ" reads as the icon
                     // belonging to the amount and looks wrong
                     // (Dec 4, 2026 — same rule as the old
-                    // Allowance ⓘ). The whole row is tappable
-                    // too, not just the icon.
-                    if row.label == "Set Aside", setAsideInfoMessage != nil {
-                        HStack {
-                            HStack(spacing: 4) {
-                                Text(row.label)
-                                    .font(.system(size: 15))
-                                Button { showingSetAsideInfo = true } label: {
-                                    Image(systemName: "info.circle")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(DesignTokens.primary)
-                                        .hitArea44()
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("What was set aside")
-                            }
-                            Spacer()
-                            Text(row.value)
-                                .font(.system(size: 15, weight: .semibold))
+                    // Allowance ⓘ). The ⓘ is an InfoGlyphButton:
+                    // its 44×44 tap area lives in an overlay, so
+                    // every row stays one line of text tall and
+                    // all six rows are exactly the same height.
+                    // The Set Aside split lives in the popup,
+                    // never as a second line under the row.
+                    HStack {
+                        HStack(spacing: 4) {
+                            Text(row.label)
+                                .font(.system(size: 15))
+                            InfoGlyphButton(action: { showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: week) },
+                                            accessibilityLabel: "About \(row.label)")
                         }
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                        .onTapGesture { showingSetAsideInfo = true }
-                    } else {
-                        sheetRow(label: row.label, value: row.value, detail: row.detail)
+                        Spacer()
+                        Text(row.value)
+                            .font(.system(size: 15, weight: .semibold))
                     }
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                    .onTapGesture { showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: week) }
                     if index < weeklyNumbersRows.count - 1 {
                         SheetActionDivider()
                     }
@@ -4435,12 +4397,8 @@ public struct WeeklySheet: View {
                     .stroke(DesignTokens.border, lineWidth: 1)
             )
             .fundCardShadow()
-            .alert("Set Aside", isPresented: $showingSetAsideInfo) {
-                Button("OK") {}
-            } message: {
-                if let message = setAsideInfoMessage {
-                    Text(message)
-                }
+            .sheet(item: $showingRowInfo) { content in
+                RowInfoSheet(content: content) { showingRowInfo = nil }
             }
             // Walkthrough anchors (Nov 26, 2026): the numbers
             // card — the weeklyNumbers step and the weekClose
@@ -4665,35 +4623,6 @@ public struct WeeklySheet: View {
                 .stroke(DesignTokens.border, lineWidth: 1)
         )
         .fundCardShadow()
-    }
-
-    private func sheetRow(label: String, value: String, detail: String? = nil) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label)
-                    .font(.system(size: 15))
-                // Owner, Dec 3, 2026 — set-aside redesign, Model B
-                // (PR #153); additive since Dec 7, 2026 (PR #164):
-                // the set-aside row notes its split INSIDE it
-                // ("$75.00 weekly target + $50.00 moved by hand") —
-                // a small muted second line under the label, never a
-                // second deduction row. The value stays on the first
-                // line.
-                if let detail {
-                    Text(detail)
-                        .font(.system(size: 13))
-                        .foregroundStyle(DesignTokens.muted)
-                }
-            }
-            Spacer()
-            Text(value)
-                .font(.system(size: 15, weight: .semibold))
-        }
-        // Build 67 (owner, Nov 23, 2026 — "way too crammed and
-        // claustrophobic"): 10pt of air per row, so the numbers
-        // card breathes.
-        .padding(.vertical, 10)
-    }
 }
 
 /// Set the BASE weekly allowance, from the Weekly sheet (owner,

@@ -416,6 +416,232 @@ public extension View {
     }
 }
 
+/// An ⓘ glyph button whose 44×44 hit area does NOT grow its row
+/// (owner, Dec 9, 2026 — the Weekly Allowance sheet's Set Aside
+/// row rendered thicker than the other rows because the inline
+/// `.hitArea44()` frame made the row 44pt tall). The glyph lays
+/// out at its natural size, and the 44×44 tappable Button lives
+/// in an overlay — an overlay never changes the parent's layout
+/// size — so the row stays one line of text tall while the icon
+/// keeps the HIG-minimum tap target from the Nov 30 audit rule.
+/// The whole row is tappable too, so the icon's tap and the row's
+/// tap open the same thing; the icon signals it.
+public struct InfoGlyphButton: View {
+    public let action: () -> Void
+    public let accessibilityLabel: String
+
+    public init(action: @escaping () -> Void, accessibilityLabel: String) {
+        self.action = action
+        self.accessibilityLabel = accessibilityLabel
+    }
+
+    public var body: some View {
+        Image(systemName: "info.circle")
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(DesignTokens.primary)
+            .overlay {
+                Button(action: action) {
+                    Color.clear.frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(accessibilityLabel)
+            }
+    }
+}
+
+/// One breakdown line in a row-info popup: label left, figure
+/// right, with an optional muted subline showing the math.
+public struct RowInfoLine: Equatable {
+    public let label: String
+    public let value: String
+    public let detail: String?
+
+    public init(label: String, value: String, detail: String? = nil) {
+        self.label = label
+        self.value = value
+        self.detail = detail
+    }
+}
+
+/// The content of one row-info popup, shared by the Weekly
+/// Allowance sheet and the Funds Spending breakdown so the two
+/// can never disagree. Identifiable by the row label — the six
+/// row labels are unique within a sheet.
+public struct RowInfoContent: Identifiable, Equatable {
+    public let id: String
+    public let title: String
+    public let explanation: String
+    public let lines: [RowInfoLine]
+    /// Emphasised total (Set Aside only): primary blue, larger.
+    public let total: RowInfoLine?
+
+    public init(title: String, explanation: String, lines: [RowInfoLine], total: RowInfoLine? = nil) {
+        self.id = title
+        self.title = title
+        self.explanation = explanation
+        self.lines = lines
+        self.total = total
+    }
+}
+
+/// The popup content for one Weekly Allowance / Funds breakdown
+/// row (owner, Dec 9, 2026). The figure is the row's own
+/// displayed value, so the popup can never disagree with the
+/// row. Copy is short and plain — one or two lines, no
+/// paragraphs — and accurate: the Weekly Allowance is what the
+/// week had to spend, the Balance is what is left. The Set
+/// Aside breakdown reads the same WeekResult halves the row's
+/// total comes from, and names only the destinations that
+/// actually took money.
+public enum RowInfo {
+    public static func content(label: String, value: String, week: WeekResult?) -> RowInfoContent {
+        switch label {
+        case "Set Aside":
+            return setAsideContent(value: value, week: week)
+        case "Weekly Allowance":
+            return RowInfoContent(
+                title: label,
+                explanation: "What you had to spend this week.",
+                lines: [RowInfoLine(label: label, value: value)]
+            )
+        case "Added Allowance":
+            return RowInfoContent(
+                title: label,
+                explanation: "Money added to your allowance this week, returned from funds or added one time.",
+                lines: [RowInfoLine(label: label, value: value)]
+            )
+        case "Spent":
+            return RowInfoContent(
+                title: label,
+                explanation: "What you spent this week.",
+                lines: [RowInfoLine(label: label, value: value)]
+            )
+        case "Balance":
+            return RowInfoContent(
+                title: label,
+                explanation: "What is left to spend.",
+                lines: [RowInfoLine(label: label, value: value)]
+            )
+        case "Purchases":
+            return RowInfoContent(
+                title: label,
+                explanation: "How many purchases you made this week.",
+                lines: [RowInfoLine(label: label, value: value)]
+            )
+        default:
+            return RowInfoContent(
+                title: label,
+                explanation: "",
+                lines: [RowInfoLine(label: label, value: value)]
+            )
+        }
+    }
+
+    /// The Set Aside popup (owner, Dec 9, 2026): one short line,
+    /// then the breakdown as clear lines showing the math, then
+    /// the emphasised total. Debt and Extra Spending appear only
+    /// when they actually took money.
+    private static func setAsideContent(value: String, week: WeekResult?) -> RowInfoContent {
+        let explanation = "This left at the start of the week. It's already gone from what you can spend."
+        guard let week, week.setAsideTotalCents > 0 else {
+            return RowInfoContent(
+                title: "Set Aside",
+                explanation: explanation,
+                lines: [RowInfoLine(label: "Set Aside", value: value)]
+            )
+        }
+        var lines: [RowInfoLine] = []
+        if week.setAsideDebtCents > 0 {
+            lines.append(RowInfoLine(label: "Debt Payment", value: MoneyFormat.formatCents(week.setAsideDebtCents)))
+        }
+        if week.setAsideExtraSpendingCents > 0 {
+            let moved = week.setAsideMovedCents
+            let detail = moved > 0
+                ? "= \(MoneyFormat.formatCents(week.weeklySetAsideCents)) weekly target + \(MoneyFormat.formatCents(moved)) moved by hand"
+                : nil
+            lines.append(RowInfoLine(
+                label: "Extra Spending",
+                value: MoneyFormat.formatCents(week.setAsideExtraSpendingCents),
+                detail: detail
+            ))
+        }
+        return RowInfoContent(
+            title: "Set Aside",
+            explanation: explanation,
+            lines: lines,
+            total: RowInfoLine(label: "Total set aside", value: MoneyFormat.formatCents(week.setAsideTotalCents))
+        )
+    }
+}
+
+/// A short info popup for one Weekly Allowance / Funds breakdown
+/// row (owner, Dec 9, 2026): bigger than the old system alert —
+/// the figures large and coloured, the calculation easy to read
+/// at a glance, the explanation one short line. Breakdown
+/// figures are ink semibold at 17pt; the total is primary blue
+/// bold at 20pt. Same size and colour treatment for every row.
+/// The OK button dismisses; swipe-down works too.
+public struct RowInfoSheet: View {
+    public let content: RowInfoContent
+    public let onClose: () -> Void
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    public init(content: RowInfoContent, onClose: @escaping () -> Void) {
+        self.content = content
+        self.onClose = onClose
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(title: content.title, onClose: onClose)
+            Text(content.explanation)
+                .font(.system(size: 15))
+                .foregroundStyle(DesignTokens.muted)
+            VStack(spacing: 12) {
+                ForEach(content.lines.indices, id: \.self) { index in
+                    let line = content.lines[index]
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(line.label)
+                                .font(.system(size: 17))
+                            Spacer()
+                            Text(line.value)
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(DesignTokens.ink)
+                        }
+                        if let detail = line.detail {
+                            Text(detail)
+                                .font(.system(size: 13))
+                                .foregroundStyle(DesignTokens.muted)
+                        }
+                    }
+                }
+            }
+            if let total = content.total {
+                Divider()
+                HStack {
+                    Text(total.label)
+                        .font(.system(size: 17, weight: .semibold))
+                    Spacer()
+                    Text(total.value)
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(DesignTokens.primary)
+                }
+            }
+            Button("OK") { onClose() }
+                .buttonStyle(PrimaryButtonStyle())
+                .padding(.top, 8)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 20)
+        .padding(.bottom, 24)
+        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .presentationSizing(.fitted)
+        .presentationDragIndicator(.visible)
+        .presentationBackground(DesignTokens.surface)
+    }
+}
+
 /// Sheet header (owner, Nov 14, 2026): an X close symbol at
 /// top-left, the title centred, and a balancing 44pt spacer at
 /// top-right so the title stays centred. Replaces the toolbar
