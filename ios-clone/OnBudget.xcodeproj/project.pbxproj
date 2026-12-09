@@ -61,6 +61,7 @@
 		181811AA4BB892AFC03C9AE8 /* SessionExpiredRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D0DA62DD77B57EC408DA59 /* SessionExpiredRoutingTests.swift */; };
 		7D71AAA10A5B304E4C1706C0 /* WidgetPaletteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 397A56BE4459A77620E557B2 /* WidgetPaletteTests.swift */; };
 		84EA6F0A83B1EF5074C748D4 /* CalculatorBankTotalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C2FC861D3139760747A4739 /* CalculatorBankTotalTests.swift */; };
+		6D713AC48DFE6F44F471D795 /* CalculatorCompactBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C557D08C7400915B50BF747 /* CalculatorCompactBarTests.swift */; };
 		862DC82B00E747239DF11B3A /* FundsSpendingBreakdownTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24B0A7C667B64EFDB859EEAE /* FundsSpendingBreakdownTests.swift */; };
 		916D39B61AECC61017D007B8 /* ReclassifyToastTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4E5184463DF56F04DD6721 /* ReclassifyToastTests.swift */; };
 		CCBF91EEBAF30A855F1E2E06 /* CalculatorDraftPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A654B47B8615E1556369E8FE /* CalculatorDraftPersistenceTests.swift */; };
@@ -192,6 +193,7 @@
 		C0D0DA62DD77B57EC408DA59 /* SessionExpiredRoutingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionExpiredRoutingTests.swift; sourceTree = "<group>"; };
 		397A56BE4459A77620E557B2 /* WidgetPaletteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetPaletteTests.swift; sourceTree = "<group>"; };
 		4C2FC861D3139760747A4739 /* CalculatorBankTotalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatorBankTotalTests.swift; sourceTree = "<group>"; };
+		2C557D08C7400915B50BF747 /* CalculatorCompactBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatorCompactBarTests.swift; sourceTree = "<group>"; };
 		24B0A7C667B64EFDB859EEAE /* FundsSpendingBreakdownTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundsSpendingBreakdownTests.swift; sourceTree = "<group>"; };
 		DC4E5184463DF56F04DD6721 /* ReclassifyToastTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReclassifyToastTests.swift; sourceTree = "<group>"; };
 		A654B47B8615E1556369E8FE /* CalculatorDraftPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatorDraftPersistenceTests.swift; sourceTree = "<group>"; };
@@ -400,6 +402,7 @@
 				C0D0DA62DD77B57EC408DA59 /* SessionExpiredRoutingTests.swift */,
 				397A56BE4459A77620E557B2 /* WidgetPaletteTests.swift */,
 				4C2FC861D3139760747A4739 /* CalculatorBankTotalTests.swift */,
+				2C557D08C7400915B50BF747 /* CalculatorCompactBarTests.swift */,
 				24B0A7C667B64EFDB859EEAE /* FundsSpendingBreakdownTests.swift */,
 				DC4E5184463DF56F04DD6721 /* ReclassifyToastTests.swift */,
 				A654B47B8615E1556369E8FE /* CalculatorDraftPersistenceTests.swift */,
@@ -693,6 +696,7 @@
 				181811AA4BB892AFC03C9AE8 /* SessionExpiredRoutingTests.swift in Sources */,
 				7D71AAA10A5B304E4C1706C0 /* WidgetPaletteTests.swift in Sources */,
 				84EA6F0A83B1EF5074C748D4 /* CalculatorBankTotalTests.swift in Sources */,
+				6D713AC48DFE6F44F471D795 /* CalculatorCompactBarTests.swift in Sources */,
 				862DC82B00E747239DF11B3A /* FundsSpendingBreakdownTests.swift in Sources */,
 				916D39B61AECC61017D007B8 /* ReclassifyToastTests.swift in Sources */,
 				CCBF91EEBAF30A855F1E2E06 /* CalculatorDraftPersistenceTests.swift in Sources */,

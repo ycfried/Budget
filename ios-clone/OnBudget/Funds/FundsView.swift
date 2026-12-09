@@ -3517,6 +3517,27 @@ enum CalculatorBankTotal {
     }
 }
 
+/// The compact Calculator bar's calculation line (owner, Dec 9,
+/// 2026 — the top section condensed to one bar): a single line
+/// carrying the per-person figure, the bank-total composition
+/// (monthly spending + monthly recurring expenses), and the bank
+/// per-week equivalent — every figure from the old ~7-line
+/// section, abbreviated but present. The composition is the
+/// monthly spending first, then the monthly recurring expenses,
+/// in that order (the two parts that sum to the bank total).
+/// Pure string building, no view state — pinned by
+/// CalculatorCompactBarTests with the owner's live figures.
+enum CalculatorCompactBar {
+    static func calcLine(
+        perPersonCents: Int,
+        monthlyEquivalentCents: Int,
+        monthlyChargesCents: Int,
+        bankWeeklyCents: Int
+    ) -> String {
+        "≈\(MoneyFormat.formatCents(max(0, perPersonCents))) each/wk · \(MoneyFormat.formatCents(monthlyEquivalentCents)) + \(MoneyFormat.formatCents(monthlyChargesCents)) · ≈\(MoneyFormat.formatCents(bankWeeklyCents))/wk"
+    }
+}
+
 /// The Spending breakdown's rows, as pure data (owner, Dec 9,
 /// 2026 — Funds six-row alignment): the SAME six rows as the
 /// Weekly Allowance sheet, from the SAME `WeekResult.sheetRows`
@@ -4358,22 +4379,20 @@ public struct WeeklyBudgetCalculatorContent: View {
     private var calculatorChargesSkeletonRows: Int { horizontalSizeClass == .regular ? 7 : 2 }
 
     /// The suggestion skeleton (owner, Nov 26, 2026 —
-    /// Calculator item 3): the fixed suggestion's mirror — title
-    /// + big amount + muted line — shown fixed above the
-    /// scrolling inputs while loading, exactly where the loaded
-    /// suggestion sits once the data lands.
+    /// Calculator item 3; Dec 9, 2026 — compact bar): the fixed
+    /// suggestion's mirror — the two headline figures + ⓘ on
+    /// one line, and the compact calculation line below — shown
+    /// fixed above the scrolling inputs while loading, exactly
+    /// where the loaded bar sits once the data lands.
     private var suggestionSkeleton: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SkeletonBlock(width: 220, height: 22)
-            // Owner, Dec 5, 2026 — the loaded suggestion now
-            // shows the weekly and monthly figures side by side,
-            // so the skeleton mirrors that pair (two blocks) and
-            // not a single amount.
-            HStack(spacing: 24) {
-                SkeletonBlock(width: 110, height: 36)
-                SkeletonBlock(width: 150, height: 36)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                SkeletonBlock(width: 140, height: 26)
+                SkeletonBlock(width: 140, height: 26)
+                Spacer(minLength: 4)
+                SkeletonBlock(width: 24, height: 24)
             }
-            SkeletonBlock(width: 260, height: 16)
+            SkeletonBlock(height: 16)
         }
     }
 
@@ -4450,85 +4469,72 @@ public struct WeeklyBudgetCalculatorContent: View {
         }
     }
 
-    /// The suggestion itself: the weekly figure, the per-person
-    /// figure, the one-line basis, and the plain statement that
-    /// the allowance does not change. Build 69 (owner, Nov 24,
-    /// 2026 — the Calculator showed a Suggested Weekly Budget of
-    /// -$35.10 with a red error when no income was entered):
-    /// a non-positive suggestion is NEVER shown as a negative
-    /// number — it reads $0.00 with a plain muted prompt to add
-    /// income, not a negative figure with a red error. This
-    /// reverses the V2 plan's "never silently clamped to $0"
-    /// decision: the owner would rather see $0 and a prompt than
-    /// a negative budget.
+    /// The suggestion as ONE compact bar (owner, Dec 9, 2026 —
+    /// "keep this all on one line/bar ... and make it take less
+    /// space"): the two headline figures side by side on one
+    /// line (Suggested $/wk + Bank $/mo) with the ⓘ, and the
+    /// supporting calculations as a single compact line below
+    /// it — per-person, the bank composition (monthly spending
+    /// + monthly recurring expenses), and the bank per-week
+    /// equivalent. Every figure from the old ~7-line section is
+    /// still here, abbreviated but present; nothing is dropped.
+    /// The figures are 20pt with a 0.7 scale floor, so a very
+    /// large amount shrinks instead of wrapping or clipping
+    /// (the standing no-wrap rule); on a 375pt phone the
+    /// owner's figures render at ~17pt. Build 69 (owner, Nov 24,
+    /// 2026): a non-positive suggestion is NEVER shown as a
+    /// negative number — it reads $0.00 with the plain muted
+    /// prompt below the bar. The bank figure still shows when
+    /// the suggestion is $0 — the expenses still need to be in
+    /// the bank. Display-only; no math changes.
     private var suggestionBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Suggested Weekly Allowance")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(DesignTokens.ink)
-                Spacer()
-                // Build 44 (owner, Nov 18, 2026): the ⓘ that
-                // explained the formula lived in the old card
-                // header — the sheet header holds the title now,
-                // so it sits here, beside the suggestion it
-                // explains. Same alert as before.
-                Button {
-                    showFormulaInfo = true
-                } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("How the suggestion is worked out")
-            }
+        VStack(alignment: .leading, spacing: 6) {
             if hasItems {
-                // Clamped at $0 — never a negative suggested
-                // budget (build 69, owner Nov 24, 2026). Owner,
-                // Nov 26, 2026 (approved): the amount is primary
-                // blue, the same treatment as the Available figure
-                // on the Home Spending card — so the answer stands
-                // out. The $0.00 / no-income case renders through
-                // this same text, so it is blue in every state.
-                // Owner, Dec 5, 2026 — the monthly equivalent
-                // sits on the SAME line as the weekly suggestion,
-                // as a big number the same size (28pt bold blue),
-                // not a small sentence. Each figure carries a
-                // small label underneath so the pair reads
-                // clearly: weekly on the left, monthly on the
-                // right. Display-only (weekly × 52 ÷ 12); it
-                // changes nothing. Both numbers are one line
-                // each, with a scale floor so a very large amount
-                // shrinks instead of wrapping or clipping.
-                HStack(alignment: .top, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(MoneyFormat.formatCents(max(0, suggestedWeeklyCents)))
-                            .font(.system(size: 28, weight: .bold))
+                // Line 1 — the headlines, one line: Suggested
+                // $/wk and Bank $/mo, with the formula ⓘ at the
+                // end (same alert as before). The figures shrink
+                // via minimumScaleFactor on narrow screens rather
+                // than wrapping or clipping.
+                HStack(spacing: 12) {
+                    headlineFigure(label: "Suggested", cents: max(0, suggestedWeeklyCents), suffix: "/wk")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    headlineFigure(label: "Bank", cents: bankTotalMonthlyCents, suffix: "/mo")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Spacer(minLength: 4)
+                    // Build 44 (owner, Nov 18, 2026): the ⓘ that
+                    // explains the formula — it lived beside the
+                    // old "Suggested Weekly Allowance" title; the
+                    // title is gone in the compact bar, so the ⓘ
+                    // sits here, at the end of the headline line.
+                    // Same alert as before.
+                    Button {
+                        showFormulaInfo = true
+                    } label: {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(DesignTokens.primary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        FundsMuted("per week")
+                            .hitArea44()
                     }
-                    if suggestedWeeklyCents > 0 {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(MoneyFormat.formatCents(monthlyEquivalentCents))
-                                .font(.system(size: 28, weight: .bold))
-                                .foregroundStyle(DesignTokens.primary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                            FundsMuted("per month")
-                        }
-                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("How the suggestion is worked out")
                 }
-                FundsMuted("About \(MoneyFormat.formatCents(max(0, perPersonCents))) per person each week, for a household of \(householdSize).")
-                // Build 67 (owner, Nov 23, 2026 — "so many words,
-                // so much clutter"): the two extra muted lines are
-                // gone — the "suggestion only" line and the full
-                // math breakdown. The ⓘ above already says both
-                // (the formula + that the allowance does not
-                // change), so repeating them here was clutter.
+                // Line 2 — the calculations, one compact line:
+                // per-person, the bank composition, and the bank
+                // per-week equivalent. Built by
+                // CalculatorCompactBar so the string is pinned by
+                // test with the owner's live figures.
+                Text(CalculatorCompactBar.calcLine(
+                    perPersonCents: max(0, perPersonCents),
+                    monthlyEquivalentCents: monthlyEquivalentCents,
+                    monthlyChargesCents: monthlyChargesCents,
+                    bankWeeklyCents: bankTotalWeeklyCents
+                ))
+                .font(.system(size: 12))
+                .foregroundStyle(DesignTokens.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 if suggestedWeeklyCents <= 0 {
                     // Dec 3, 2026 — C-F9: the set-aside or the
                     // planned Savings can also push the suggestion
@@ -4537,35 +4543,27 @@ public struct WeeklyBudgetCalculatorContent: View {
                     // and recurring expenses.
                     FundsMuted("That leaves nothing for the week — add your expected income below, or reduce the recurring expenses, the set-aside, or the planned savings.")
                 }
-                // Owner, Dec 9, 2026 — the bank total: spending +
-                // recurring expenses, the amount that needs to be
-                // in the bank account at the beginning or end of
-                // each month. It sits here in the fixed suggestion
-                // block, below the allowance pair, so it stays
-                // visible while the inputs below scroll. The
-                // monthly figure is the headline; the composition
-                // line says what it is made of, and the weekly
-                // line is a guide. Shown whenever there are items,
-                // even when the suggestion is $0 — the expenses
-                // still need to be in the bank.
-                Divider()
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("You Need in the Bank")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(DesignTokens.ink)
-                    Text(MoneyFormat.formatCents(bankTotalMonthlyCents))
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    FundsMuted("per month")
-                    FundsMuted("Spending \(MoneyFormat.formatCents(monthlyEquivalentCents)) + recurring expenses \(MoneyFormat.formatCents(monthlyChargesCents))")
-                    FundsMuted("About \(MoneyFormat.formatCents(bankTotalWeeklyCents)) per week")
-                }
             } else {
                 FundsMuted("Add your expected income below — the suggestion appears here once income and expenses are in.")
             }
         }
+    }
+
+    /// One headline figure for the compact bar: a small muted
+    /// label, the bold blue amount, and a small muted unit
+    /// ("/wk" or "/mo") — so the figure reads with its period
+    /// on one line, without a label underneath. The caller sets
+    /// the line limit and scale floor.
+    private func headlineFigure(label: String, cents: Int, suffix: String) -> Text {
+        Text(label + " ")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(DesignTokens.muted)
+        + Text(MoneyFormat.formatCents(cents))
+            .font(.system(size: 20, weight: .bold))
+            .foregroundStyle(DesignTokens.primary)
+        + Text(suffix)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(DesignTokens.muted)
     }
 
     private var incomeSection: some View {
