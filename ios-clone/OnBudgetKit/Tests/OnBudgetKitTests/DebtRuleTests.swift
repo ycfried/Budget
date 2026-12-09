@@ -1,8 +1,9 @@
 // OnBudgetKitTests — DebtRuleTests.swift
 //
 // Carried Debt fund (build 29, Nov 15, 2026): the repayment rule,
-// the Weekly sheet's new Debt Payment / Debt Remaining rows, the
-// Home math line, and the debt row decoding. No network.
+// the Weekly sheet's Set Aside row (owner, Dec 9, 2026 — the debt
+// payment folds into it), the Home math line, and the debt row
+// decoding. No network.
 
 import Foundation
 import XCTest
@@ -97,50 +98,51 @@ final class DebtRuleTests: XCTestCase {
 
     // MARK: - Weekly sheet rows
 
-    func testWeekSheetRowsDebtPaymentReplacesCarriedDebt() {
-        // New server: the base pays P toward the debt, so the sheet
-        // shows the Debt Payment as the deduction and the debt left
-        // after it as a trailing display row — never the old
-        // "Carried Debt" deduction, which would no longer add up
-        // (the week's available amount is B − P, not B − D).
+    func testWeekSheetRowsDebtPaymentFoldsIntoSetAside() {
+        // Owner, Dec 9, 2026 — the six-row sheet: the debt payment
+        // is folded into the single Set Aside line (with the Extra
+        // Spending half), not its own row, and there is no Debt
+        // Remaining trailing row. Weekly Allowance is the amount
+        // available to spend (available + charges).
         let rows = weekResult(baseAvailable: 30000, debt: 348546, debtPayment: 10000, charges: 5000, available: 25000)
             .sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Debt Payment", "Allowance", "Spent", "Balance", "Debt Remaining"])
-        XCTAssertEqual(rows[2].cents, 30000)
+                       ["Weekly Allowance", "Set Aside", "Spent", "Balance"])
+        XCTAssertEqual(rows[0].cents, 30000)
         XCTAssertEqual(rows[1].cents, 10000)
         XCTAssertTrue(rows[1].isDeduction)
-        XCTAssertEqual(rows[4].cents, 25000)
-        XCTAssertEqual(rows[5].cents, 338546)
-        XCTAssertFalse(rows[5].isDeduction)
+        XCTAssertEqual(rows[2].cents, 5000)
+        XCTAssertEqual(rows[3].cents, 25000)
     }
 
-    func testWeekSheetRowsRuleOffShowsRemainingWithoutPayment() {
-        // Rule off: nothing is deducted this week, but the debt
-        // still owed shows as a trailing display row.
+    func testWeekSheetRowsRuleOffShowsNoSetAside() {
+        // Rule off: nothing is deducted this week, so there is no
+        // Set Aside line and no debt row at all — the week reads
+        // Weekly Allowance / Spent / Balance (owner, Dec 9, 2026).
         let rows = weekResult(baseAvailable: 40000, debt: 348546, debtPayment: 0, charges: 0, available: 40000)
             .sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Allowance", "Spent", "Balance", "Debt Remaining"])
+                       ["Weekly Allowance", "Spent", "Balance"])
         XCTAssertEqual(rows[0].cents, 40000)
-        XCTAssertEqual(rows[4].cents, 348546)
+        XCTAssertEqual(rows[2].cents, 40000)
     }
 
-    func testWeekSheetRowsOldServerKeepsCarriedDebt() {
-        // Nil payment means the old server: the old rows, exactly.
+    func testWeekSheetRowsOldServerShowsSimpleRows() {
+        // Nil payment means the old server: no Set Aside line and
+        // no Carried Debt row any more — the week reads Weekly
+        // Allowance / Spent / Balance, with Weekly Allowance =
+        // available + charges (owner, Dec 9, 2026).
         let rows = weekResult(baseAvailable: 0, debt: 34810, charges: 12169, available: -9479)
             .sheetRows(baseAllowanceCents: 37500)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Carried Debt", "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[2].cents, 2690)
-        XCTAssertEqual(rows[1].cents, 34810)
-        XCTAssertTrue(rows[1].isDeduction)
+                       ["Weekly Allowance", "Spent", "Balance"])
+        XCTAssertEqual(rows[0].cents, 2690)
     }
 
     func testWeekSheetRowsNoDebtShowsNoDebtRows() {
         let rows = weekResult(baseAvailable: 40000, debt: 0, debtPayment: 0, charges: 0, available: 40000)
             .sheetRows(baseAllowanceCents: 40000)
-        XCTAssertEqual(rows.map(\.label), ["Allowance", "Spent", "Balance"])
+        XCTAssertEqual(rows.map(\.label), ["Weekly Allowance", "Spent", "Balance"])
     }
 
     // MARK: - Home math line
@@ -253,7 +255,9 @@ final class DebtRuleTests: XCTestCase {
 
     func testWeekResultDecodesWithoutDebtPaymentCents() throws {
         // Responses from before build 29 carry no `debt_payment_cents`
-        // key — they still decode, with the old display in effect.
+        // key — they still decode, and the sheet shows the new
+        // simple rows (owner, Dec 9, 2026): no Set Aside, no
+        // Carried Debt row.
         let week: WeekResult = try decode("""
         {"week_start": "2026-11-08", "base_available_cents": 0,
          "temp_cents": 0, "carried_debt_cents": 34810, "charges_cents": 12169,
@@ -262,7 +266,7 @@ final class DebtRuleTests: XCTestCase {
         """)
         XCTAssertNil(week.debtPaymentCents)
         XCTAssertEqual(week.sheetRows(baseAllowanceCents: 37500).map(\.label),
-                       ["Base Allowance", "Carried Debt", "Allowance", "Spent", "Balance"])
+                       ["Weekly Allowance", "Spent", "Balance"])
     }
 
     func testDebtRuleDecodes() throws {
