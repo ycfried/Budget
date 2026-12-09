@@ -26,6 +26,21 @@
 // - Surplus INCREASE after release releases the delta net of
 //   shortfall (P1-7); surplus decrease still reduces the fund to at
 //   most zero with the remainder as shortfall (A4).
+// - Surplus DESTINATION (Dec 9, 2026 — owner: the user chooses
+//   where week-close surplus goes; the default is to pay down
+//   debt; it must never happen silently): the household setting
+//   (households.surplus_destination) is stamped onto the
+//   surplus_releases row when the release is created at close time,
+//   and releaseDue routes the shortfall remainder by that snapshot
+//   — Extra Spending (fund_ledger 'release', as before), Debt (a
+//   'surplus_release' debt_payments row, remainder falling back to
+//   Extra Spending), Tzedaka (no server money row — the app credits
+//   Tzedaka Available from the notice), or an event fund (its cap
+//   rises). Every release writes a surplus_notices row naming the
+//   amount and the final destination, even when the whole surplus
+//   covered the shortfall. The close-time surplus-to-debt step is
+//   unchanged: the setting governs only the release destination
+//   of the remainder.
 // - Locked-week late charges (P0-9) post as current-week adjustments:
 //   compute-week shows them dynamically in the current week, and when
 //   that current week itself closes, its week_closes row freezes them
@@ -349,21 +364,60 @@ Deno.serve(async (req) => {
         mode: snap?.mode ?? liveSetAsideMode,
       };
     };
-    let releases: any[] = [];
-    const relRes = await supabase
-      .from('surplus_releases')
-      .select('week_start, surplus_cents, release_date, status, released_cents, closed_at')
-      .eq('household_id', householdId);
-    if (relRes.error) {
-      const retry = await supabase
-        .from('surplus_releases')
-        .select('week_start, surplus_cents, release_date, status, released_cents')
-        .eq('household_id', householdId);
-      if (retry.error) return json({ error: 'surplus release read failed' }, 500);
-      releases = (retry.data ?? []).map((r: any) => ({ ...r, closed_at: null }));
-    } else {
-      releases = relRes.data ?? [];
+    // Surplus destination (Dec 9, 2026): the household setting in
+    // effect when a week closes is stamped onto the release row at
+    // close time (see the new-release branch below). Best-effort:
+    // a missing pair of columns (SQL not applied yet) means no
+    // stamp — the release row keeps a NULL destination and
+    // releaseDue treats it as legacy 'extra_spending'.
+    let liveSurplusDestination: string | null = null;
+    let liveSurplusDestinationFundId: string | null = null;
+    const destRes = await supabase
+      .from('households')
+      .select('surplus_destination, surplus_destination_fund_id')
+      .eq('id', householdId)
+      .maybeSingle();
+    if (!destRes.error && destRes.data) {
+      liveSurplusDestination = destRes.data.surplus_destination ?? 'debt';
+      liveSurplusDestinationFundId = destRes.data.surplus_destination_fund_id ?? null;
     }
+    // Surplus notices (Dec 9, 2026): best-effort like the other
+    // optional tables — a missing table (SQL not applied yet) means
+    // releases still route, only the notice is skipped.
+    let surplusNoticesAvailable = false;
+    const noticesRes = await supabase
+      .from('surplus_notices')
+      .select('id')
+      .eq('household_id', householdId)
+      .limit(1);
+    if (!noticesRes.error) surplusNoticesAvailable = true;
+    let releases: any[] = [];
+    // Tiered selects, newest columns first: a DB with closed_at
+    // but without the destination columns (the surplus-destination
+    // SQL not applied yet) must keep closed_at — the old two-tier
+    // fallback would have dropped it along with the new columns.
+    const relSelects = [
+      'week_start, surplus_cents, release_date, status, released_cents, closed_at, destination, destination_fund_id',
+      'week_start, surplus_cents, release_date, status, released_cents, closed_at',
+      'week_start, surplus_cents, release_date, status, released_cents',
+    ];
+    let relLoaded = false;
+    for (const cols of relSelects) {
+      const relRes = await supabase
+        .from('surplus_releases')
+        .select(cols)
+        .eq('household_id', householdId);
+      if (!relRes.error) {
+        releases = (relRes.data ?? []).map((r: any) => ({
+          ...r, closed_at: r.closed_at ?? null,
+          destination: r.destination ?? null,
+          destination_fund_id: r.destination_fund_id ?? null,
+        }));
+        relLoaded = true;
+        break;
+      }
+    }
+    if (!relLoaded) return json({ error: 'surplus release read failed' }, 500);
     const { data: ledger, error: ledgerErr } = await supabase
       .from('fund_ledger')
       .select('amount_cents')
@@ -428,7 +482,16 @@ Deno.serve(async (req) => {
     if (!payRes.error) {
       debtPaymentRows = payRes.data ?? [];
       for (const p of debtPaymentRows) {
-        if (p.source === 'extra_fund' || p.source === 'clear' || p.source === 'allowance') {
+        // 'surplus_release' (Dec 9, 2026) joins 'extra_fund' /
+        // 'clear' / 'allowance' here: a release-time payment is
+        // dated to the current week at release time — a week the
+        // walk WILL close — so it must reduce the incoming debt
+        // for later weeks exactly like a manual payment does, or
+        // the next close would re-inflate the debt by the payment.
+        // 'surplus' stays out: it is already inside the close
+        // that recorded it (see engine.mjs
+        // debtPaymentsAfterClose).
+        if (p.source === 'extra_fund' || p.source === 'clear' || p.source === 'allowance' || p.source === 'surplus_release') {
           debtPaymentsByWeek.set(p.week_start, (debtPaymentsByWeek.get(p.week_start) ?? 0) + p.amount_cents);
         }
       }
@@ -817,16 +880,24 @@ Deno.serve(async (req) => {
       // other run already created this release, so it is swallowed —
       // the caller's in-memory copy is a fresh pending row (release_date
       // 7 days out), which the due-check below correctly leaves alone.
-      // Any other error still retries once without closed_at, then fails.
+      // Fallback variants, newest columns first: a DB that has not
+      // applied a migration yet must still create the release instead
+      // of failing the whole run. The third variant drops the
+      // surplus-destination snapshot columns (Dec 9, 2026) along with
+      // closed_at, so a pre-migration close still lands the release
+      // (destination NULL = legacy 'extra_spending' at release time).
       const isUniqueViolation = (e: any) => e?.code === '23505';
-      const res = await supabaseAdmin.from('surplus_releases').insert(row);
-      if (res.error) {
+      const stripClosedAt = ({ closed_at: _c, ...rest }: any) => rest;
+      const stripNewCols = ({ closed_at: _c, destination: _d, destination_fund_id: _f, ...rest }: any) => rest;
+      const variants = [row, stripClosedAt(row), stripNewCols(row)];
+      let lastErr: any = null;
+      for (const payload of variants) {
+        const res = await supabaseAdmin.from('surplus_releases').insert(payload);
+        if (!res.error) return;
         if (isUniqueViolation(res.error)) return;
-        const { closed_at: _c, ...rest } = row;
-        const retry = await supabaseAdmin.from('surplus_releases').insert(rest);
-        if (retry.error && isUniqueViolation(retry.error)) return;
-        check(retry, 'surplus_releases insert');
+        lastErr = res.error;
       }
+      check({ error: lastErr }, 'surplus_releases insert');
     };
 
     // Claim a pending release (conditional update, P1-9). Returns true
@@ -841,10 +912,18 @@ Deno.serve(async (req) => {
       check(res, 'surplus_releases release claim');
       return (res.data ?? []).length > 0;
     };
-    const releaseDue = async (ws: string, surplusCents: number) => {
+    const releaseDue = async (ws: string, surplusCents: number, dest: string | null, destFundId: string | null) => {
       // Computes the shortfall offset from CURRENT in-memory shortfall,
-      // claims, then inserts the ledger row. On ledger failure the
-      // claim is best-effort reverted and the error propagates.
+      // claims, then routes the remainder by the release row's
+      // SNAPSHOTTED destination (Dec 9, 2026 — the setting in effect
+      // when the week closed; NULL on legacy rows = 'extra_spending').
+      // Shortfall offsets FIRST, unchanged (applied = min(shortfall,
+      // surplus); toFund = surplus - applied). On ledger failure the
+      // claim is best-effort reverted and the error propagates — but
+      // ONLY when no money has moved yet: once a debt payment or an
+      // event-fund credit has landed, reverting the claim would let a
+      // re-run pay the same surplus a second time, so the claim is
+      // left released and the error stays loud instead.
       // Design-questions (owner, Nov 5): re-read the fund first, so
       // a concurrent top-up is visible to this reduction.
       await refreshFundState();
@@ -852,27 +931,143 @@ Deno.serve(async (req) => {
       const toFund = surplusCents - applied;
       const won = await claimRelease(ws, toFund);
       if (!won) return false;
+      const snapDest = dest ?? 'extra_spending';
+      // Final destination after fallback. amountAtDest is the amount
+      // that arrived at the FINAL destination: when a debt payment
+      // fell back in part, the debt-paid part is
+      // toFund - amountAtDest (the audit detail names both parts).
+      let finalDest = 'extra_spending';
+      let finalFundId: string | null = null;
+      let finalName = 'Extra Spending';
+      let amountAtDest = toFund;
+      let fellBack = false;
+      let fallbackReason: string | null = null;
+      let auditDetail = '';
+      let moneyMoved = false;
       try {
-        if (toFund > 0) {
+        if (toFund === 0) {
+          // All of the surplus covered the shortfall: nothing reaches
+          // a destination, but the notice is still created below.
+          auditDetail = `Surplus ${surplusCents} cents for week ${ws} covered a fund shortfall of ${applied} cents; nothing reached a destination.`;
+        } else if (snapDest === 'debt') {
+          const debtRes = await supabaseAdmin.rpc('debt_balance_cents', { p_household_id: householdId });
+          check(debtRes, 'debt_balance_cents read');
+          const vDebt = Math.max(0, (debtRes.data ?? 0) as number);
+          const paid = Math.min(toFund, vDebt);
+          if (paid > 0) {
+            check(await supabaseAdmin.from('debt_payments').insert({
+              household_id: householdId, amount_cents: paid, source: 'surplus_release',
+              week_start: currentWeekStart,
+              note: `Surplus released for week ${ws} paid toward the carried debt.`,
+              created_by: user.id,
+            }), 'debt_payments surplus_release insert');
+            moneyMoved = true;
+          }
+          const remainder = toFund - paid;
+          if (remainder > 0) {
+            check(await supabaseAdmin.from('fund_ledger').insert({
+              household_id: householdId, kind: 'release', amount_cents: remainder,
+              week_start: ws, note: `Surplus released for week ${ws}`, created_by: user.id,
+            }), 'fund_ledger release insert');
+            fundAvailable += remainder;
+            moneyMoved = true;
+          }
+          if (paid >= toFund) {
+            finalDest = 'debt'; finalFundId = null; finalName = 'Debt'; amountAtDest = toFund;
+            auditDetail = `Surplus ${surplusCents} cents for week ${ws} released to Debt (${paid} cents paid toward the carried debt).`;
+          } else {
+            // Partial payment or no debt left: the remainder falls
+            // back to Extra Spending and the notice names the
+            // fallback — the money never waits silently.
+            finalDest = 'extra_spending'; finalFundId = null; finalName = 'Extra Spending';
+            amountAtDest = remainder; fellBack = true; fallbackReason = 'no_debt';
+            auditDetail = paid > 0
+              ? `Surplus ${surplusCents} cents for week ${ws} released: ${paid} cents paid toward the carried debt, ${remainder} cents fell back to Extra Spending (no debt left).`
+              : `Surplus ${surplusCents} cents for week ${ws} released to Extra Spending (destination was Debt, but there is no debt left).`;
+          }
+        } else if (snapDest === 'tzedaka') {
+          // No server money row: charity is app-side, same as refund
+          // decisions — the app credits Tzedaka Available from the
+          // notice. The notice below is the whole record.
+          finalDest = 'tzedaka'; finalFundId = null; finalName = 'Tzedaka'; amountAtDest = toFund;
+          auditDetail = `Surplus ${surplusCents} cents for week ${ws} released to Tzedaka (app credits Tzedaka Available from the notice; no server money row).`;
+        } else if (snapDest === 'event_fund' && destFundId) {
+          const fundName = await supabaseAdmin.rpc('credit_event_fund', { p_fund_id: destFundId, p_amount_cents: toFund });
+          check(fundName, 'credit_event_fund');
+          if (fundName.data) {
+            finalDest = 'event_fund'; finalFundId = destFundId; finalName = fundName.data as string; amountAtDest = toFund;
+            moneyMoved = true;
+            auditDetail = `Surplus ${surplusCents} cents for week ${ws} released to event fund ${finalName}.`;
+          } else {
+            // Fund deleted since the close: fall back to Extra Spending.
+            check(await supabaseAdmin.from('fund_ledger').insert({
+              household_id: householdId, kind: 'release', amount_cents: toFund,
+              week_start: ws, note: `Surplus released for week ${ws}`, created_by: user.id,
+            }), 'fund_ledger release insert');
+            fundAvailable += toFund;
+            moneyMoved = true;
+            finalDest = 'extra_spending'; finalFundId = null; finalName = 'Extra Spending';
+            amountAtDest = toFund; fellBack = true; fallbackReason = 'fund_gone';
+            auditDetail = `Surplus ${surplusCents} cents for week ${ws} released to Extra Spending (destination event fund no longer exists).`;
+          }
+        } else {
+          // extra_spending, or a legacy NULL snapshot, or an
+          // event_fund snapshot whose fund id is already NULL.
           check(await supabaseAdmin.from('fund_ledger').insert({
             household_id: householdId, kind: 'release', amount_cents: toFund,
             week_start: ws, note: `Surplus released for week ${ws}`, created_by: user.id,
           }), 'fund_ledger release insert');
           fundAvailable += toFund;
+          moneyMoved = true;
+          finalDest = 'extra_spending'; finalFundId = null; finalName = 'Extra Spending'; amountAtDest = toFund;
+          if (snapDest === 'event_fund') {
+            fellBack = true; fallbackReason = 'fund_gone';
+            auditDetail = `Surplus ${surplusCents} cents for week ${ws} released to Extra Spending (destination event fund no longer exists).`;
+          } else {
+            auditDetail = `Surplus ${surplusCents} cents for week ${ws} released to the Extra Fund.`;
+          }
         }
         shortfall -= applied;
+        // Surplus notice (Dec 9, 2026): created AFTER the money
+        // moves, only when this run won the claim, and EVEN when
+        // toFund = 0 (all surplus covered the shortfall). The unique
+        // key + 23505 ignore make a re-run a no-op, same pattern as
+        // insertRelease. A notice failure after money moved must
+        // never revert the claim (that would double-pay on re-run)
+        // and never 500 the run: it is logged, and the money + audit
+        // rows below are still the record.
+        if (surplusNoticesAvailable) {
+          const notice = {
+            household_id: householdId, week_start: ws,
+            surplus_cents: surplusCents, amount_cents: amountAtDest,
+            shortfall_cents: applied, destination: finalDest,
+            destination_fund_id: finalFundId, destination_name: finalName,
+            fell_back: fellBack, fallback_reason: fallbackReason,
+          };
+          const nres = await supabaseAdmin.from('surplus_notices').insert(notice);
+          if (nres.error && (nres.error as any).code !== '23505') {
+            const nretry = await supabaseAdmin.from('surplus_notices').insert(notice);
+            if (nretry.error && (nretry.error as any).code !== '23505') {
+              console.error('week-close: surplus notice insert failed:', (nretry.error as any).message ?? nretry.error);
+            }
+          }
+        }
       } catch (e) {
-        await supabaseAdmin.from('surplus_releases')
-          .update({ status: 'pending', released_cents: 0 })
-          .eq('household_id', householdId)
-          .eq('week_start', ws)
-          .eq('status', 'released');
+        if (!moneyMoved) {
+          await supabaseAdmin.from('surplus_releases')
+            .update({ status: 'pending', released_cents: 0 })
+            .eq('household_id', householdId)
+            .eq('week_start', ws)
+            .eq('status', 'released');
+        } else {
+          console.error('week-close: surplus release failed after money moved (claim left released, no re-run will retry it):', (e as any)?.message ?? e);
+        }
         throw e;
       }
       check(await supabaseAdmin.from('audit_log').insert({
         household_id: householdId, actor: user.id, actor_name: 'admin',
         action: 'Surplus released',
-        detail: `Surplus ${surplusCents} cents for week ${ws} released to the Extra Fund.`,
+        detail: auditDetail,
       }), 'audit_log insert');
       return true;
     };
@@ -1306,6 +1501,13 @@ Deno.serve(async (req) => {
         }
       } else {
         // New release: pending 7 days from the ACTUAL close (today).
+        // Surplus destination (Dec 9, 2026): stamp the household's
+        // CURRENT setting onto the release row now. A setting change
+        // after this close does NOT redirect this surplus — it
+        // applies from the next week that closes. A NULL stamp (SQL
+        // not applied yet — liveSurplusDestination stays null) is
+        // stripped by insertRelease's fallback variants and reads
+        // back as legacy 'extra_spending' at release time.
         const rel = {
           household_id: householdId, week_start: ws,
           surplus_cents: fundBoundSurplus,
@@ -1313,6 +1515,8 @@ Deno.serve(async (req) => {
           status: 'pending',
           released_cents: 0,
           closed_at: new Date().toISOString(),
+          destination: liveSurplusDestination,
+          destination_fund_id: liveSurplusDestination === 'event_fund' ? liveSurplusDestinationFundId : null,
         };
         await insertRelease(rel);
         releaseByWeek.set(ws, { ...rel, closed_at: rel.closed_at });
@@ -1322,7 +1526,7 @@ Deno.serve(async (req) => {
       const rel = releaseByWeek.get(ws);
       handledReleaseWeeks.add(ws);
       if (rel && rel.status === 'pending' && rel.release_date <= today) {
-        if (await releaseDue(ws, rel.surplus_cents ?? 0)) releasesDone += 1;
+        if (await releaseDue(ws, rel.surplus_cents ?? 0, rel.destination ?? null, rel.destination_fund_id ?? null)) releasesDone += 1;
       }
       Dchain = outgoingStored;
     }
@@ -1332,7 +1536,7 @@ Deno.serve(async (req) => {
     for (const [ws, rel] of releaseByWeek) {
       if (handledReleaseWeeks.has(ws)) continue;
       if (rel.status === 'pending' && rel.release_date <= today) {
-        if (await releaseDue(ws, rel.surplus_cents ?? 0)) releasesDone += 1;
+        if (await releaseDue(ws, rel.surplus_cents ?? 0, rel.destination ?? null, rel.destination_fund_id ?? null)) releasesDone += 1;
       } else if (rel.status === 'held') {
         heldLegacy += 1;
       }
