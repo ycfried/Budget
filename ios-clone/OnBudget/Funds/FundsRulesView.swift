@@ -685,39 +685,17 @@ public struct SpendingAllowanceSection: View {
     /// $25 more". On an older server the credited field is nil and
     /// the line falls back to the manual moves alone — the old
     /// figures, never a wrong "nothing moved".
+    ///
+    /// Dec 9, 2026 — P1: the computation lives in the shared
+    /// `SetAsideStatusLine` helper (FundsView.swift) — the
+    /// Calculator's set-aside section renders the same line —
+    /// so this is only the Funds page's wiring.
     private var setAsideStatusLine: String? {
-        guard let saved = savedSetAside else { return nil }
-        // OFF only when the stored mode is off AND this week's
-        // snapshot is not still on: a mid-week flip leaves this
-        // week's target in place (future-weeks-only), so a stored
-        // OFF with a $75 week target still shows this week as on.
-        // While the week has not loaded, the target reads as 0 and
-        // the stored mode decides — the OFF line is right.
-        let weekStillOn = (viewModel.debtWeek?.weeklySetAsideCents ?? 0) > 0
-        if !viewModel.weeklySetAsideOn && !weekStillOn {
-            return saved > 0
-                ? "Off — nothing is set aside automatically. The \(MoneyFormat.formatCents(saved)) stays saved."
-                : "Off — nothing is set aside automatically."
-        }
-        // This week's target is the week's snapshot — the amount
-        // locked when the week started — falling back to the saved
-        // amount while the week has not loaded yet.
-        let target = viewModel.debtWeek?.weeklySetAsideCents ?? saved
-        guard let movedRaw = viewModel.debtWeek?.allowanceToFundCents else {
-            return "\(MoneyFormat.formatCents(target)) target each week."
-        }
-        // Already moved = the manual transfers plus the set-aside
-        // already credited to the fund for this week (Dec 5, 2026).
-        let moved = max(movedRaw, 0) + max(viewModel.debtWeek?.setAsideCreditedCents ?? 0, 0)
-        // The remaining top-up straight from the server (PR #153's
-        // set_aside_remaining_cents, now max(0, target − moved)
-        // since Dec 5, 2026); on an older server it is nil and the
-        // line computes the same max(0, target − moved).
-        let remaining = viewModel.debtWeek?.setAsideRemainingCents ?? max(target - moved, 0)
-        if moved > 0 {
-            return "\(MoneyFormat.formatCents(target)) target, \(MoneyFormat.formatCents(moved)) already moved, \(MoneyFormat.formatCents(remaining)) more at the close."
-        }
-        return "\(MoneyFormat.formatCents(target)) target each week — nothing moved yet this week."
+        SetAsideStatusLine.line(
+            savedCents: savedSetAside,
+            setAsideOn: viewModel.weeklySetAsideOn,
+            week: viewModel.debtWeek
+        )
     }
 
     /// The takes-effect line (owner, Dec 3, 2026 — "Should be
