@@ -297,6 +297,9 @@ public struct FundsView: View {
     /// tapping the row or the icon opens the same breakdown popup
     /// as the Weekly Allowance sheet.
     @State private var showingSetAsideInfo = false
+    /// The surplus-destination picker (owner, Dec 9, 2026): the
+    /// Debt card's "Leftover at week close" row opens it.
+    @State private var showSurplusDestinationPicker = false
     /// iPad content width (build 36): the tabs read as a centered
     /// 900pt column on the regular size class.
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -1856,6 +1859,18 @@ public struct FundsView: View {
                     .tourFrame(.debtRule, tour: appState.tour)
                     .id(TourAnchor.debtRule)
                     Divider()
+                    // Leftover at week close (owner, Dec 9, 2026 —
+                    // surplus destination): ONE row, details behind
+                    // the tap — the Debt card must not get
+                    // claustrophobic. The close-time surplus-to-debt
+                    // step is unchanged; this is where the REMAINDER
+                    // goes when it releases. Admin-only (the RPC is
+                    // admin-only); the choice applies from the next
+                    // week that closes, said plainly under the row.
+                    if isAdmin {
+                        surplusDestinationRow
+                    }
+                    Divider()
                     // Three actions cannot sit side by side on an
                     // iPhone — their labels wrap (owner button
                     // audit, build 33). A vertical stack, full
@@ -1955,6 +1970,50 @@ public struct FundsView: View {
             }
         }
         .accessibilityIdentifier("funds.carriedDebt")
+    }
+
+    /// Leftover at week close (owner, Dec 9, 2026 — surplus
+    /// destination): one row naming where the remainder of a
+    /// week-close surplus goes when it releases, with the current
+    /// choice shown ("Pay down debt" / "Extra Spending" /
+    /// "Tzedaka" / the event fund's name). Tapping opens the
+    /// picker; the note under the row says plainly that the choice
+    /// applies from the next week that closes.
+    private var surplusDestinationRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { showSurplusDestinationPicker = true } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Leftover at week close")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
+                        Text(viewModel.surplusDestinationDisplayName)
+                            .font(.system(size: 15))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("funds.surplusDestinationRow")
+            .accessibilityLabel("Leftover at week close, \(viewModel.surplusDestinationDisplayName). Change where the leftover goes.")
+            FundsMuted("Applies from the next week that closes.")
+        }
+        .sheet(isPresented: $showSurplusDestinationPicker) {
+            SurplusDestinationPickerSheet(
+                currentDestination: viewModel.surplusDestination,
+                currentFundId: viewModel.surplusDestinationFundId,
+                activeEventFunds: viewModel.activeEventFunds,
+                onPick: { destination, fundId in
+                    Task { await viewModel.setSurplusDestination(destination, fundId: fundId) }
+                }
+            )
+        }
     }
 
     /// Face text is only rendered when loaded: loading shows the
@@ -2684,6 +2743,76 @@ public struct SavingsSection: View {
                 }
             }
         }
+    }
+}
+
+/// Surplus destination picker (owner, Dec 9, 2026): the four
+/// places a week-close surplus remainder can go when it releases
+/// — debt (the default), Extra Spending, Tzedaka, or one of the
+/// household's active event funds. The choice is snapshotted when
+/// a week closes, so it applies from the next week that closes.
+/// The current choice carries a checkmark; picking one saves it
+/// at once (the view model toasts success / failure).
+private struct SurplusDestinationPickerSheet: View {
+    let currentDestination: SurplusDestination
+    let currentFundId: UUID?
+    let activeEventFunds: [EventFund]
+    let onPick: (SurplusDestination, UUID?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Where should the leftover go?")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                    FundsMuted("Leftover first pays the debt. What is left over goes here when it is released. The choice applies from the next week that closes.")
+                }
+                Section {
+                    destinationRow(destination: .debt, fundId: nil)
+                    destinationRow(destination: .extraSpending, fundId: nil)
+                    destinationRow(destination: .tzedaka, fundId: nil)
+                    ForEach(activeEventFunds) { fund in
+                        destinationRow(destination: .eventFund, fundId: fund.id, name: fund.name)
+                    }
+                }
+            }
+            .navigationTitle("Leftover at Week Close")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func destinationRow(destination: SurplusDestination, fundId: UUID?, name: String? = nil) -> some View {
+        Button {
+            onPick(destination, fundId)
+            dismiss()
+        } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name ?? destination.label)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Text(destination.effectNote)
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                Spacer()
+                if currentDestination == destination && currentFundId == fundId {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

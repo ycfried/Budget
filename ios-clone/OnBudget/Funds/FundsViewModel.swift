@@ -567,6 +567,28 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// as on, never a failed allowance card.
     @Published public var weeklySetAsideOn: Bool = true
 
+    /// Where the remainder of a week-close surplus goes when it
+    /// releases (owner, Dec 9, 2026 — surplus destination): the
+    /// household's choice, shown on the Debt card. Server DEFAULT
+    /// 'debt'; nil/unset reads as debt, so the row never shows a
+    /// blank choice while the migration is still landing. The
+    /// close-time surplus-to-debt step is unchanged — leftover
+    /// first pays carried debt; this governs only where the
+    /// REMAINDER goes. The setting is snapshotted when a week
+    /// closes, so a change applies from the next week that closes,
+    /// not to an already-pending surplus.
+    @Published public var surplusDestination: SurplusDestination = .debt
+    /// The event fund the surplus goes to, when the choice is an
+    /// event fund — nil for every other destination.
+    @Published public var surplusDestinationFundId: UUID?
+
+    /// The current surplus choice as the Debt card shows it: the
+    /// event fund's name when the choice is an event fund, else
+    /// the plain label.
+    public var surplusDestinationDisplayName: String {
+        surplusDestination.displayName(fundId: surplusDestinationFundId, eventFunds: activeEventFunds)
+    }
+
     /// This week's effective total allowance (base less this week's
     /// debt payment, plus any temporary amount) — the figure the
     /// Spending face shows. Falls back to the stored base while the
@@ -1235,6 +1257,22 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             } catch {
                 refundTzedakaCreditCents = 0
             }
+            // Surplus credit (owner, Dec 9, 2026): a released
+            // surplus sent to Tzedaka puts the money back — it
+            // increases Available, like a refund decided to
+            // Tzedaka. App-side only (Tzedaka has no server money
+            // row). ALL notices count, dismissed or not —
+            // dismissal only hides the banner; the credit must
+            // survive it. Same best-effort fetch as the refund
+            // credit above (this load races the review load, so it
+            // reads the notices itself).
+            var surplusTzedakaCreditCents = 0
+            do {
+                let notices = try await context.client.postgrest.surplusNotices(householdId: context.householdId)
+                surplusTzedakaCreditCents = SurplusNotice.tzedakaCreditCents(notices)
+            } catch {
+                surplusTzedakaCreditCents = 0
+            }
             // Given counts only verified gifts; pending gifts count once
             // they post (live.js:3814-3820) — but they come off
             // Available immediately (owner, Nov 22, 2026 — build 60):
@@ -1248,7 +1286,8 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 pendingGiftCents: charityRows.filter { $0.state == .provisional }.reduce(0) { $0 + $1.amountCents } + splitTotals.pendingCents - decidedTzedakaPendingCents,
                 defaultRateBp: defaultRate,
                 cashGiftCents: cashGiftRows.reduce(0) { $0 + $1.amountCents },
-                refundCreditCents: refundTzedakaCreditCents
+                refundCreditCents: refundTzedakaCreditCents,
+                surplusCreditCents: surplusTzedakaCreditCents
             )
             charityCashGifts = cashGiftRows
             charitySettings = settingsValue
@@ -1591,6 +1630,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         async let thresholdLoad = loadLargePurchaseThreshold()
         async let setAsideLoad = loadWeeklySetAside()
         async let setAsideModeLoad = loadWeeklySetAsideMode()
+        async let surplusDestinationLoad = loadSurplusDestination()
         do {
             let allowance = try await allowanceLoad
             baseAllowanceCents = allowance.baseAllowanceCents
@@ -1604,6 +1644,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         largePurchaseThresholdCents = await thresholdLoad
         weeklySetAsideCents = await setAsideLoad
         weeklySetAsideOn = await setAsideModeLoad
+        let surplus = await surplusDestinationLoad
+        surplusDestination = surplus.destination
+        surplusDestinationFundId = surplus.fundId
     }
 
     /// The weekly set-aside, fault-tolerant like the threshold
@@ -1623,6 +1666,48 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     private func loadWeeklySetAsideMode() async -> Bool {
         let mode = try? await context.client.postgrest.householdWeeklySetAsideMode(householdId: context.householdId)
         return mode != "off"
+    }
+
+    /// The surplus destination, fault-tolerant like the set-aside
+    /// above (owner, Dec 9, 2026): a missing column (migration
+    /// not yet applied) or a null value reads as debt — the server
+    /// DEFAULTs the destination to 'debt', so the Debt card never
+    /// shows a blank choice.
+    private func loadSurplusDestination() async -> (destination: SurplusDestination, fundId: UUID?) {
+        guard let row = try? await context.client.postgrest.householdSurplusDestination(householdId: context.householdId) else {
+            return (.debt, nil)
+        }
+        return (SurplusDestination.fromServerValue(row.destination), row.fundId)
+    }
+
+    /// Save the surplus destination (owner, Dec 9, 2026): where
+    /// the remainder of a week-close surplus goes when it releases.
+    /// The close-time surplus-to-debt step is unchanged — this
+    /// governs only where the REMAINDER goes. Admin only (the RPC
+    /// enforces it); a member's save is refused with a red toast,
+    /// never a success toast for a write that did not happen (Dec
+    /// 3, 2026 — C-F1, same as saveWeeklySetAside). The choice is
+    /// snapshotted when a week closes, so it applies from the next
+    /// week that closes. On success the stored copies update at
+    /// once and the top toast names the choice; a failure leaves
+    /// the old choice showing with a red toast.
+    public func setSurplusDestination(_ destination: SurplusDestination, fundId: UUID? = nil) async {
+        guard context.isAdmin else {
+            toast = Toast(message: "Only an admin can change where the leftover goes.", kind: .error)
+            return
+        }
+        do {
+            _ = try await context.client.rpcs.setSurplusDestination(
+                pHouseholdId: context.householdId,
+                pDestination: destination,
+                pFundId: fundId
+            )
+            surplusDestination = destination
+            surplusDestinationFundId = fundId
+            succeed("Leftover at week close goes to \(destination.displayName(fundId: fundId, eventFunds: activeEventFunds)).")
+        } catch {
+            toast = Toast(message: userMessage(for: error), kind: .error)
+        }
     }
 
     /// The household's large-purchase threshold, fault-tolerant:

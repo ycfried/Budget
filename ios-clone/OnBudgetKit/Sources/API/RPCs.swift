@@ -460,6 +460,34 @@ extension RPCClient {
             "p_notice_id": pNoticeId.uuidString,
         ])
     }
+
+    /// `set_surplus_destination(p_household_id, p_destination,
+    /// p_fund_id)` (owner, Dec 9, 2026 — surplus destination):
+    /// where the remainder of a week-close surplus goes when it
+    /// releases. Admin only. Returns the destination. `pFundId`
+    /// is required only for `eventFund`. The setting is
+    /// snapshotted when a week closes, so a change applies from
+    /// the next week that closes, not to an already-pending
+    /// surplus. The close-time surplus-to-debt step is unchanged
+    /// — this governs only where the REMAINDER goes.
+    @discardableResult
+    public func setSurplusDestination(pHouseholdId: UUID, pDestination: SurplusDestination, pFundId: UUID? = nil) async throws -> String {
+        var params: [String: Any] = [
+            "p_household_id": pHouseholdId.uuidString,
+            "p_destination": pDestination.rawValue,
+        ]
+        if let pFundId { params["p_fund_id"] = pFundId.uuidString }
+        return try await callScalar(name: "set_surplus_destination", params: params)
+    }
+
+    /// Dismiss a surplus notice (any household member — it only
+    /// hides a notification, not a money action; the money already
+    /// moved, and a Tzedaka credit survives dismissal).
+    public func dismissSurplusNotice(pNoticeId: UUID) async throws {
+        try await callVoid(name: "dismiss_surplus_notice", params: [
+            "p_notice_id": pNoticeId.uuidString,
+        ])
+    }
 }
 
 // MARK: - Duplicates
