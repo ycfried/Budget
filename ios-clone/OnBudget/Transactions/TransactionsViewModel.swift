@@ -1950,19 +1950,22 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// Reason is required.
     ///
     /// Optimistic (owner, Nov 27, 2026 — the reclassify button
-    /// lagged): the row's kind updates locally and the success
-    /// toast fires at once, so this returns immediately and the
-    /// caller dismisses the Actions sheet at once. The old
-    /// version awaited the RPC AND the full reload before
-    /// returning, so the button sat disabled for the whole
+    /// lagged): the row's kind updates locally, so this returns
+    /// immediately and the caller dismisses the Actions sheet at
+    /// once. The old version awaited the RPC AND the full reload
+    /// before returning, so the button sat disabled for the whole
     /// round-trip — and the toast fired while the sheet was
     /// still open, rendering twice (see TransactionsView).
     /// The RPC + reload run in the background (same shape as
-    /// markAsCharity's background reload, except the toast
-    /// fires before the RPC here because the sheet dismisses
-    /// on return). On failure the local kind reverts, the
-    /// authoritative list reloads, and the existing failure
-    /// path fires (error toast on the main page + alert).
+    /// markAsCharity's background reload). Dec 9, 2026 — N-F4:
+    /// the success toast used to fire here, BEFORE the RPC, so
+    /// a close landing between the pre-check and the RPC showed
+    /// success AND a failure alert together. The toast now fires
+    /// only AFTER the RPC succeeds, like delete / exclude /
+    /// restore / link / unlink — a banner only claims success
+    /// when true (standing rule). On failure the local kind
+    /// reverts and only the failure path fires (error toast on
+    /// the main page + alert).
     public func reclassify(_ transaction: Transaction, to kind: TransactionKind, reason: String, confirmClosedWeek: Bool = false) async -> Bool {
         guard isAdmin else {
             showAlert(title: "Admin Only", message: "Only the admin can reclassify transactions.")
@@ -1981,10 +1984,13 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         }
         let previousKind = transaction.kind
         applyLocalKind(kind, to: transaction.id)
-        confirm("Transaction reclassified.", kind: .success)
         Task {
             do {
                 try await client.rpcs.reclassifyTransaction(txnId: transaction.id, newKind: kind, reason: reason, pConfirmClosedWeek: confirmClosedWeek)
+                // Dec 9, 2026 — N-F4: success is claimed only now,
+                // after the RPC — never before it (see the doc
+                // comment above).
+                confirm("Transaction reclassified.", kind: .success)
                 onWeekMathChanged?()
                 await reloadAfterMutation()
             } catch let error as OnBudgetError {

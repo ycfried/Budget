@@ -3541,6 +3541,61 @@ enum FundsSpendingRows {
     }
 }
 
+/// The set-aside this-week status line (owner, Dec 3, 2026 —
+/// Model B; Dec 9, 2026 — P1, shared with the Calculator): the
+/// target and what already moved toward it, so the amount reads
+/// as a target, not a second deduction — "$75 target, $50 already
+/// moved, $25 more at the close." The Funds page's set-aside
+/// editor and the Calculator's set-aside section render the SAME
+/// line from this one helper, so the two can never disagree.
+/// Pure math, no view state — pinned by SetAsideStatusLineTests
+/// with the owner's live figures.
+enum SetAsideStatusLine {
+    /// - `savedCents`: the saved set-aside amount (nil until it
+    ///   is known — no line until then).
+    /// - `setAsideOn`: whether the set-aside is ON (the stored
+    ///   mode; a mid-week flip leaves this week's target in
+    ///   place, so a stored OFF with a live week target still
+    ///   shows this week as on).
+    /// - `week`: this week's `WeekResult` (nil until loaded —
+    ///   the target falls back to the saved amount, and the
+    ///   moved figure is unknown, so the line reads target-only).
+    static func line(savedCents: Int?, setAsideOn: Bool, week: WeekResult?) -> String? {
+        guard let saved = savedCents else { return nil }
+        // OFF only when the stored mode is off AND this week's
+        // snapshot is not still on: a mid-week flip leaves this
+        // week's target in place (future-weeks-only), so a stored
+        // OFF with a $75 week target still shows this week as on.
+        // While the week has not loaded, the target reads as 0 and
+        // the stored mode decides — the OFF line is right.
+        let weekStillOn = (week?.weeklySetAsideCents ?? 0) > 0
+        if !setAsideOn && !weekStillOn {
+            return saved > 0
+                ? "Off — nothing is set aside automatically. The \(MoneyFormat.formatCents(saved)) stays saved."
+                : "Off — nothing is set aside automatically."
+        }
+        // This week's target is the week's snapshot — the amount
+        // locked when the week started — falling back to the saved
+        // amount while the week has not loaded yet.
+        let target = week?.weeklySetAsideCents ?? saved
+        guard let movedRaw = week?.allowanceToFundCents else {
+            return "\(MoneyFormat.formatCents(target)) target each week."
+        }
+        // Already moved = the manual transfers plus the set-aside
+        // already credited to the fund for this week (Dec 5, 2026).
+        let moved = max(movedRaw, 0) + max(week?.setAsideCreditedCents ?? 0, 0)
+        // The remaining top-up straight from the server (PR #153's
+        // set_aside_remaining_cents, now max(0, target − moved)
+        // since Dec 5, 2026); on an older server it is nil and the
+        // line computes the same max(0, target − moved).
+        let remaining = week?.setAsideRemainingCents ?? max(target - moved, 0)
+        if moved > 0 {
+            return "\(MoneyFormat.formatCents(target)) target, \(MoneyFormat.formatCents(moved)) already moved, \(MoneyFormat.formatCents(remaining)) more at the close."
+        }
+        return "\(MoneyFormat.formatCents(target)) target each week — nothing moved yet this week."
+    }
+}
+
 /// The Weekly Budget Calculator as a full-screen popup (build
 /// 44, owner Nov 18, 2026): opened by the "Calculate" button in
 /// the expanded Spending card; the open section below the fund
@@ -3887,31 +3942,53 @@ public struct WeeklyBudgetCalculatorContent: View {
 
     private func save() {
         guard didLoad else { return }
-        let defaults = UserDefaults.standard
-        // Build 69: income is NOT written here anymore — it lives
-        // in the shared household store and each add/remove writes
-        // through the view model at once. The other inputs (charity
-        // %, lifestyle, holdback, household size, weekly savings)
-        // still save per device — sharing them is a follow-up, not
-        // this build (see supabase/calculator-income.sql).
-        defaults.set(charityText, forKey: key("charity"))
-        defaults.set(weeklySavingsText, forKey: key("weekly-savings"))
-        // The Savings plan draft is NOT saved here (owner, Dec 2,
-        // 2026 — FIX 7 amendment): the stored value only changes
-        // on Apply (see savingsPlanSaveTapped), so typing never
-        // persists it — the draft lives in state until Apply.
-        defaults.set(lifestyle.rawValue, forKey: key("lifestyle"))
-        defaults.set(customHoldbackText, forKey: key("custom-holdback"))
-        defaults.set(householdSize, forKey: key("household-size"))
-        // Weekly set-aside (owner, Dec 1, 2026 — §3.9, and Dec 2,
-        // 2026 — FIX 5): the set-aside MUST reach the server —
-        // week-close reads it there — but it no longer writes
-        // through here. The field silently autosaved on every
-        // keystroke with no button, no toast, no confirmation, so
-        // the owner could never tell it saved. The draft persists
-        // here in UserDefaults; the server write lives behind the
-        // Apply button (see setAsideSaveTapped), which validates,
-        // guards the unchanged case, and toasts on success.
+        Self.persistDrafts(
+            charityText: charityText, weeklySavingsText: weeklySavingsText,
+            savingsPlanText: savingsPlanText, lifestyle: lifestyle,
+            customHoldbackText: customHoldbackText, householdSize: householdSize,
+            householdId: householdId
+        )
+    }
+
+    /// Write the Calculator's per-device drafts to UserDefaults
+    /// (owner, Dec 2, 2026 — FIX 7; Dec 9, 2026 — N-F7): the
+    /// single place `save()` persists through. The Savings-plan
+    /// draft rides here too, like the set-aside draft — it used
+    /// to live only in state, so a background reload (which
+    /// re-reads the stored values) discarded a typed-but-
+    /// unapplied amount and the field fell back to the last
+    /// APPLIED value. Typing now persists the draft on change;
+    /// Apply still owns the applied value (see
+    /// `savingsPlanSaveTapped`, which records
+    /// `lastAppliedSavingsPlanCents` and toasts). Static so the
+    /// test can pin the persisted key set without driving the
+    /// view. Build 69: income is NOT written here — it lives in
+    /// the shared household store and each add/remove writes
+    /// through the view model at once. The other inputs (charity
+    /// %, lifestyle, holdback, household size, weekly savings)
+    /// still save per device — sharing them is a follow-up, not
+    /// this build (see supabase/calculator-income.sql).
+    /// Weekly set-aside (owner, Dec 1, 2026 — §3.9, and Dec 2,
+    /// 2026 — FIX 5): the set-aside MUST reach the server —
+    /// week-close reads it there — but it no longer writes
+    /// through here. The field silently autosaved on every
+    /// keystroke with no button, no toast, no confirmation, so
+    /// the owner could never tell it saved. The draft persists
+    /// here in UserDefaults; the server write lives behind the
+    /// Apply button (see setAsideSaveTapped), which validates,
+    /// guards the unchanged case, and toasts on success.
+    static func persistDrafts(
+        charityText: String, weeklySavingsText: String, savingsPlanText: String,
+        lifestyle: LifestyleHoldback, customHoldbackText: String, householdSize: Int,
+        householdId: UUID, defaults: UserDefaults = .standard
+    ) {
+        let prefix = "hb-budget-calc-\(householdId.uuidString)-"
+        defaults.set(charityText, forKey: prefix + "charity")
+        defaults.set(weeklySavingsText, forKey: prefix + "weekly-savings")
+        defaults.set(savingsPlanText, forKey: prefix + "savings-plan")
+        defaults.set(lifestyle.rawValue, forKey: prefix + "lifestyle")
+        defaults.set(customHoldbackText, forKey: prefix + "custom-holdback")
+        defaults.set(householdSize, forKey: prefix + "household-size")
     }
 
     /// Refresh the set-aside from the server (owner, Dec 1, 2026 —
@@ -4255,6 +4332,11 @@ public struct WeeklyBudgetCalculatorContent: View {
         }
         .onChange(of: charityText) { _, _ in save() }
         .onChange(of: weeklySavingsText) { _, _ in setAsideEdited = true; save() }
+        // Dec 9, 2026 — N-F7: the Savings-plan draft persists on
+        // change too, like the set-aside draft — otherwise a
+        // background reload re-reads the last applied value and
+        // silently discards a typed-but-unapplied amount.
+        .onChange(of: savingsPlanText) { _, _ in save() }
         .onChange(of: setAsideOnSelection) { _, _ in setAsideModeEdited = true }
         .onChange(of: lifestyle) { _, _ in save() }
         .onChange(of: customHoldbackText) { _, _ in save() }
@@ -5163,6 +5245,14 @@ public struct WeeklyBudgetCalculatorContent: View {
             } else if !setAsideOnSelection {
                 FundsMuted("Off — nothing comes off the suggested allowance. The amount stays saved.")
             }
+            // This week's status (owner, Dec 9, 2026 — P1): the
+            // same line the Funds page shows — the target and what
+            // already moved toward it — so the Calculator no longer
+            // hides this week's progress. Display-only; the
+            // figures come straight from the view model's week.
+            if let line = calculatorSetAsideStatusLine {
+                FundsMuted(line)
+            }
             // The takes-effect line (owner, Dec 3, 2026 — "Should
             // be indicated when setting it"): only while the
             // pending amount or mode differs from the synced values.
@@ -5173,6 +5263,22 @@ public struct WeeklyBudgetCalculatorContent: View {
                 FundsErrorBox(setAsideError)
             }
         }
+    }
+
+    /// This week's set-aside status (owner, Dec 9, 2026 — P1):
+    /// the SAME line the Funds page shows, from the shared
+    /// `SetAsideStatusLine` helper — the target, what already
+    /// moved, and what is left at the close. The saved amount is
+    /// the Calculator's own synced value (nil until the refresh
+    /// lands — no line until then); the mode falls back to the
+    /// view model's while the Calculator's own synced mode is
+    /// still unknown.
+    private var calculatorSetAsideStatusLine: String? {
+        SetAsideStatusLine.line(
+            savedCents: lastSetAsideSyncedCents,
+            setAsideOn: lastSetAsideSyncedOn ?? viewModel.weeklySetAsideOn,
+            week: viewModel.debtWeek
+        )
     }
 
     /// The Calculator's takes-effect line (owner, Dec 3, 2026):
