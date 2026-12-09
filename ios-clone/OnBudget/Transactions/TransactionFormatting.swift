@@ -933,13 +933,23 @@ public struct TransactionFilters: Equatable {
     }
 
     /// Apply all filters to the loaded page (live.js:798-830).
-    /// Excluded rows never appear here — they live only in Trash —
-    /// EXCEPT under the P2P filter (owner, Nov 29, 2026): the P2P
-    /// tag is the payment method, independent of classification,
-    /// so an excluded P2P payment still matches the P2P filter
-    /// and shows. The trash guard below is relaxed for a P2P row
-    /// while `p2pOnly` is on; non-P2P trash is still excluded,
-    /// and when the filter is off the trash guard is unchanged.
+    /// Excluded rows appear under All (owner, Dec 9, 2026 —
+    /// "Excluded transactions should still show up on
+    /// transactions list.. just should be clear that they are
+    /// excluded.."), clearly marked: the row reads "Excluded" in
+    /// the state slot (`stateWord`) and the amount renders in
+    /// the Excluded grey (`amountDisplay`). The money total
+    /// still excludes them (`spendingTotal` filters trash out),
+    /// so showing them changes the count, never the total. Under
+    /// any other status the old guard stands — an excluded row
+    /// appears only under All, under .excluded, or (P2P) under
+    /// the P2P filter (owner, Nov 29, 2026): the P2P tag is the
+    /// payment method, independent of classification, so an
+    /// excluded P2P payment still matches the P2P filter and
+    /// shows. The trash guard below is relaxed for a P2P row
+    /// while `p2pOnly` is on; non-P2P trash is still excluded
+    /// under those statuses, and when the filter is off the
+    /// trash guard is unchanged.
     /// Build 140 (owner, Dec 2, 2026 — Excluded filter): under
     /// status .excluded the guard INVERTS — only trash rows show,
     /// of any kind, so the excluded rows are findable without
@@ -983,6 +993,12 @@ public struct TransactionFilters: Equatable {
                 guard isP2PRow else { return false }
             } else if status == .excluded {
                 guard tx.isInTrash else { return false }
+            } else if status == .all {
+                // Dec 9, 2026 (owner): excluded rows still show
+                // under All — no trash guard here. The row marks
+                // them itself ("Excluded" in the state slot, grey
+                // amount), and the money total still excludes
+                // them (spendingTotal filters trash out).
             } else {
                 guard !tx.isInTrash else { return false }
             }
@@ -1222,7 +1238,11 @@ public struct TransactionFilters: Equatable {
         // Build 53 (audit C6): the spending total lives in
         // OnBudgetKit (WeekTransactionsNetting.spendingTotal) so
         // the week's total has unit tests — this stays the one
-        // call site, so the rule is defined once.
+        // call site, so the rule is defined once. Dec 9, 2026
+        // (owner — excluded rows show under All): `shown` may
+        // now carry trash rows under .all; spendingTotal filters
+        // them out, so the total is unchanged by their presence
+        // — only the count line grows, by the rows actually shown.
         return WeekTransactionsNetting.spendingTotal(
             shown: shown, linkedRefundAmounts: linkedRefundAmounts,
             splitParts: splitParts, nonSpendingRefundIds: nonSpendingRefundIds,
