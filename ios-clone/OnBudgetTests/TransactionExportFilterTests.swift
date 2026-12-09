@@ -388,8 +388,14 @@ final class TransactionExportFilterTests: XCTestCase {
         XCTAssertEqual(result.first?.merchant, "TARGET")
     }
 
-    func testExcludedRowsNeverMatchAnyFilter() throws {
-        // A filter can never resurrect a trashed row.
+    func testExcludedRowsMatchOnlyUnderAll() throws {
+        // Dec 9, 2026 (owner — "Excluded transactions should
+        // still show up on transactions list.. just should be
+        // clear that they are excluded.."): a trashed row shows
+        // under All, and only under All — under any other status
+        // it still never matches. (Was
+        // testExcludedRowsNeverMatchAnyFilter, when trash never
+        // appeared anywhere but Trash.)
         let json: [String: Any] = [
             "id": UUID().uuidString,
             "household_id": UUID().uuidString,
@@ -417,6 +423,8 @@ final class TransactionExportFilterTests: XCTestCase {
         var filters = TransactionFilters()
         filters.kind = .charge
         filters.card = "1005"
+        XCTAssertEqual(filters.apply(to: [trashed]).count, 1)
+        filters.status = .spending
         XCTAssertEqual(filters.apply(to: [trashed]).count, 0)
     }
 
