@@ -249,6 +249,24 @@ Deno.serve(async (req) => {
         }
       }
     }
+    // Refund destination decisions (Dec 9, 2026): a refund decided
+    // to a fund other than Spending has already had its money
+    // moved there — it must NOT net in the unlinked walk below
+    // (unlinkedAbsInWeek), or the money would count twice.
+    // Best-effort like the split read — a missing table means no
+    // decisions, old behaviour.
+    const decidedNonSpendingRefund = new Set<string>();
+    const refundDestRes = await supabase
+      .from('refund_destination_decisions')
+      .select('refund_id, destination')
+      .eq('household_id', householdId);
+    if (!refundDestRes.error) {
+      for (const r of (refundDestRes.data ?? [])) {
+        if (r.destination !== 'spending') {
+          decidedNonSpendingRefund.add(r.refund_id);
+        }
+      }
+    }
     for (const t of txns) {
       const parts = partsByTx.get(t.id);
       if (parts && parts.length > 0) {
@@ -587,7 +605,8 @@ Deno.serve(async (req) => {
     };
     const unlinkedAbsInWeek = (ws: string) =>
       txns.filter((t: any) => inWeek(t, ws) && countableRefund(t)
-        && (!t.original_purchase_id || decidedSplitRefund.has(t.id)))
+        && (!t.original_purchase_id || decidedSplitRefund.has(t.id))
+        && !decidedNonSpendingRefund.has(t.id))
         .reduce((s: number, t: any) => s + Math.abs(t.amount_cents ?? 0), 0);
     // Split refunds (Dec 1, 2026): a DECIDED split-refund with
     // destination 'spending' joins the unlinked walk above — it nets
