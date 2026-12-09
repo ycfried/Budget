@@ -930,6 +930,23 @@ public final class SupabaseClient: @unchecked Sendable {
     }
 
     private func performRefresh() async throws -> AuthSession {
+        // A sibling process (the widget extension / background
+        // task) shares this session store and rotates the refresh
+        // token when it refreshes (WidgetSnapshotRefresher). This
+        // client's in-memory copy then goes stale: refreshing with
+        // the rotated-away token is refused (400/401) and the app
+        // clears a live session — the "sign-in expired" the owner
+        // hit Dec 9, 2026. Adopt the stored session when it is for
+        // the same user and newer (later expiry) than the in-memory
+        // copy, so the refresh uses the token that is still valid.
+        // An older or other-user stored session is never adopted.
+        if let stored = store.load(),
+           let current = currentSession,
+           stored.user.id == current.user.id,
+           stored.refreshToken != current.refreshToken,
+           stored.expiresAt > current.expiresAt {
+            setSession(stored)
+        }
         guard let refreshToken = currentSession?.refreshToken else {
             throw OnBudgetError.sessionExpired
         }

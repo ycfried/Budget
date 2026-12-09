@@ -50,8 +50,9 @@ import OnBudgetKit
 /// - Empty / loading / error states per §2.4 — a real error state,
 ///   never an endless spinner. Auth failure: "Your sign-in expired —
 ///   sign in again to see transactions." + "Sign In Again" (calls
-///   `onSignInAgain`, which the shell wires to sign-out + sign-in
-///   panel). Server failure: "Could not load transactions — the
+///   `onSignInAgain`, which the shell wires straight to the sign-in
+///   screen — owner, Dec 9, 2026 — and back to this tab after
+///   sign-in). Server failure: "Could not load transactions — the
 ///   server did not answer. Nothing here is a complete list." +
 ///   "Try Again".
 public struct TransactionsView: View {

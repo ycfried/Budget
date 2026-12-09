@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// App entry view. Switches the app shell (live.js:349-368):
-/// loading / auth / household / app / session-expired. Home on
+/// loading / auth / household / app. Home on
 /// EVERY fresh load — boot always opens Home and never reads a
 /// saved view. Clone basis: live web v66.
 struct ContentView: View {
@@ -22,8 +22,6 @@ struct ContentView: View {
                 HouseholdView(appState: appState)
             case .app:
                 AppShellView(appState: appState)
-            case .sessionExpired:
-                SessionExpiredView(appState: appState)
             }
         }
         .task {
