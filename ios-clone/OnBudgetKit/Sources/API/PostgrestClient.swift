@@ -489,6 +489,31 @@ public struct PostgrestClient {
         return row?.weeklySetAsideMode
     }
 
+    /// Where the remainder of a week-close surplus goes when it
+    /// releases (owner, Dec 9, 2026 — surplus destination):
+    /// `households.surplus_destination` ('debt' |
+    /// 'extra_spending' | 'tzedaka' | 'event_fund', DEFAULT
+    /// 'debt') and `households.surplus_destination_fund_id`
+    /// (set iff destination is 'event_fund'). A missing column
+    /// (migration not yet applied) THROWS, like the set-aside
+    /// mode read above — the caller wraps in try? and reads debt.
+    public func householdSurplusDestination(householdId: UUID) async throws -> (destination: String?, fundId: UUID?) {
+        struct Row: Decodable {
+            let surplusDestination: String?
+            let surplusDestinationFundId: UUID?
+            enum CodingKeys: String, CodingKey {
+                case surplusDestination = "surplus_destination"
+                case surplusDestinationFundId = "surplus_destination_fund_id"
+            }
+        }
+        let row: Row? = try await fetchOne(PostgrestQuery(
+            table: "households",
+            columns: "surplus_destination,surplus_destination_fund_id",
+            filters: [.householdRow(householdId)]
+        ))
+        return (row?.surplusDestination, row?.surplusDestinationFundId)
+    }
+
     /// Whether a `week_closes` row exists for (household, week_start)
     /// (owner, Dec 3, 2026 — closed-week guard, v1): the pre-check
     /// half of "closed". Fault-tolerant — a failed read (no row, no
@@ -1662,6 +1687,37 @@ public struct PostgrestClient {
         try await fetch(PostgrestQuery(
             table: "late_charge_notices",
             columns: "id,household_id,week_start,old_outgoing_debt_cents,new_outgoing_debt_cents,old_surplus_cents,new_surplus_cents,debt_payment_before_cents,debt_payment_after_cents,late_charges,created_at,dismissed_at",
+            filters: [.householdId(householdId), .isNull("dismissed_at", true)],
+            orders: [PostgrestOrder("created_at", ascending: false)],
+            limit: 10
+        ))
+    }
+
+    /// Surplus notices, newest first (owner, Dec 9, 2026 —
+    /// surplus destination): one per released week. ALL rows,
+    /// dismissed or not — the Tzedaka credit sums the tzedaka
+    /// notices including dismissed ones (dismissal only hides the
+    /// banner; the credit must survive it). Best-effort on the
+    /// callers — a failed fetch credits $0 rather than failing
+    /// the charity section (the table does not exist until the
+    /// server half lands).
+    public func surplusNotices(householdId: UUID) async throws -> [SurplusNotice] {
+        try await fetch(PostgrestQuery(
+            table: "surplus_notices",
+            columns: "id,household_id,week_start,surplus_cents,amount_cents,shortfall_cents,destination,destination_fund_id,destination_name,fell_back,fallback_reason,dismissed_at,created_at",
+            filters: [.householdId(householdId)],
+            orders: [PostgrestOrder("created_at", ascending: false)]
+        ))
+    }
+
+    /// Undismissed surplus notices, newest first, max 10 (owner,
+    /// Dec 9, 2026 — surplus destination): the Home banner reads
+    /// these — one banner per released week until it is dismissed.
+    /// Same shape as `lateChargeNotices` above.
+    public func undismissedSurplusNotices(householdId: UUID) async throws -> [SurplusNotice] {
+        try await fetch(PostgrestQuery(
+            table: "surplus_notices",
+            columns: "id,household_id,week_start,surplus_cents,amount_cents,shortfall_cents,destination,destination_fund_id,destination_name,fell_back,fallback_reason,dismissed_at,created_at",
             filters: [.householdId(householdId), .isNull("dismissed_at", true)],
             orders: [PostgrestOrder("created_at", ascending: false)],
             limit: 10

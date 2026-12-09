@@ -1844,6 +1844,15 @@ public struct CharitySummary: Equatable {
     /// computes no charity Given. Read from
     /// `refund_destination_decisions` by FundsViewModel/Home.
     public let refundCreditCents: Int
+    /// Released surplus sent to Tzedaka (owner, Dec 9, 2026 —
+    /// surplus destination): the money went back to Tzedaka, so it
+    /// increases what is left to give, like a refund decided to
+    /// Tzedaka. App-side only — Tzedaka has no server money row.
+    /// Read from `surplus_notices` by FundsViewModel/Home: the sum
+    /// of `amount_cents` over notices with destination 'tzedaka',
+    /// dismissed or not (dismissal only hides the banner; the
+    /// credit must survive it).
+    public let surplusCreditCents: Int
 
     /// Public memberwise init: the struct's stored properties are public
     /// but the synthesized memberwise init is internal, so the app target
@@ -1854,7 +1863,8 @@ public struct CharitySummary: Equatable {
         pendingGiftCents: Int,
         defaultRateBp: Int,
         cashGiftCents: Int = 0,
-        refundCreditCents: Int = 0
+        refundCreditCents: Int = 0,
+        surplusCreditCents: Int = 0
     ) {
         self.committedCents = committedCents
         self.givenCents = givenCents
@@ -1862,6 +1872,7 @@ public struct CharitySummary: Equatable {
         self.defaultRateBp = defaultRateBp
         self.cashGiftCents = cashGiftCents
         self.refundCreditCents = refundCreditCents
+        self.surplusCreditCents = surplusCreditCents
     }
 
     /// Available (what is left to give) — committed, less what
@@ -1873,14 +1884,16 @@ public struct CharitySummary: Equatable {
     /// loadCharity, Home) builds the same fields, so this one
     /// computed property is the single definition. Refund credits
     /// (Dec 9, 2026) add to Available — the money went back.
-    public var remainingCents: Int { committedCents - givenCents - pendingGiftCents + refundCreditCents }
+    /// Surplus credits (Dec 9, 2026) add the same way.
+    public var remainingCents: Int { committedCents - givenCents - pendingGiftCents + refundCreditCents + surplusCreditCents }
 
     public static func compute(
         activeIncome: [CharityIncome],
         charityTransactions: [Transaction],
         defaultRateBp: Int,
         cashGiftCents: Int = 0,
-        refundCreditCents: Int = 0
+        refundCreditCents: Int = 0,
+        surplusCreditCents: Int = 0
     ) -> CharitySummary {
         let committed = activeIncome
             .filter { $0.status == "active" }
@@ -1897,7 +1910,8 @@ public struct CharitySummary: Equatable {
             pendingGiftCents: pending.reduce(0) { $0 + $1.amountCents },
             defaultRateBp: defaultRateBp,
             cashGiftCents: cashGiftCents,
-            refundCreditCents: refundCreditCents
+            refundCreditCents: refundCreditCents,
+            surplusCreditCents: surplusCreditCents
         )
     }
 }
@@ -2163,6 +2177,158 @@ public struct RefundDestinationDecision: Equatable, Codable, Identifiable, Senda
     /// net against week charges (server excludes it from the
     /// unlinked walk; the app excludes it from spending netting).
     public var isNonSpending: Bool { destination != .spending }
+}
+
+/// Where the remainder of a week-close surplus goes when it
+/// releases (owner, Dec 9, 2026 — surplus destination): the user
+/// can choose, but the automatic/default destination is to pay
+/// down debt. The close-time surplus-to-debt step is unchanged —
+/// leftover first pays carried debt; this governs only where the
+/// REMAINDER goes when it releases. Stored on the household
+/// (`households.surplus_destination`, DEFAULT 'debt'); the
+/// setting is snapshotted when a week closes, so a change applies
+/// from the next week that closes, not to an already-pending
+/// surplus. The four raw values must match the server CHECK
+/// exactly: 'debt' | 'extra_spending' | 'tzedaka' | 'event_fund'.
+public enum SurplusDestination: String, Codable, CaseIterable, Sendable {
+    case debt
+    case extraSpending = "extra_spending"
+    case tzedaka
+    case eventFund = "event_fund"
+
+    /// The user-facing label (Title Case, owner standing rule —
+    /// the debt label reads "Pay down debt" per the owner's Dec 9
+    /// wording). Event funds use their own name, not this label.
+    public var label: String {
+        switch self {
+        case .debt: return "Pay down debt"
+        case .extraSpending: return "Extra Spending"
+        case .tzedaka: return "Tzedaka"
+        case .eventFund: return "Event Fund"
+        }
+    }
+
+    /// A short plain-words note naming the money effect, shown
+    /// under the label in the destination picker.
+    public var effectNote: String {
+        switch self {
+        case .debt: return "Leftover goes to pay down the debt"
+        case .extraSpending: return "Leftover goes to Extra Spending"
+        case .tzedaka: return "Leftover goes back to Tzedaka"
+        case .eventFund: return "Leftover goes to that event fund"
+        }
+    }
+
+    /// The stored server value, read as the setting: nil or an
+    /// unknown value reads as debt — the server DEFAULT — so the
+    /// row never shows a blank choice while the migration is
+    /// still landing.
+    public static func fromServerValue(_ raw: String?) -> SurplusDestination {
+        guard let raw, let value = SurplusDestination(rawValue: raw) else { return .debt }
+        return value
+    }
+
+    /// The choice as the setting row shows it: the event fund's
+    /// name when the choice is an event fund, else the plain label.
+    /// An event-fund choice whose fund is gone (ended / deleted)
+    /// falls back to the plain label — the row never shows a
+    /// blank name.
+    public func displayName(fundId: UUID?, eventFunds: [EventFund]) -> String {
+        if self == .eventFund, let fundId,
+           let fund = eventFunds.first(where: { $0.id == fundId }) {
+            return fund.name
+        }
+        return label
+    }
+}
+
+/// One row of `surplus_notices` (owner, Dec 9, 2026 — surplus
+/// destination): one per released week. `surplusCents` is the
+/// total surplus released; `amountCents` is what arrived at the
+/// destination (0 when all of it covered the shortfall);
+/// `destination` is the FINAL destination after fallback;
+/// `destinationName` is the display name ('Debt' | 'Extra
+/// Spending' | 'Tzedaka' | the event fund's name). Unique
+/// (household_id, week_start). Visibility only — the accounting
+/// is unchanged; the notice just says where the money went.
+public struct SurplusNotice: Equatable, Codable, Identifiable, Sendable {
+    public let id: UUID
+    public let householdId: UUID
+    public let weekStart: String
+    public let surplusCents: Int
+    public let amountCents: Int
+    public let shortfallCents: Int
+    public let destination: SurplusDestination
+    public let destinationFundId: UUID?
+    public let destinationName: String
+    public let fellBack: Bool
+    public let fallbackReason: String?
+    public let dismissedAt: String?
+    public let createdAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case householdId = "household_id"
+        case weekStart = "week_start"
+        case surplusCents = "surplus_cents"
+        case amountCents = "amount_cents"
+        case shortfallCents = "shortfall_cents"
+        case destination
+        case destinationFundId = "destination_fund_id"
+        case destinationName = "destination_name"
+        case fellBack = "fell_back"
+        case fallbackReason = "fallback_reason"
+        case dismissedAt = "dismissed_at"
+        case createdAt = "created_at"
+    }
+
+    public init(
+        id: UUID, householdId: UUID, weekStart: String,
+        surplusCents: Int, amountCents: Int, shortfallCents: Int,
+        destination: SurplusDestination, destinationFundId: UUID?,
+        destinationName: String, fellBack: Bool, fallbackReason: String?,
+        dismissedAt: String?, createdAt: String?
+    ) {
+        self.id = id
+        self.householdId = householdId
+        self.weekStart = weekStart
+        self.surplusCents = surplusCents
+        self.amountCents = amountCents
+        self.shortfallCents = shortfallCents
+        self.destination = destination
+        self.destinationFundId = destinationFundId
+        self.destinationName = destinationName
+        self.fellBack = fellBack
+        self.fallbackReason = fallbackReason
+        self.dismissedAt = dismissedAt
+        self.createdAt = createdAt
+    }
+
+    /// Tzedaka Available credit from surplus notices: the sum of
+    /// `amountCents` over notices with destination 'tzedaka'.
+    /// ALL such notices count, dismissed or not — dismissal only
+    /// hides the banner; the credit must survive it. Tzedaka has
+    /// no server money row, so this app-side sum is the credit.
+    public static func tzedakaCreditCents(_ notices: [SurplusNotice]) -> Int {
+        notices.filter { $0.destination == .tzedaka }.reduce(0) { $0 + $1.amountCents }
+    }
+
+    /// Home banner sentence: the amount and where it went, never
+    /// hardcoded amounts. When nothing arrived (all of it covered
+    /// the shortfall) the sentence says so and names the total
+    /// surplus instead. A fallback appends its own line.
+    public var bannerText: String {
+        if amountCents == 0 {
+            return "Your \(MoneyFormat.formatCents(surplusCents)) surplus from the week of \(MoneyFormat.fmtLong(weekStart)) covered the Extra Spending shortfall."
+        }
+        var text = "Your \(MoneyFormat.formatCents(amountCents)) surplus from the week of \(MoneyFormat.fmtLong(weekStart)) went to \(destinationName)."
+        if fellBack, fallbackReason == "no_debt" {
+            text += " There was no debt left to pay."
+        } else if fellBack, fallbackReason == "fund_gone" {
+            text += " That fund is gone, so it went to Extra Spending instead."
+        }
+        return text
+    }
 }
 
 /// One row of `merchant_aliases` — admin-confirmed evidence that two

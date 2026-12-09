@@ -112,7 +112,15 @@ jobs:
       # rides it too — the spender-type labels + keep-back dollar
       # effect tests pin the rename, and they are pure logic
       # (no network, no UI), so the added slot time is minimal.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, RowInfoPopupTests, ExcludedRowsInListTests and SpendingStyleHoldbackTests
+      # Surplus destination, Dec 9, 2026:
+      # SurplusDestinationAppTests (choosing Extra Spending calls
+      # set_surplus_destination with the contract shape and shows
+      # in the UI state; failed/member saves never claim success;
+      # dismiss calls dismiss_surplus_notice) rides it too — the
+      # new regression tests pin the Dec 9 feature, and they are
+      # pure logic (stubbed transport, no network, no UI), so the
+      # added slot time is minimal.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, RowInfoPopupTests, ExcludedRowsInListTests, SpendingStyleHoldbackTests and SurplusDestinationAppTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -137,4 +145,5 @@ jobs:
             -only-testing:OnBudgetTests/RowInfoPopupTests \
             -only-testing:OnBudgetTests/ExcludedRowsInListTests \
             -only-testing:OnBudgetTests/SpendingStyleHoldbackTests \
+            -only-testing:OnBudgetTests/SurplusDestinationAppTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building

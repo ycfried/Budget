@@ -143,6 +143,14 @@ public final class HomeViewModel: ObservableObject {
     /// banner — a failed fetch leaves the previous list, never
     /// fails Home. Newest first; the banner shows the first.
     @Published public var lateChargeNotices: [LateChargeNotice] = []
+    /// Undismissed surplus notices (owner, Dec 9, 2026 —
+    /// surplus destination): one banner per released week,
+    /// newest first, until dismissed. Best-effort, like the
+    /// late-charge notices — a failed fetch leaves the previous
+    /// list, never fails Home. The banner shows the first;
+    /// dismissing it reveals the next. Dismissing only hides the
+    /// notification — the money already moved.
+    @Published public var surplusNotices: [SurplusNotice] = []
     /// Active event spending funds (owner, Nov 29, 2026 — a fund
     /// must pop up on Home as soon as it exists, like on Funds).
     /// Best-effort, like the Plaid map: a failed fetch leaves the
@@ -564,7 +572,13 @@ public final class HomeViewModel: ObservableObject {
         let lateChargeNoticesTask = Task<[LateChargeNotice]?, Never> {
             try? await client.postgrest.lateChargeNotices(householdId: householdId)
         }
-        let splitCharityTask = Task<(given: Int, pending: Int, refundCredit: Int), Never> {
+        // Surplus notices (owner, Dec 9, 2026): best-effort like
+        // the late-charge notices — a failed fetch leaves the
+        // previous list, never fails Home.
+        let surplusNoticesTask = Task<[SurplusNotice]?, Never> {
+            try? await client.postgrest.undismissedSurplusNotices(householdId: householdId)
+        }
+        let splitCharityTask = Task<(given: Int, pending: Int, refundCredit: Int, surplusCredit: Int), Never> {
             do {
                 // Refund destination credit (owner, Dec 9, 2026):
                 // a dismissed refund decided to Tzedaka puts the
@@ -590,8 +604,24 @@ public final class HomeViewModel: ObservableObject {
                 } catch {
                     // Best-effort: no credit.
                 }
+                // Surplus credit (owner, Dec 9, 2026): a released
+                // surplus sent to Tzedaka puts the money back — it
+                // increases Available, like a refund decided to
+                // Tzedaka. App-side only (Tzedaka has no server
+                // money row). ALL notices count, dismissed or not
+                // — dismissal only hides the banner; the credit
+                // must survive it. Best-effort: a failed fetch
+                // credits $0 rather than failing the charity
+                // section.
+                var surplusCredit = 0
+                do {
+                    let notices = try await client.postgrest.surplusNotices(householdId: householdId)
+                    surplusCredit = SurplusNotice.tzedakaCreditCents(notices)
+                } catch {
+                    // Best-effort: no credit.
+                }
                 let splits = await splitAllocationsTask.value
-                guard !splits.isEmpty else { return (0, 0, refundCredit) }
+                guard !splits.isEmpty else { return (0, 0, refundCredit, surplusCredit) }
                 let ids = Array(Set(splits.map(\.transactionId)))
                 let parents: [Transaction] = try await client.postgrest.fetch(
                     PostgrestQuery(
@@ -636,9 +666,9 @@ public final class HomeViewModel: ObservableObject {
                 } catch {
                     // Best-effort: no subtraction.
                 }
-                return (given, pending, refundCredit)
+                return (given, pending, refundCredit, surplusCredit)
             } catch {
-                return (0, 0, 0)
+                return (0, 0, 0, 0)
             }
         }
         // The same split list as a lookup for the recent rows'
@@ -835,7 +865,8 @@ public final class HomeViewModel: ObservableObject {
                     pendingGiftCents: pendingAmounts.reduce(0, +) + splitCharity.pending,
                     defaultRateBp: settings?.defaultRateBp ?? 1000,
                     cashGiftCents: cashGiftCents,
-                    refundCreditCents: splitCharity.refundCredit)
+                    refundCreditCents: splitCharity.refundCredit,
+                    surplusCreditCents: splitCharity.surplusCredit)
             } catch let error as OnBudgetError {
                 if error == .sessionExpired { appState.showSessionExpired(); return }
                 charityError = error
@@ -957,6 +988,14 @@ public final class HomeViewModel: ObservableObject {
             lateChargeNotices = notices.filter { !$0.isExpired }
         }
 
+        // Surplus notices (owner, Dec 9, 2026): best-effort — a
+        // failed fetch leaves the previous list, never fails Home.
+        // The banner only ever appears on a real notice, never on
+        // a load failure.
+        if let notices = await surplusNoticesTask.value {
+            surplusNotices = notices
+        }
+
         // Active event funds (owner, Nov 29, 2026): best-effort —
         // a failed fetch leaves the previous list, never fails
         // Home. A fund that ended (or passed its end date) drops
@@ -1037,6 +1076,22 @@ public final class HomeViewModel: ObservableObject {
             try await client.rpcs.dismissLateChargeNotice(pNoticeId: notice.id)
         } catch {
             lateChargeNotices.insert(notice, at: index)
+            appState.showToast("Could not dismiss the notice. Try again.", kind: .error)
+        }
+    }
+
+    /// Dismiss a surplus notice (owner, Dec 9, 2026): the notice
+    /// leaves at once; a failure brings it back with a RED toast
+    /// (the Funds dismissSuggestion pattern). Dismissing only
+    /// hides the notification — the money already moved, and a
+    /// Tzedaka credit survives dismissal.
+    public func dismissSurplusNotice(_ notice: SurplusNotice) async {
+        guard let index = surplusNotices.firstIndex(of: notice) else { return }
+        surplusNotices.remove(at: index)
+        do {
+            try await client.rpcs.dismissSurplusNotice(pNoticeId: notice.id)
+        } catch {
+            surplusNotices.insert(notice, at: index)
             appState.showToast("Could not dismiss the notice. Try again.", kind: .error)
         }
     }
@@ -4039,6 +4094,69 @@ private struct HomeCardSkeletonBody: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
                         .stroke(DesignTokens.errorBorder, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            // Dec 9, 2026 (owner — surplus destination): when a
+            // week-close surplus releases, Home says where it went
+            // — the amount and the destination, never silently.
+            // Only the newest undismissed notice shows; dismissing
+            // it reveals the next. Same shape as the late-charge
+            // banner above: tappable text + chevron, X, matched
+            // 28×28 frames, brand-blue info style. Tap opens the
+            // destination fund — the Funds tab on that fund, or the
+            // event fund's transactions, like tapping that fund's
+            // card. There is no over-cap banner in this base (it
+            // lands with build 160); when it does, it sits between
+            // the late-charge banner and this one.
+            if let notice = viewModel.surplusNotices.first {
+                HStack(alignment: .top, spacing: 8) {
+                    Button {
+                        switch notice.destination {
+                        case .debt:
+                            appState.openFund(.debt)
+                        case .extraSpending:
+                            appState.openFund(.fund)
+                        case .tzedaka:
+                            appState.openFund(.charity)
+                        case .eventFund:
+                            if let fundId = notice.destinationFundId {
+                                appState.showFundTransactions(.eventFund(id: fundId, name: notice.destinationName))
+                            } else {
+                                appState.openFund(.fund)
+                            }
+                        }
+                    } label: {
+                        HStack(alignment: .center, spacing: 8) {
+                            Text(notice.bannerText)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(DesignTokens.primary)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(DesignTokens.muted)
+                                .frame(width: 28, height: 28)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(notice.bannerText) Tap to view the fund.")
+                    Button {
+                        Task { await viewModel.dismissSurplusNotice(notice) }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss this notice.")
+                }
+                .padding(12)
+                .background(DesignTokens.infoBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
