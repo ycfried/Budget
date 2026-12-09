@@ -24,9 +24,6 @@ public enum AppPhase: Equatable {
     case auth
     case household
     case app
-    /// "Your sign-in expired" + Sign In Again (live.js tx-list auth
-    /// failure; OnBudgetError.sessionExpired).
-    case sessionExpired
 }
 
 /// Tabs. The web has 3 tabs + Settings via the profile menu
@@ -105,6 +102,13 @@ public final class AppViewModel: ObservableObject {
 
     @Published public var phase: AppPhase = .loading
     @Published public var selectedTab: AppTab = .home
+    /// The tab to return to after a re-auth (owner, Dec 9, 2026):
+    /// a sign-in that followed an expired session lands back on
+    /// the tab the user was on, instead of Home. Set by
+    /// `showSessionExpired()`, consumed by `boot()` when it lands
+    /// on `.app`, cleared by sign-out and by entering a household.
+    /// Nil means a fresh load — boot lands on Home.
+    public var returnTabAfterSignIn: AppTab?
     /// The in-app walkthrough's live state (build 48, owner Nov 19,
     /// 2026): the first-run tour, ~11 steps, one element at a time.
     /// Owned here so Home, Transactions, Funds, the shell and
@@ -583,7 +587,7 @@ public final class AppViewModel: ObservableObject {
             // them, and the user must not be told their sign-in died.
             _ = try await client.validAccessToken()
         } catch let error as OnBudgetError where error == .sessionExpired {
-            phase = .sessionExpired
+            showSessionExpired()
             return
         } catch let error as OnBudgetError {
             switch error {
@@ -591,11 +595,11 @@ public final class AppViewModel: ObservableObject {
                 authNotice = "You're offline. Check your connection and try again."
                 phase = .auth
             default:
-                phase = .sessionExpired
+                showSessionExpired()
             }
             return
         } catch {
-            phase = .sessionExpired
+            showSessionExpired()
             return
         }
         do {
@@ -655,10 +659,14 @@ public final class AppViewModel: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             phase = .app
-            selectedTab = .home
+            // Re-auth, not a fresh load (owner, Dec 9, 2026): a
+            // sign-in that followed an expired session returns to
+            // the tab the user was on; anything else lands on Home.
+            selectedTab = returnTabAfterSignIn ?? .home
+            returnTabAfterSignIn = nil
             Task { await setupPushNotifications() }
         } catch let error as OnBudgetError where error == .sessionExpired {
-            phase = .sessionExpired
+            showSessionExpired()
         } catch {
             // A membership read error is persistent, never silent and
             // never a vanishing toast (audit F-P1-1, live.js:371-389):
@@ -695,6 +703,9 @@ public final class AppViewModel: ObservableObject {
         Task { await home.refresh() }
         phase = .app
         selectedTab = .home
+        // A fresh household always lands on Home — never on a tab
+        // remembered from an earlier expired session.
+        returnTabAfterSignIn = nil
         Task { await setupPushNotifications() }
     }
 
@@ -801,16 +812,23 @@ public final class AppViewModel: ObservableObject {
         showSettings = false
         weekCloseAttempted = false
         selectedTab = .home
+        // A full sign-out is a fresh start — the next sign-in
+        // lands on Home, never on a remembered tab.
+        returnTabAfterSignIn = nil
         phase = .auth
         refreshBiometricUnlockAvailability()
     }
 
     /// Any screen that catches `.sessionExpired` routes here.
+    /// Straight to the sign-in screen (owner, Dec 9, 2026): the
+    /// old intermediate "Your Sign-In Expired" page was a bare
+    /// extra tap that never opened the sign-in screen, and after
+    /// signing in the user landed on Home instead of the tab they
+    /// were on. The tab is remembered so boot() returns there, and
+    /// the auth screen explains why the user is signing in.
     public func showSessionExpired() {
-        phase = .sessionExpired
-    }
-
-    public func signInAgain() {
+        returnTabAfterSignIn = selectedTab
+        authNotice = "Your sign-in expired — sign in again."
         phase = .auth
         refreshBiometricUnlockAvailability()
     }

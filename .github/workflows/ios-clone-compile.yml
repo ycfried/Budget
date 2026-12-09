@@ -85,7 +85,11 @@ jobs:
       # rides it too — the bank-total tests pin the fix, and
       # they are pure logic (no network, no UI), so the added
       # slot time is minimal.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests and CalculatorBankTotalTests
+      # Sign-in expired, Dec 9, 2026: SessionExpiredRoutingTests
+      # rides it too — the direct-to-sign-in + return-to-tab tests
+      # pin the fix, and they are pure logic (state transitions,
+      # no network, no UI), so the added slot time is minimal.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests and SessionExpiredRoutingTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -100,4 +104,5 @@ jobs:
             -only-testing:OnBudgetTests/WidgetPaletteTests \
             -only-testing:OnBudgetTests/MerchantListSkeletonTests \
             -only-testing:OnBudgetTests/CalculatorBankTotalTests \
+            -only-testing:OnBudgetTests/SessionExpiredRoutingTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building

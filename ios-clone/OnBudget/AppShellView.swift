@@ -786,8 +786,9 @@ public struct AppShellView: View {
 
     /// The Transactions view model is owned by the shell (one per
     /// household session) so the tab keeps its loaded page + filters
-    /// across tab switches. A dead session routes to the expired
-    /// screen ("Sign In Again").
+    /// across tab switches. A dead session routes straight to the
+    /// sign-in screen (owner, Dec 9, 2026 — "Sign In Again" must
+    /// open the sign-in screen, not an intermediate page).
     private func ensureTransactionsViewModel() {
         guard let householdId = appState.householdId,
               let userId = appState.client.currentSession?.user.id else { return }

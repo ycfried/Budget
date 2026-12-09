@@ -58,6 +58,7 @@
 		53788928C28765490279E9ED /* MerchantEditorFaviconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1769B1CD50E3B8C7D6B41D9D /* MerchantEditorFaviconTests.swift */; };
 		160C611B1F5E43CB49AB62F3 /* MerchantEditorUnsavedGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAC3F328118CAB9292567BED /* MerchantEditorUnsavedGuardTests.swift */; };
 		E413CC871F58D33A252BDDDB /* MerchantListSkeletonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC6E4CE435EB0F2544884D11 /* MerchantListSkeletonTests.swift */; };
+		181811AA4BB892AFC03C9AE8 /* SessionExpiredRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D0DA62DD77B57EC408DA59 /* SessionExpiredRoutingTests.swift */; };
 		7D71AAA10A5B304E4C1706C0 /* WidgetPaletteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 397A56BE4459A77620E557B2 /* WidgetPaletteTests.swift */; };
 		84EA6F0A83B1EF5074C748D4 /* CalculatorBankTotalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C2FC861D3139760747A4739 /* CalculatorBankTotalTests.swift */; };
 		9C9C9C9C9C9C9C9C9C9C9C9C /* OnBudgetUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A9A9A9A9A9A9A9A9A9A9A9A /* OnBudgetUITests.swift */; };
@@ -183,6 +184,7 @@
 		1769B1CD50E3B8C7D6B41D9D /* MerchantEditorFaviconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MerchantEditorFaviconTests.swift; sourceTree = "<group>"; };
 		DAC3F328118CAB9292567BED /* MerchantEditorUnsavedGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MerchantEditorUnsavedGuardTests.swift; sourceTree = "<group>"; };
 		BC6E4CE435EB0F2544884D11 /* MerchantListSkeletonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MerchantListSkeletonTests.swift; sourceTree = "<group>"; };
+		C0D0DA62DD77B57EC408DA59 /* SessionExpiredRoutingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionExpiredRoutingTests.swift; sourceTree = "<group>"; };
 		397A56BE4459A77620E557B2 /* WidgetPaletteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetPaletteTests.swift; sourceTree = "<group>"; };
 		4C2FC861D3139760747A4739 /* CalculatorBankTotalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculatorBankTotalTests.swift; sourceTree = "<group>"; };
 		A6A6A6A6A6A6A6A6A6A6A6A6 /* OnBudgetTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OnBudgetTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -385,6 +387,7 @@
 				1769B1CD50E3B8C7D6B41D9D /* MerchantEditorFaviconTests.swift */,
 				DAC3F328118CAB9292567BED /* MerchantEditorUnsavedGuardTests.swift */,
 				BC6E4CE435EB0F2544884D11 /* MerchantListSkeletonTests.swift */,
+				C0D0DA62DD77B57EC408DA59 /* SessionExpiredRoutingTests.swift */,
 				397A56BE4459A77620E557B2 /* WidgetPaletteTests.swift */,
 				4C2FC861D3139760747A4739 /* CalculatorBankTotalTests.swift */,
 			);
@@ -672,6 +675,7 @@
 				53788928C28765490279E9ED /* MerchantEditorFaviconTests.swift in Sources */,
 				160C611B1F5E43CB49AB62F3 /* MerchantEditorUnsavedGuardTests.swift in Sources */,
 				E413CC871F58D33A252BDDDB /* MerchantListSkeletonTests.swift in Sources */,
+				181811AA4BB892AFC03C9AE8 /* SessionExpiredRoutingTests.swift in Sources */,
 				7D71AAA10A5B304E4C1706C0 /* WidgetPaletteTests.swift in Sources */,
 				84EA6F0A83B1EF5074C748D4 /* CalculatorBankTotalTests.swift in Sources */,
 			);
