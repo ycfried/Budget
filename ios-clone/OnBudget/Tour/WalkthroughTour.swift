@@ -140,7 +140,7 @@ public enum TourAnchor: String, CaseIterable {
     case calcSuggestion
     /// Calculator — the Expected Income card.
     case calcIncome
-    /// Calculator — the Household Size + Lifestyle card (one
+    /// Calculator — the Household Size + Spending Style card (one
     /// card holding both).
     case calcHousehold
     /// Calculator — the Recurring Expenses card.

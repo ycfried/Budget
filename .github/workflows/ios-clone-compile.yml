@@ -103,7 +103,11 @@ jobs:
       # it too — the new regression tests pin the Dec 9 fixes,
       # and they are pure logic (no network, no UI), so the added
       # slot time is minimal.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests and SetAsideStatusLineTests
+      # Spending Style, Dec 9, 2026: SpendingStyleHoldbackTests
+      # rides it too — the spender-type labels + keep-back dollar
+      # effect tests pin the rename, and they are pure logic
+      # (no network, no UI), so the added slot time is minimal.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests and SpendingStyleHoldbackTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -124,4 +128,5 @@ jobs:
             -only-testing:OnBudgetTests/CalculatorDraftPersistenceTests \
             -only-testing:OnBudgetTests/SetAsideStatusLineTests \
             -only-testing:OnBudgetTests/RefundDestinationAppTests \
+            -only-testing:OnBudgetTests/SpendingStyleHoldbackTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
