@@ -703,19 +703,19 @@ public struct SpendingAllowanceSection: View {
     /// or mode differs from the saved values. The change takes
     /// effect from NEXT week — this week's amount is locked when
     /// the week starts and never moves mid-week — so the line
-    /// names what this week keeps.
+    /// names what this week keeps. The computation lives in the
+    /// shared `SetAsideTakesEffectLine` helper (FundsView.swift)
+    /// — the Calculator's set-aside section and the Extra Spending
+    /// fund card's section render the same line — so this is only
+    /// the Funds page's wiring.
     private var setAsideTakesEffectLine: String? {
-        guard setAsideDiffers, let saved = savedSetAside else { return nil }
-        if !setAsideOnSelection {
-            if viewModel.weeklySetAsideOn {
-                return "Takes effect next week — this week's \(MoneyFormat.formatCents(saved)) still goes to \(viewModel.fundName)."
-            }
-            return "Saved — this week stays off."
-        }
-        if !viewModel.weeklySetAsideOn {
-            return "Takes effect next week — this week nothing is set aside automatically."
-        }
-        return "Takes effect next week — this week's amount stays \(MoneyFormat.formatCents(saved))."
+        SetAsideTakesEffectLine.line(
+            pendingCents: setAsideCents,
+            pendingOn: setAsideOnSelection,
+            savedCents: savedSetAside,
+            savedOn: viewModel.weeklySetAsideOn,
+            fundName: viewModel.fundName
+        )
     }
 
     /// The live portion line (owner, Dec 2, 2026): at the moment of

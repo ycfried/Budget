@@ -99,11 +99,14 @@ jobs:
       # no network), CalculatorDraftPersistenceTests (N-F7 —
       # Savings-plan draft persists on change) and
       # SetAsideStatusLineTests (P1 — Calculator shows the same
-      # this-week set-aside status line as the Funds page) ride
-      # it too — the new regression tests pin the Dec 9 fixes,
-      # and they are pure logic (no network, no UI), so the added
-      # slot time is minimal.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests and SetAsideStatusLineTests
+      # this-week set-aside status line as the Funds page) and
+      # SetAsideSwitchTests (Dec 9, 2026 — the Extra Spending
+      # fund card carries the same set-aside switch; the three
+      # editors share one takes-effect line) ride it too — the
+      # new regression tests pin the Dec 9 fixes, and they are
+      # pure logic (no network, no UI), so the added slot time is
+      # minimal.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests and SetAsideSwitchTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -123,5 +126,6 @@ jobs:
             -only-testing:OnBudgetTests/ReclassifyToastTests \
             -only-testing:OnBudgetTests/CalculatorDraftPersistenceTests \
             -only-testing:OnBudgetTests/SetAsideStatusLineTests \
+            -only-testing:OnBudgetTests/SetAsideSwitchTests \
             -only-testing:OnBudgetTests/RefundDestinationAppTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
