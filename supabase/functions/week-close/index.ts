@@ -440,6 +440,11 @@ Deno.serve(async (req) => {
     // the FULL target, never reduced by them. A manual debt payment
     // from the allowance goes to the debt fund, never to Extra
     // Spending.
+    // Version-aware set-aside total (owner, Dec 9, 2026 — pastWeeks
+    // split): the transfers-only map below is for the per-week total
+    // stored on the close (see the walk) — it is NOT the top-up.
+    // The top-up stays the FULL target, never reduced by transfers.
+    const setAsideMovedByWeek = new Map<string, number>();
     const allowTrRes = await supabase
       .from('fund_ledger')
       .select('week_start, amount_cents')
@@ -448,6 +453,7 @@ Deno.serve(async (req) => {
     if (!allowTrRes.error) {
       for (const r of (allowTrRes.data ?? [])) {
         allowanceOutByWeek.set(r.week_start, (allowanceOutByWeek.get(r.week_start) ?? 0) + r.amount_cents);
+        setAsideMovedByWeek.set(r.week_start, (setAsideMovedByWeek.get(r.week_start) ?? 0) + r.amount_cents);
       }
     }
 
@@ -755,8 +761,13 @@ Deno.serve(async (req) => {
       // debt_payment_cents (dropping only the older snapshot
       // columns), so the fallback loses the debt figure only when
       // the debt_payment_cents column itself does not exist yet.
+      // The second variant below drops only set_aside_cents (Dec 9,
+      // 2026): a DB that has not applied that column yet still
+      // stores base/temp/debt_payment, losing only the set-aside
+      // total (compute-week derives it on the fly for such weeks).
       const variants = [
         row,
+        (({ set_aside_cents: _s, ...rest }: any) => rest)(row),
         { household_id: row.household_id, week_start: row.week_start, surplus_cents: row.surplus_cents, outgoing_debt_cents: row.outgoing_debt_cents, late_adjustment_cents: row.late_adjustment_cents, debt_payment_cents: row.debt_payment_cents },
         { household_id: row.household_id, week_start: row.week_start, surplus_cents: row.surplus_cents, outgoing_debt_cents: row.outgoing_debt_cents, late_adjustment_cents: row.late_adjustment_cents },
         { household_id: row.household_id, week_start: row.week_start, surplus_cents: row.surplus_cents, outgoing_debt_cents: row.outgoing_debt_cents },
@@ -982,6 +993,26 @@ Deno.serve(async (req) => {
       const outgoingStored = result.outgoingDebt - surplusToDebt;
       const fundBoundSurplus = earnedAfterAllowance - surplusToDebt;
 
+      // Version-aware set-aside total for the week being closed
+      // (owner, Dec 9, 2026 — pastWeeks split): the week's OWN Extra
+      // Spending set-aside, stored on the close so the past-weeks
+      // display reads history instead of recomputing it with today's
+      // model. Same marker as compute-week: a week starting
+      // 2026-12-06 or later is additive (target + moved); an earlier
+      // week is Model B (max(target, moved)). The target comes from
+      // the week's own snapshot (locked when the week started);
+      // mode off means target 0. A recompute of an old week rewrites
+      // its stored total with its own model, never today's. A
+      // transfer made after the close runs (same week, still open
+      // that Sunday) is picked up by the next recompute — same
+      // staleness rule as the other stored figures.
+      const closeSetAside = setAsideForWeek(ws);
+      const closeSetAsideTarget = closeSetAside.mode === 'on' ? closeSetAside.amount : 0;
+      const closeSetAsideMoved = setAsideMovedByWeek.get(ws) ?? 0;
+      const closeSetAsideTotal = ws >= '2026-12-06'
+        ? closeSetAsideTarget + closeSetAsideMoved
+        : Math.max(closeSetAsideTarget, closeSetAsideMoved);
+
       await upsertClose({
         household_id: householdId, week_start: ws,
         surplus_cents: fundBoundSurplus,
@@ -990,6 +1021,7 @@ Deno.serve(async (req) => {
         temp_increase_cents: T,
         late_adjustment_cents: lateWs,
         debt_payment_cents: P,
+        set_aside_cents: closeSetAsideTotal,
         updated_at: new Date().toISOString(),
       });
       closeByWeek.set(ws, {
