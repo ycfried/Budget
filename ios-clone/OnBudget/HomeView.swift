@@ -4204,17 +4204,14 @@ struct SheetActionDivider: View {
 // MARK: - Weekly sheet
 
 /// Weekly sheet (CLONE_SPEC §14, live.js:3457-3500). Opened by
-/// tapping the hero number. Rows, in order: the reconciliation
-/// rows first (Base / Temporary / Debt Payment / Set Aside / From
-/// Allowance) exactly when they change the number, then Allowance
-/// — the total they add up to — then Spent (server charges_cents)
-/// / Balance (available_cents), so the math flows top to bottom
-/// (owner, Dec 2, 2026, reversing the Nov 25 "Allowance first"
-/// call). Debt Remaining / Unlinked Refunds trail only when
-/// non-zero. Then the Purchases count (owner, Nov 14,
-/// 2026 — moved here from the hero card, which now shows only
-/// the "Spending" header, the big figure, the progress bar and
-/// the spent line). No explainer line under the header (owner,
+/// tapping the hero number. Six simple rows, in order (owner,
+/// Dec 9, 2026 — the old reconciliation listed every action and
+/// read as a transaction log, not a calculation): Weekly Allowance
+/// (the amount available to spend this week), Added Allowance
+/// (money added this week, only when > 0), Set Aside (ONE combined
+/// line for debt payment + Extra Spending, only when > 0 — the ⓘ
+/// opens the breakdown popup), Spent, Balance, then the Purchases
+/// count. No explainer line under the header (owner,
 /// Nov 12 2026): the "Pending transactions are included and
 /// marked." line crowded the header, and pending state is already
 /// marked on the rows. Show Transactions stands alone, full
@@ -4262,16 +4259,15 @@ public struct WeeklySheet: View {
     }
 
     /// Build 66 (owner, Nov 23, 2026 — item 5): the numbers as
-    /// one list for the numbers card below — the reconciliation
-    /// rows first (Base / deductions / increases), then Allowance,
-    /// then Spent / Balance / Debt Remaining (owner, Dec 2, 2026 —
-    /// the math flows top to bottom), plus the Purchases count —
-    /// so the card can lay them out with hairline dividers like
-    /// the actions card.
+    /// one list for the numbers card below — the six rows from
+    /// `WeekResult.sheetRows` (owner, Dec 9, 2026) plus the
+    /// Purchases count — so the card can lay them out with
+    /// hairline dividers like the actions card.
     /// Deduction rows print with a leading minus (audit H-P2-2) so
-    /// Base $375 − Debt $50 = Balance $325 adds up on sight; the
-    /// model cents stay positive. Purchases is a count, not money —
-    /// same row shape, no dollar sign (owner, Nov 14, 2026).
+    /// Weekly Allowance $411.86 − Spent $386.50 = Balance $25.36
+    /// adds up on sight; the model cents stay positive. Purchases
+    /// is a count, not money — same row shape, no dollar sign
+    /// (owner, Nov 14, 2026).
     private var weeklyNumbersRows: [(label: String, value: String, detail: String?)] {
         var rows = week.sheetRows(
             baseAllowanceCents: baseAllowanceCents,
@@ -4285,30 +4281,43 @@ public struct WeeklySheet: View {
         return rows
     }
 
-    /// The ⓘ beside the Allowance row (owner, Dec 2, 2026 — spec
-    /// §3.9): the breakdown as ONE short sentence — the card face
-    /// stays clean, and the Weekly sheet's rows already reconcile,
-    /// so this is the plain-language summary, not a second
-    /// breakdown. Nil when no set-aside is set: nothing new to
-    /// explain, so no icon at all.
-    @State private var showingAllowanceInfo = false
+    /// The ⓘ beside the Set Aside row (owner, Dec 9, 2026): the
+    /// row is tappable, and the ⓘ signals it — tapping the row or
+    /// the icon opens the breakdown popup (a brief plain-words
+    /// explanation plus the Debt / Extra Spending split). Nil when
+    /// nothing was set aside: nothing new to explain, so no icon
+    /// at all. The explanation names only the destinations that
+    /// actually took money, so a debt-free week never claims money
+    /// went to debt.
+    @State private var showingSetAsideInfo = false
 
-    private var allowanceInfoSentence: String? {
-        guard week.weeklySetAsideCents > 0, let base = baseAllowanceCents else { return nil }
+    private var setAsideInfoMessage: String? {
+        guard week.setAsideTotalCents > 0 else { return nil }
         let fundName = FundSectionID.fund.displayName(customNames: appState.fundNames)
-        // Owner, Dec 3, 2026 — Model B (PR #153): the set-aside
-        // figure here is the TOTAL deduction max(target, moved) —
-        // the moves count toward the target, so with $50 moved
-        // toward a $75 target the sentence still reads $75, and
-        // with $100 moved it reads $100, matching the sheet row.
-        // On an older server the moved figure is nil (0) and the
-        // sentence reads the target, as before.
-        let moved = max(week.allowanceToFundCents ?? 0, 0)
-        let setAside = MoneyFormat.formatCents(max(week.weeklySetAsideCents, moved))
-        if let payment = week.debtPaymentCents, payment > 0 {
-            return "\(MoneyFormat.formatCents(base)) allowance, less \(MoneyFormat.formatCents(payment)) debt payment and \(setAside) set aside for \(fundName)."
+        let debt = week.setAsideDebtCents
+        let extra = week.setAsideExtraSpendingCents
+        let explanation: String
+        if debt > 0, extra > 0 {
+            explanation = "Money that left your allowance at the start of this week, to pay down your debt and to fund \(fundName). It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
+        } else if debt > 0 {
+            explanation = "Money that left your allowance at the start of this week to pay down your debt. It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
+        } else {
+            explanation = "Money that left your allowance at the start of this week to fund \(fundName). It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
         }
-        return "\(MoneyFormat.formatCents(base)) allowance, less \(setAside) set aside for \(fundName)."
+        var lines = [explanation, ""]
+        if debt > 0 {
+            lines.append("Debt Payment: \(MoneyFormat.formatCents(debt))")
+        }
+        if extra > 0 {
+            let moved = week.setAsideMovedCents
+            if moved > 0 {
+                lines.append("Extra Spending: \(MoneyFormat.formatCents(extra)) (\(MoneyFormat.formatCents(week.weeklySetAsideCents)) weekly target + \(MoneyFormat.formatCents(moved)) moved by hand)")
+            } else {
+                lines.append("Extra Spending: \(MoneyFormat.formatCents(extra))")
+            }
+        }
+        lines.append("Total set aside: \(MoneyFormat.formatCents(week.setAsideTotalCents))")
+        return lines.joined(separator: "\n")
     }
 
     /// The Funds view model, built on first need (see
@@ -4335,11 +4344,10 @@ public struct WeeklySheet: View {
             // "Pending transactions are included and marked." line
             // crowded the header. Pending state is already marked
             // on the rows themselves, so nothing replaces it.
-            // Reconciliation rows (live.js v69): Allowance is the
-            // first line (owner, Nov 25, 2026 — back after the
-            // build-34 removal); Base / Temporary / Carried debt
-            // appear exactly when they change the number, between
-            // Allowance and Spent.
+            // Six simple rows (owner, Dec 9, 2026 — the answer,
+            // not the history): Weekly Allowance, Added Allowance,
+            // Set Aside, Spent, Balance, Purchases. The Set Aside
+            // row carries the ⓘ that opens its breakdown popup.
             // Build 66 (owner, Nov 23, 2026 — item 5): the numbers
             // live on a white card matching the actions card below
             // — plain rows on the sheet background read as
@@ -4354,37 +4362,37 @@ public struct WeeklySheet: View {
             VStack(spacing: 0) {
                 ForEach(weeklyNumbersRows.indices, id: \.self) { index in
                     let row = weeklyNumbersRows[index]
-                    // Dec 3, 2026 — H-N1: the ⓘ belongs to the
-                    // Allowance row, not row 0. Row 0 is "Base
-                    // Allowance" whenever the sentence exists (the
-                    // sentence is non-nil only when a set-aside is
-                    // set, which forces a Base row first) — the old
-                    // index-0 attachment explained the wrong row.
-                    // Dec 4, 2026 (owner — vacation fix): the ⓘ
-                    // sits right after the label "Allowance" on
-                    // the left ("Allowance ⓘ … $325.00"), not
-                    // after the amount on the right — "$325.00 ⓘ"
-                    // reads as the icon belonging to the amount
-                    // and looks wrong.
-                    if row.label == "Allowance", allowanceInfoSentence != nil {
+                    // Owner, Dec 9, 2026: the ⓘ belongs to the
+                    // "Set Aside" row — it is the tappable one,
+                    // and the icon signals it. The ⓘ sits right
+                    // after the label on the left ("Set Aside ⓘ …
+                    // −$203.95"), not after the amount on the
+                    // right — "$203.95 ⓘ" reads as the icon
+                    // belonging to the amount and looks wrong
+                    // (Dec 4, 2026 — same rule as the old
+                    // Allowance ⓘ). The whole row is tappable
+                    // too, not just the icon.
+                    if row.label == "Set Aside", setAsideInfoMessage != nil {
                         HStack {
                             HStack(spacing: 4) {
                                 Text(row.label)
                                     .font(.system(size: 15))
-                                Button { showingAllowanceInfo = true } label: {
+                                Button { showingSetAsideInfo = true } label: {
                                     Image(systemName: "info.circle")
                                         .font(.system(size: 16, weight: .semibold))
                                         .foregroundStyle(DesignTokens.primary)
                                         .hitArea44()
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("How the allowance is worked out")
+                                .accessibilityLabel("What was set aside")
                             }
                             Spacer()
                             Text(row.value)
                                 .font(.system(size: 15, weight: .semibold))
                         }
                         .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                        .onTapGesture { showingSetAsideInfo = true }
                     } else {
                         sheetRow(label: row.label, value: row.value, detail: row.detail)
                     }
@@ -4402,11 +4410,11 @@ public struct WeeklySheet: View {
                     .stroke(DesignTokens.border, lineWidth: 1)
             )
             .fundCardShadow()
-            .alert("Weekly Allowance", isPresented: $showingAllowanceInfo) {
+            .alert("Set Aside", isPresented: $showingSetAsideInfo) {
                 Button("OK") {}
             } message: {
-                if let sentence = allowanceInfoSentence {
-                    Text(sentence)
+                if let message = setAsideInfoMessage {
+                    Text(message)
                 }
             }
             // Walkthrough anchors (Nov 26, 2026): the numbers
@@ -4444,8 +4452,9 @@ public struct WeeklySheet: View {
             .buttonStyle(PrimaryButtonStyle())
             .padding(.top, 8)
             // Footnote only (owner, Nov 12 2026): the header explainer
-            // line was removed, but its second sentence explains the
-            // Unlinked Refunds row, so it survives here at the bottom,
+            // line was removed, but its second sentence explains why
+            // the Spent figure excludes unlinked refunds above this
+            // week's spending, so it survives here at the bottom,
             // small and muted, only when it applies.
             if week.unlinkedExcessCents != 0 {
                 Text("Unlinked refunds above this week's spending are not counted here.")

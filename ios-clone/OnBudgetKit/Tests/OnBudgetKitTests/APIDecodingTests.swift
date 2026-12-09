@@ -113,8 +113,8 @@ final class APIDecodingTests: XCTestCase {
 
     func testWeekResultDecodesWeeklySetAsideCents() throws {
         // Weekly set-aside (owner, Dec 2, 2026 — spec §3.9): a new
-        // server reports it, and the sheet shows it as its own
-        // deduction row after the Base Allowance row.
+        // server reports it, and the sheet folds it into the one
+        // combined Set Aside row (owner, Dec 9, 2026).
         let week: WeekResult = try decode("""
         {"result": {"week_start": "2026-11-08", "base_available_cents": 32500,
          "temp_cents": 0, "carried_debt_cents": 0, "debt_payment_cents": 0,
@@ -124,17 +124,17 @@ final class APIDecodingTests: XCTestCase {
         """)
         XCTAssertEqual(week.weeklySetAsideCents, 5000)
         XCTAssertEqual(week.sheetRows(baseAllowanceCents: 37500).map(\.label),
-                       ["Base Allowance", "Set Aside for Extra Spending", "Allowance", "Spent", "Balance"])
+                       ["Weekly Allowance", "Set Aside", "Spent", "Balance"])
     }
 
     func testWeekResultDecodesFundReturnsCents() throws {
         // Fund returns (owner, Dec 6, 2026 — Take Money Out
         // destination choice, PR #161): a new server reports the
         // money returned from the Extra Spending fund to Spending
-        // this week, and the sheet shows it as its own addition
-        // row. An old-server payload carries no
-        // `fund_returns_cents` key — it still decodes, with no
-        // return in effect.
+        // this week, and the sheet folds it into the one Added
+        // Allowance row (owner, Dec 9, 2026). An old-server payload
+        // carries no `fund_returns_cents` key — it still decodes,
+        // with no return in effect.
         let week: WeekResult = try decode("""
         {"week_start": "2026-11-08", "base_available_cents": 40000,
          "temp_cents": 0, "carried_debt_cents": 0,
@@ -144,7 +144,7 @@ final class APIDecodingTests: XCTestCase {
         """)
         XCTAssertEqual(week.fundReturnsCents, 2500)
         XCTAssertEqual(week.sheetRows(baseAllowanceCents: 40000).map(\.label),
-                       ["Base Allowance", "Returned from Extra Spending", "Allowance", "Spent", "Balance"])
+                       ["Weekly Allowance", "Added Allowance", "Spent", "Balance"])
         let oldWeek: WeekResult = try decode("""
         {"week_start": "2026-11-08", "base_available_cents": 37500,
          "temp_cents": 0, "carried_debt_cents": 0, "charges_cents": 1059,
@@ -154,8 +154,12 @@ final class APIDecodingTests: XCTestCase {
         XCTAssertEqual(oldWeek.fundReturnsCents, 0)
     }
 
-    // MARK: - Weekly sheet reconciliation (phone feedback, Nov 11, 2026;
-    // web v69, PR #64 Fix 1 + PR #65)
+    // MARK: - Weekly sheet rows (rebuilt, owner, Dec 9, 2026 —
+    // six simple rows: Weekly Allowance / Added Allowance /
+    // Set Aside / Spent / Balance, plus Purchases appended by the
+    // sheet itself; the old reconciliation rows — Base / Returned /
+    // Debt Payment / Set Aside for Extra Spending / From Allowance /
+    // Allowance / Debt Remaining / Unlinked Refunds — are gone)
 
     func testWeekResultDecodesOverrideCents() throws {
         let week: WeekResult = try decode("""
@@ -178,7 +182,7 @@ final class APIDecodingTests: XCTestCase {
         """)
         XCTAssertNil(week.overrideCents)
         XCTAssertEqual(week.sheetRows(baseAllowanceCents: 37500).map(\.label),
-                       ["Allowance", "Spent", "Balance"])
+                       ["Weekly Allowance", "Spent", "Balance"])
     }
 
     private func weekResult(
@@ -201,16 +205,13 @@ final class APIDecodingTests: XCTestCase {
         )
     }
 
-    // Owner, Dec 2, 2026 (reversing the Nov 25 "Allowance first"
-    // call): the Allowance row follows the rows it is computed
-    // from, so the math flows top to bottom — in a plain week
-    // there are no component rows, so it stays first and the week
-    // reads Allowance / Spent / Balance.
+    // Owner, Dec 9, 2026 (six simple rows): in a plain week the
+    // sheet reads Weekly Allowance / Spent / Balance.
     func testWeekSheetRowsNormalWeekIsThreeRows() throws {
         let rows = weekResult(baseAvailable: 37500, charges: 1059, available: 36441)
             .sheetRows(baseAllowanceCents: 37500)
         XCTAssertEqual(rows, [
-            WeekSheetRow(label: "Allowance", cents: 37500),
+            WeekSheetRow(label: "Weekly Allowance", cents: 37500),
             WeekSheetRow(label: "Spent", cents: 1059),
             WeekSheetRow(label: "Balance", cents: 36441),
         ])
@@ -218,15 +219,14 @@ final class APIDecodingTests: XCTestCase {
 
     func testWeekSheetRowsFundReturnAddsUp() throws {
         // $25.00 returned from Extra Spending to Spending: the
-        // base stays $400.00, the return is its own addition row,
-        // and the rows add up to the Allowance row
-        // (40000 + 2500 = 42500).
+        // return is folded into the one Added Allowance row, and
+        // the Weekly Allowance is still the amount available to
+        // spend (41500 + 1000 = 42500).
         let rows = weekResult(baseAvailable: 40000, charges: 1000, available: 41500, returns: 2500)
             .sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows, [
-            WeekSheetRow(label: "Base Allowance", cents: 40000),
-            WeekSheetRow(label: "Returned from Extra Spending", cents: 2500),
-            WeekSheetRow(label: "Allowance", cents: 42500),
+            WeekSheetRow(label: "Weekly Allowance", cents: 42500),
+            WeekSheetRow(label: "Added Allowance", cents: 2500),
             WeekSheetRow(label: "Spent", cents: 1000),
             WeekSheetRow(label: "Balance", cents: 41500),
         ])
@@ -247,45 +247,48 @@ final class APIDecodingTests: XCTestCase {
 
     func testWeekSheetRowsOverrideIncrease() throws {
         // $475 override on a $375 base: the server reports temp 0, so
-        // the increase comes from the override delta (PR #65).
+        // the increase comes from the override delta (PR #65) — it
+        // folds into the one Added Allowance row.
         let rows = weekResult(baseAvailable: 47500, override: 47500, available: 47500)
             .sheetRows(baseAllowanceCents: 37500)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Temporary Increases", "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[2].cents, 47500)
-        XCTAssertEqual(rows[0].cents, 37500)
+                       ["Weekly Allowance", "Added Allowance", "Spent", "Balance"])
+        XCTAssertEqual(rows[0].cents, 47500)
         XCTAssertEqual(rows[1].cents, 10000)
-        XCTAssertEqual(rows[4].cents, 47500)
+        XCTAssertEqual(rows[3].cents, 47500)
     }
 
     func testWeekSheetRowsOverrideDecrease() throws {
-        // $275 override on a $375 base: a Temporary decrease line.
+        // $275 override on a $375 base: a Temporary decrease — it is
+        // baked into the Weekly Allowance, never its own row.
         let rows = weekResult(baseAvailable: 27500, override: 27500, available: 27500)
             .sheetRows(baseAllowanceCents: 37500)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Temporary Decrease", "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[2].cents, 27500)
-        XCTAssertEqual(rows[1].cents, 10000)
+                       ["Weekly Allowance", "Spent", "Balance"])
+        XCTAssertEqual(rows[0].cents, 27500)
     }
 
     func testWeekSheetRowsCarriedDebt() throws {
+        // Old server (no debt payment reported): the carried debt is
+        // baked into the Weekly Allowance — there is no Carried Debt
+        // row any more, and the week still reads Weekly Allowance /
+        // Spent / Balance.
         let rows = weekResult(baseAvailable: 0, debt: 34810, charges: 12169, available: -9479)
             .sheetRows(baseAllowanceCents: 37500)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Carried Debt", "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[2].cents, 2690)
-        XCTAssertEqual(rows[1].cents, 34810)
-        XCTAssertEqual(rows[4].cents, -9479)
+                       ["Weekly Allowance", "Spent", "Balance"])
+        XCTAssertEqual(rows[0].cents, 2690)
+        XCTAssertEqual(rows[2].cents, -9479)
     }
 
     func testWeekSheetRowsLegacyTempIncrease() throws {
         // No override in effect: the legacy temp_cents sum is the
-        // adjustment, as before.
+        // adjustment, as before — it folds into Added Allowance.
         let rows = weekResult(baseAvailable: 37500, temp: 5000, available: 42500)
             .sheetRows(baseAllowanceCents: 37500)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Temporary Increases", "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[2].cents, 42500)
+                       ["Weekly Allowance", "Added Allowance", "Spent", "Balance"])
+        XCTAssertEqual(rows[0].cents, 42500)
         XCTAssertEqual(rows[1].cents, 5000)
     }
 
@@ -294,23 +297,23 @@ final class APIDecodingTests: XCTestCase {
         // re-explained from a later override.
         let rows = weekResult(baseAvailable: 37500, override: 47500, available: 37500, locked: true)
             .sheetRows(baseAllowanceCents: 37500)
-        XCTAssertEqual(rows.map(\.label), ["Allowance", "Spent", "Balance"])
+        XCTAssertEqual(rows.map(\.label), ["Weekly Allowance", "Spent", "Balance"])
     }
 
     func testWeekSheetRowsWithoutBaseShowsNoBaseRow() throws {
-        // Stored base unknown (household read failed): no Base row and
-        // no override line, exactly as the web.
+        // Stored base unknown (household read failed): no override
+        // line, exactly as the web — the week still reads Weekly
+        // Allowance / Spent / Balance.
         let rows = weekResult(baseAvailable: 47500, override: 47500, available: 47500)
             .sheetRows(baseAllowanceCents: nil)
-        XCTAssertEqual(rows.map(\.label), ["Allowance", "Spent", "Balance"])
+        XCTAssertEqual(rows.map(\.label), ["Weekly Allowance", "Spent", "Balance"])
     }
 
-    // MARK: - Weekly sheet, set-aside Model B (owner, Dec 3, 2026 —
-    // set-aside redesign, PR #153): the set-aside is the WEEKLY
-    // TARGET — manual "Add from Allowance" moves count toward it,
-    // so the sheet shows ONE set-aside row for the target total
-    // with the already-moved amount noted INSIDE it, and the From
-    // Allowance row shows only the manual debt payments.
+    // MARK: - Weekly sheet, one combined Set Aside row (owner,
+    // Dec 9, 2026): the debt payment, the set-aside target and the
+    // allowance outflows are ONE deduction — the sheet never lists
+    // them separately, and the popup breaks the total down by
+    // destination (Debt / Extra Spending).
 
     func testWeekResultDecodesSetAsideModelBFields() throws {
         // PR #153's compute-week payload, as fixed Dec 5, 2026: the
@@ -351,126 +354,198 @@ final class APIDecodingTests: XCTestCase {
 
     func testWeekSheetRowsSetAsideTargetPlusMoves() throws {
         // Additive (owner, Dec 7, 2026 — reversal of Model B, PR
-        // #164; owner, Dec 8, 2026): $75 target plus $50 moved by
-        // hand — ONE set-aside row for the $125 total, the split
-        // noted inside it, no second deduction, no From Allowance
-        // row (the moves are part of the set-aside row). The rows
-        // add up to Allowance: $400 − $125 = $275.
-        let rows = weekResult(baseAvailable: 27500, charges: 34246, available: -6746,
+        // #164): $75 target plus $50 moved by hand — ONE combined
+        // Set Aside row for the $125 total. The rows add up:
+        // Weekly Allowance $275.00, Spent $342.46, Balance −$67.46.
+        let week = weekResult(baseAvailable: 27500, charges: 34246, available: -6746,
                               setAside: 7500, allowanceOut: 5000, toFund: 5000, remaining: 7500)
-            .sheetRows(baseAllowanceCents: 40000)
+        let rows = week.sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Set Aside for Extra Spending", "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside for Extra Spending", cents: 12500,
-                                             isDeduction: true, detail: "$75.00 weekly target + $50.00 moved by hand"))
-        XCTAssertEqual(rows[2].cents, 27500)
-        XCTAssertEqual(rows[4].cents, -6746)
+                       ["Weekly Allowance", "Set Aside", "Spent", "Balance"])
+        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside", cents: 12500, isDeduction: true))
+        XCTAssertEqual(rows[0].cents, 27500)
+        XCTAssertEqual(rows[3].cents, -6746)
+        XCTAssertEqual(week.setAsideDebtCents, 0)
+        XCTAssertEqual(week.setAsideExtraSpendingCents, 12500)
+        XCTAssertEqual(week.setAsideTotalCents, 12500)
     }
 
     func testWeekSheetRowsSetAsideMovesPastTargetAdditive() throws {
         // $100 moved by hand on top of a $75 target: the fund gets
         // $175, no top-up — the row reads the $175 total, not the
-        // $75 target, so the rows still add up to Allowance.
-        let rows = weekResult(baseAvailable: 22500, charges: 0, available: 22500,
+        // $75 target.
+        let week = weekResult(baseAvailable: 22500, charges: 0, available: 22500,
                               setAside: 7500, allowanceOut: 10000, toFund: 10000, remaining: 7500)
-            .sheetRows(baseAllowanceCents: 40000)
+        let rows = week.sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Set Aside for Extra Spending", "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside for Extra Spending", cents: 17500,
-                                             isDeduction: true, detail: "$75.00 weekly target + $100.00 moved by hand"))
-        XCTAssertEqual(rows[2].cents, 22500)
+                       ["Weekly Allowance", "Set Aside", "Spent", "Balance"])
+        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside", cents: 17500, isDeduction: true))
+        XCTAssertEqual(rows[0].cents, 22500)
+        XCTAssertEqual(week.setAsideExtraSpendingCents, 17500)
+        XCTAssertEqual(week.setAsideTotalCents, 17500)
     }
 
     // Owner, Dec 5, 2026 — the "already moved" fix, as amended
     // Dec 7–8, 2026 (additive): the owner's live week, $75 target
     // with $50 moved by hand and a $25 set-aside credit already in
     // the fund. The credit is part of the $75 target already in
-    // the fund, so the row is the full $125 deduction ($75 target
-    // + $50 moved), with the split noted inside it — and the rows
-    // still add up to Allowance.
+    // the fund, so the Set Aside row is the full $125 deduction
+    // ($75 target + $50 moved) — the credit never enters it.
     func testWeekSheetRowsSetAsideWithCreditAlreadyInFund() throws {
-        let rows = weekResult(baseAvailable: 27500, charges: 34246, available: -6746,
+        let week = weekResult(baseAvailable: 27500, charges: 34246, available: -6746,
                               setAside: 7500, allowanceOut: 5000, toFund: 5000, remaining: 5000,
                               credited: 2500)
-            .sheetRows(baseAllowanceCents: 40000)
+        let rows = week.sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Set Aside for Extra Spending", "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside for Extra Spending", cents: 12500,
-                                             isDeduction: true, detail: "$75.00 weekly target + $50.00 moved by hand"))
-        XCTAssertEqual(rows[2].cents, 27500)
-        XCTAssertEqual(rows[4].cents, -6746)
+                       ["Weekly Allowance", "Set Aside", "Spent", "Balance"])
+        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside", cents: 12500, isDeduction: true))
+        XCTAssertEqual(rows[0].cents, 27500)
+        XCTAssertEqual(rows[3].cents, -6746)
     }
 
     func testWeekSheetRowsSetAsideWithDebtManualAdditive() throws {
         // $50 moved to the fund plus a $20 manual debt payment
-        // from the allowance: the Set Aside row is $125 ($75 target
-        // + $50 moved) and From Allowance shows only the $20 debt
-        // payment. The rows add up: $400 − $125 − $20 = $255.
-        let rows = weekResult(baseAvailable: 25500, charges: 0, available: 25500,
+        // from the allowance: the Set Aside row is $145 — the $125
+        // for Extra Spending plus the $20 for debt, in ONE line.
+        // The popup breaks it down: Debt $20.00, Extra Spending
+        // $125.00, Total $145.00.
+        let week = weekResult(baseAvailable: 25500, charges: 0, available: 25500,
                               setAside: 7500, allowanceOut: 7000, toFund: 5000, remaining: 7500)
-            .sheetRows(baseAllowanceCents: 40000)
+        let rows = week.sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Set Aside for Extra Spending", "From Allowance",
-                        "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside for Extra Spending", cents: 12500,
-                                             isDeduction: true, detail: "$75.00 weekly target + $50.00 moved by hand"))
-        XCTAssertEqual(rows[2], WeekSheetRow(label: "From Allowance", cents: 2000, isDeduction: true))
-        XCTAssertEqual(rows[3].cents, 25500)
+                       ["Weekly Allowance", "Set Aside", "Spent", "Balance"])
+        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside", cents: 14500, isDeduction: true))
+        XCTAssertEqual(rows[0].cents, 25500)
+        XCTAssertEqual(week.setAsideDebtCents, 2000)
+        XCTAssertEqual(week.setAsideExtraSpendingCents, 12500)
+        XCTAssertEqual(week.setAsideTotalCents, 14500)
     }
 
     func testWeekSheetRowsSetAsideNoMoves() throws {
-        // $75 target, nothing moved yet: the row is the $75 total
-        // with no detail line.
+        // $75 target, nothing moved yet: the row is the $75 total.
         let rows = weekResult(baseAvailable: 32500, charges: 0, available: 32500,
                               setAside: 7500, allowanceOut: 0, toFund: 0, remaining: 7500)
             .sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Set Aside for Extra Spending", "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside for Extra Spending", cents: 7500,
-                                             isDeduction: true, detail: nil))
+                       ["Weekly Allowance", "Set Aside", "Spent", "Balance"])
+        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside", cents: 7500, isDeduction: true))
     }
 
     // Owner, Dec 8, 2026 — the live week that proved the $75 row
-    // confusing: $400 base, $150 returned from Extra Spending,
-    // $78.95 debt payment, $75 set-aside target, $50 moved by
-    // hand ("To cover Chanukah"), $452.31 spent. The Set Aside row
-    // reads -$125.00 (not -$75.00) with the split noted inside it,
-    // and every row adds up to the $346.05 Allowance:
-    // $400 + $150 − $78.95 − $125 = $346.05.
+    // confusing, rebuilt Dec 9, 2026: $400 base, $150 returned
+    // from Extra Spending, $78.95 debt payment, $75 set-aside
+    // target, $50 moved by hand ("To cover Chanukah"), $452.31
+    // spent. The sheet is five rows now — Weekly Allowance
+    // $346.05, Added Allowance $150.00, Set Aside $203.95, Spent
+    // $452.31, Balance −$106.26 — and the Balance always adds up:
+    // Weekly Allowance − Spent = Balance.
     func testWeekSheetRowsSetAsideOwnersLiveWeekDec8() throws {
-        let rows = weekResult(baseAvailable: 34605, charges: 45231, available: -10626,
+        let week = weekResult(baseAvailable: 34605, charges: 45231, available: -10626,
                               setAside: 7500, allowanceOut: 5000, toFund: 5000, remaining: 0,
                               credited: 7500, returns: 15000, debtPayment: 7895)
-            .sheetRows(baseAllowanceCents: 40000)
+        let rows = week.sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Returned from Extra Spending", "Debt Payment",
-                        "Set Aside for Extra Spending", "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[0], WeekSheetRow(label: "Base Allowance", cents: 40000))
-        XCTAssertEqual(rows[1], WeekSheetRow(label: "Returned from Extra Spending", cents: 15000))
-        XCTAssertEqual(rows[2], WeekSheetRow(label: "Debt Payment", cents: 7895, isDeduction: true))
-        XCTAssertEqual(rows[3], WeekSheetRow(label: "Set Aside for Extra Spending", cents: 12500,
-                                             isDeduction: true, detail: "$75.00 weekly target + $50.00 moved by hand"))
-        XCTAssertEqual(rows[4], WeekSheetRow(label: "Allowance", cents: 34605))
-        XCTAssertEqual(rows[5], WeekSheetRow(label: "Spent", cents: 45231))
-        XCTAssertEqual(rows[6], WeekSheetRow(label: "Balance", cents: -10626))
-        // The rows add up to the Allowance.
-        let deductionRows = rows[1...3].reduce(0) { $0 + ($1.isDeduction ? -$1.cents : $1.cents) }
-        XCTAssertEqual(rows[0].cents + deductionRows, rows[4].cents)
+                       ["Weekly Allowance", "Added Allowance", "Set Aside", "Spent", "Balance"])
+        XCTAssertEqual(rows[0], WeekSheetRow(label: "Weekly Allowance", cents: 34605))
+        XCTAssertEqual(rows[1], WeekSheetRow(label: "Added Allowance", cents: 15000))
+        XCTAssertEqual(rows[2], WeekSheetRow(label: "Set Aside", cents: 20395, isDeduction: true))
+        XCTAssertEqual(rows[3], WeekSheetRow(label: "Spent", cents: 45231))
+        XCTAssertEqual(rows[4], WeekSheetRow(label: "Balance", cents: -10626))
+        // The Balance adds up: Weekly Allowance − Spent = Balance.
+        XCTAssertEqual(rows[0].cents - rows[3].cents, rows[4].cents)
+        // The Set Aside popup breaks the $203.95 down by destination.
+        XCTAssertEqual(week.setAsideDebtCents, 7895)
+        XCTAssertEqual(week.setAsideExtraSpendingCents, 12500)
+        XCTAssertEqual(week.setAsideTotalCents, 20395)
     }
 
     func testWeekSheetRowsOldServerStillModelA() throws {
         // No `allowance_to_fund_cents` key (pre-PR #153 server):
-        // the old stacked rows — Set Aside $75 AND From Allowance
-        // $50 — which still add up under the old server's math.
-        let rows = weekResult(baseAvailable: 27500, charges: 34246, available: -6746,
+        // the Set Aside row is still the one $125 total (target +
+        // outflows) — the new structure needs no Model A split for
+        // the row values. The popup split reads the $50 outflow
+        // under Debt on an old server (the transfers figure is
+        // missing, so the fund moves cannot be split out) — the
+        // total stays correct.
+        let week = weekResult(baseAvailable: 27500, charges: 34246, available: -6746,
                               setAside: 7500, allowanceOut: 5000)
-            .sheetRows(baseAllowanceCents: 40000)
+        let rows = week.sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows.map(\.label),
-                       ["Base Allowance", "Set Aside for Extra Spending", "From Allowance",
-                        "Allowance", "Spent", "Balance"])
-        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside for Extra Spending", cents: 7500,
-                                             isDeduction: true, detail: nil))
-        XCTAssertEqual(rows[2], WeekSheetRow(label: "From Allowance", cents: 5000, isDeduction: true))
+                       ["Weekly Allowance", "Set Aside", "Spent", "Balance"])
+        XCTAssertEqual(rows[1], WeekSheetRow(label: "Set Aside", cents: 12500, isDeduction: true))
+        XCTAssertEqual(week.setAsideTotalCents, 12500)
+    }
+
+    // MARK: - Weekly sheet, owner Dec 9, 2026 — the rebuilt sheet
+
+    // Owner, Dec 9, 2026 — the live week from his screenshot: $400
+    // base, $215.81 returned from Extra Spending, $78.95 debt
+    // payment, $75 set-aside target, $50 moved by hand, $386.50
+    // spent. The sheet is exactly the six rows he approved:
+    // Weekly Allowance $411.86, Added Allowance $215.81, Set Aside
+    // $203.95, Spent $386.50, Balance $25.36, Purchases 15
+    // (Purchases is appended by the sheet itself, so sheetRows
+    // returns the five money rows).
+    func testWeekSheetRowsOwnersLiveWeekDec9() throws {
+        let week = weekResult(baseAvailable: 41186, charges: 38650, available: 2536,
+                              setAside: 7500, allowanceOut: 5000, toFund: 5000, remaining: 0,
+                              credited: 7500, returns: 21581, debtPayment: 7895)
+        let rows = week.sheetRows(baseAllowanceCents: 40000)
+        XCTAssertEqual(rows.map(\.label),
+                       ["Weekly Allowance", "Added Allowance", "Set Aside", "Spent", "Balance"])
+        XCTAssertEqual(rows[0], WeekSheetRow(label: "Weekly Allowance", cents: 41186))
+        XCTAssertEqual(rows[1], WeekSheetRow(label: "Added Allowance", cents: 21581))
+        XCTAssertEqual(rows[2], WeekSheetRow(label: "Set Aside", cents: 20395, isDeduction: true))
+        XCTAssertEqual(rows[3], WeekSheetRow(label: "Spent", cents: 38650))
+        XCTAssertEqual(rows[4], WeekSheetRow(label: "Balance", cents: 2536))
+        // The Balance adds up: $411.86 − $386.50 = $25.36.
+        XCTAssertEqual(rows[0].cents - rows[3].cents, rows[4].cents)
+        // The Set Aside popup: Debt $78.95, Extra Spending $125.00
+        // ($75.00 weekly target + $50.00 moved by hand), Total $203.95.
+        XCTAssertEqual(week.setAsideDebtCents, 7895)
+        XCTAssertEqual(week.setAsideExtraSpendingCents, 12500)
+        XCTAssertEqual(week.setAsideMovedCents, 5000)
+        XCTAssertEqual(week.setAsideTotalCents, 20395)
+    }
+
+    // Owner, Dec 9, 2026 — netting, not a transaction log: the
+    // sheet has a FIXED set of rows, each a NET total, so a manual
+    // move and its reversal never add rows. A $50 move to the fund
+    // and a $50 return back cancel in the headline: the Weekly
+    // Allowance and the Balance are identical to a week with
+    // neither move, and the row count is fixed.
+    func testWeekSheetRowsOppositeMovesCancelInHeadline() throws {
+        let moved = weekResult(baseAvailable: 40000, charges: 0, available: 40000,
+                               allowanceOut: 5000, toFund: 5000, returns: 5000)
+        let movedRows = moved.sheetRows(baseAllowanceCents: 40000)
+        let plain = weekResult(baseAvailable: 40000, charges: 0, available: 40000)
+        let plainRows = plain.sheetRows(baseAllowanceCents: 40000)
+        // The headline nets to the same figures.
+        XCTAssertEqual(movedRows[0], plainRows[0])
+        XCTAssertEqual(movedRows.last, plainRows.last)
+        // The reversal added no rows: the structure is fixed.
+        XCTAssertEqual(movedRows.map(\.label),
+                       ["Weekly Allowance", "Added Allowance", "Set Aside", "Spent", "Balance"])
+        XCTAssertEqual(plainRows.map(\.label),
+                       ["Weekly Allowance", "Spent", "Balance"])
+    }
+
+    // Owner, Dec 9, 2026 — the Set Aside total is the debt half
+    // plus the Extra Spending half, always: a week with only a
+    // debt payment has no Extra Spending line, and a week with
+    // only a set-aside has no Debt line.
+    func testWeekSheetRowsSetAsideBreakdownHalves() throws {
+        let debtOnly = weekResult(baseAvailable: 32105, charges: 0, available: 32105, debtPayment: 7895)
+        XCTAssertEqual(debtOnly.setAsideDebtCents, 7895)
+        XCTAssertEqual(debtOnly.setAsideExtraSpendingCents, 0)
+        XCTAssertEqual(debtOnly.setAsideTotalCents, 7895)
+        XCTAssertEqual(debtOnly.sheetRows(baseAllowanceCents: 40000).map(\.label),
+                       ["Weekly Allowance", "Set Aside", "Spent", "Balance"])
+        let extraOnly = weekResult(baseAvailable: 32500, charges: 0, available: 32500,
+                                   setAside: 7500, allowanceOut: 0, toFund: 0, remaining: 7500)
+        XCTAssertEqual(extraOnly.setAsideDebtCents, 0)
+        XCTAssertEqual(extraOnly.setAsideExtraSpendingCents, 7500)
+        XCTAssertEqual(extraOnly.setAsideTotalCents, 7500)
     }
 
     // MARK: - Display-name resolution (phone feedback, Nov 11, 2026)
