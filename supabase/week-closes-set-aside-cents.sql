@@ -1,0 +1,23 @@
+-- week_closes.set_aside_cents (owner, Dec 9, 2026 — version-aware
+-- set-aside split, pastWeeks).
+--
+-- The week's OWN Extra Spending set-aside total, stored when the
+-- week closes so the past-weeks display reads history instead of
+-- recomputing it with today's model:
+--   - a week starting 2026-12-06 or later (closing Dec 13, 2026 or
+--     later) is additive: target + manual transfers.
+--   - a week starting earlier closed under Model B (Dec 3, 2026):
+--     max(target, transfers).
+-- The marker is the week_start date (see compute-week / week-close);
+-- the stored value is the record written at close time, so a later
+-- recompute of an old week still stores its own model, never today's.
+--
+-- NULL = not stored (the week closed before this column existed).
+-- Never 0 as a default: a stored 0 is a real $0 set-aside week.
+-- No backfill: compute-week derives the total on the fly for weeks
+-- without a stored value (snapshot + transfers, same version
+-- marker), so history reads right without touching live rows.
+-- Apply after merge with supabase_sql.py (or psql); the Edge
+-- Function changes in this PR deploy via GitHub integration.
+
+ALTER TABLE public.week_closes ADD COLUMN IF NOT EXISTS set_aside_cents integer;

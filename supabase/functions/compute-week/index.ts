@@ -279,7 +279,7 @@ Deno.serve(async (req) => {
     let closes: any[] = [];
     const closesRes = await supabase
       .from('week_closes')
-      .select('week_start, surplus_cents, outgoing_debt_cents, late_adjustment_cents, base_allowance_cents, temp_increase_cents, debt_payment_cents, created_at')
+      .select('week_start, surplus_cents, outgoing_debt_cents, late_adjustment_cents, base_allowance_cents, temp_increase_cents, debt_payment_cents, set_aside_cents, created_at')
       .eq('household_id', householdId);
     if (closesRes.error) {
       const retry = await supabase
@@ -287,7 +287,7 @@ Deno.serve(async (req) => {
         .select('week_start, surplus_cents, outgoing_debt_cents, created_at')
         .eq('household_id', householdId);
       if (retry.error) return json({ error: 'week close read failed' }, 500);
-      closes = (retry.data ?? []).map((c: any) => ({ ...c, late_adjustment_cents: 0, base_allowance_cents: null, temp_increase_cents: null, debt_payment_cents: null }));
+      closes = (retry.data ?? []).map((c: any) => ({ ...c, late_adjustment_cents: 0, base_allowance_cents: null, temp_increase_cents: null, debt_payment_cents: null, set_aside_cents: null }));
     } else {
       closes = closesRes.data ?? [];
     }
@@ -431,6 +431,70 @@ Deno.serve(async (req) => {
     const setAsideRemainingCents = setAsideOn
       ? Math.max(0, setAsideCents - setAsideCreditedCents)
       : 0;
+
+    // Version-aware set-aside TOTAL for the requested week (owner,
+    // Dec 9, 2026 — pastWeeks split): the week's OWN Extra Spending
+    // set-aside — what the Dec 9 Weekly sheet shows as the Set Aside
+    // Extra Spending part — computed with the model in force for
+    // THAT week, never today's model:
+    //   - a week starting 2026-12-06 or later (closing Dec 13, 2026
+    //     or later) is additive: target + manual transfers.
+    //   - a week starting earlier closed under Model B (Dec 3, 2026):
+    //     max(target, transfers).
+    // The marker is the week_start date, not a household or a flag,
+    // so a recompute of an old week still uses its own model. A
+    // stored value on the close row wins (week-close wrote it at
+    // close time); otherwise the total is derived here from the
+    // week's snapshot + its transfers, so weeks closed before the
+    // column existed still read right. Mode off means target 0
+    // (manual transfers still count — both models agree there).
+    // Existing fields are untouched: the sheet keeps reading
+    // weekly_set_aside_cents + allowance_to_fund_cents for the
+    // current week, and this total agrees with their sum.
+    const SET_ASIDE_ADDITIVE_FROM_WEEK = '2026-12-06';
+    let setAsideTotalCents: number;
+    if (thisClose?.set_aside_cents != null) {
+      setAsideTotalCents = Math.max(0, thisClose.set_aside_cents);
+    } else if (!thisClose) {
+      // Open week: target + moved, additive for any week starting
+      // 2026-12-06 or later; Model B max for an older open week
+      // (none can exist now, but the marker stays correct if one
+      // ever does).
+      setAsideTotalCents = weekStart >= SET_ASIDE_ADDITIVE_FROM_WEEK
+        ? setAsideCents + fundTransferCents
+        : Math.max(setAsideCents, fundTransferCents);
+    } else {
+      // Closed week, no stored total: derive it from the week's own
+      // snapshot + its transfers. The deduction above forces a
+      // closed week's target to 0 (frozen — never deducted again),
+      // but the TOTAL is history, so it reads the snapshot's real
+      // amount + mode here.
+      let totalSnap = setAsideSnap;
+      let totalMoved = fundTransferCents;
+      const totalSnapRes = await supabase
+        .from('set_aside_week_snapshots')
+        .select('set_aside_cents, mode')
+        .eq('household_id', householdId)
+        .eq('week_start', weekStart)
+        .maybeSingle();
+      if (!totalSnapRes.error && totalSnapRes.data) totalSnap = totalSnapRes.data;
+      const totalMovedRes = await supabase
+        .from('fund_ledger')
+        .select('amount_cents')
+        .eq('household_id', householdId)
+        .eq('kind', 'allowance_transfer')
+        .eq('week_start', weekStart);
+      if (!totalMovedRes.error) {
+        totalMoved = (totalMovedRes.data ?? []).reduce((s: number, r: any) => s + (r.amount_cents ?? 0), 0);
+      }
+      const totalMode = totalSnap?.mode ?? household.weekly_set_aside_mode ?? 'on';
+      const totalTarget = totalMode === 'on'
+        ? Math.max(0, totalSnap?.set_aside_cents != null ? totalSnap.set_aside_cents : (household.weekly_set_aside_cents ?? 0))
+        : 0;
+      setAsideTotalCents = weekStart >= SET_ASIDE_ADDITIVE_FROM_WEEK
+        ? totalTarget + totalMoved
+        : Math.max(totalTarget, totalMoved);
+    }
 
     // Temporary increases for the requested week (server-side).
     const { data: temps, error: tempErr } = await supabase
@@ -825,6 +889,13 @@ Deno.serve(async (req) => {
       set_aside_remaining_cents: setAsideRemainingCents,
       set_aside_credited_cents: setAsideCreditedCents,
       allowance_to_fund_cents: fundTransferCents,
+      // Version-aware set-aside total for the requested week (owner,
+      // Dec 9, 2026 — pastWeeks split): the week's own Extra Spending
+      // set-aside under its own model — additive (target + moved) for
+      // weeks starting 2026-12-06 or later, Model B max(target, moved)
+      // for earlier weeks. Agrees with the Dec 9 Weekly sheet's Set
+      // Aside Extra Spending part for the current week.
+      set_aside_total_cents: setAsideTotalCents,
       week_locked: weekLocked,
       pending_refund_excluded_cents: pendingExcluded,
       unlinked_excess_cents: unlinkedExcessCents,
