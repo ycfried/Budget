@@ -1188,6 +1188,11 @@ public struct FundsBreakdownRow: View {
 public struct FundsExpandableCard<Expanded: View>: View {
     public let title: String
     public let amountText: String
+    /// The amount's colour. Nil keeps the theme's number colour
+    /// (the default for every fund). Dec 9, 2026 (event fund
+    /// overspend): an over-cap fund passes the standard error
+    /// red here, so the face amount reads "Over by $X" in red.
+    public let amountColor: Color?
     public let isExpanded: Bool
     /// When true the face text is a loading/error status, not an
     /// amount — render it as a skeleton/static block (matching the
@@ -1247,6 +1252,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
     public init(
         title: String,
         amountText: String,
+        amountColor: Color? = nil,
         isExpanded: Bool,
         amountIsStatus: Bool = false,
         isLoading: Bool = false,
@@ -1266,6 +1272,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
     ) {
         self.title = title
         self.amountText = amountText
+        self.amountColor = amountColor
         self.isExpanded = isExpanded
         self.amountIsStatus = amountIsStatus
         self.isLoading = isLoading
@@ -1615,7 +1622,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
             } else {
                 Text(amountText)
                     .font(.system(size: 32, weight: .semibold))
-                    .foregroundStyle(theme?.number ?? DesignTokens.ink)
+                    .foregroundStyle(amountColor ?? theme?.number ?? DesignTokens.ink)
                     .lineLimit(1)
             }
         }

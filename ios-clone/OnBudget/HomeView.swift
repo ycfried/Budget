@@ -220,6 +220,92 @@ public final class HomeViewModel: ObservableObject {
         return UserDefaults.standard.integer(forKey: activeEventFundCountKey)
     }
 
+    /// The over-cap banner dismissal, per household — the
+    /// overage (in cents) each fund's banner was dismissed at
+    /// (owner, Dec 9, 2026). The banner is driven from the fund
+    /// state: it shows while a fund is over, and dismissing hides
+    /// it only until the fund goes further over. Stored as
+    /// "fund-id:overage" pairs in one UserDefaults string, so a
+    /// fund that drops back under its cap can have its dismissal
+    /// cleared (a fresh over always alerts again — see
+    /// `pruneOverCapBannerDismissals`). Client-side only, no
+    /// server change — like the late-charge banner's 7-day
+    /// expiry. The Savings fund never appears here: it is kept
+    /// out of `activeEventFunds` (its cap is the ledger, not
+    /// `amountCents`).
+    private var overCapBannerDismissedKey: String {
+        "hb-home-over-cap-banner-dismissed-\(householdId.uuidString)"
+    }
+
+    private var overCapBannerDismissed: [UUID: Int] {
+        get {
+            let raw = UserDefaults.standard.string(forKey: overCapBannerDismissedKey) ?? ""
+            var out: [UUID: Int] = [:]
+            for pair in raw.split(separator: ";") {
+                let parts = pair.split(separator: ":")
+                guard parts.count == 2, let id = UUID(uuidString: String(parts[0])), let cents = Int(parts[1]) else { continue }
+                out[id] = cents
+            }
+            return out
+        }
+        set {
+            let raw = newValue.map { "\($0.key.uuidString):\($0.value)" }.sorted().joined(separator: ";")
+            UserDefaults.standard.set(raw, forKey: overCapBannerDismissedKey)
+        }
+    }
+
+    /// The first visible active event fund that is over its cap
+    /// and whose banner should show (first in card order, so at
+    /// most one banner is on Home — like the late-charge banner,
+    /// which shows only the newest notice). Nil when no fund is
+    /// over, or every over fund is dismissed at its current
+    /// overage. The same visibility filter as the Home cards, so
+    /// a fund hidden from Home never banners there.
+    public var overCapBannerFund: (fund: EventFund, spent: Int, overspend: Int)? {
+        let visible = activeEventFunds.filter { fund in
+            !FundHomeVisibility.isEventFundHidden(fundId: fund.id, hiddenMap: appState.fundHidden)
+        }
+        let dismissed = overCapBannerDismissed
+        for fund in visible {
+            let spent = eventFundSpentCents[fund.id] ?? 0
+            let over = fund.overspendCents(spent: spent)
+            if EventFund.shouldShowOverCapBanner(overspendCents: over, dismissedOverspendCents: dismissed[fund.id]) {
+                return (fund, spent, over)
+            }
+        }
+        return nil
+    }
+
+    /// Dismiss the over-cap banner for this fund at its current
+    /// overage. The banner stays hidden until the fund goes
+    /// further over; it returns if the fund drops back under its
+    /// cap and goes over again (the dismissal is cleared on
+    /// refresh — see `pruneOverCapBannerDismissals`). The manual
+    /// `objectWillChange` send re-renders Home at once: the
+    /// dismissal lives in UserDefaults, not a @Published var.
+    public func dismissOverCapBanner(fund: EventFund, overspend: Int) {
+        var dismissed = overCapBannerDismissed
+        dismissed[fund.id] = overspend
+        overCapBannerDismissed = dismissed
+        objectWillChange.send()
+    }
+
+    /// Drop dismissals for funds that are no longer over their
+    /// cap (or no longer active): a fund back under its cap
+    /// clears its dismissal, so the next over always alerts
+    /// again instead of staying silenced by an old dismissal.
+    /// Runs on every event-funds refresh, next to the load.
+    private func pruneOverCapBannerDismissals() {
+        var dismissed = overCapBannerDismissed
+        let stale = dismissed.keys.filter { id in
+            guard let fund = activeEventFunds.first(where: { $0.id == id }) else { return true }
+            return fund.overspendCents(spent: eventFundSpentCents[id] ?? 0) == 0
+        }
+        guard !stale.isEmpty else { return }
+        for id in stale { dismissed.removeValue(forKey: id) }
+        overCapBannerDismissed = dismissed
+    }
+
     public var isAdmin: Bool { appState.isAdmin }
 
     /// The name of the event fund a row is tagged to, when it is —
@@ -894,6 +980,10 @@ public final class HomeViewModel: ObservableObject {
             }.count
             UserDefaults.standard.set(visibleCount, forKey: activeEventFundCountKey)
         }
+        // Dec 9, 2026 (over-cap banner): a fund back under its
+        // cap clears its banner dismissal, so the next over
+        // always alerts again.
+        pruneOverCapBannerDismissals()
         // The funds fetch has settled (success or failure) — the
         // skeleton gives way to the real cards (or to nothing, when
         // there is no fund). Set on every refresh, not only the
@@ -3073,9 +3163,15 @@ private struct HomeCardSkeletonBody: View {
     /// Transactions" — the same prefiltered list the Funds page
     /// button opens), instead of the Funds tab. The fund itself
     /// is still reachable from the Funds tab.
+    /// Dec 9, 2026 (owner — the Chanuka card hid a $104.08
+    /// overspend): when the fund is over its cap the headline
+    /// reads "Over by $X" in the standard error red (never
+    /// "$0.00 left"), and the progress bar turns red too — the
+    /// bar is full either way (the fraction is clamped at 1),
+    /// so the colour is what says the fund is over.
     private func eventFundCard(_ fund: EventFund) -> some View {
         let spent = viewModel.eventFundSpentCents[fund.id] ?? 0
-        let left = fund.leftCents(spent: spent)
+        let headline = fund.cardHeadline(spent: spent)
         let fraction = fund.amountCents > 0
             ? min(1, max(0, Double(spent) / Double(fund.amountCents)))
             : 0
@@ -3096,10 +3192,10 @@ private struct HomeCardSkeletonBody: View {
                         .foregroundStyle(Color(hex: "#c3cad2"))
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(MoneyFormat.formatCents(left))
+                    Text(headline.amountText)
                         .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(StatCardTheme.spending.number)
-                    Text("left of \(MoneyFormat.formatCents(fund.amountCents))")
+                        .foregroundStyle(headline.isOver ? DesignTokens.errorText : StatCardTheme.spending.number)
+                    Text(headline.suffix)
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
                 }
@@ -3109,13 +3205,16 @@ private struct HomeCardSkeletonBody: View {
                     .lineLimit(1)
                 // Progress: the spent fraction of the cap, a thin
                 // bar in the Spending deep blue on the light track
-                // (both adapt to Dark Mode).
+                // (both adapt to Dark Mode). Dec 9, 2026: over
+                // the cap the bar turns the standard error red —
+                // it is full either way, so the colour is what
+                // says the fund is over.
                 GeometryReader { geo in
                     RoundedRectangle(cornerRadius: 3)
                         .fill(DesignTokens.track)
                         .overlay(alignment: .leading) {
                             RoundedRectangle(cornerRadius: 3)
-                                .fill(StatCardTheme.spending.number)
+                                .fill(headline.isOver ? DesignTokens.errorText : StatCardTheme.spending.number)
                                 .frame(width: geo.size.width * fraction)
                         }
                 }
@@ -3130,7 +3229,7 @@ private struct HomeCardSkeletonBody: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .fundCardShadow()
         .accessibilityIdentifier("home.event-fund-\(fund.id.uuidString)")
-        .accessibilityLabel("\(fund.name), \(MoneyFormat.formatCents(left)) left of \(MoneyFormat.formatCents(fund.amountCents)), spent \(MoneyFormat.formatCents(spent)), \(fund.durationLabel), show transactions")
+        .accessibilityLabel("\(fund.name), \(headline.amountText) \(headline.suffix), spent \(MoneyFormat.formatCents(spent)), \(fund.durationLabel), show transactions")
     }
 
     /// The loading skeleton for one Home Spending fund card —
@@ -3877,6 +3976,69 @@ private struct HomeCardSkeletonBody: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 12)
                         .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            // Dec 9, 2026 (owner — the Chanuka card hid a $104.08
+            // overspend, and "there's no indication on it that
+            // I'm in the negatives"): when an event fund is over
+            // its cap, Home says so out loud at the top, naming
+            // the fund and the overage. Error-red style (unlike
+            // the late-charge banner's info blue): the fund IS in
+            // the negatives. Tap opens the fund's transactions
+            // (the same action as tapping its card); X dismisses
+            // the banner at the current overage — it returns only
+            // if the fund goes further over, or goes under and
+            // over again. Driven from the fund state, so it shows
+            // while a fund is over and can never be missed the
+            // way a one-time tagging alert could. At most one
+            // banner (the first over fund in card order);
+            // dismissing it reveals the next over fund, if any.
+            // The outer stack is centre-aligned, so the X and the
+            // chevron sit on the same line (the late-charge
+            // banner's top-aligned X is a separate Dec 9 fix).
+            if let over = viewModel.overCapBannerFund {
+                HStack(alignment: .center, spacing: 8) {
+                    Button {
+                        appState.showFundTransactions(.eventFund(id: over.fund.id, name: over.fund.name))
+                    } label: {
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(over.fund.overCapBannerTitle(spent: over.spent))
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.errorText)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(over.fund.overCapBannerDetail(spent: over.spent))
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(DesignTokens.ink)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(DesignTokens.muted)
+                                .frame(width: 28, height: 28)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(over.fund.overCapBannerTitle(spent: over.spent)). \(over.fund.overCapBannerDetail(spent: over.spent)). Tap to view the fund's transactions.")
+                    Button {
+                        viewModel.dismissOverCapBanner(fund: over.fund, overspend: over.overspend)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss this notice.")
+                }
+                .padding(12)
+                .background(DesignTokens.errorBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(DesignTokens.errorBorder, lineWidth: 1)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
