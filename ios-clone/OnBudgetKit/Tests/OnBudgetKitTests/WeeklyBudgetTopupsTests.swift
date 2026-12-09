@@ -108,13 +108,12 @@ final class WeeklyBudgetTopupsTests: XCTestCase {
 
     // MARK: - 4. Row arithmetic: Base + Top Ups + TempDelta − Debt Payment == Total
 
-    /// The FundsView Spending Total for a week: the same figure as
-    /// `FundsViewModel.currentWeekTotalCents` /
-    /// `FundsView.spendingTotalCents` (`baseAvailableCents +
-    /// tempCents`). `baseAvailable` is the effective total B less
-    /// the week's debt payment P (engine.mjs: `baseAvailable = B -
-    /// debtPayment`); for override weeks the server reports
-    /// `temp_cents` 0.
+    /// The week's Total for a week: the same figure as
+    /// `FundsViewModel.currentWeekTotalCents`
+    /// (`baseAvailableCents + tempCents`). `baseAvailable` is the
+    /// effective total B less the week's debt payment P
+    /// (engine.mjs: `baseAvailable = B - debtPayment`); for
+    /// override weeks the server reports `temp_cents` 0.
     private func weekResult(
         baseAvailable: Int, temp: Int = 0, override: Int? = nil,
         debtPayment: Int? = nil
@@ -127,9 +126,12 @@ final class WeeklyBudgetTopupsTests: XCTestCase {
         )
     }
 
-    /// The breakdown rows as the Funds Spending card renders them
-    /// (build 43, item 21): Base + Top Ups (always) + TempDelta
-    /// (only when non-nil) − Debt Payment (only when > 0).
+    /// The OLD reconciliation arithmetic (build 43, item 21):
+    /// Base + Top Ups (always) + TempDelta (only when non-nil)
+    /// − Debt Payment (only when > 0). The Funds Spending card
+    /// no longer renders these rows (owner, Dec 9, 2026 — it
+    /// renders the six-row model from `WeekResult.sheetRows`),
+    /// but the identity still pins `temporaryDeltaCents`.
     private func breakdownSum(
         week: WeekResult, base: Int, topUps: Int
     ) -> Int {

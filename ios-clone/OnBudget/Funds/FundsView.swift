@@ -292,6 +292,11 @@ public struct FundsView: View {
     /// item 29): the ONE entry point for the one-time top-up
     /// and the temporary total on the Spending card.
     @State private var showAdjustWeeklyBudget = false
+    /// The ⓘ beside the Spending breakdown's Set Aside row (owner,
+    /// Dec 9, 2026): the row is tappable, and the ⓘ signals it —
+    /// tapping the row or the icon opens the same breakdown popup
+    /// as the Weekly Allowance sheet.
+    @State private var showingSetAsideInfo = false
     /// iPad content width (build 36): the tabs read as a centered
     /// 900pt column on the regular size class.
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -1172,114 +1177,70 @@ public struct FundsView: View {
                 // face shows the static grey block and the detail
                 // carries the error box.
                 FundsErrorBox(error)
-            } else if let base = viewModel.baseAllowanceCents {
+            } else if viewModel.baseAllowanceCents != nil {
                 // Build 36 (owner, Nov 16, 2026): the expanded
                 // detail felt cramped — the breakdown rows sit 12pt
                 // apart (was 8) and the blocks 16pt apart (was 12),
                 // so the rows and the buttons breathe. Same
                 // treatment on all four fund cards.
                 VStack(alignment: .leading, spacing: 20) {
+                    // Dec 9, 2026 — Funds six-row alignment
+                    // (owner): the SAME six rows as the Weekly
+                    // Allowance sheet, from the SAME
+                    // `WeekResult.sheetRows` — so the two can never
+                    // disagree again. The old reconciliation (Base
+                    // / Top Ups / Temporary / Returned / Less Debt
+                    // / Set Aside / From Allowance / Total) listed
+                    // every action as its own line; the sheet
+                    // replaced it with fixed NET rows, and this
+                    // card now reads the same way. Top-ups are
+                    // inside the override the sheet rows read, so
+                    // they live in Added Allowance (or baked into
+                    // the Weekly Allowance when the delta is
+                    // negative) — no separate Top Ups line. The
+                    // Set Aside split lives in the ⓘ popup, not
+                    // under the row — the same as the sheet.
                     VStack(alignment: .leading, spacing: 12) {
-                        FundsBreakdownRow("Base", value: MoneyFormat.formatCents(base))
-                        // Build 43, item 21 (owner, Nov 17, 2026):
-                        // the "Top Ups" line — the total of one-time
-                        // top-ups added to the current week via
-                        // "Top Up Budget". Shown ALWAYS, even $0.00:
-                        // the owner wants Base + Top Ups = Total to
-                        // read explicitly, not Base and Total
-                        // repeating the same number. Until
-                        // supabase/weekly-budget-topups.sql is
-                        // applied live this reads $0.00.
-                        FundsBreakdownRow("Top Ups", value: MoneyFormat.formatCents(viewModel.topUpsCents))
-                        // Dec 5, 2026 — audit P2: a
-                        // temp_increases-only week had no Temporary
-                        // row, so the rows understated the Total by
-                        // the temp. The override delta covers
-                        // override weeks; a plain temp week reads
-                        // debtWeek.tempCents (0 in override weeks by
-                        // server construction, so no double-count) —
-                        // the same fallback WeekResult.sheetRows uses.
-                        let temporaryDelta: Int? = {
-                            if let delta = viewModel.temporaryAllowanceDeltaCents { return delta }
-                            if let temp = viewModel.debtWeek?.tempCents, temp != 0 { return temp }
-                            return nil
-                        }()
-                        if let delta = temporaryDelta {
-                            FundsBreakdownRow(
-                                delta > 0 ? "Temporary Increase" : "Temporary Decrease",
-                                value: "\(delta > 0 ? "+" : "−")\(MoneyFormat.formatCents(abs(delta)))"
-                            )
-                        }
-                        // Fund returns (owner, Dec 6, 2026 — Take
-                        // Money Out destination choice, PR #161):
-                        // money returned from the Extra Spending
-                        // fund to Spending this week — its own
-                        // addition row, mirroring
-                        // WeekResult.sheetRows, so the rows add up
-                        // to the Total below (base + temp + returns
-                        // − deductions). Never folded into the base
-                        // or the temp.
-                        if let returns = viewModel.debtWeek?.fundReturnsCents, returns > 0 {
-                            FundsBreakdownRow(
-                                "Returned from \(FundSectionID.fund.displayName(customNames: appState.fundNames))",
-                                value: "+\(MoneyFormat.formatCents(returns))"
-                            )
-                        }
-                        if let payment = viewModel.debtWeek?.debtPaymentCents, payment > 0 {
-                            FundsBreakdownRow("Less \(FundSectionID.debt.displayName(customNames: appState.fundNames)) Payment", value: "−\(MoneyFormat.formatCents(payment))")
-                        }
-                        // Weekly set-aside, additive (owner, Dec 7,
-                        // 2026 — reversal of Model B, PR #164; owner,
-                        // Dec 8, 2026 — the $75 row is confusing;
-                        // FD-A2, mirroring WeekResult.sheetRows):
-                        // the Total is already net of the set-aside
-                        // AND of the allowance outflows (compute-week
-                        // deducts both from baseAvailable), so the
-                        // rows must show the same split or they do
-                        // not add up to it. The Set Aside row is the
-                        // total deduction target + moved — the target
-                        // in the common case plus the manual moves —
-                        // with the split noted INSIDE it, never a
-                        // second deduction; the From Allowance row
-                        // shows only the manual debt payments
-                        // (allowanceOut − transfers). Mode OFF reads
-                        // target 0, so the moves are plain From
-                        // Allowance outflows. The old-server fallback
-                        // (no transfers figure) is the Model A rows:
-                        // stored target + the whole allowance-out.
-                        if let week = viewModel.debtWeek {
-                            if let transfers = week.allowanceToFundCents, week.weeklySetAsideCents > 0 {
-                                let moved = min(max(transfers, 0), week.allowanceOutCents)
-                                // Additive (owner, Dec 7, 2026 — PR
-                                // #164; owner, Dec 8, 2026): the
-                                // manual moves are ADDITIONAL to the
-                                // target, so the deduction is target
-                                // + moved — mirroring
-                                // WeekResult.sheetRows, so the two
-                                // never disagree.
-                                let deduction = week.weeklySetAsideCents + moved
-                                FundsBreakdownRow(
-                                    "Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))",
-                                    value: "−\(MoneyFormat.formatCents(deduction))",
-                                    detail: moved > 0 ? "\(MoneyFormat.formatCents(week.weeklySetAsideCents)) weekly target + \(MoneyFormat.formatCents(moved)) moved by hand" : nil
-                                )
-                                let debtManual = week.allowanceOutCents - moved
-                                if debtManual > 0 {
-                                    FundsBreakdownRow("From Allowance", value: "−\(MoneyFormat.formatCents(debtManual))")
+                        ForEach(spendingBreakdownRows.indices, id: \.self) { index in
+                            let row = spendingBreakdownRows[index]
+                            // Owner, Dec 9, 2026: the ⓘ belongs to
+                            // the "Set Aside" row — it is the
+                            // tappable one, and the icon signals it.
+                            // The ⓘ sits right after the label on
+                            // the left, not after the amount — the
+                            // same rule as the Weekly sheet. The
+                            // whole row is tappable too.
+                            if row.label == "Set Aside", setAsideInfoMessage != nil {
+                                HStack {
+                                    HStack(spacing: 4) {
+                                        Text(row.label)
+                                            .font(.system(size: 15))
+                                            .foregroundStyle(DesignTokens.muted)
+                                        Button { showingSetAsideInfo = true } label: {
+                                            Image(systemName: "info.circle")
+                                                .font(.system(size: 16, weight: .semibold))
+                                                .foregroundStyle(DesignTokens.primary)
+                                                .hitArea44()
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("What was set aside")
+                                    }
+                                    Spacer()
+                                    Text(row.value)
+                                        .font(.system(size: 15, weight: .semibold))
                                 }
+                                .contentShape(Rectangle())
+                                .onTapGesture { showingSetAsideInfo = true }
                             } else {
-                                if week.weeklySetAsideCents > 0 {
-                                    FundsBreakdownRow("Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))", value: "−\(MoneyFormat.formatCents(week.weeklySetAsideCents))")
-                                }
-                                if week.allowanceOutCents > 0 {
-                                    FundsBreakdownRow("From Allowance", value: "−\(MoneyFormat.formatCents(week.allowanceOutCents))")
-                                }
+                                FundsBreakdownRow(row.label, value: row.value, detail: row.detail)
                             }
-                        } else if let setAside = viewModel.weeklySetAsideCents, setAside > 0 {
-                            FundsBreakdownRow("Set Aside for \(FundSectionID.fund.displayName(customNames: appState.fundNames))", value: "−\(MoneyFormat.formatCents(setAside))")
                         }
-                        if let total = spendingTotalCents {
-                            FundsBreakdownRow("Total", value: MoneyFormat.formatCents(total))
+                    }
+                    .alert("Set Aside", isPresented: $showingSetAsideInfo) {
+                        Button("OK") {}
+                    } message: {
+                        if let message = setAsideInfoMessage {
+                            Text(message)
                         }
                     }
                     Divider()
@@ -1355,21 +1316,59 @@ public struct FundsView: View {
         viewModel.debtWeek?.availableCents
     }
 
-    /// This week's TOTAL allowance for the breakdown row only:
-    /// the week's base available (base less this week's debt
-    /// payment) plus any temporary amount, plus any money returned
-    /// from the Extra Spending fund to Spending this week (owner,
-    /// Dec 6, 2026 — the return is already inside compute-week's
-    /// Available, so the Total must carry it or the rows above
-    /// would not add up to it) — the same figure the face used
-    /// to show, and the same figure as the Home hero's effective
-    /// allowance. Falls back to the stored base while the week's
-    /// figures are still loading.
-    private var spendingTotalCents: Int? {
-        if let week = viewModel.debtWeek {
-            return week.baseAvailableCents + week.tempCents + week.fundReturnsCents
+    /// The Spending breakdown's rows (owner, Dec 9, 2026 — Funds
+    /// six-row alignment): the SAME six rows as the Weekly
+    /// Allowance sheet, from the SAME `WeekResult.sheetRows` —
+    /// so the two can never disagree again. Deduction rows print
+    /// with a leading minus (audit H-P2-2) so Weekly Allowance
+    /// − Spent = Balance adds up on sight; the model cents stay
+    /// positive. Purchases is a count, not money — same row
+    /// shape, no dollar sign (owner, Nov 14, 2026). Empty while
+    /// the week's figures are unknown.
+    private var spendingBreakdownRows: [(label: String, value: String, detail: String?)] {
+        guard let week = viewModel.debtWeek else { return [] }
+        return FundsSpendingRows.rows(
+            week: week,
+            baseAllowanceCents: viewModel.baseAllowanceCents,
+            purchases: viewModel.purchasesThisWeek
+        )
+    }
+
+    /// The ⓘ beside the Set Aside row (owner, Dec 9, 2026): the
+    /// same breakdown popup as the Weekly Allowance sheet — same
+    /// wording, same figures, from the same WeekResult
+    /// properties — so the two can never disagree. The
+    /// explanation names only the destinations that actually
+    /// took money, so a debt-free week never claims money went
+    /// to debt. Nil when nothing was set aside: nothing new to
+    /// explain, so no icon at all.
+    private var setAsideInfoMessage: String? {
+        guard let week = viewModel.debtWeek, week.setAsideTotalCents > 0 else { return nil }
+        let fundName = FundSectionID.fund.displayName(customNames: appState.fundNames)
+        let debt = week.setAsideDebtCents
+        let extra = week.setAsideExtraSpendingCents
+        let explanation: String
+        if debt > 0, extra > 0 {
+            explanation = "Money that left your allowance at the start of this week, to pay down your debt and to fund \(fundName). It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
+        } else if debt > 0 {
+            explanation = "Money that left your allowance at the start of this week to pay down your debt. It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
+        } else {
+            explanation = "Money that left your allowance at the start of this week to fund \(fundName). It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
         }
-        return viewModel.baseAllowanceCents
+        var lines = [explanation, ""]
+        if debt > 0 {
+            lines.append("Debt Payment: \(MoneyFormat.formatCents(debt))")
+        }
+        if extra > 0 {
+            let moved = week.setAsideMovedCents
+            if moved > 0 {
+                lines.append("Extra Spending: \(MoneyFormat.formatCents(extra)) (\(MoneyFormat.formatCents(week.weeklySetAsideCents)) weekly target + \(MoneyFormat.formatCents(moved)) moved by hand)")
+            } else {
+                lines.append("Extra Spending: \(MoneyFormat.formatCents(extra))")
+            }
+        }
+        lines.append("Total set aside: \(MoneyFormat.formatCents(week.setAsideTotalCents))")
+        return lines.joined(separator: "\n")
     }
 
     private var spendingFaceText: String {
@@ -3515,6 +3514,30 @@ enum CalculatorBankTotal {
     /// everywhere).
     static func weeklyCents(weeklyAllowanceCents: Int, monthlyExpensesCents: Int) -> Int {
         weeklyAllowanceCents + Int((Double(monthlyExpensesCents) * 12.0 / 52.0).rounded())
+    }
+}
+
+/// The Spending breakdown's rows, as pure data (owner, Dec 9,
+/// 2026 — Funds six-row alignment): the SAME six rows as the
+/// Weekly Allowance sheet, from the SAME `WeekResult.sheetRows`
+/// — so the two can never disagree again. Deduction rows print
+/// with a leading minus (audit H-P2-2) so Weekly Allowance
+/// − Spent = Balance adds up on sight; the model cents stay
+/// positive. Purchases is a count, not money — same row shape,
+/// no dollar sign (owner, Nov 14, 2026). Pure math, no view
+/// state — pinned by FundsSpendingBreakdownTests with the
+/// owner's live figures.
+enum FundsSpendingRows {
+    static func rows(
+        week: WeekResult, baseAllowanceCents: Int?, purchases: Int?
+    ) -> [(label: String, value: String, detail: String?)] {
+        var rows = week.sheetRows(baseAllowanceCents: baseAllowanceCents).map { row in
+            (label: row.label, value: MoneyFormat.string(cents: row.isDeduction ? -row.cents : row.cents), detail: row.detail)
+        }
+        if let purchases {
+            rows.append((label: "Purchases", value: String(purchases), detail: nil))
+        }
+        return rows
     }
 }
 

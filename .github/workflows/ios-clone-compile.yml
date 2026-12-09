@@ -89,7 +89,12 @@ jobs:
       # rides it too — the direct-to-sign-in + return-to-tab tests
       # pin the fix, and they are pure logic (state transitions,
       # no network, no UI), so the added slot time is minimal.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests and SessionExpiredRoutingTests
+      # Funds six-row alignment, Dec 9, 2026:
+      # FundsSpendingBreakdownTests rides it too — the six-row
+      # breakdown + Purchases-count tests pin the fix, and they
+      # are pure logic (no network, no UI), so the added slot
+      # time is minimal.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests and FundsSpendingBreakdownTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -105,4 +110,5 @@ jobs:
             -only-testing:OnBudgetTests/MerchantListSkeletonTests \
             -only-testing:OnBudgetTests/CalculatorBankTotalTests \
             -only-testing:OnBudgetTests/SessionExpiredRoutingTests \
+            -only-testing:OnBudgetTests/FundsSpendingBreakdownTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
