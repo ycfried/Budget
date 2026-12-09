@@ -127,6 +127,7 @@ struct MerchantListView: View {
     let context: SettingsContext
     @ObservedObject var toast: ToastState
     let onBack: () -> Void
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @StateObject private var viewModel: MerchantListViewModel
     @State private var editorViewModel: MerchantEditorViewModel?
@@ -328,11 +329,34 @@ struct MerchantListView: View {
         .accessibilityLabel("\(TransactionFormatting.displayMerchant(entry.displayName))\(entry.scopeLabel.map { " \($0)" } ?? ""), \(entry.detailLine)")
     }
 
+    /// Skeleton rows while the list loads (owner, Dec 9, 2026 —
+    /// six rows left a large empty area below: the live household
+    /// has 40+ merchants). A FULL page on first load — ten fills
+    /// the viewport on iPhone, sixteen on iPad — the same fix as
+    /// the Transactions list (build 47) and Home's Recent list.
+    /// On a reload the previous entries are still in memory, so
+    /// the skeleton mirrors that count instead, and never shrinks
+    /// below the list it is about to replace.
+    private var skeletonRowCount: Int {
+        Self.skeletonRowCount(
+            previousEntryCount: viewModel.entries.count,
+            isRegularWidth: horizontalSizeClass == .regular)
+    }
+
+    /// Pure skeleton-row rule, unit-tested in
+    /// `MerchantListSkeletonTests`: the screen-fill floor (ten on
+    /// iPhone, sixteen on iPad) or the previous entry count,
+    /// whichever is larger — so the skeleton fills the visible
+    /// page on first load and matches the loaded list on a reload.
+    static func skeletonRowCount(previousEntryCount: Int, isRegularWidth: Bool) -> Int {
+        max(isRegularWidth ? 16 : 10, previousEntryCount)
+    }
+
     /// Skeleton mirroring the list while it loads (the standing
     /// rule: skeletons mirror the loaded page).
     private var merchantSkeleton: some View {
         VStack(spacing: 0) {
-            ForEach(0..<6, id: \.self) { index in
+            ForEach(0..<skeletonRowCount, id: \.self) { index in
                 HStack(spacing: 12) {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(DesignTokens.skeleton)
@@ -349,7 +373,7 @@ struct MerchantListView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                if index < 5 {
+                if index < skeletonRowCount - 1 {
                     Divider()
                         .padding(.leading, 52)
                 }
