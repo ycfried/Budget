@@ -10,7 +10,6 @@ name: OnBudget iOS clone compile check (testflight branch)
 # device, no signing, no tests run here beyond the kit's own unit
 # tests) and runs the project validator. It never uploads anything.
 on:
-  workflow_dispatch:
   push:
     branches: [ios-clone-testflight]
     paths:
