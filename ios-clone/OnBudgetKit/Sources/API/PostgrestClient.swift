@@ -1457,6 +1457,20 @@ public struct PostgrestClient {
         ))
     }
 
+    /// Refund destination decisions (owner, Dec 9, 2026 — refund
+    /// choose-category): where each dismissed refund's money went.
+    /// Newest first — the Review page lists them read-only in the
+    /// Decided tab (decisions are final). Members-read, like the
+    /// split decisions.
+    public func refundDestinationDecisions(householdId: UUID) async throws -> [RefundDestinationDecision] {
+        try await fetch(PostgrestQuery(
+            table: "refund_destination_decisions",
+            columns: "id,household_id,refund_id,destination,fund_id,decided_by,decided_at",
+            filters: [.householdId(householdId)],
+            orders: [PostgrestOrder("decided_at", ascending: false), PostgrestOrder("created_at", ascending: false)]
+        ))
+    }
+
     /// Merchant aliases (live.js:2068).
     public func merchantAliases(householdId: UUID) async throws -> [MerchantAlias] {
         try await fetch(PostgrestQuery(

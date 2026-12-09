@@ -200,6 +200,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             guard let linked = linkedRefunds.first(where: { $0.refund.id == refund.id }) else { return false }
             await unlinkLinkedRefund(linked, confirmClosedWeek: true)
             return true
+        case .decideRefundDestination(let refund, let destination, let fundId):
+            await decideRefundDestination(refund: refund, destination: destination, fundId: fundId, confirmClosedWeek: true)
+            return true
         case .resolveDuplicate(let candidate, let action):
             await resolveDuplicate(candidate, action: action, confirmClosedWeek: true)
             return true
@@ -318,6 +321,31 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     @Published public var decidedSplitRefundReview: [SplitRefundReviewItem] = []
     @Published public var decidedSplitRefundReviewTransactions: [UUID: Transaction] = [:]
     @Published public var decidedSplitRefundReviewError: String?
+    /// Decided refund destinations (owner, Dec 9, 2026 — refund
+    /// choose-category): where each dismissed refund's money went,
+    /// newest first, listed read-only in the Decided tab. They do
+    /// NOT count toward the Review badge or the all-clear — they
+    /// are already dealt with, like Decided Split Refunds.
+    @Published public var decidedRefundDestinations: [RefundDestinationDecision] = []
+    @Published public var decidedRefundDestinationTransactions: [UUID: Transaction] = [:]
+    @Published public var decidedRefundDestinationError: String?
+    /// Refund ids decided to a fund other than Spending — the money
+    /// left Spending and must not net against week charges (the
+    /// server excludes them from the unlinked walk; the app
+    /// excludes them from spending netting via
+    /// `nonSpendingRefundIds`).
+    public var nonSpendingDecidedRefundIds: Set<UUID> {
+        Set(decidedRefundDestinations.filter { $0.isNonSpending }.map { $0.refundId })
+    }
+    /// Tzedaka Available credit from refunds decided to Tzedaka
+    /// (owner, Dec 9, 2026): the money went back to Tzedaka, so it
+    /// increases what is left to give. Read from the decided rows
+    /// and their refund amounts.
+    public var refundTzedakaCreditCents: Int {
+        decidedRefundDestinations.filter { $0.destination == .tzedaka }.reduce(0) {
+            $0 + abs(decidedRefundDestinationTransactions[$1.refundId]?.amountCents ?? 0)
+        }
+    }
     /// Decided P2P payments (owner, Nov 30, 2026 — Decided
     /// Payments): the answers already given, newest first, each
     /// changeable from the Review page. These do NOT count toward
@@ -816,6 +844,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             linkedRefunds = []
             pendingSplitRefundReview = []; splitRefundReviewTransactions = [:]
             decidedSplitRefundReview = []; decidedSplitRefundReviewTransactions = [:]
+            decidedRefundDestinations = []; decidedRefundDestinationTransactions = [:]
             return
         }
         async let restorationsLoad: Void = loadRestorations()
@@ -829,6 +858,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         async let resolvedConflictsLoad: Void = loadResolvedRuleConflicts()
         async let splitRefundLoad: Void = loadSplitRefundReview()
         async let decidedSplitRefundLoad: Void = loadDecidedSplitRefundReview()
+        async let decidedRefundDestinationLoad: Void = loadDecidedRefundDestinations()
         // Split parts (audit, Dec 1, 2026): the Split Refunds cards
         // read `splitParts` for their "split $X Tzedaka · $Y
         // Spending" line, and this refresh is the Review page's
@@ -848,6 +878,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         await resolvedConflictsLoad
         await splitRefundLoad
         await decidedSplitRefundLoad
+        await decidedRefundDestinationLoad
         await splitsLoad
     }
 
@@ -1166,6 +1197,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // than failing the charity summary.
             var decidedTzedakaGivenCents = 0
             var decidedTzedakaPendingCents = 0
+            // Refund destination credit (owner, Dec 9, 2026):
+            // a dismissed refund decided to Tzedaka puts the money
+            // back — it increases Available. Same best-effort
+            // fetch as the split decisions above (this load races
+            // the review load, so it reads the decisions itself).
+            var refundTzedakaCreditCents = 0
             do {
                 let decided = try await context.client.postgrest.decidedSplitRefundReviewItems(householdId: context.householdId)
                 let byId = Dictionary(uniqueKeysWithValues: allTransactions.map { ($0.id, $0) })
@@ -1187,6 +1224,17 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 decidedTzedakaGivenCents = 0
                 decidedTzedakaPendingCents = 0
             }
+            do {
+                let decisions = try await context.client.postgrest.refundDestinationDecisions(householdId: context.householdId)
+                let byId = Dictionary(uniqueKeysWithValues: allTransactions.map { ($0.id, $0) })
+                for decision in decisions where decision.destination == .tzedaka {
+                    guard let refund = byId[decision.refundId],
+                          !refund.isInTrash, refund.state != .reversed else { continue }
+                    refundTzedakaCreditCents += abs(refund.amountCents)
+                }
+            } catch {
+                refundTzedakaCreditCents = 0
+            }
             // Given counts only verified gifts; pending gifts count once
             // they post (live.js:3814-3820) — but they come off
             // Available immediately (owner, Nov 22, 2026 — build 60):
@@ -1199,7 +1247,8 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 givenCents: givenAmounts.reduce(0, +) + cashGiftRows.reduce(0) { $0 + $1.amountCents } + splitTotals.givenCents - decidedTzedakaGivenCents,
                 pendingGiftCents: charityRows.filter { $0.state == .provisional }.reduce(0) { $0 + $1.amountCents } + splitTotals.pendingCents - decidedTzedakaPendingCents,
                 defaultRateBp: defaultRate,
-                cashGiftCents: cashGiftRows.reduce(0) { $0 + $1.amountCents }
+                cashGiftCents: cashGiftRows.reduce(0) { $0 + $1.amountCents },
+                refundCreditCents: refundTzedakaCreditCents
             )
             charityCashGifts = cashGiftRows
             charitySettings = settingsValue
@@ -1399,6 +1448,36 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         }
     }
 
+    /// Decided refund destinations (owner, Dec 9, 2026 — refund
+    /// choose-category): where each dismissed refund's money went,
+    /// newest first, listed read-only — same shape as the decided
+    /// split load above. A failed load clears them (the Decided
+    /// tab shows an error, never stale rows).
+    private func loadDecidedRefundDestinations() async {
+        do {
+            let items = try await context.client.postgrest.refundDestinationDecisions(householdId: context.householdId)
+            decidedRefundDestinations = items
+            decidedRefundDestinationError = nil
+            let ids = Array(Set(items.map { $0.refundId }))
+            if !ids.isEmpty {
+                let rows: [Transaction] = try await context.client.postgrest.fetch(
+                    PostgrestQuery(
+                        table: "transactions",
+                        columns: "*",
+                        filters: [.in("id", ids.map { $0.uuidString })]
+                    )
+                )
+                decidedRefundDestinationTransactions = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+            } else {
+                decidedRefundDestinationTransactions = [:]
+            }
+        } catch {
+            decidedRefundDestinations = []
+            decidedRefundDestinationTransactions = [:]
+            decidedRefundDestinationError = "Could not load decided refund destinations. Try again."
+        }
+    }
+
     /// Answer one split refund via `decide_split_refund_review`:
     /// which part the refund comes off — Spending or Tzedaka.
     /// Optimistic, like resolveP2PReview: the card leaves the
@@ -1446,9 +1525,16 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
 
     private func loadRefundSuggestions() async {
         do {
+            // Dec 9, 2026 — refund choose-category: a decided
+            // refund leaves the Pending tab — its destination is
+            // final and it lives in the Decided tab now. The
+            // decisions load in loadReviewCore runs before this
+            // in both call paths (loadReview, refreshReview).
+            let decidedRefundIds = Set(decidedRefundDestinations.map { $0.refundId })
             let refunds = allTransactions.filter {
                 $0.kind == .refund && $0.originalPurchaseId == nil && !$0.excluded
                     && $0.state != .excluded && $0.state != .reversed
+                    && !decidedRefundIds.contains($0.id)
             }
             hasUnlinkedRefunds = !refunds.isEmpty
             let purchases = allTransactions.filter {
@@ -3756,41 +3842,83 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         }
     }
 
-    /// Leave a refund unlinked on purpose: dismiss every candidate
-    /// and picker pair for it, so it stops being suggested and
-    /// leaves the list at once. The refund itself is untouched —
-    /// it still nets against the week it is dated in, so leaving it
-    /// unlinked loses nothing. The safe choice when several
-    /// identical purchases match and the app cannot tell them apart.
-    /// A wrongly left-unlinked refund can still be hand-linked from
-    /// Actions → Link to Purchase.
-    public func leaveRefundUnlinked(_ group: RefundSuggestionGroup) async {
-        await guarded("leave-unlinked-\(group.refund.id.uuidString)", title: "Could Not Leave Unlinked") {
-            for suggestion in group.candidates {
-                try await context.client.rpcs.dismissRefundLinkSuggestion(
-                    pRefundId: suggestion.refund.id,
-                    pPurchaseId: suggestion.purchase.id
+    /// Decide where a dismissed refund's money goes (owner, Dec 9,
+    /// 2026 — refund choose-category): the user picks one of all
+    /// funds on the account. Spending keeps the refund netting
+    /// against week charges as today; every other destination moves
+    /// the money there and stops it netting, so it cannot count
+    /// twice. The decision is final, like a split-refund decision.
+    /// Optimistic, like resolveSplitRefundReview: the card leaves
+    /// the pending list and the success toast shows at once, the
+    /// RPC runs in the background, and the refresh follows it;
+    /// only a failure brings the card back with the error.
+    public func decideRefundDestination(refund: Transaction, destination: RefundDestination, fundId: UUID? = nil, confirmClosedWeek: Bool = false) async {
+        // Closed-week guard (owner, Dec 3, 2026 — v1): the server
+        // guards the refund's dated week; the client pre-checks it
+        // before the optimistic remove, like linkRefund.
+        if !confirmClosedWeek, let closed = await closedWeekFor(refund) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .decideRefundDestination(refund: refund, destination: destination, fundId: fundId))
+            return
+        }
+        guard let groupIndex = refundSuggestions.firstIndex(where: { $0.refund.id == refund.id }) else { return }
+        let group = refundSuggestions[groupIndex]
+        refundSuggestions.remove(at: groupIndex)
+        // The answer shows in Decided Refund Destinations at once
+        // (top of the list), and the refresh that follows replaces
+        // it with the server row.
+        let decided = RefundDestinationDecision(
+            id: UUID(), householdId: context.householdId, refundId: refund.id,
+            destination: destination, fundId: fundId, decidedBy: nil,
+            decidedAt: ISO8601DateFormatter().string(from: Date())
+        )
+        decidedRefundDestinations.insert(decided, at: 0)
+        decidedRefundDestinationTransactions[refund.id] = refund
+        let destinationLabel: String = {
+            if destination == .eventFund, let fundId, let fund = activeEventFunds.first(where: { $0.id == fundId }) {
+                return fund.name
+            }
+            return destination.label
+        }()
+        succeed("Refund goes to \(destinationLabel).")
+        do {
+            let applied = try await runGuardedRPC(refund, mutation: .decideRefundDestination(refund: refund, destination: destination, fundId: fundId)) {
+                _ = try await context.client.rpcs.decideRefundDestination(
+                    pRefundId: refund.id,
+                    pDestination: destination,
+                    pFundId: fundId,
+                    pConfirmClosedWeek: confirmClosedWeek
                 )
             }
-            // Dec 6, 2026 — the picker path: a refund with no exact
-            // match has no candidates, only picker charges, so the
-            // loop above dismisses nothing and the card would stay
-            // after the refresh. Dismiss each picker pair too, so
-            // the group is gone and the refund stays unlinked.
-            for purchase in group.pickerCandidates {
-                try await context.client.rpcs.dismissRefundLinkSuggestion(
-                    pRefundId: group.refund.id,
-                    pPurchaseId: purchase.id
-                )
+            guard applied else {
+                // Backstop offered the closed-week confirm; the
+                // decision did not apply, so the card comes back.
+                refundSuggestions.insert(group, at: min(groupIndex, refundSuggestions.count))
+                decidedRefundDestinations.removeAll { $0.refundId == refund.id }
+                decidedRefundDestinationTransactions.removeValue(forKey: refund.id)
+                return
             }
-            // Dec 7, 2026 — the card leaves the list at once: the
-            // button sat greyed through the refresh while the refund
-            // was still listed, reading as dead after the "Left
-            // unlinked." toast. The refresh that follows confirms
-            // it from the server (the dismissals above keep it gone).
-            refundSuggestions.removeAll { $0.refund.id == group.refund.id }
-            succeed("Left unlinked.")
+            onWeekMathChanged?()
+            // The money moved (Extra Spending ledger, event-fund
+            // cap, debt, or Tzedaka Available), so the fund and
+            // charity loads refresh with the review — the targeted
+            // loads, not the full refresh() (the full reload ran
+            // behind every resolve and froze the page after the
+            // toast, Dec 1, 2026). The Funds page reloads on
+            // appear in any case.
             await refreshReview(force: true)
+            async let fundLoad: Void = loadFund()
+            async let debtLoad: Void = loadDebt()
+            async let eventFundsLoad: Void = loadEventFunds()
+            async let charityLoad: Void = loadCharity()
+            await fundLoad
+            await debtLoad
+            await eventFundsLoad
+            await charityLoad
+        } catch {
+            refundSuggestions.insert(group, at: min(groupIndex, refundSuggestions.count))
+            decidedRefundDestinations.removeAll { $0.refundId == refund.id }
+            decidedRefundDestinationTransactions.removeValue(forKey: refund.id)
+            toast = Toast(message: userMessage(for: error), kind: .error)
         }
     }
 

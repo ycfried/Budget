@@ -123,4 +123,5 @@ jobs:
             -only-testing:OnBudgetTests/ReclassifyToastTests \
             -only-testing:OnBudgetTests/CalculatorDraftPersistenceTests \
             -only-testing:OnBudgetTests/SetAsideStatusLineTests \
+            -only-testing:OnBudgetTests/RefundDestinationAppTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building

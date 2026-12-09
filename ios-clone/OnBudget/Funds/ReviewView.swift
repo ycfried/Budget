@@ -57,6 +57,11 @@ public struct ReviewView: View {
     /// 2026): same pattern as Decided Payments.
     @State private var decidedSplitRefundExpanded = false
     @State private var decidedSplitRefundShownCount = 20
+    /// Decided Refund Destinations starts COLLAPSED (owner, Dec 9,
+    /// 2026 — refund choose-category): same pattern as Decided
+    /// Split Refunds.
+    @State private var decidedRefundDestinationExpanded = false
+    @State private var decidedRefundDestinationShownCount = 20
     /// The rule the conflict card's tap opened in the merchant
     /// editor (build 140 — conflicting rules): nil when no
     /// editor is open. The editor gets transaction: nil and the
@@ -101,13 +106,14 @@ public struct ReviewView: View {
     }
 
     /// Nothing decided yet — no decided payments, split refunds,
-    /// resolved duplicates, decided rule conflicts, linked
-    /// refunds, restorations, or decided held refunds — and no load
-    /// error hiding one of them. (Pending held refunds live on the
-    /// Pending tab now, so they don't count here.)
+    /// refund destinations, resolved duplicates, decided rule
+    /// conflicts, linked refunds, restorations, or decided held
+    /// refunds — and no load error hiding one of them. (Pending
+    /// held refunds live on the Pending tab now, so they don't
+    /// count here.)
     private var decidedEmpty: Bool {
-        viewModel.resolvedP2PReview.isEmpty && viewModel.decidedSplitRefundReview.isEmpty && viewModel.resolvedDuplicates.isEmpty && viewModel.resolvedRuleConflicts.isEmpty && viewModel.linkedRefunds.isEmpty && viewModel.restorations.isEmpty && viewModel.decidedHeldRefunds.isEmpty
-            && viewModel.resolvedP2PReviewError == nil && viewModel.decidedSplitRefundReviewError == nil && viewModel.resolvedError == nil && viewModel.resolvedRuleConflictsError == nil && viewModel.restorationsError == nil && viewModel.heldError == nil && viewModel.refundLinksError == nil
+        viewModel.resolvedP2PReview.isEmpty && viewModel.decidedSplitRefundReview.isEmpty && viewModel.decidedRefundDestinations.isEmpty && viewModel.resolvedDuplicates.isEmpty && viewModel.resolvedRuleConflicts.isEmpty && viewModel.linkedRefunds.isEmpty && viewModel.restorations.isEmpty && viewModel.decidedHeldRefunds.isEmpty
+            && viewModel.resolvedP2PReviewError == nil && viewModel.decidedSplitRefundReviewError == nil && viewModel.decidedRefundDestinationError == nil && viewModel.resolvedError == nil && viewModel.resolvedRuleConflictsError == nil && viewModel.restorationsError == nil && viewModel.heldError == nil && viewModel.refundLinksError == nil
     }
 
     public var body: some View {
@@ -143,6 +149,7 @@ public struct ReviewView: View {
                 } else {
                     decidedP2PSection
                     decidedSplitRefundSection
+                    decidedRefundDestinationSection
                     resolvedSection
                     decidedRuleConflictsSection
                     restorationsSection
@@ -754,6 +761,90 @@ public struct ReviewView: View {
         )
     }
 
+    /// Refund destinations already decided (owner, Dec 9, 2026 —
+    /// refund choose-category): collapsed behind its count by
+    /// default, same pattern as Decided Split Refunds — read-only
+    /// (decisions are final). Decided items never count toward
+    /// the Review badge or the all-clear.
+    private var decidedRefundDestinationSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                decidedRefundDestinationExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                    Text("Decided Refund Destinations")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Spacer()
+                    Text("\(viewModel.decidedRefundDestinations.count) decided")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                        .rotationEffect(.degrees(decidedRefundDestinationExpanded ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if !decidedRefundDestinationExpanded {
+                FundsMuted(viewModel.decidedRefundDestinations.isEmpty
+                    ? "No refund destinations decided yet."
+                    : "Tap to see the ones you've already decided.")
+            }
+            if decidedRefundDestinationExpanded {
+                if let error = viewModel.decidedRefundDestinationError {
+                    FundsErrorBox(error)
+                } else if viewModel.decidedRefundDestinations.isEmpty {
+                    FundsMuted("No decided refund destinations.")
+                } else {
+                    let shown = Array(viewModel.decidedRefundDestinations.prefix(decidedRefundDestinationShownCount))
+                    if viewModel.decidedRefundDestinations.count > shown.count {
+                        FundsMuted("Showing the first \(shown.count) of \(viewModel.decidedRefundDestinations.count) decided refund destinations.")
+                    }
+                    ForEach(shown) { decision in
+                        DecidedRefundDestinationRow(
+                            decision: decision,
+                            refund: viewModel.decidedRefundDestinationTransactions[decision.refundId],
+                            statusLine: decidedRefundDestinationStatusLine(for: decision)
+                        )
+                        if decision.id != shown.last?.id {
+                            Divider()
+                        }
+                    }
+                    if viewModel.decidedRefundDestinations.count > shown.count {
+                        FundsSmallTertiaryButton("Show More") {
+                            decidedRefundDestinationShownCount += 20
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(DesignTokens.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
+    }
+
+    private func decidedRefundDestinationStatusLine(for decision: RefundDestinationDecision) -> String {
+        let destination: String = {
+            if decision.destination == .eventFund, let fundId = decision.fundId,
+               let fund = viewModel.activeEventFunds.first(where: { $0.id == fundId }) {
+                return fund.name
+            }
+            return decision.destination.label
+        }()
+        let when = MoneyFormat.displayDay(decision.decidedAt)
+        let datePart = when.isEmpty ? "" : " · Decided \(when)"
+        return "\(destination)\(datePart)"
+    }
+
     /// Resolved row, second line (build 30 redesign — shorter,
     /// clearer): merchant names Title Cased above, then one short
     /// line — status + date. Build 52 drops the "— Restore from
@@ -979,7 +1070,9 @@ public struct ReviewView: View {
                         isLeaveUnlinkedBusy: viewModel.busyAction == "leave-unlinked-\(group.refund.id.uuidString)",
                         onLink: { suggestion in Task { await viewModel.linkRefund(suggestion) } },
                         onDismiss: { suggestion in Task { await viewModel.dismissSuggestion(suggestion) } },
-                        onLeaveUnlinked: { Task { await viewModel.leaveRefundUnlinked(group) } },
+                        onDecideDestination: { destination, fundId in Task { await viewModel.decideRefundDestination(refund: group.refund, destination: destination, fundId: fundId) } },
+                        activeEventFunds: viewModel.activeEventFunds,
+                        hasDebt: (viewModel.debtBalanceCents ?? 0) > 0,
                         isPickerLinkBusy: { viewModel.busyAction == "link-\(group.refund.id.uuidString)|\($0.id.uuidString)" },
                         onPickerLink: { refund, purchase in Task { await viewModel.linkRefundToPurchase(refund: refund, purchase: purchase) } }
                     )
@@ -1332,10 +1425,18 @@ private struct RefundLinkGroupCard: View {
     let isLeaveUnlinkedBusy: Bool
     let onLink: (RefundSuggestion) -> Void
     let onDismiss: (RefundSuggestion) -> Void
-    let onLeaveUnlinked: () -> Void
+    /// Decide where the refund's money goes (owner, Dec 9, 2026 —
+    /// refund choose-category): the destination and, for an event
+    /// fund, its id. Replaces the old bare Leave Unlinked — the
+    /// user now picks a fund when leaving a refund unlinked.
+    let onDecideDestination: (RefundDestination, UUID?) -> Void
+    /// The funds the picker offers: active event funds, and
+    /// whether there is debt to pay down (Debt shows only then).
+    let activeEventFunds: [EventFund]
+    let hasDebt: Bool
     let isPickerLinkBusy: (Transaction) -> Bool
     let onPickerLink: (Transaction, Transaction) -> Void
-    @State private var showLeaveUnlinkedConfirm = false
+    @State private var showDestinationPicker = false
     @State private var pickerShownCount = 20
 
     /// Header line for the group: the strongest match first, and an
@@ -1388,29 +1489,31 @@ private struct RefundLinkGroupCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    /// The Leave Unlinked action, with its confirm (build 30
-    /// anchoring fix — the confirm hangs off the button). One per
-    /// card: the candidates section shows it when there is more
-    /// than one candidate; the picker section shows it when the
-    /// candidates section does not — so a card never carries two.
-    /// Dec 6, 2026 — the picker had no Leave Unlinked at all: a
-    /// refund with no exact match (only picker charges) offered
-    /// no way to leave it unlinked, so the owner could not find
-    /// the option. The ink outline is clearly distinct from the
-    /// solid blue Link buttons. Dec 7, 2026 — compact, not
-    /// full-width: the big outlined button was too large and ugly
-    /// for this secondary action.
+    /// The Leave Unlinked action (owner, Dec 9, 2026 — refund
+    /// choose-category): opens the destination picker — "Where
+    /// should this refund go?" — listing all funds on the account.
+    /// One per card: the candidates section shows it when there is
+    /// more than one candidate; the picker section shows it when
+    /// the candidates section does not — so a card never carries
+    /// two. The ink outline is clearly distinct from the solid
+    /// blue Link buttons. Dec 7, 2026 — compact, not full-width:
+    /// the big outlined button was too large and ugly for this
+    /// secondary action.
     private var leaveUnlinkedButton: some View {
         FundsInkOutlineButton("Leave Unlinked", isBusy: isLeaveUnlinkedBusy, isCompact: true) {
-            showLeaveUnlinkedConfirm = true
+            showDestinationPicker = true
         }
-        .appConfirmDialog(
-            isPresented: $showLeaveUnlinkedConfirm,
-            title: "Leave Unlinked",
-            message: "Leave this refund unlinked? It still counts against the week it is dated in, so nothing is lost.",
-            primaryTitle: "Leave Unlinked",
-            onPrimary: { onLeaveUnlinked() }
-        )
+        .sheet(isPresented: $showDestinationPicker) {
+            RefundDestinationPickerSheet(
+                refund: group.refund,
+                activeEventFunds: activeEventFunds,
+                hasDebt: hasDebt,
+                onPick: { destination, fundId in
+                    showDestinationPicker = false
+                    onDecideDestination(destination, fundId)
+                }
+            )
+        }
     }
 
     /// "Link to a purchase": same-merchant charges the refund could
@@ -1479,6 +1582,70 @@ private struct RefundLinkGroupCard: View {
             Text(value).fontWeight(.medium).foregroundStyle(valueColor ?? DesignTokens.ink)
         }
         .font(.system(size: 14))
+    }
+}
+
+/// Where a dismissed refund's money goes (owner, Dec 9, 2026 —
+/// refund choose-category): the sheet the Leave Unlinked button
+/// opens. One row per fund on the account — Spending, Tzedaka,
+/// Extra Spending, each active event fund, and Debt when there is
+/// debt to pay down. Each row names the money effect in plain
+/// words. Tapping a row picks it at once (the decision is final,
+/// so the row's note is the confirm — no second dialog).
+private struct RefundDestinationPickerSheet: View {
+    let refund: Transaction
+    let activeEventFunds: [EventFund]
+    let hasDebt: Bool
+    let onPick: (RefundDestination, UUID?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Where should \(MoneyFormat.formatCents(abs(refund.amountCents))) go?")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                    FundsMuted("This refund stays unlinked — pick the fund that gets the money. The choice is final.")
+                }
+                Section {
+                    destinationRow(destination: .spending, fundId: nil)
+                    destinationRow(destination: .tzedaka, fundId: nil)
+                    destinationRow(destination: .extraSpending, fundId: nil)
+                    ForEach(activeEventFunds) { fund in
+                        destinationRow(destination: .eventFund, fundId: fund.id, name: fund.name)
+                    }
+                    if hasDebt {
+                        destinationRow(destination: .debt, fundId: nil)
+                    }
+                }
+            }
+            .navigationTitle("Where Should It Go?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func destinationRow(destination: RefundDestination, fundId: UUID?, name: String? = nil) -> some View {
+        Button {
+            onPick(destination, fundId)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name ?? destination.label)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                Text(destination.effectNote)
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -2118,6 +2285,28 @@ private struct SplitRefundReviewCard: View {
 /// One decided split refund (owner, Dec 1, 2026): the refund
 /// line with the "Spending · Decided Dec 1, 2026" status line.
 /// Read-only — re-deciding is not in the server contract.
+/// One decided refund destination (owner, Dec 9, 2026 — refund
+/// choose-category): the refund row plus the destination it went
+/// to and the date it was decided. Read-only — decisions are final.
+private struct DecidedRefundDestinationRow: View {
+    let decision: RefundDestinationDecision
+    let refund: Transaction?
+    let statusLine: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let refund {
+                P2PReviewHeader(transaction: refund)
+            } else {
+                FundsMuted("Refund: transaction not found")
+            }
+            Text(statusLine)
+                .font(.system(size: 13))
+                .foregroundStyle(DesignTokens.muted)
+        }
+    }
+}
+
 private struct DecidedSplitRefundRow: View {
     let item: SplitRefundReviewItem
     let refund: Transaction?
