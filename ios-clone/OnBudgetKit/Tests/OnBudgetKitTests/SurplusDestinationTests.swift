@@ -172,6 +172,22 @@ final class SurplusDestinationTests: XCTestCase {
             "Your $15.81 surplus from the week of Nov 22, 2026 went to Extra Spending. That fund is gone, so it went to Extra Spending instead.")
     }
 
+    func testBannerPartialFallbackNamesAmountThatArrived() {
+        // Server (PR #169): `amount_cents` is what arrived at the
+        // FINAL destination. When a debt payment fell back in part,
+        // the debt-paid part is (surplus − shortfall) − amount — so
+        // the banner must name the $10.00 that arrived at Extra
+        // Spending, never the $15.81 total surplus, when fell_back
+        // is true and the amount is smaller.
+        let fallen = notice(
+            surplus: 1581, amount: 1000, shortfall: 0,
+            destination: .extraSpending, destinationName: "Extra Spending",
+            fellBack: true, fallbackReason: "no_debt")
+        XCTAssertEqual(
+            fallen.bannerText,
+            "Your $10.00 surplus from the week of Nov 22, 2026 went to Extra Spending. There was no debt left to pay.")
+    }
+
     func testBannerAllShortfallLine() {
         // Nothing arrived at the destination — all of it covered
         // the Extra Spending shortfall. The sentence names the

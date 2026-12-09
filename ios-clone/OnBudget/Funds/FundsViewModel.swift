@@ -2545,19 +2545,57 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// Delete an event fund: the server untags its transactions
     /// back to regular spending first, then deletes the fund.
     /// The refresh runs in the background.
+    ///
+    /// Surplus destination (owner, Dec 9, 2026): deleting the fund
+    /// the leftover goes to is BLOCKED server-side (23514,
+    /// `households_surplus_destination_fund_check`) until the
+    /// setting moves away — so when this fund IS the current
+    /// surplus destination, the setting switches back to debt (the
+    /// default) first, as part of the delete. The delete confirm
+    /// dialog says so, so the switch is the user's choice, not a
+    /// silent move. The backstop below covers a stale local copy
+    /// (the setting moved on another device): a blocked delete
+    /// still reads as plain words, never raw Postgres text.
     public func deleteEventFund(_ fund: EventFund) async -> Bool {
         var succeeded = false
         await guarded("delete-event-fund", title: "Could Not Delete Spending Fund") {
             guard context.isAdmin else {
                 throw OnBudgetError.forbidden("Only the admin can delete spending funds.")
             }
-            try await context.client.rpcs.deleteEventFund(pFundId: fund.id)
+            if surplusDestination == .eventFund && surplusDestinationFundId == fund.id {
+                _ = try await context.client.rpcs.setSurplusDestination(
+                    pHouseholdId: context.householdId,
+                    pDestination: .debt
+                )
+                surplusDestination = .debt
+                surplusDestinationFundId = nil
+            }
+            do {
+                try await context.client.rpcs.deleteEventFund(pFundId: fund.id)
+            } catch {
+                if let plain = Self.surplusDestinationDeleteBlockedMessage(for: error) {
+                    throw OnBudgetError.validationFailed(plain)
+                }
+                throw error
+            }
             succeed("Spending fund deleted — its purchases count as regular spending again.")
             succeeded = true
             onWeekMathChanged?()
             Task { await refresh() }
         }
         return succeeded
+    }
+
+    /// Plain-words refusal when a fund delete is blocked because
+    /// the fund is the current surplus destination (server 23514,
+    /// `households_surplus_destination_fund_check`). Matches on
+    /// the raw server text (`userMessage`, not the display-mapped
+    /// one — a 5xx mapping would hide the constraint name).
+    /// Nil for any other error — those surface as they do today.
+    private static func surplusDestinationDeleteBlockedMessage(for error: Error) -> String? {
+        let raw = (error as? OnBudgetError)?.userMessage ?? error.localizedDescription
+        guard raw.lowercased().contains("surplus_destination") else { return nil }
+        return "Change the “Leftover at week close” setting first — this fund is where your leftover goes right now."
     }
 
     // MARK: - Calculator income (shared household store, build 69)

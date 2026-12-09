@@ -584,6 +584,11 @@ public struct FundsView: View {
         // untags the fund's purchases back to regular spending
         // first — the dialog says so. Delete is the standard
         // destructive red; Keep It is the cancel role.
+        // Surplus destination (owner, Dec 9, 2026): deleting the
+        // fund the leftover goes to is blocked server-side until
+        // the setting moves away — so when this fund IS the
+        // current surplus destination, the dialog says the delete
+        // also moves that setting back to Pay down debt.
         .alert(
             "Delete This Spending Fund?",
             isPresented: Binding(
@@ -598,7 +603,11 @@ public struct FundsView: View {
             }
             Button("Keep It", role: .cancel) { deletingEventFund = nil }
         } message: { fund in
-            Text("“\(fund.name)” is deleted and its purchases move back to regular spending.")
+            if viewModel.surplusDestination == .eventFund && viewModel.surplusDestinationFundId == fund.id {
+                Text("“\(fund.name)” is deleted and its purchases move back to regular spending. It is also where your leftover goes at week close — deleting it moves that setting back to Pay down debt.")
+            } else {
+                Text("“\(fund.name)” is deleted and its purchases move back to regular spending.")
+            }
         }
         .task {
             // Build 43 (owner, Nov 17, 2026 — item 16): the view

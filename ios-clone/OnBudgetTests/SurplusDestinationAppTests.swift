@@ -144,6 +144,75 @@ final class SurplusDestinationAppTests: XCTestCase {
         XCTAssertNil(transport.setSurplusDestinationCall)
     }
 
+    // MARK: - Deleting the surplus-destination fund
+
+    /// Deleting the fund the leftover goes to switches the setting
+    /// back to debt FIRST (the server blocks the delete otherwise,
+    /// 23514) and then deletes — the setting ends on debt, the
+    /// delete succeeds, and only the delete toast shows.
+    func testDeletingSurplusDestinationFundSwitchesSettingToDebtFirst() async {
+        let fundId = UUID()
+        let fund = EventFund(id: fundId, householdId: UUID(), name: "Chanuka",
+                             amountCents: 50000, durationType: "dates",
+                             startsOn: "2026-12-01", endsOn: "2026-12-31")
+        let (viewModel, transport, _) = makeFundsViewModel(rpcBody: Data("\"debt\"".utf8))
+        viewModel.eventFunds = [fund]
+        viewModel.surplusDestination = .eventFund
+        viewModel.surplusDestinationFundId = fundId
+        let deleted = await viewModel.deleteEventFund(fund)
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(viewModel.surplusDestination, .debt)
+        XCTAssertNil(viewModel.surplusDestinationFundId)
+        XCTAssertEqual(viewModel.toast?.message, "Spending fund deleted — its purchases count as regular spending again.")
+        XCTAssertEqual(viewModel.toast?.kind, .success)
+        // The switch runs BEFORE the delete, with the contract shape.
+        XCTAssertEqual(transport.callPaths, [
+            "/rest/v1/rpc/set_surplus_destination",
+            "/rest/v1/rpc/delete_event_fund",
+        ])
+        XCTAssertEqual(transport.setSurplusDestinationCall?.body["p_destination"] as? String, "debt")
+        XCTAssertNil(transport.setSurplusDestinationCall?.body["p_fund_id"])
+        XCTAssertEqual(transport.deleteEventFundCall?.body["p_fund_id"] as? String, fundId.uuidString)
+    }
+
+    /// Deleting any other fund never touches the surplus setting.
+    func testDeletingOtherFundDoesNotTouchSurplusSetting() async {
+        let fundId = UUID()
+        let otherId = UUID()
+        let fund = EventFund(id: fundId, householdId: UUID(), name: "Chanuka",
+                             amountCents: 50000, durationType: "dates",
+                             startsOn: "2026-12-01", endsOn: "2026-12-31")
+        let (viewModel, transport, _) = makeFundsViewModel(rpcBody: Data("\"debt\"".utf8))
+        viewModel.surplusDestination = .eventFund
+        viewModel.surplusDestinationFundId = otherId
+        let deleted = await viewModel.deleteEventFund(fund)
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(viewModel.surplusDestination, .eventFund)
+        XCTAssertEqual(viewModel.surplusDestinationFundId, otherId)
+        XCTAssertNil(transport.setSurplusDestinationCall)
+        XCTAssertNotNil(transport.deleteEventFundCall)
+    }
+
+    /// Backstop: the local setting copy is stale (the setting moved
+    /// on another device), so the server still blocks the delete
+    /// with 23514. The alert reads as plain words naming the fix —
+    /// never the raw Postgres constraint text.
+    func testBlockedDeleteSurfacesPlainWords() async {
+        let errorBody = Data(#"{"code": "23514", "message": "new row for relation \"households\" violates check constraint \"households_surplus_destination_fund_check\""}"#.utf8)
+        let fundId = UUID()
+        let fund = EventFund(id: fundId, householdId: UUID(), name: "Chanuka",
+                             amountCents: 50000, durationType: "dates",
+                             startsOn: "2026-12-01", endsOn: "2026-12-31")
+        let (viewModel, _, _) = makeFundsViewModel(rpcStatus: 400, rpcBody: errorBody)
+        viewModel.surplusDestination = .debt
+        let deleted = await viewModel.deleteEventFund(fund)
+        XCTAssertFalse(deleted)
+        XCTAssertEqual(viewModel.alertTitle, "Could Not Delete Spending Fund")
+        XCTAssertEqual(viewModel.alertMessage, "Change the “Leftover at week close” setting first — this fund is where your leftover goes right now.")
+        XCTAssertFalse(viewModel.alertMessage?.contains("23514") ?? true)
+        XCTAssertFalse(viewModel.alertMessage?.contains("surplus_destination_fund_check") ?? true)
+    }
+
     // MARK: - Banner dismiss
 
     /// Dismissing the banner calls `dismiss_surplus_notice` and
@@ -209,6 +278,18 @@ private final class SurplusStubTransport: HTTPTransport, @unchecked Sendable {
         return _calls.first { $0.path.hasSuffix("dismiss_surplus_notice") }
     }
 
+    var deleteEventFundCall: (path: String, body: [String: Any])? {
+        lock.lock(); defer { lock.unlock() }
+        return _calls.first { $0.path.hasSuffix("delete_event_fund") }
+    }
+
+    /// The surplus RPCs in call order, so the tests can assert the
+    /// setting switch runs BEFORE the delete.
+    var callPaths: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return _calls.map(\.path)
+    }
+
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
         let body: [String: Any] = {
@@ -218,7 +299,7 @@ private final class SurplusStubTransport: HTTPTransport, @unchecked Sendable {
             }
             return json
         }()
-        if url.path.contains("set_surplus_destination") || url.path.contains("dismiss_surplus_notice") {
+        if url.path.contains("set_surplus_destination") || url.path.contains("dismiss_surplus_notice") || url.path.contains("delete_event_fund") {
             lock.lock(); _calls.append((url.path, body)); lock.unlock()
             let response = HTTPURLResponse(url: url, statusCode: rpcStatus, httpVersion: nil, headerFields: nil)!
             return (rpcBody, response)
