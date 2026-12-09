@@ -965,6 +965,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                 async let fundsFetch = self.client.postgrest.eventFunds(householdId: self.householdId)
                 async let pendingSplitRefundsFetch = self.client.postgrest.pendingSplitRefundReviewItems(householdId: self.householdId)
                 async let decidedSplitRefundsFetch = self.client.postgrest.decidedSplitRefundReviewItems(householdId: self.householdId)
+                // Refund destination decisions (owner, Dec 9, 2026):
+                // a refund decided to a fund other than Spending
+                // must not net against week charges here either.
+                async let refundDestinationDecisionsFetch = self.client.postgrest.refundDestinationDecisions(householdId: self.householdId)
                 if taskWeekMode {
                     let fromDate = taskFilters.fromDate
                     let toDate = taskFilters.toDate
@@ -1020,7 +1024,8 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     if let funds = try? await fundsFetch { self.eventFunds = funds }
                     if let pending = try? await pendingSplitRefundsFetch,
                        let decided = try? await decidedSplitRefundsFetch {
-                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided)
+                        let decisions = (try? await refundDestinationDecisionsFetch) ?? []
+                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided, decisions: decisions)
                         self.spendingSplitRefundIds = Self.spendingSplitRefundIds(decided: decided)
                     }
                     // The `try?` awaits above swallow a cancellation
@@ -1059,7 +1064,8 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     if let funds = try? await fundsFetch { self.eventFunds = funds }
                     if let pending = try? await pendingSplitRefundsFetch,
                        let decided = try? await decidedSplitRefundsFetch {
-                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided)
+                        let decisions = (try? await refundDestinationDecisionsFetch) ?? []
+                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided, decisions: decisions)
                         self.spendingSplitRefundIds = Self.spendingSplitRefundIds(decided: decided)
                     }
                     // The `try?` awaits above swallow a cancellation
@@ -1116,7 +1122,8 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     if let funds = try? await fundsFetch { self.eventFunds = funds }
                     if let pending = try? await pendingSplitRefundsFetch,
                        let decided = try? await decidedSplitRefundsFetch {
-                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided)
+                        let decisions = (try? await refundDestinationDecisionsFetch) ?? []
+                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided, decisions: decisions)
                         self.spendingSplitRefundIds = Self.spendingSplitRefundIds(decided: decided)
                     }
                     // The `try?` awaits above swallow a cancellation
@@ -2036,10 +2043,14 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
 
     /// The split refunds that stay out of spending (Dec 3, 2026 —
     /// T-12: the set out of `loadSplits`): every pending review
-    /// item plus every decided-to-Tzedaka one.
-    private static func nonSpendingRefundIds(pending: [SplitRefundReviewItem], decided: [SplitRefundReviewItem]) -> Set<UUID> {
+    /// item plus every decided-to-Tzedaka one. Plus, Dec 9, 2026
+    /// (refund choose-category): every refund decided to a fund
+    /// other than Spending — its money already went there, so it
+    /// must not net against week charges here either.
+    private static func nonSpendingRefundIds(pending: [SplitRefundReviewItem], decided: [SplitRefundReviewItem], decisions: [RefundDestinationDecision] = []) -> Set<UUID> {
         var ids = Set(pending.map(\.refundTransactionId))
         ids.formUnion(decided.filter { $0.decidedDestination == .tzedaka }.map(\.refundTransactionId))
+        ids.formUnion(decisions.filter { $0.isNonSpending }.map(\.refundId))
         return ids
     }
 

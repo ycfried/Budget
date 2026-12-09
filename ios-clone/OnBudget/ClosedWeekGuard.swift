@@ -94,6 +94,11 @@ public enum ClosedWeekMutation: Equatable {
     case linkRefund(refund: Transaction, purchase: Transaction)
     case unlinkRefund(refund: Transaction)
     case resolveDuplicate(candidate: DuplicateCandidate, action: DuplicateResolutionAction)
+    /// Decide where a dismissed refund's money goes (owner, Dec 9,
+    /// 2026 — refund choose-category): the refund, the chosen
+    /// destination, and the event fund when the destination is
+    /// `eventFund`. The server guards the refund's dated week.
+    case decideRefundDestination(refund: Transaction, destination: RefundDestination, fundId: UUID?)
 }
 
 /// The pending confirm: the week to name and the mutation to retry.

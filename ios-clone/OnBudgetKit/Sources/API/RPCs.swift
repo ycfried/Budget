@@ -432,6 +432,27 @@ extension RPCClient {
         ])
     }
 
+    /// `decide_refund_destination(p_refund_id, p_destination,
+    /// p_fund_id, p_confirm_closed_week)` (owner, Dec 9, 2026 —
+    /// refund choose-category): where a dismissed refund's money
+    /// goes, one of all funds on the account. Admin only, final.
+    /// The server moves the money (Extra Spending ledger credit,
+    /// event-fund cap rise, debt payment) and locks a
+    /// non-Spending refund out of linking. Spending records the
+    /// decision only — the refund keeps netting as today and stays
+    /// linkable. Returns the destination. `pFundId` is required
+    /// only for `eventFund`.
+    @discardableResult
+    public func decideRefundDestination(pRefundId: UUID, pDestination: RefundDestination, pFundId: UUID? = nil, pConfirmClosedWeek: Bool = false) async throws -> String {
+        var params: [String: Any] = [
+            "p_refund_id": pRefundId.uuidString,
+            "p_destination": pDestination.rawValue,
+        ]
+        if let pFundId { params["p_fund_id"] = pFundId.uuidString }
+        if pConfirmClosedWeek { params["p_confirm_closed_week"] = true }
+        return try await callScalar(name: "decide_refund_destination", params: params)
+    }
+
     /// Dismiss a late-charge notice (any household member — it
     /// only hides a notification, not a money action).
     public func dismissLateChargeNotice(pNoticeId: UUID) async throws {

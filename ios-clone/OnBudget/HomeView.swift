@@ -478,10 +478,34 @@ public final class HomeViewModel: ObservableObject {
         let lateChargeNoticesTask = Task<[LateChargeNotice]?, Never> {
             try? await client.postgrest.lateChargeNotices(householdId: householdId)
         }
-        let splitCharityTask = Task<(given: Int, pending: Int), Never> {
+        let splitCharityTask = Task<(given: Int, pending: Int, refundCredit: Int), Never> {
             do {
+                // Refund destination credit (owner, Dec 9, 2026):
+                // a dismissed refund decided to Tzedaka puts the
+                // money back — it increases Available. Computed
+                // first, NOT gated on splits: a household can have
+                // a Tzedaka-decided refund with no split purchases.
+                // Best-effort: a failed fetch credits $0 rather
+                // than failing the charity section.
+                var refundCredit = 0
+                do {
+                    let decisions = try await client.postgrest.refundDestinationDecisions(householdId: householdId)
+                    let tzedakaRefundIds = decisions.filter { $0.destination == .tzedaka }.map { $0.refundId }
+                    if !tzedakaRefundIds.isEmpty {
+                        let refundRows: [Transaction] = try await client.postgrest.fetch(
+                            PostgrestQuery(
+                                table: "transactions",
+                                columns: "*",
+                                filters: [.in("id", tzedakaRefundIds.map { $0.uuidString })]
+                            )
+                        )
+                        refundCredit = refundRows.filter { !$0.isInTrash && $0.state != .reversed }.reduce(0) { $0 + abs($1.amountCents) }
+                    }
+                } catch {
+                    // Best-effort: no credit.
+                }
                 let splits = await splitAllocationsTask.value
-                guard !splits.isEmpty else { return (0, 0) }
+                guard !splits.isEmpty else { return (0, 0, refundCredit) }
                 let ids = Array(Set(splits.map(\.transactionId)))
                 let parents: [Transaction] = try await client.postgrest.fetch(
                     PostgrestQuery(
@@ -526,9 +550,9 @@ public final class HomeViewModel: ObservableObject {
                 } catch {
                     // Best-effort: no subtraction.
                 }
-                return (given, pending)
+                return (given, pending, refundCredit)
             } catch {
-                return (0, 0)
+                return (0, 0, 0)
             }
         }
         // The same split list as a lookup for the recent rows'
@@ -724,7 +748,8 @@ public final class HomeViewModel: ObservableObject {
                     givenCents: givenAmounts.reduce(0, +) + cashGiftCents + splitCharity.given,
                     pendingGiftCents: pendingAmounts.reduce(0, +) + splitCharity.pending,
                     defaultRateBp: settings?.defaultRateBp ?? 1000,
-                    cashGiftCents: cashGiftCents)
+                    cashGiftCents: cashGiftCents,
+                    refundCreditCents: splitCharity.refundCredit)
             } catch let error as OnBudgetError {
                 if error == .sessionExpired { appState.showSessionExpired(); return }
                 charityError = error

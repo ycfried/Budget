@@ -1838,6 +1838,12 @@ public struct CharitySummary: Equatable {
     /// row. The breakdowns surface it so the two totals reconcile
     /// on sight; Given itself is unchanged).
     public let cashGiftCents: Int
+    /// Refunds decided to Tzedaka (owner, Dec 9, 2026 — refund
+    /// choose-category): the money went back to Tzedaka, so it
+    /// increases what is left to give. App-side only — the server
+    /// computes no charity Given. Read from
+    /// `refund_destination_decisions` by FundsViewModel/Home.
+    public let refundCreditCents: Int
 
     /// Public memberwise init: the struct's stored properties are public
     /// but the synthesized memberwise init is internal, so the app target
@@ -1847,13 +1853,15 @@ public struct CharitySummary: Equatable {
         givenCents: Int,
         pendingGiftCents: Int,
         defaultRateBp: Int,
-        cashGiftCents: Int = 0
+        cashGiftCents: Int = 0,
+        refundCreditCents: Int = 0
     ) {
         self.committedCents = committedCents
         self.givenCents = givenCents
         self.pendingGiftCents = pendingGiftCents
         self.defaultRateBp = defaultRateBp
         self.cashGiftCents = cashGiftCents
+        self.refundCreditCents = refundCreditCents
     }
 
     /// Available (what is left to give) — committed, less what
@@ -1863,14 +1871,16 @@ public struct CharitySummary: Equatable {
     /// does not move on posting, and if one disappears Available
     /// recovers). Every construction site (compute, Funds
     /// loadCharity, Home) builds the same fields, so this one
-    /// computed property is the single definition.
-    public var remainingCents: Int { committedCents - givenCents - pendingGiftCents }
+    /// computed property is the single definition. Refund credits
+    /// (Dec 9, 2026) add to Available — the money went back.
+    public var remainingCents: Int { committedCents - givenCents - pendingGiftCents + refundCreditCents }
 
     public static func compute(
         activeIncome: [CharityIncome],
         charityTransactions: [Transaction],
         defaultRateBp: Int,
-        cashGiftCents: Int = 0
+        cashGiftCents: Int = 0,
+        refundCreditCents: Int = 0
     ) -> CharitySummary {
         let committed = activeIncome
             .filter { $0.status == "active" }
@@ -1886,7 +1896,8 @@ public struct CharitySummary: Equatable {
             givenCents: verified.reduce(0) { $0 + $1.amountCents } + cashGiftCents,
             pendingGiftCents: pending.reduce(0) { $0 + $1.amountCents },
             defaultRateBp: defaultRateBp,
-            cashGiftCents: cashGiftCents
+            cashGiftCents: cashGiftCents,
+            refundCreditCents: refundCreditCents
         )
     }
 }
@@ -2076,6 +2087,82 @@ public struct SplitRefundReviewItem: Equatable, Codable, Identifiable, Sendable 
             createdAt: createdAt
         )
     }
+}
+
+/// Where a dismissed (Leave Unlinked) refund's money goes (owner,
+/// Dec 9, 2026 — refund choose-category): the user picks one of
+/// all funds on the account. Spending keeps the refund netting
+/// against week charges as today; every other destination moves
+/// the money there and stops it netting, so it cannot count twice.
+/// The decision is final, like a split-refund decision.
+public enum RefundDestination: String, Codable, CaseIterable, Sendable {
+    case spending
+    case tzedaka
+    case extraSpending = "extra_spending"
+    case eventFund = "event_fund"
+    case debt
+
+    /// The user-facing label (Title Case, owner standing rule).
+    /// Event funds use their own name, not this label.
+    public var label: String {
+        switch self {
+        case .spending: return "Spending"
+        case .tzedaka: return "Tzedaka"
+        case .extraSpending: return "Extra Spending"
+        case .eventFund: return "Event Fund"
+        case .debt: return "Pay Off Debt"
+        }
+    }
+
+    /// A short plain-words note naming the money effect, shown
+    /// under the label in the destination picker.
+    public var effectNote: String {
+        switch self {
+        case .spending: return "Counts against this week's spending, as today"
+        case .tzedaka: return "Goes back to Tzedaka"
+        case .extraSpending: return "Goes to Extra Spending"
+        case .eventFund: return "Goes to that event fund"
+        case .debt: return "Pays down the debt"
+        }
+    }
+}
+
+/// One row of `refund_destination_decisions` (owner, Dec 9, 2026):
+/// a dismissed refund's chosen destination. One decision per
+/// refund, final. `fundId` is set only for `eventFund`.
+public struct RefundDestinationDecision: Equatable, Codable, Identifiable, Sendable {
+    public let id: UUID
+    public let householdId: UUID
+    public let refundId: UUID
+    public let destination: RefundDestination
+    public let fundId: UUID?
+    public let decidedBy: UUID?
+    public let decidedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case householdId = "household_id"
+        case refundId = "refund_id"
+        case destination
+        case fundId = "fund_id"
+        case decidedBy = "decided_by"
+        case decidedAt = "decided_at"
+    }
+
+    public init(id: UUID, householdId: UUID, refundId: UUID, destination: RefundDestination, fundId: UUID?, decidedBy: UUID?, decidedAt: String) {
+        self.id = id
+        self.householdId = householdId
+        self.refundId = refundId
+        self.destination = destination
+        self.fundId = fundId
+        self.decidedBy = decidedBy
+        self.decidedAt = decidedAt
+    }
+
+    /// True when the money left Spending — the refund must not
+    /// net against week charges (server excludes it from the
+    /// unlinked walk; the app excludes it from spending netting).
+    public var isNonSpending: Bool { destination != .spending }
 }
 
 /// One row of `merchant_aliases` — admin-confirmed evidence that two
