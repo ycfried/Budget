@@ -120,6 +120,7 @@ jobs:
             -only-testing:OnBudgetTests/WidgetPaletteTests \
             -only-testing:OnBudgetTests/MerchantListSkeletonTests \
             -only-testing:OnBudgetTests/CalculatorBankTotalTests \
+            -only-testing:OnBudgetTests/CalculatorCompactBarTests \
             -only-testing:OnBudgetTests/SessionExpiredRoutingTests \
             -only-testing:OnBudgetTests/FundsSpendingBreakdownTests \
             -only-testing:OnBudgetTests/ReclassifyToastTests \
