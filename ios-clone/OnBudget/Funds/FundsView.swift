@@ -292,11 +292,13 @@ public struct FundsView: View {
     /// item 29): the ONE entry point for the one-time top-up
     /// and the temporary total on the Spending card.
     @State private var showAdjustWeeklyBudget = false
-    /// The ⓘ beside the Spending breakdown's Set Aside row (owner,
-    /// Dec 9, 2026): the row is tappable, and the ⓘ signals it —
-    /// tapping the row or the icon opens the same breakdown popup
-    /// as the Weekly Allowance sheet.
-    @State private var showingSetAsideInfo = false
+    /// The ⓘ beside each Spending breakdown row (owner, Dec 9,
+    /// 2026): every row carries one, and the whole row is
+    /// tappable — tapping the row or the icon opens that row's
+    /// info popup, built by the shared `RowInfo` factory, so
+    /// this breakdown and the Weekly Allowance sheet can never
+    /// disagree.
+    @State private var showingRowInfo: RowInfoContent?
     /// iPad content width (build 36): the tabs read as a centered
     /// 900pt column on the regular size class.
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -1227,45 +1229,27 @@ public struct FundsView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(spendingBreakdownRows.indices, id: \.self) { index in
                             let row = spendingBreakdownRows[index]
-                            // Owner, Dec 9, 2026: the ⓘ belongs to
-                            // the "Set Aside" row — it is the
-                            // tappable one, and the icon signals it.
-                            // The ⓘ sits right after the label on
-                            // the left, not after the amount — the
-                            // same rule as the Weekly sheet. The
-                            // whole row is tappable too.
-                            if row.label == "Set Aside", setAsideInfoMessage != nil {
-                                HStack {
-                                    HStack(spacing: 4) {
-                                        Text(row.label)
-                                            .font(.system(size: 15))
-                                            .foregroundStyle(DesignTokens.muted)
-                                        Button { showingSetAsideInfo = true } label: {
-                                            Image(systemName: "info.circle")
-                                                .font(.system(size: 16, weight: .semibold))
-                                                .foregroundStyle(DesignTokens.primary)
-                                                .hitArea44()
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel("What was set aside")
-                                    }
-                                    Spacer()
-                                    Text(row.value)
-                                        .font(.system(size: 15, weight: .semibold))
-                                }
-                                .contentShape(Rectangle())
-                                .onTapGesture { showingSetAsideInfo = true }
-                            } else {
-                                FundsBreakdownRow(row.label, value: row.value, detail: row.detail)
+                            // Owner, Dec 9, 2026: every row carries
+                            // the same ⓘ, and the whole row is
+                            // tappable — the icon signals it. The ⓘ
+                            // sits right after the label on the
+                            // left, not after the amount — the same
+                            // rule as the Weekly sheet. The ⓘ is an
+                            // InfoGlyphButton: its 44×44 tap area
+                            // lives in an overlay, so every row
+                            // stays one line of text tall and all
+                            // six rows are exactly the same height.
+                            FundsBreakdownRow(row.label, value: row.value, detail: row.detail, onInfo: {
+                                showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: viewModel.debtWeek)
+                            })
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: viewModel.debtWeek)
                             }
                         }
                     }
-                    .alert("Set Aside", isPresented: $showingSetAsideInfo) {
-                        Button("OK") {}
-                    } message: {
-                        if let message = setAsideInfoMessage {
-                            Text(message)
-                        }
+                    .sheet(item: $showingRowInfo) { content in
+                        RowInfoSheet(content: content) { showingRowInfo = nil }
                     }
                     Divider()
                     // Build 68 (item 29): "Calculate" sits with
@@ -1356,43 +1340,6 @@ public struct FundsView: View {
             baseAllowanceCents: viewModel.baseAllowanceCents,
             purchases: viewModel.purchasesThisWeek
         )
-    }
-
-    /// The ⓘ beside the Set Aside row (owner, Dec 9, 2026): the
-    /// same breakdown popup as the Weekly Allowance sheet — same
-    /// wording, same figures, from the same WeekResult
-    /// properties — so the two can never disagree. The
-    /// explanation names only the destinations that actually
-    /// took money, so a debt-free week never claims money went
-    /// to debt. Nil when nothing was set aside: nothing new to
-    /// explain, so no icon at all.
-    private var setAsideInfoMessage: String? {
-        guard let week = viewModel.debtWeek, week.setAsideTotalCents > 0 else { return nil }
-        let fundName = FundSectionID.fund.displayName(customNames: appState.fundNames)
-        let debt = week.setAsideDebtCents
-        let extra = week.setAsideExtraSpendingCents
-        let explanation: String
-        if debt > 0, extra > 0 {
-            explanation = "Money that left your allowance at the start of this week, to pay down your debt and to fund \(fundName). It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
-        } else if debt > 0 {
-            explanation = "Money that left your allowance at the start of this week to pay down your debt. It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
-        } else {
-            explanation = "Money that left your allowance at the start of this week to fund \(fundName). It's already gone from what you can spend, so the Weekly Allowance is what's actually left."
-        }
-        var lines = [explanation, ""]
-        if debt > 0 {
-            lines.append("Debt Payment: \(MoneyFormat.formatCents(debt))")
-        }
-        if extra > 0 {
-            let moved = week.setAsideMovedCents
-            if moved > 0 {
-                lines.append("Extra Spending: \(MoneyFormat.formatCents(extra)) (\(MoneyFormat.formatCents(week.weeklySetAsideCents)) weekly target + \(MoneyFormat.formatCents(moved)) moved by hand)")
-            } else {
-                lines.append("Extra Spending: \(MoneyFormat.formatCents(extra))")
-            }
-        }
-        lines.append("Total set aside: \(MoneyFormat.formatCents(week.setAsideTotalCents))")
-        return lines.joined(separator: "\n")
     }
 
     private var spendingFaceText: String {
