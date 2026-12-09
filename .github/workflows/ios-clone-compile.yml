@@ -108,7 +108,11 @@ jobs:
       # ExcludedRowsInListTests (owner, Dec 9, 2026 — excluded
       # rows show in the Transactions list under All, marked
       # Excluded) rides it too — pure logic, no network, no UI.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, RowInfoPopupTests and ExcludedRowsInListTests
+      # Spending Style, Dec 9, 2026: SpendingStyleHoldbackTests
+      # rides it too — the spender-type labels + keep-back dollar
+      # effect tests pin the rename, and they are pure logic
+      # (no network, no UI), so the added slot time is minimal.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, RowInfoPopupTests, ExcludedRowsInListTests and SpendingStyleHoldbackTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -132,4 +136,5 @@ jobs:
             -only-testing:OnBudgetTests/RefundDestinationAppTests \
             -only-testing:OnBudgetTests/RowInfoPopupTests \
             -only-testing:OnBudgetTests/ExcludedRowsInListTests \
+            -only-testing:OnBudgetTests/SpendingStyleHoldbackTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building

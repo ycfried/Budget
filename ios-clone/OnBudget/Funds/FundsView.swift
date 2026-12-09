@@ -3430,15 +3430,21 @@ public struct CalculatorItem: Codable, Equatable, Identifiable {
     }
 }
 
-/// The lifestyle holdback presets (V2 plan, owner Nov 15, 2026):
-/// minimalist 10%, regular 5%, loose 0% are STANDARDS/defaults.
-/// Build 68 (item 12): lifestyle + custom holdback are ONE
-/// sliding bar with four stops — Min. 10% / Reg. 5% / Max. 0% /
-/// Custom (Dec 3, 2026 — C-F8: the % rides on the stop itself,
-/// so the factor is visible without opening the ⓘ). Min. is the
-/// tightest (Minimalist), Max. the loosest (Loose, renamed by
-/// the owner), Custom takes its own % field. The raw values
-/// stay, so a stored "loose" still loads as Max.
+/// The spending-style holdback presets (V2 plan, owner Nov 15,
+/// 2026): minimalist 10%, regular 5%, loose 0% are
+/// STANDARDS/defaults. Build 68 (item 12): lifestyle + custom
+/// holdback are ONE sliding bar with four stops — Min. 10% /
+/// Reg. 5% / Max. 0% / Custom (Dec 3, 2026 — C-F8: the % rides
+/// on the stop itself, so the factor is visible without opening
+/// the ⓘ). Dec 9, 2026 (owner — "It should reflect what kind of
+/// spender you are"): the section is now "Spending Style" and
+/// the stops are spender types with the keep-back % explicit on
+/// each, so the word and the number agree instead of pointing in
+/// opposite directions the way "Min. 10%" / "Max. 0%" did —
+/// Min. was the tightest (the biggest holdback) and Max. the
+/// loosest (no holdback at all). The type keeps its name and the
+/// raw values stay, so a stored "loose" still loads as Big
+/// spender and the "lifestyle" UserDefaults key is unchanged.
 public enum LifestyleHoldback: String, Codable, CaseIterable {
     case minimalist
     case regular
@@ -3456,11 +3462,26 @@ public enum LifestyleHoldback: String, Codable, CaseIterable {
 
     public var displayName: String {
         switch self {
-        case .minimalist: return "Min. 10%"
-        case .regular: return "Reg. 5%"
-        case .loose: return "Max. 0%"
+        case .minimalist: return "Careful — keeps 10% back"
+        case .regular: return "Regular — keeps 5% back"
+        case .loose: return "Big spender — keeps 0% back"
         case .custom: return "Custom"
         }
+    }
+
+    /// The dollars kept back per week, in cents, when the weekly
+    /// amount before holdback is `weeklyBeforeHoldbackCents` and
+    /// the holdback in effect is `holdbackPercent`. Rounded the
+    /// same way the suggestion rounds it, so kept-back +
+    /// suggestion + set-aside + savings = the weekly amount
+    /// before holdback, exactly. Pure math, no view state —
+    /// pinned by SpendingStyleHoldbackTests. The view clamps the
+    /// displayed figure to $0 when the amount before holdback is
+    /// not positive (a negative remainder has nothing to keep
+    /// back from).
+    static func weeklyKeptBackCents(weeklyBeforeHoldbackCents: Int, holdbackPercent: Double) -> Int {
+        let afterHoldbackCents = Int((Double(weeklyBeforeHoldbackCents) * (1.0 - holdbackPercent / 100.0)).rounded())
+        return weeklyBeforeHoldbackCents - afterHoldbackCents
     }
 }
 
@@ -4076,6 +4097,19 @@ public struct WeeklyBudgetCalculatorContent: View {
         return lifestyle.percent
     }
 
+    /// The dollars the holdback keeps back each week, in cents —
+    /// the "Keeps back $X/week" line under the Spending Style
+    /// control (owner, Dec 9, 2026). Clamped to $0 when the
+    /// amount before holdback is not positive: a negative
+    /// remainder has nothing to keep back from, and the line
+    /// must never read a negative kept-back figure.
+    private var holdbackKeptBackCents: Int {
+        max(0, LifestyleHoldback.weeklyKeptBackCents(
+            weeklyBeforeHoldbackCents: weeklyBeforeHoldbackCents,
+            holdbackPercent: holdbackPercent
+        ))
+    }
+
     private var monthlyRemainderCents: Int {
         monthlyIncomeCents - charityCents - monthlyChargesCents
     }
@@ -4217,10 +4251,10 @@ public struct WeeklyBudgetCalculatorContent: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
                             // Owner, Nov 26, 2026 (Calculator): Household
-                            // Size + Lifestyle sit at the TOP in ONE card,
+                            // Size + Spending Style sit at the TOP in ONE card,
                             // above Expected Income / Recurring Expenses —
                             // income and expenses come later. Household
-                            // Size above Lifestyle, no separator line
+                            // Size above Spending Style, no separator line
                             // between them inside the card (the card edge
                             // is the separator). Order + container only;
                             // values and behaviour unchanged. (Build 77
@@ -4232,7 +4266,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                                 lifestyleSection
                             }
                             // Walkthrough anchor (Nov 26, 2026): the
-                            // Household Size + Lifestyle card.
+                            // Household Size + Spending Style card.
                             .tourAnchor(.calcHousehold, tour: tour)
                             .id(TourAnchor.calcHousehold)
                             Divider()
@@ -4336,7 +4370,7 @@ public struct WeeklyBudgetCalculatorContent: View {
         .alert(TitleCase.apply(to: "Weekly Allowance Calculator"), isPresented: $showFormulaInfo) {
             Button("OK") {}
         } message: {
-            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the lifestyle holdback is kept back, then the amount you set aside for \(fundName) each week comes off (when it is on), and the amount you plan to save each week. The monthly figure beside the suggestion is the same weekly suggestion × 52 ÷ 12, for planning what to set aside each month. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
+            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the spending-style holdback is kept back, then the amount you set aside for \(fundName) each week comes off (when it is on), and the amount you plan to save each week. The monthly figure beside the suggestion is the same weekly suggestion × 52 ÷ 12, for planning what to set aside each month. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
         }
     }
 
@@ -4369,9 +4403,9 @@ public struct WeeklyBudgetCalculatorContent: View {
 
     /// The input-section skeletons (owner, Nov 26, 2026): the
     /// same sections, in the same order and spacing, as skeleton
-    /// blocks — Household Size + Lifestyle together in ONE card
-    /// (Household Size block, then the Lifestyle header + picker,
-    /// no Divider between them — mirroring the loaded card),
+    /// blocks — Household Size + Spending Style together in ONE card
+    /// (Household Size block, then the Spending Style header +
+    /// picker, no Divider between them — mirroring the loaded card),
     /// then Expected Income and Recurring Expenses each in their
     /// own card (mirroring the loaded cards, Calculator item 2),
     /// then Expected Tzedaka, then Set Aside — so the sheet
@@ -4389,7 +4423,7 @@ public struct WeeklyBudgetCalculatorContent: View {
     private var inputsSkeleton: some View {
         VStack(alignment: .leading, spacing: 20) {
             // Owner, Nov 26, 2026: one card holding Household Size
-            // above Lifestyle, no Divider between them — the same
+            // above Spending Style, no Divider between them — the same
             // structure as the loaded card. The blocks are 12pt
             // apart, matching the loaded card's spacing.
             SettingsCard(title: nil) {
@@ -4981,7 +5015,7 @@ public struct WeeklyBudgetCalculatorContent: View {
 
     /// The Tzedaka % presets (owner, Nov 25, 2026): the % row
     /// above the $ field — 5% / 10% / 20% / Custom, the same
-    /// SquarishPicker treatment as Lifestyle.
+    /// SquarishPicker treatment as the debt rule.
     private enum CharityPercentPreset: String, CaseIterable {
         case five, ten, twenty, custom
 
@@ -5104,7 +5138,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                 .foregroundStyle(DesignTokens.ink)
             // Owner, Nov 25, 2026: the % row ABOVE the $ field —
             // 5% / 10% / 20% / Custom, the same SquarishPicker
-            // treatment as Lifestyle. It replaces the "Set to 10%
+            // treatment as the debt rule. It replaces the "Set to 10%
             // of Income" button (build 78). Picking a % fills the
             // $ from it; typing a $ highlights the % it is — or
             // Custom, with the % shown in the field below.
@@ -5114,7 +5148,7 @@ public struct WeeklyBudgetCalculatorContent: View {
             )
             DollarTextField(text: $charityText, placeholder: "0.00", maxWidth: .infinity, minHeight: 48)
             // The Custom % field (owner, Nov 25, 2026 — the same
-            // "%" prefix + decimal-pad field Lifestyle's Custom
+            // "%" prefix + decimal-pad field Spending Style's Custom
             // reveals): visible when Custom is the row's choice,
             // when the user tapped Custom, or while it is focused
             // (so typing exactly "10" does not hide it under the
@@ -5402,7 +5436,7 @@ public struct WeeklyBudgetCalculatorContent: View {
     private var lifestyleSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
-                Text("Lifestyle")
+                Text("Spending Style")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
                 // Owner, Nov 26, 2026: the ⓘ beside the header —
@@ -5416,18 +5450,52 @@ public struct WeeklyBudgetCalculatorContent: View {
                         .hitArea44()
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("About lifestyle")
+                .accessibilityLabel("About spending style")
             }
-            // Build 68 (item 12): ONE sliding bar for lifestyle +
-            // custom holdback — Min. 10% / Reg. 5% / Max. 0% /
-            // Custom — the same squarish pattern as the debt rule.
-            // Min. is the tightest (Minimalist 10%), Max. the
-            // loosest (Loose 0%, renamed by the owner). Custom
-            // shows its own % field below; the other stops need
-            // no field.
-            SquarishPicker(
-                LifestyleHoldback.allCases.map { ($0, $0.displayName) },
-                selection: $lifestyle
+            // Dec 9, 2026 (owner — "It should reflect what kind
+            // of spender you are"): the stops are spender types
+            // with the keep-back % explicit on each — "Careful —
+            // keeps 10% back" / "Regular — keeps 5% back" / "Big
+            // spender — keeps 0% back" / Custom — so the word and
+            // the number agree instead of pointing in opposite
+            // directions the way "Min. 10%" / "Max. 0%" did. The
+            // full labels are too long for the four-way
+            // SquarishPicker — "Big spender" alone would wrap or
+            // clip in a quarter of the card on a narrow phone —
+            // so the stops are full-width rows in one container,
+            // the picker's unified-track treatment turned
+            // vertical: one surface, one hairline border, the
+            // selected row a pale-blue fill with semibold ink
+            // text, exactly as the picker's sliding thumb reads.
+            // Each label is one line (lineLimit 1) at 16pt, so
+            // nothing wraps or clips on any screen size.
+            VStack(spacing: 0) {
+                ForEach(LifestyleHoldback.allCases, id: \.self) { stop in
+                    let isSelected = lifestyle == stop
+                    Button { lifestyle = stop } label: {
+                        Text(stop.displayName)
+                            .font(.system(size: 16, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? DesignTokens.ink : DesignTokens.segmentInactive)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 52, alignment: .leading)
+                            .background(isSelected ? DesignTokens.softFill : Color.clear)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(stop.displayName + (isSelected ? ", selected" : ""))
+                    if stop != LifestyleHoldback.allCases.last {
+                        Divider()
+                    }
+                }
+            }
+            .background(DesignTokens.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(DesignTokens.border, lineWidth: 1)
             )
             if lifestyle == .custom {
                 HStack(spacing: 2) {
@@ -5448,6 +5516,13 @@ public struct WeeklyBudgetCalculatorContent: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
+            // Dec 9, 2026 (owner): the dollar effect, live — the
+            // holdback's slice of the weekly amount, so the user
+            // sees what the % costs in dollars as the stop (or
+            // the custom %) changes. It reads from the same
+            // holdbackPercent and weeklyBeforeHoldbackCents the
+            // suggestion uses, so it can never disagree with it.
+            FundsMuted("Keeps back \(MoneyFormat.formatCents(holdbackKeptBackCents))/week")
             // Build 67 (owner, Nov 23, 2026 — "so many words"):
             // the "Holdback in effect…" line is gone — the preset
             // + the field already show the holdback in effect.
@@ -5458,10 +5533,10 @@ public struct WeeklyBudgetCalculatorContent: View {
                 FundsMuted("That holdback did not parse — using Regular 5% instead. Enter a percent between 0 and 100.")
             }
         }
-        .alert("Lifestyle", isPresented: $showLifestyleInfo) {
+        .alert("Spending Style", isPresented: $showLifestyleInfo) {
             Button("OK") {}
         } message: {
-            Text("How much of your income is held back before working out the weekly allowance. Min. holds back 10%, Regular 5%, Max. holds back nothing, and Custom is your own percent.")
+            Text("What kind of spender you are. Some of the weekly amount is kept back as a buffer for the unexpected, before working out the suggested allowance. Careful keeps 10% back, Regular keeps 5%, Big spender keeps nothing back, and Custom is your own percent.")
         }
     }
 
