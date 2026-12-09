@@ -161,4 +161,57 @@ public struct EventFund: Equatable, Codable, Identifiable, Sendable {
 
     /// What is left of the cap.
     public func leftCents(spent: Int) -> Int { max(0, amountCents - spent) }
+
+    /// How far past the cap the fund has spent, in cents. 0 at or
+    /// under the cap. An event fund CAN go over — tagging never
+    /// checks the cap (unlike Extra Spending, which refuses a tag
+    /// the cap does not cover) — so the overspend must be stated,
+    /// never clamped away to "$0.00 left" (owner, Dec 9, 2026 —
+    /// the Chanuka card hid a $104.08 overspend: $500 cap,
+    /// $604.08 spent). Pure so the rule is unit-testable.
+    public func overspendCents(spent: Int) -> Int { max(0, spent - amountCents) }
+
+    /// True when the fund has spent past its cap.
+    public func isOverCap(spent: Int) -> Bool { overspendCents(spent: spent) > 0 }
+
+    /// The card face headline for this fund at this spent figure.
+    /// Under the cap it is the amount left ("$125.00", suffix
+    /// "left of $500.00"); over the cap it states the overspend
+    /// ("Over by $104.08", suffix "of $500.00") so a card can
+    /// never read "$0.00 left" while the fund is over. The cap
+    /// stays visible in the suffix either way. Pure so the
+    /// wording is unit-testable.
+    public func cardHeadline(spent: Int) -> (amountText: String, suffix: String, isOver: Bool) {
+        let over = overspendCents(spent: spent)
+        if over > 0 {
+            return ("Over by \(MoneyFormat.formatCents(over))", "of \(MoneyFormat.formatCents(amountCents))", true)
+        }
+        return (MoneyFormat.formatCents(leftCents(spent: spent)), "left of \(MoneyFormat.formatCents(amountCents))", false)
+    }
+
+    /// Home banner title when the fund is over its cap (owner,
+    /// Dec 9, 2026): names the fund and the overage.
+    public func overCapBannerTitle(spent: Int) -> String {
+        "\(name) is \(MoneyFormat.formatCents(overspendCents(spent: spent))) over its \(MoneyFormat.formatCents(amountCents)) cap"
+    }
+
+    /// Home banner detail when the fund is over its cap: what
+    /// was spent and how long the fund runs.
+    public func overCapBannerDetail(spent: Int) -> String {
+        "Spent \(MoneyFormat.formatCents(spent)) · \(durationLabel)"
+    }
+
+    /// Whether the over-cap banner shows for this fund. The
+    /// banner is driven from the fund state — it shows while a
+    /// fund is over — never a one-time event (owner, Dec 9,
+    /// 2026). Dismissing records the overage it was dismissed
+    /// at; the banner returns only when the fund goes further
+    /// over. A nil dismissal means never dismissed. At or under
+    /// the cap it never shows. Pure so the rule is
+    /// unit-testable.
+    public static func shouldShowOverCapBanner(overspendCents: Int, dismissedOverspendCents: Int?) -> Bool {
+        guard overspendCents > 0 else { return false }
+        guard let dismissed = dismissedOverspendCents else { return true }
+        return overspendCents > dismissed
+    }
 }

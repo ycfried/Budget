@@ -326,7 +326,15 @@ public struct FundsView: View {
         // (see scrollTourAnchorIntoView).
         ScrollViewReader { proxy in
             ScrollView {
-            VStack(spacing: 16) {
+            // Dec 9, 2026 (owner — the gap above the Chanuka card
+            // was smaller than the gaps between the other cards):
+            // every card gap on this page is 24pt — the built-in
+            // cards' stack, this outer stack (which sets the gap
+            // between the built-in stack and the event-fund
+            // section), and the event-fund stacks below. The
+            // control row above the cards shares the same 24pt
+            // rhythm.
+            VStack(spacing: 24) {
                 // Build 65: the page select lives in the shell
                 // (AppShellView) now — one control for all tabs,
                 // so Funds no longer renders its own.
@@ -933,7 +941,7 @@ public struct FundsView: View {
                 // in the white card with its shadow), one per
                 // last-known active fund, so the page does not shift
                 // when the cards land.
-                VStack(spacing: 16) {
+                VStack(spacing: 24) {
                     ForEach(0..<viewModel.lastKnownActiveEventFundCount, id: \.self) { _ in
                         FundsExpandableCard(
                             title: "Spending Fund",
@@ -967,7 +975,7 @@ public struct FundsView: View {
                 // the rest). Nothing renders until a fund exists.
                 EmptyView()
             } else {
-                VStack(spacing: 16) {
+                VStack(spacing: 24) {
                     ForEach(viewModel.activeEventFunds) { fund in
                         eventFundContainer(fund)
                     }
@@ -1026,6 +1034,10 @@ public struct FundsView: View {
     /// One Spending fund card: the face shows what is LEFT of the
     /// cap (like the Spending card's Available), the expanded
     /// detail shows Allowance / Spent / Left plus the duration.
+    /// Dec 9, 2026 (owner — the Chanuka card hid a $104.08
+    /// overspend): when the fund is over its cap the face reads
+    /// "Over by $X" in the standard error red (never "$0.00"),
+    /// and the detail's Left row becomes an Over row in red.
     /// Admin-only Edit / End / Delete live in the detail: Edit
     /// is the primary blue, End the ink outline, Delete the
     /// standard destructive red text (no fill) — three buttons,
@@ -1033,9 +1045,11 @@ public struct FundsView: View {
     private func eventFundCard(_ fund: EventFund) -> some View {
         let spent = viewModel.eventFundSpentCents(fund)
         let left = fund.leftCents(spent: spent)
+        let headline = fund.cardHeadline(spent: spent)
         return FundsExpandableCard(
             title: fund.name,
-            amountText: MoneyFormat.formatCents(left),
+            amountText: headline.amountText,
+            amountColor: headline.isOver ? DesignTokens.errorText : nil,
             isExpanded: expandedEventFundId == fund.id,
             isLoading: !viewModel.eventFundsReady,
             theme: .spending,
@@ -1051,7 +1065,7 @@ public struct FundsView: View {
             // renders the grip when isReorderMode is true). The
             // info icon + description still work in normal mode.
             isReorderMode: isRearranging,
-            accessibilityLabel: "\(fund.name), \(MoneyFormat.formatCents(left)) left of \(MoneyFormat.formatCents(fund.amountCents))",
+            accessibilityLabel: "\(fund.name), \(headline.amountText) \(headline.suffix)",
             onToggle: {
                 expandedEventFundId = expandedEventFundId == fund.id ? nil : fund.id
             },
@@ -1078,7 +1092,17 @@ public struct FundsView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         FundsBreakdownRow("Allowance", value: MoneyFormat.formatCents(fund.amountCents))
                         FundsBreakdownRow("Spent", value: MoneyFormat.formatCents(spent))
-                        FundsBreakdownRow("Left", value: MoneyFormat.formatCents(left))
+                        // Dec 9, 2026 (owner — the Chanuka card hid
+                        // a $104.08 overspend): when the fund is
+                        // over its cap the Left row reads $0.00 and
+                        // says nothing — show the overspend in red
+                        // instead, so the detail agrees with the
+                        // card face.
+                        if headline.isOver {
+                            FundsBreakdownRow("Over", value: "Over by \(MoneyFormat.formatCents(fund.overspendCents(spent: spent)))", isNegative: true)
+                        } else {
+                            FundsBreakdownRow("Left", value: MoneyFormat.formatCents(left))
+                        }
                         // Clock (owner, Nov 30, 2026 — the spending
                         // fund is temporary): a small clock on the
                         // Duration row, before the word, where the
