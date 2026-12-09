@@ -105,7 +105,10 @@ jobs:
       # slot time is minimal. RowInfoPopupTests (owner, Dec 9,
       # 2026 — every breakdown row carries an ⓘ with a short
       # popup) rides it too — pure content, no network, no UI.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests and RowInfoPopupTests
+      # ExcludedRowsInListTests (owner, Dec 9, 2026 — excluded
+      # rows show in the Transactions list under All, marked
+      # Excluded) rides it too — pure logic, no network, no UI.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, RowInfoPopupTests and ExcludedRowsInListTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -128,4 +131,5 @@ jobs:
             -only-testing:OnBudgetTests/SetAsideStatusLineTests \
             -only-testing:OnBudgetTests/RefundDestinationAppTests \
             -only-testing:OnBudgetTests/RowInfoPopupTests \
+            -only-testing:OnBudgetTests/ExcludedRowsInListTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
