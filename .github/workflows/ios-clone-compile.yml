@@ -81,7 +81,11 @@ jobs:
       # rides it too — the skeleton-row-count tests pin the fix,
       # and they are pure logic (no network, no UI), so the added
       # slot time is minimal.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests and MerchantListSkeletonTests
+      # Calculator bank total, Dec 9, 2026: CalculatorBankTotalTests
+      # rides it too — the bank-total tests pin the fix, and
+      # they are pure logic (no network, no UI), so the added
+      # slot time is minimal.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests and CalculatorBankTotalTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -95,4 +99,5 @@ jobs:
             -only-testing:OnBudgetTests/TransactionActionsSheetTests \
             -only-testing:OnBudgetTests/WidgetPaletteTests \
             -only-testing:OnBudgetTests/MerchantListSkeletonTests \
+            -only-testing:OnBudgetTests/CalculatorBankTotalTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
