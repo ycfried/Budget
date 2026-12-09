@@ -134,6 +134,13 @@ public struct TransactionActionsSheet: View {
         /// Build 50: take the row out of the spending math
         /// without reclassifying it.
         case exclude
+        /// Build 160 follow-up (owner, Dec 9, 2026 — "Add
+        /// restore option instead of exclude again"): a trash
+        /// row offers Restore instead of Exclude — it is already
+        /// excluded, so Exclude is a dead action. Restoring puts
+        /// it back in the spending math via the existing restore
+        /// path (`viewModel.restore` → `restoreTransaction`).
+        case restore
         case delete
         case rename
         /// Split this purchase between Spending and Tzedaka
@@ -378,6 +385,25 @@ public struct TransactionActionsSheet: View {
         }
     }
 
+    /// Which of Exclude/Restore a row offers (owner, Dec 9, 2026 —
+    /// "Add restore option instead of exclude again"): a trash row
+    /// offers Restore — it is already excluded, so Exclude is a
+    /// dead action; a live row offers Exclude. Static + pure so it
+    /// is unit-testable; `actionGroups` uses it as the single
+    /// source for the swap, so the action list can never offer
+    /// both or neither.
+    static func removeActionId(for transaction: Transaction) -> ActionKind {
+        transaction.isInTrash ? .restore : .exclude
+    }
+
+    /// The Restore action (owner, Dec 9, 2026): label "Restore",
+    /// standard ink — never destructive red, since restoring is
+    /// not destructive. Static so its styling is unit-testable
+    /// alongside the decision above.
+    static func restoreAction() -> SheetAction {
+        SheetAction(id: .restore, label: "Restore", subline: "Puts it back in the spending math", colorHex: DesignTokens.inkHex, icon: "arrow.counterclockwise")
+    }
+
     /// Build 64 (F-33/F-41): split the old Group 1 into its
     /// sections — "How It Counts" (the math-driving reclassifies
     /// and Link) and "Remove" (Exclude + Delete, build 75 —
@@ -388,6 +414,9 @@ public struct TransactionActionsSheet: View {
     /// changes. A group with a label renders a small section
     /// header above its rows (see `listContent`); the counting
     /// group keeps the flat build-63 look with no header.
+    /// Restore is deliberately NOT in `restIds` — it is not a
+    /// removal, so it renders with the basic actions, not under
+    /// the "Remove" header; only Delete stays there.
     /// Edit Merchant (F-41) arrives here already appended to
     /// `group1` — it moved out of "More" into Group 1, at the end
     /// of the counting rows, because it is the most-used typing
@@ -426,6 +455,12 @@ public struct TransactionActionsSheet: View {
         let rename = SheetAction(id: .rename, label: "Edit Merchant", subline: "Name, icon, and payment method", colorHex: DesignTokens.inkHex, icon: "pencil")
         let delete = SheetAction(id: .delete, label: "Delete", subline: deleteSubline, colorHex: DesignTokens.errorTextHex, icon: "trash")
         let exclude = SheetAction(id: .exclude, label: "Exclude", subline: "Takes it out of the spending math", colorHex: DesignTokens.inkHex, icon: "eye.slash")
+        let restore = Self.restoreAction()
+        /// Owner, Dec 9, 2026 — a trash row offers Restore
+        /// instead of Exclude (see `removeActionId`): the one
+        /// swap, used by every kind table below, so no table can
+        /// offer the dead Exclude on a trash row.
+        let removeAction = Self.removeActionId(for: transaction) == .restore ? restore : exclude
         let charity = SheetAction(id: .charity, label: charityName, subline: charitySubline, colorHex: DesignTokens.inkHex, icon: "heart")
 
         /// A reclassify row for a kind — nil when it IS the row's
@@ -479,7 +514,7 @@ public struct TransactionActionsSheet: View {
                 // part of the purchase counts as Tzedaka — so it
                 // sits in Group 1 with the other counting rows.
                 if let split = splitAction { group1.append(split) }
-                group1.append(exclude)
+                group1.append(removeAction)
                 group1.append(delete)
                 let group2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
                 return grouped(group1 + [rename], more: group2)
@@ -499,7 +534,7 @@ public struct TransactionActionsSheet: View {
             guard isAdmin else { return [] }
             var expenseGroup1 = [current()]
             expenseGroup1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
-            expenseGroup1.append(exclude)
+            expenseGroup1.append(removeAction)
             expenseGroup1.append(delete)
             return grouped(expenseGroup1 + [rename], more: [])
         case .refund:
@@ -510,7 +545,7 @@ public struct TransactionActionsSheet: View {
             let link = SheetAction(id: .linkRefund, label: "Link to Purchase", subline: linkSubline, colorHex: DesignTokens.inkHex, icon: "link")
             var group1 = [current(), link]
             group1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
-            group1.append(exclude)
+            group1.append(removeAction)
             group1.append(delete)
             let group2 = [reclassify(.transfer), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(group1 + [rename], more: group2)
@@ -518,7 +553,7 @@ public struct TransactionActionsSheet: View {
             guard isAdmin else { return [] }
             var group1 = [current()]
             group1 += [reclassify(.charge), reclassify(.income), reclassify(.expense)].compactMap { $0 }
-            group1.append(exclude)
+            group1.append(removeAction)
             group1.append(delete)
             let group2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(group1 + [rename], more: group2)
@@ -531,7 +566,7 @@ public struct TransactionActionsSheet: View {
             guard isAdmin else { return [] }
             var fundChargeGroup1 = [current()]
             fundChargeGroup1 += [reclassify(.charge), reclassify(.income), reclassify(.expense)].compactMap { $0 }
-            fundChargeGroup1.append(exclude)
+            fundChargeGroup1.append(removeAction)
             fundChargeGroup1.append(delete)
             let fundChargeGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(fundChargeGroup1 + [rename], more: fundChargeGroup2)
@@ -547,7 +582,7 @@ public struct TransactionActionsSheet: View {
             guard isAdmin else { return [] }
             var group1 = [current()]
             group1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
-            group1.append(exclude)
+            group1.append(removeAction)
             group1.append(delete)
             return grouped(group1 + [rename], more: [])
         case .income:
@@ -557,7 +592,7 @@ public struct TransactionActionsSheet: View {
             // the current kind). No Expense here: an expense is
             // money out, and an income row is money in.
             incomeGroup1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
-            incomeGroup1.append(exclude)
+            incomeGroup1.append(removeAction)
             incomeGroup1.append(delete)
             let incomeGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(incomeGroup1 + [rename], more: incomeGroup2)
@@ -568,7 +603,7 @@ public struct TransactionActionsSheet: View {
             // Expense is offered here (unlike Income, where money
             // in can never be an expense).
             otherGroup1 += [reclassify(.charge), reclassify(.income), reclassify(.expense)].compactMap { $0 }
-            otherGroup1.append(exclude)
+            otherGroup1.append(removeAction)
             otherGroup1.append(delete)
             let otherGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(otherGroup1 + [rename], more: otherGroup2)
@@ -1522,6 +1557,15 @@ public struct TransactionActionsSheet: View {
             flow = .split
         case .exclude:
             flow = .excludeConfirm
+        case .restore:
+            // Owner, Dec 9, 2026 — Restore replaces Exclude on a
+            // trash row: dismiss at once (same as the charity
+            // confirm) and call the EXISTING restore path — no new
+            // restore flow. The view model shows the success toast,
+            // or the failure alert / closed-week confirm on the
+            // main page.
+            onDismiss()
+            Task { _ = await viewModel.restore(transaction) }
         case .rename:
             // Owner, Nov 30, 2026 (Merchants redesign): "Rename
             // Merchant" is "Edit Merchant" now, and it opens the
