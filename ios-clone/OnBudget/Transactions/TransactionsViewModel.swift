@@ -543,6 +543,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         case .resolveDuplicate:
             // Produced only by the Funds view model, never here.
             return false
+        case .decideRefundDestination:
+            // Produced only by the Funds view model, never here.
+            return false
         }
     }
 
