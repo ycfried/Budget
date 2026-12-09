@@ -3820,7 +3820,12 @@ private struct HomeCardSkeletonBody: View {
                     if case .loaded(let result) = viewModel.week { return result.availableCents }
                     return nil
                 }()
-                HStack(alignment: .top, spacing: 8) {
+                // Dec 9, 2026 (owner): the X sat higher than the
+                // chevron — the outer stack was top-aligned, so
+                // the X pinned to the top edge while the chevron
+                // centered on the two-line text. Center-aligned,
+                // both 28x28 controls share one vertical center.
+                HStack(alignment: .center, spacing: 8) {
                     Button {
                         if let charge = notice.firstCharge {
                             appState.jumpToTransaction(charge.id)
