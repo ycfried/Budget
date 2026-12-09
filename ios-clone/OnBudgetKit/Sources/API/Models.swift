@@ -799,34 +799,40 @@ public struct WeekResult: Equatable, Codable {
         self.unlinkedExcessCents = unlinkedExcessCents
     }
 
-    /// The Weekly Budget sheet's rows (live.js v69 `openWeeklySheet`,
-    /// PR #64 Fix 1 + PR #65): the reconciliation lines appear exactly
-    /// when they change the number, and the Allowance row follows
-    /// them — it is the total they add up to (Base + Temporary +
-    /// Returns − Debt Payment − Set Aside − From Allowance), so the math flows
-    /// top to bottom and a normal week still reads Allowance / Spent
-    /// / Balance. `baseAllowanceCents` is the
-    /// stored base from the household row (nil when that read failed —
-    /// then no Base row and no override line, exactly as the web).
-    /// The week's temporary adjustment comes from exactly one source:
-    /// an override's delta against the stored base when an override
-    /// drives B, else the legacy `temp_cents` sum. A locked week is
-    /// explained by its snapshot, never re-explained from a later
-    /// override, so its delta is always 0.
+    /// The Weekly Budget sheet's rows — rebuilt (owner, Dec 9, 2026):
+    /// six simple rows that show the ANSWER, not the history. The old
+    /// sheet listed every action as its own reconciliation line
+    /// (Base / Returned / Debt Payment / Set Aside / From Allowance /
+    /// Allowance), so a manual move added a line and a reversal added
+    /// another — the sheet read as a transaction log, not a
+    /// calculation. The new sheet has a FIXED set of rows, each a NET
+    /// total computed from the server's current figures, so a manual
+    /// move or a reversal updates the totals at once and opposite
+    /// moves cancel in the headline (Weekly Allowance / Balance,
+    /// which the server already nets). The rows, in order:
+    /// Weekly Allowance (available + charges — the amount available
+    /// to spend this week), Added Allowance (fund returns + temp
+    /// increases, only when > 0), Set Aside (ONE combined line:
+    /// debt payment + set-aside target + allowance outflows, only
+    /// when > 0 — the ⓘ opens the breakdown popup), Spent
+    /// (charges), Balance (available). Purchases is appended by the
+    /// sheet itself, not here. `baseAllowanceCents` is the stored
+    /// base from the household row — it only feeds the override
+    /// delta for the Added Allowance row now (a locked week ignores
+    /// a later override, as before). `fundName` is retained for
+    /// signature compatibility; the new labels are fixed plain
+    /// words and never carry the fund name.
     ///
-    /// Carried Debt fund (build 29): when the server reports the
-    /// week's debt payment, the sheet shows THAT as the deduction
-    /// (the base pays P toward the debt) and the debt left after it
-    /// as a trailing display row — never the old "Carried Debt"
-    /// deduction, which would no longer add up (the week's
-    /// available amount is B − P, not B − D). A nil payment means
-    /// the old server: the old rows, exactly as before.
-    ///
-    /// Weekly set-aside (owner, Dec 2, 2026 — spec §3.9): when the
-    /// server reports one, the sheet shows it as its own deduction
-    /// row, and the Base Allowance row appears too — otherwise Base
-    /// − Debt would not add up to the (net) Allowance. `fundName`
-    /// is the fund's display name for the row label.
+    /// Front-loading (owner, Dec 9, 2026): the Set Aside total is
+    /// money that already left at the start of the week — the debt
+    /// payment is deducted from the base by compute-week's engine
+    /// whenever the week is computed, the set-aside target is locked
+    /// by the week-start snapshot, and manual outflows leave the
+    /// allowance the moment they are tapped — so the Weekly
+    /// Allowance is accurate from day one and never changes
+    /// mid-week because of a late deduction. No server change was
+    /// needed for this: compute-week v49 already deducts all three
+    /// from the open week's available.
     public func sheetRows(baseAllowanceCents: Int?, fundName: String = "Extra Spending") -> [WeekSheetRow] {
         let overrideDelta: Int
         if let override = overrideCents, let base = baseAllowanceCents, !weekLocked {
@@ -835,120 +841,63 @@ public struct WeekResult: Equatable, Codable {
             overrideDelta = 0
         }
         let tempDelta = overrideDelta != 0 ? overrideDelta : tempCents
-        let hasTemp = tempDelta > 0
-        let hasTempDecrease = tempDelta < 0
-        let hasReturns = fundReturnsCents > 0
-        let hasDebt = carriedDebtCents > 0
-        let debtPayment = debtPaymentCents
-        let hasDebtPayment = (debtPayment ?? 0) > 0
-        let debtRemaining = max(0, carriedDebtCents - (debtPayment ?? 0))
         var rows: [WeekSheetRow] = []
-        if let base = baseAllowanceCents, hasTemp || hasTempDecrease || hasReturns || hasDebt || weeklySetAsideCents > 0 || allowanceOutCents > 0 {
-            rows.append(WeekSheetRow(label: "Base Allowance", cents: base))
+        // 1. Weekly Allowance — the amount available to spend this
+        // week (server's available + charges). Always shown: it is
+        // the single number that matters, and Balance below is
+        // always Weekly Allowance − Spent.
+        rows.append(WeekSheetRow(label: "Weekly Allowance", cents: availableCents + chargesCents))
+        // 2. Added Allowance — money added this week, netted into
+        // one number: fund returns plus any temporary increase. A
+        // temporary decrease is baked into the Weekly Allowance
+        // above, never its own row.
+        let added = fundReturnsCents + max(tempDelta, 0)
+        if added > 0 {
+            rows.append(WeekSheetRow(label: "Added Allowance", cents: added))
         }
-        if hasTemp {
-            rows.append(WeekSheetRow(label: "Temporary Increases", cents: tempDelta))
+        // 3. Set Aside — ONE combined line for everything that left
+        // for debt + Extra Spending (see setAsideTotalCents). Only
+        // when > 0; the ⓘ beside it opens the breakdown popup.
+        if setAsideTotalCents > 0 {
+            rows.append(WeekSheetRow(label: "Set Aside", cents: setAsideTotalCents, isDeduction: true))
         }
-        if hasTempDecrease {
-            rows.append(WeekSheetRow(label: "Temporary Decrease", cents: -tempDelta, isDeduction: true))
-        }
-        // Fund returns (owner, Dec 6, 2026 — Take Money Out
-        // destination choice, PR #161): money returned from the
-        // Extra Spending fund to Spending this week — its own
-        // addition row, after the temp lines and before the debt
-        // deduction, so the rows still add up to the Allowance row
-        // (base + temp + returns − deductions). The base stays
-        // the stored base; the return is never folded into it or
-        // into the temp.
-        if hasReturns {
-            rows.append(WeekSheetRow(label: "Returned from \(fundName)", cents: fundReturnsCents))
-        }
-        if hasDebtPayment {
-            rows.append(WeekSheetRow(label: "Debt Payment", cents: debtPayment!, isDeduction: true))
-        } else if hasDebt && debtPayment == nil {
-            rows.append(WeekSheetRow(label: "Carried Debt", cents: carriedDebtCents, isDeduction: true))
-        }
-        // Weekly set-aside, additive (owner, Dec 7, 2026 —
-        // reversal of Model B, PR #164; owner, Dec 8, 2026 — the
-        // $75 row is confusing): the set-aside is the WEEKLY
-        // TARGET going to the fund, and manual transfers are
-        // ADDITIONAL to it — so the sheet shows ONE set-aside row
-        // for the total deduction target + moved
-        // (`weekly_set_aside_cents` + `allowance_to_fund_cents`),
-        // with the split noted INSIDE it — not a second deduction.
-        // The rows still add up: Base − Debt Payment − (target +
-        // moved) − debtManual = Allowance (the server's
-        // Available). The From Allowance row shows only the manual
-        // debt payments (allowanceOut − transfers), never the fund
-        // moves. The additive rows apply only when the server
-        // sends the transfers figure AND the week's set-aside is
-        // positive; otherwise the old Model A rows (Set Aside
-        // −setAside, From Allowance −allowanceOut) — which still
-        // add up under the old server's stacked math, and when the
-        // set-aside is off or $0 (the manual moves are just From
-        // Allowance).
-        if let transfers = allowanceToFundCents, weeklySetAsideCents > 0 {
-            let moved = min(max(transfers, 0), allowanceOutCents)
-            // Additive (owner, Dec 7, 2026 — reversal of Model B,
-            // PR #164; owner, Dec 8, 2026 — the $75 row is
-            // confusing): manual transfers are ADDITIONAL to the
-            // weekly target, so the row's value is the full
-            // deduction target + moved ($75 + $50 = $125), and the
-            // rows add up to the Allowance. The detail breaks the
-            // total down so the $75 target stays visible. The
-            // set-aside credit (setAsideCreditedCents) is part of
-            // the target already in the fund — it never enters the
-            // deduction, which is always the full target.
-            let total = weeklySetAsideCents + moved
-            let detail = moved > 0
-                ? "\(MoneyFormat.formatCents(weeklySetAsideCents)) weekly target + \(MoneyFormat.formatCents(moved)) moved by hand"
-                : nil
-            rows.append(WeekSheetRow(label: "Set Aside for \(fundName)", cents: total, isDeduction: true, detail: detail))
-            let debtManual = allowanceOutCents - moved
-            if debtManual > 0 {
-                rows.append(WeekSheetRow(label: "From Allowance", cents: debtManual, isDeduction: true))
-            }
-        } else {
-            // Weekly set-aside (owner, Dec 2, 2026 — spec §3.9): the
-            // Allowance row is already net of it (compute-week), so it
-            // appears here as a deduction — otherwise the rows would
-            // not add up to Allowance.
-            if weeklySetAsideCents > 0 {
-                rows.append(WeekSheetRow(label: "Set Aside for \(fundName)", cents: weeklySetAsideCents, isDeduction: true))
-            }
-            // Allowance outflows (owner, Dec 2, 2026 — allowance as a
-            // funding source): a manual debt payment from the allowance
-            // plus a one-time transfer to the fund, both dated this
-            // week. The Allowance row is already net of them
-            // (compute-week), so they appear here as one deduction —
-            // otherwise the rows would not add up to Allowance.
-            if allowanceOutCents > 0 {
-                rows.append(WeekSheetRow(label: "From Allowance", cents: allowanceOutCents, isDeduction: true))
-            }
-        }
-        // Owner, Dec 2, 2026 (reversing the Nov 25 "Allowance
-        // first" call — the order read backwards: the derived
-        // Allowance sat above the numbers it is computed from):
-        // the Allowance row follows the rows it is computed from,
-        // so the math flows top to bottom (Base − deductions +
-        // increases = Allowance), then Allowance − Spent =
-        // Balance. It is the starting total by the server's own
-        // formula (available = base_available + temp − charges,
-        // engine.mjs — neither side is floored), i.e. available +
-        // charges — base room + temp, exactly as CLONE_SPEC §14.
-        // In a plain week there are no component rows, so
-        // Allowance stays first and the week still reads
-        // Allowance / Spent / Balance.
-        rows.append(WeekSheetRow(label: "Allowance", cents: availableCents + chargesCents))
+        // 4. Spent, 5. Balance — the server's charges and available.
         rows.append(WeekSheetRow(label: "Spent", cents: chargesCents))
         rows.append(WeekSheetRow(label: "Balance", cents: availableCents))
-        if debtPayment != nil && debtRemaining > 0 {
-            rows.append(WeekSheetRow(label: "Debt Remaining", cents: debtRemaining))
-        }
-        if unlinkedExcessCents > 0 {
-            rows.append(WeekSheetRow(label: "Unlinked Refunds", cents: unlinkedExcessCents))
-        }
         return rows
+    }
+
+    /// The manual "Add from Allowance" moves to the fund this week,
+    /// clamped to the allowance outflows they are part of (owner,
+    /// Dec 9, 2026 — Set Aside breakdown). Nil on an old server (no
+    /// `allowance_to_fund_cents` key) reads as 0.
+    public var setAsideMovedCents: Int {
+        min(max(allowanceToFundCents ?? 0, 0), allowanceOutCents)
+    }
+
+    /// The Set Aside line's debt half (owner, Dec 9, 2026): the
+    /// rule-driven debt payment plus any manual debt payment from
+    /// the allowance (allowance outflows minus the fund moves) —
+    /// the NET total paid toward debt this week. On an old server
+    /// (no transfers figure) the fund moves cannot be split out,
+    /// so they read under Debt — the total stays correct.
+    public var setAsideDebtCents: Int {
+        (debtPaymentCents ?? 0) + max(0, allowanceOutCents - setAsideMovedCents)
+    }
+
+    /// The Set Aside line's Extra Spending half (owner, Dec 9,
+    /// 2026): the weekly set-aside target plus the manual moves,
+    /// which are ADDITIONAL to it (owner, Dec 7, 2026 — PR #164).
+    public var setAsideExtraSpendingCents: Int {
+        weeklySetAsideCents + setAsideMovedCents
+    }
+
+    /// The Set Aside line's total (owner, Dec 9, 2026): everything
+    /// that left the allowance for debt + Extra Spending this week
+    /// — debt payment + set-aside target + allowance outflows.
+    /// The two halves above always sum to this.
+    public var setAsideTotalCents: Int {
+        setAsideDebtCents + setAsideExtraSpendingCents
     }
 
     /// The Home math line for the Carried Debt fund (build 29):
