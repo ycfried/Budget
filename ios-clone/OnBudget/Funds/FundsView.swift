@@ -1371,6 +1371,194 @@ public struct FundsView: View {
 
     // MARK: - Extra Fund card (§9.1)
 
+    /// The Weekly Set-Aside editor on the Extra Spending fund's
+    /// own card (owner, Dec 9, 2026 — "where is the switch?"):
+    /// the same On/Off + amount + Apply editor the Spending card
+    /// carries, so the switch is where the user is looking at the
+    /// fund. The Home Extra Spending card tap lands here
+    /// (AppState.openFund expands this card), so there is no
+    /// separate Home popup to put it in — this card IS the
+    /// destination. The old location stays: the Spending card's
+    /// editor and the Calculator's section are kept, because the
+    /// set-aside comes off the allowance and the Spending card is
+    /// where the allowance lives. All three read the same stored
+    /// setting (`weeklySetAsideCents` / `weeklySetAsideOn`) and
+    /// save through the same `saveWeeklySetAside` RPC, which
+    /// updates the published values at once — so toggling in one
+    /// place reflects in the others immediately, and the three can
+    /// never disagree. Members see the setting read-only, like the
+    /// Spending card's member rows.
+    public struct ExtraFundSetAsideSection: View {
+        @ObservedObject public var viewModel: FundsViewModel
+        public let fundNames: [String: String]
+
+        /// The pending amount + mode (same draft pattern as the
+        /// Spending card's editor): synced from the stored values
+        /// on appear and whenever they change, and only becoming
+        /// the stored values on Apply.
+        @State private var setAsideText = ""
+        @State private var setAsideError: String?
+        @State private var setAsideOnSelection = true
+        @State private var showingSetAsideInfo = false
+
+        public init(viewModel: FundsViewModel, fundNames: [String: String] = [:]) {
+            self.viewModel = viewModel
+            self.fundNames = fundNames
+        }
+
+        private var isAdmin: Bool { viewModel.context.isAdmin }
+        private var fundName: String { viewModel.fundName }
+        private var savedSetAside: Int? { viewModel.weeklySetAsideCents }
+
+        private var setAsideCents: Int? {
+            MoneyFormat.parseDollarsStrict(setAsideText)
+        }
+
+        private var setAsideDiffers: Bool {
+            let amountDiffers: Bool
+            if let pending = setAsideCents, let saved = savedSetAside {
+                amountDiffers = pending != saved
+            } else {
+                amountDiffers = false
+            }
+            // A mode flip is a change too, even when the amount is
+            // untouched (owner, Dec 3, 2026 — set-aside redesign,
+            // Model B).
+            return amountDiffers || setAsideOnSelection != viewModel.weeklySetAsideOn
+        }
+
+        private var setAsideStatusLine: String? {
+            SetAsideStatusLine.line(
+                savedCents: savedSetAside,
+                setAsideOn: viewModel.weeklySetAsideOn,
+                week: viewModel.debtWeek
+            )
+        }
+
+        private var setAsideTakesEffectLine: String? {
+            SetAsideTakesEffectLine.line(
+                pendingCents: setAsideCents,
+                pendingOn: setAsideOnSelection,
+                savedCents: savedSetAside,
+                savedOn: viewModel.weeklySetAsideOn,
+                fundName: fundName
+            )
+        }
+
+        private func syncSetAsideField() {
+            if let saved = savedSetAside {
+                setAsideText = String(format: "%.2f", Double(saved) / 100)
+            }
+            setAsideOnSelection = viewModel.weeklySetAsideOn
+        }
+
+        public var body: some View {
+            Group {
+                if isAdmin {
+                    if savedSetAside != nil {
+                        setAsideEditor
+                    } else {
+                        // The skeleton while unloaded, never a $0
+                        // field — an Apply on a $0 guess would
+                        // overwrite a real saved value.
+                        VStack(alignment: .leading, spacing: 12) {
+                            SkeletonBlock(height: 20)
+                            SkeletonBlock(height: 52)
+                        }
+                    }
+                } else if let saved = savedSetAside {
+                    VStack(alignment: .leading, spacing: 12) {
+                        FundsBreakdownRow(
+                            "Weekly Set-Aside",
+                            value: "\(MoneyFormat.formatCents(saved)) · \(viewModel.weeklySetAsideOn ? "On" : "Off")"
+                        )
+                        FundsMuted("Only the admin can change the weekly set-aside.")
+                    }
+                }
+            }
+            .accessibilityIdentifier("funds.extraFund.setAside")
+            .onAppear { syncSetAsideField() }
+            .onChange(of: savedSetAside) { _, _ in syncSetAsideField() }
+            .onChange(of: viewModel.weeklySetAsideOn) { _, _ in syncSetAsideField() }
+        }
+
+        /// The weekly set-aside editor: the same shape as the
+        /// Spending card's editor (label on its own line, On/Off
+        /// picker above the $ field + Apply, 52pt). Off pauses the
+        /// automatic amount — the amount stays saved, and manual
+        /// moves still work. The field stays editable while off
+        /// (no greyed-out fields) and Apply saves amount + mode
+        /// together.
+        private var setAsideEditor: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 6) {
+                    Text("Weekly Set-Aside")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Button(action: { showingSetAsideInfo = true }) {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(DesignTokens.primary)
+                            .hitArea44()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("About the weekly set-aside")
+                }
+                SquarishPicker(
+                    [(true, "On"), (false, "Off")],
+                    selection: $setAsideOnSelection,
+                    minHeight: 52
+                )
+                HStack(spacing: 10) {
+                    DollarTextField(text: $setAsideText, placeholder: "0.00", maxWidth: .infinity, minHeight: 52)
+                    FundsEditorPrimaryButton("Apply") {
+                        setAsideSaveTapped()
+                    }
+                    .frame(minHeight: 52)
+                }
+                // This week's status: the target and what already
+                // moved toward it, so the amount reads as a target,
+                // not a second deduction.
+                if let line = setAsideStatusLine {
+                    FundsMuted(line)
+                }
+                // The takes-effect line: only while the pending
+                // amount or mode differs from the saved values.
+                if let line = setAsideTakesEffectLine {
+                    FundsMuted(line)
+                }
+                if setAsideCents == nil {
+                    FundsMuted("Enter a valid amount (empty is not 0).")
+                }
+                if let setAsideError {
+                    FundsErrorBox(setAsideError)
+                }
+            }
+            .alert(TitleCase.apply(to: "Weekly Set-Aside"), isPresented: $showingSetAsideInfo) {
+                Button("OK") {}
+            } message: {
+                Text("This amount comes off your weekly allowance each week and goes to \(fundName). Set it here, under Spending, or in the Calculator — it is the same amount. Turn it off to pause it — the amount stays saved. A change takes effect from next week; this week's amount stays as it is.")
+            }
+        }
+
+        private func setAsideSaveTapped() {
+            guard let cents = setAsideCents, cents >= 0 else {
+                setAsideError = "Enter a valid amount (empty is not 0)."
+                return
+            }
+            guard setAsideDiffers else {
+                setAsideError = "That is already the amount set aside for \(fundName)."
+                return
+            }
+            setAsideError = nil
+            Task {
+                if await viewModel.saveWeeklySetAside(cents, modeOn: setAsideOnSelection) {
+                    viewModel.toast = Toast(message: "\(fundName) amount saved.", kind: .success)
+                }
+            }
+        }
+    }
+
     private var fundCard: some View {
         FundsExpandableCard(
             title: FundSectionID.fund.displayName(customNames: appState.fundNames),
@@ -1443,6 +1631,13 @@ public struct FundsView: View {
                         // double-present the same money.
                         FundsBreakdownRow("Pending", value: MoneyFormat.formatCents(viewModel.savingsPendingCents))
                     }
+                    // Weekly Set-Aside (owner, Dec 9, 2026 —
+                    // "where is the switch?"): the On/Off switch
+                    // and amount live on the fund's own page, right
+                    // under its Cap / Spent / Remaining / Pending
+                    // — the fund card is also where a tap on the
+                    // Home Extra Spending card lands.
+                    ExtraFundSetAsideSection(viewModel: viewModel, fundNames: appState.fundNames)
                     // Two buttons, full width, primary first,
                     // grey tertiary second (the two-button-row
                     // order, Nov 4, 2026 — no two adjacent share
@@ -3747,6 +3942,48 @@ enum SetAsideStatusLine {
     }
 }
 
+/// The set-aside takes-effect line (owner, Dec 3, 2026 — "Should
+/// be indicated when setting it"): a change takes effect from NEXT
+/// week — this week's amount is locked when the week starts and
+/// never moves mid-week — so the line names what this week keeps.
+/// The Funds page's set-aside editor, the Calculator's set-aside
+/// section, and the Extra Spending fund card's set-aside section
+/// render the SAME line from this one helper, so the three can
+/// never disagree. Pure math, no view state — pinned by
+/// SetAsideSwitchTests with the owner's live figures.
+enum SetAsideTakesEffectLine {
+    /// - `pendingCents`: the amount typed in the field (nil while
+    ///   empty or unparseable — then only a mode flip counts as a
+    ///   change, exactly like the editors' `setAsideDiffers`).
+    /// - `pendingOn`: the pending on/off selection.
+    /// - `savedCents`: the saved set-aside amount (nil until it is
+    ///   known — no line until then).
+    /// - `savedOn`: the stored on/off mode.
+    /// - `fundName`: the Extra Spending fund's display name.
+    static func line(pendingCents: Int?, pendingOn: Bool, savedCents: Int?, savedOn: Bool, fundName: String) -> String? {
+        let amountDiffers: Bool
+        if let pending = pendingCents, let saved = savedCents {
+            amountDiffers = pending != saved
+        } else {
+            amountDiffers = false
+        }
+        // A mode flip is a change too, even when the amount is
+        // untouched (owner, Dec 3, 2026 — set-aside redesign,
+        // Model B). Nothing differs: no line at all.
+        guard amountDiffers || pendingOn != savedOn, let saved = savedCents else { return nil }
+        if !pendingOn {
+            if savedOn {
+                return "Takes effect next week — this week's \(MoneyFormat.formatCents(saved)) still goes to \(fundName)."
+            }
+            return "Saved — this week stays off."
+        }
+        if !savedOn {
+            return "Takes effect next week — this week nothing is set aside automatically."
+        }
+        return "Takes effect next week — this week's amount stays \(MoneyFormat.formatCents(saved))."
+    }
+}
+
 /// The Weekly Budget Calculator as a full-screen popup (build
 /// 44, owner Nov 18, 2026): opened by the "Calculate" button in
 /// the expanded Spending card; the open section below the fund
@@ -5426,22 +5663,19 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// the same next-week rule as the Funds page's editor, against
     /// the Calculator's own synced values. This week's amount is
     /// locked when the week starts; a change applies from next
-    /// week, so the line names what this week keeps.
+    /// week, so the line names what this week keeps. The
+    /// computation lives in the shared `SetAsideTakesEffectLine`
+    /// helper — the Funds page's editor and the Extra Spending
+    /// fund card's section render the same line — so this is only
+    /// the Calculator's wiring.
     private var calculatorSetAsideTakesEffectLine: String? {
-        guard let syncedCents = lastSetAsideSyncedCents, let syncedOn = lastSetAsideSyncedOn else { return nil }
-        let amountDiffers = weeklySavingsCents != syncedCents
-        let modeDiffers = setAsideOnSelection != syncedOn
-        guard amountDiffers || modeDiffers else { return nil }
-        if !setAsideOnSelection {
-            if syncedOn {
-                return "Takes effect next week — this week's \(MoneyFormat.formatCents(syncedCents)) still goes to \(fundName)."
-            }
-            return "Saved — this week stays off."
-        }
-        if !syncedOn {
-            return "Takes effect next week — this week nothing is set aside automatically."
-        }
-        return "Takes effect next week — this week's amount stays \(MoneyFormat.formatCents(syncedCents))."
+        SetAsideTakesEffectLine.line(
+            pendingCents: weeklySavingsCents,
+            pendingOn: setAsideOnSelection,
+            savedCents: lastSetAsideSyncedCents,
+            savedOn: lastSetAsideSyncedOn ?? viewModel.weeklySetAsideOn,
+            fundName: fundName
+        )
     }
 
     /// Apply for the Calculator set-aside (owner, Dec 2, 2026 —
