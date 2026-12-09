@@ -589,6 +589,25 @@ Deno.serve(async (req) => {
         }
       }
     }
+    // Refund destination decisions (Dec 9, 2026): a refund decided
+    // to a fund other than Spending has already had its money
+    // moved there — it must NOT net in the unlinked walk below,
+    // or the money would count twice (once as reduced spending,
+    // once as fund money). A Spending decision keeps the refund
+    // in the walk (the status quo). Best-effort like the split
+    // read — a missing table means no decisions, old behaviour.
+    const decidedNonSpendingRefund = new Set<string>();
+    const refundDestRes = await supabase
+      .from('refund_destination_decisions')
+      .select('refund_id, destination')
+      .eq('household_id', householdId);
+    if (!refundDestRes.error) {
+      for (const r of (refundDestRes.data ?? [])) {
+        if (r.destination !== 'spending') {
+          decidedNonSpendingRefund.add(r.refund_id);
+        }
+      }
+    }
     for (const t of txns) {
       const parts = partsByTx.get(t.id);
       if (parts && parts.length > 0) {
@@ -690,8 +709,11 @@ Deno.serve(async (req) => {
     // total, which the app computes (the server computes no charity
     // Given). In a locked week the cap below nets 0, same as every
     // other unlinked refund — locked history never changes.
+    // Refund destination decisions (Dec 9, 2026): a refund decided
+    // to a fund other than Spending is excluded here — its money
+    // already went to that fund, so netting it would count twice.
     const unlinkedRefundAbs = windowRows
-      .filter((t: any) => countableRefund(t) && ((!hasLinkage || !t.original_purchase_id) || decidedSplitRefund.has(t.id)))
+      .filter((t: any) => countableRefund(t) && ((!hasLinkage || !t.original_purchase_id) || decidedSplitRefund.has(t.id)) && !decidedNonSpendingRefund.has(t.id))
       .reduce((s: number, t: any) => s + Math.abs(t.amount_cents ?? 0), 0);
     const unlinkedNetted = weekLocked ? 0 : Math.min(unlinkedRefundAbs, Math.max(0, chargesNet));
     chargesNet -= unlinkedNetted;
