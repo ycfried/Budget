@@ -3494,6 +3494,30 @@ public enum LifestyleHoldback: String, Codable, CaseIterable {
     }
 }
 
+/// The bank total (owner, Dec 9, 2026): spending + recurring
+/// expenses — the amount that needs to be in the bank account at
+/// the beginning or end of each month. The suggested weekly
+/// allowance is computed AFTER recurring expenses come off
+/// (monthlyRemainderCents subtracts monthlyChargesCents), so
+/// allowance + expenses = the total monthly outflow. Pure math,
+/// no view state — pinned by CalculatorBankTotalTests with the
+/// owner's live figures.
+enum CalculatorBankTotal {
+    /// Monthly bank total, in cents: the monthly allowance
+    /// equivalent + the monthly recurring-expenses total.
+    static func monthlyCents(monthlyAllowanceCents: Int, monthlyExpensesCents: Int) -> Int {
+        monthlyAllowanceCents + monthlyExpensesCents
+    }
+
+    /// Weekly bank total, in cents: the weekly allowance + the
+    /// weekly equivalent of the monthly expenses (monthly × 12/52,
+    /// rounded — the same month length the Calculator uses
+    /// everywhere).
+    static func weeklyCents(weeklyAllowanceCents: Int, monthlyExpensesCents: Int) -> Int {
+        weeklyAllowanceCents + Int((Double(monthlyExpensesCents) * 12.0 / 52.0).rounded())
+    }
+}
+
 /// The Weekly Budget Calculator as a full-screen popup (build
 /// 44, owner Nov 18, 2026): opened by the "Calculate" button in
 /// the expanded Spending card; the open section below the fund
@@ -4012,6 +4036,30 @@ public struct WeeklyBudgetCalculatorContent: View {
         Int((Double(max(0, suggestedWeeklyCents)) * 52.0 / 12.0).rounded())
     }
 
+    /// The bank total (owner, Dec 9, 2026): spending + recurring
+    /// expenses — what needs to be in the bank account at the
+    /// beginning or end of each month. Monthly is the headline
+    /// (the monthly allowance equivalent + the monthly
+    /// recurring-expenses total); weekly is the guide. A
+    /// non-positive suggestion clamps to $0 here too, so the
+    /// total never drops below the expenses — the expenses still
+    /// need to be in the bank even when nothing is left for the
+    /// week. Display-only, like the monthly equivalent above —
+    /// it changes no math, no fund, and no money movement.
+    private var bankTotalMonthlyCents: Int {
+        CalculatorBankTotal.monthlyCents(
+            monthlyAllowanceCents: monthlyEquivalentCents,
+            monthlyExpensesCents: monthlyChargesCents
+        )
+    }
+
+    private var bankTotalWeeklyCents: Int {
+        CalculatorBankTotal.weeklyCents(
+            weeklyAllowanceCents: max(0, suggestedWeeklyCents),
+            monthlyExpensesCents: monthlyChargesCents
+        )
+    }
+
     private var hasItems: Bool {
         !incomeItems.isEmpty || !liveExpenses.isEmpty
     }
@@ -4383,6 +4431,31 @@ public struct WeeklyBudgetCalculatorContent: View {
                     // causes instead of pointing only at income
                     // and recurring expenses.
                     FundsMuted("That leaves nothing for the week — add your expected income below, or reduce the recurring expenses, the set-aside, or the planned savings.")
+                }
+                // Owner, Dec 9, 2026 — the bank total: spending +
+                // recurring expenses, the amount that needs to be
+                // in the bank account at the beginning or end of
+                // each month. It sits here in the fixed suggestion
+                // block, below the allowance pair, so it stays
+                // visible while the inputs below scroll. The
+                // monthly figure is the headline; the composition
+                // line says what it is made of, and the weekly
+                // line is a guide. Shown whenever there are items,
+                // even when the suggestion is $0 — the expenses
+                // still need to be in the bank.
+                Divider()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("You Need in the Bank")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Text(MoneyFormat.formatCents(bankTotalMonthlyCents))
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(DesignTokens.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    FundsMuted("per month")
+                    FundsMuted("Spending \(MoneyFormat.formatCents(monthlyEquivalentCents)) + recurring expenses \(MoneyFormat.formatCents(monthlyChargesCents))")
+                    FundsMuted("About \(MoneyFormat.formatCents(bankTotalWeeklyCents)) per week")
                 }
             } else {
                 FundsMuted("Add your expected income below — the suggestion appears here once income and expenses are in.")

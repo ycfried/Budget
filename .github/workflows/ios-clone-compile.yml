@@ -77,7 +77,7 @@ jobs:
       # they are pure logic (colour resolution against explicit
       # trait collections, no network, no UI), so the added slot
       # time is minimal.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests and WidgetPaletteTests
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests and CalculatorBankTotalTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -90,4 +90,5 @@ jobs:
             -only-testing:OnBudgetTests/MerchantEditorUnsavedGuardTests \
             -only-testing:OnBudgetTests/TransactionActionsSheetTests \
             -only-testing:OnBudgetTests/WidgetPaletteTests \
+            -only-testing:OnBudgetTests/CalculatorBankTotalTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
