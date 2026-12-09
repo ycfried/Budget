@@ -166,14 +166,18 @@ export function debtRulePayment(rule, baseCents, debtCents) {
 // 'extra_fund', 'clear' AND 'allowance' payments reduce the
 // incoming debt (owner, Dec 2, 2026 — allowance as a funding
 // source: a manual payment from the week's allowance pays the
-// debt down the same way a fund payment does); 'surplus'
-// payments are already inside the close that recorded them (the
-// close stores outgoing net of the surplus payment), so they are
-// never subtracted here — subtracting them would count the same
-// payment twice.
+// debt down the same way a fund payment does); 'surplus_release'
+// payments (Dec 9, 2026) do too — a release-time payment is dated
+// to the current week at release time, so it must reduce the live
+// balance and the walk's chain exactly like a manual payment, or
+// the next close would re-inflate the debt by the payment.
+// 'surplus' payments are already inside the close that recorded
+// them (the close stores outgoing net of the surplus payment), so
+// they are never subtracted here — subtracting them would count
+// the same payment twice.
 export function debtPaymentsAfterClose(payments, latestCloseWeekStart, weekStart) {
   return (payments ?? [])
-    .filter((p) => (p.source === 'extra_fund' || p.source === 'clear' || p.source === 'allowance')
+    .filter((p) => (p.source === 'extra_fund' || p.source === 'clear' || p.source === 'allowance' || p.source === 'surplus_release')
       && (latestCloseWeekStart == null || p.week_start > latestCloseWeekStart)
       && (weekStart == null || p.week_start <= weekStart))
     .reduce((s, p) => s + (p.amount_cents ?? 0), 0);
