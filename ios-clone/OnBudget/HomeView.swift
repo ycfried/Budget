@@ -4790,6 +4790,8 @@ public struct WeeklySheet: View {
                 .stroke(DesignTokens.border, lineWidth: 1)
         )
         .fundCardShadow()
+    }
+
 }
 
 /// Set the BASE weekly allowance, from the Weekly sheet (owner,
