@@ -36,6 +36,17 @@
 -- Live-case check after applying (Proof Household 2 or live):
 --   select public.detect_merchant_rule_conflicts('<household-uuid>');
 -- must return the TOIREM / TOIREMORG pair once, status pending.
+--
+-- A1 (Dec 9, 2026, owner-approved): merchant_rule_pair_conflicts
+-- is now match-type/scope-aware. It used to flag a pair whenever
+-- one squashed pattern was contained in the other and the two
+-- disagreed — which flagged pairs that can never both match the
+-- same merchant (e.g. two Exact rules "TRANSFER" and "TRANSFER
+-- TO SAVINGS", Dec 4, 2026). Now a pair is flagged only when a
+-- merchant name exists that BOTH rules match (given their match
+-- types) AND their account scopes overlap. The other four
+-- functions are unchanged. The pre-A1 pair body is kept in the
+-- comment above the new function for the record.
 
 create table if not exists public.merchant_rule_conflicts (
   id uuid primary key default gen_random_uuid(),
@@ -75,12 +86,48 @@ alter table public.merchant_rule_conflicts
   add constraint merchant_rule_conflicts_status_check
   check (status in ('pending', 'resolved', 'merged'));
 
--- One pair qualifies when the squashed patterns are related — one
--- contains the other, at least 2 characters (the app's squash
--- strips every non-alphanumeric, so "TOIREM" is contained in
--- "TOIREMORG") — AND the rules disagree on display name or fixed
--- kind. Same name + same kind is not a conflict: the two rules
--- agree, so whichever matches first is fine.
+-- One pair qualifies when a merchant name exists that BOTH rules
+-- match (given their match types) AND their account scopes
+-- overlap, AND the rules disagree on display name or fixed kind.
+-- Same name + same kind is not a conflict: the two rules agree,
+-- so whichever matches first is fine.
+--
+-- How the runtime matcher decides a match
+-- (supabase/functions/_shared/canonical.ts, matchMerchantRule),
+-- reduced to pattern_squash: a rule matches a merchant name M iff
+-- its scope applies to M's card AND (squash(M) = pattern_squash,
+-- or the rule is includes/prefix and squash(M) contains
+-- pattern_squash). Tier 0 key equality and tier 2 squash equality
+-- both reduce to squash(M) = pattern_squash, and tier 1 is the
+-- includes/prefix containment. 'prefix' is the pre-migration match
+-- type and is read as 'includes' by the matcher, so it is treated
+-- as includes here. So a name matching BOTH rules exists iff:
+--   both exact:          the squashes are equal (one name can only
+--                        equal one pattern);
+--   one exact, one incl: the includes squash is contained in the
+--                        exact squash (that exact name is the
+--                        witness — e.g. exact TOIREMORG contains
+--                        includes TOIREM, but exact TRANSFER does
+--                        NOT contain includes
+--                        INTERNALTRANSFERCREDITSAVINGS);
+--   both incl/prefix:    one squash is contained in the other (a
+--                        name containing the longer one contains
+--                        both — a name would have to contain two
+--                        unrelated patterns to collide otherwise,
+--                        which is not a real ambiguity).
+-- Scopes overlap iff either rule is unscoped (NULL/empty = all
+-- accounts) or the two scope lists share a card suffix, compared
+-- by last 4 as ruleScopeApplies does in canonical.ts.
+--
+-- Pre-A1 body (for the record — pure containment, no match-type
+-- or scope awareness):
+--   select
+--     length(a.pattern_squash) >= 2
+--     and length(b.pattern_squash) >= 2
+--     and (position(a.pattern_squash in b.pattern_squash) > 0
+--          or position(b.pattern_squash in a.pattern_squash) > 0)
+--     and (a.display_name is distinct from b.display_name
+--          or a.fixed_kind is distinct from b.fixed_kind)
 create or replace function public.merchant_rule_pair_conflicts(
   a public.merchant_rules, b public.merchant_rules)
 returns boolean
@@ -91,10 +138,30 @@ as $$
   select
     length(a.pattern_squash) >= 2
     and length(b.pattern_squash) >= 2
-    and (position(a.pattern_squash in b.pattern_squash) > 0
-         or position(b.pattern_squash in a.pattern_squash) > 0)
     and (a.display_name is distinct from b.display_name
          or a.fixed_kind is distinct from b.fixed_kind)
+    and (
+      case
+        when a.match_type = 'exact' and b.match_type = 'exact'
+          then a.pattern_squash = b.pattern_squash
+        when a.match_type = 'exact'
+          then position(b.pattern_squash in a.pattern_squash) > 0
+        when b.match_type = 'exact'
+          then position(a.pattern_squash in b.pattern_squash) > 0
+        else position(a.pattern_squash in b.pattern_squash) > 0
+             or position(b.pattern_squash in a.pattern_squash) > 0
+      end
+    )
+    and (
+      coalesce(cardinality(a.scope_suffixes), 0) = 0
+      or coalesce(cardinality(b.scope_suffixes), 0) = 0
+      or exists (
+        select 1
+          from unnest(a.scope_suffixes) x
+          join unnest(b.scope_suffixes) y
+            on right(x, 4) = right(y, 4)
+      )
+    )
 $$;
 
 create or replace function public.merchant_rule_conflict_reason(
