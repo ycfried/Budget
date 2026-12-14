@@ -67,13 +67,14 @@ final class HomeLoadResilienceTests: XCTestCase {
 
     private func sampleWeek() throws -> WeekResult {
         let json = """
-        {"weekStart":"2026-12-13","baseAvailableCents":40000,"tempCents":0,
-         "fundReturnsCents":0,"overrideCents":null,"carriedDebtCents":0,
-         "debtPaymentCents":0,"chargesCents":4741,"availableCents":27759,
-         "weeklySetAsideCents":7500,"allowanceOutCents":0,
-         "allowanceToFundCents":null,"setAsideRemainingCents":null,
-         "setAsideCreditedCents":null,"weekLocked":false,
-         "pendingRefundExcludedCents":0,"unlinkedExcessCents":0}
+        {"week_start":"2026-12-13","base_cents":40000,
+         "base_available_cents":40000,"temp_cents":0,
+         "fund_returns_cents":0,"override_cents":null,"carried_debt_cents":0,
+         "debt_payment_cents":0,"charges_cents":4741,"available_cents":27759,
+         "weekly_set_aside_cents":7500,"allowance_out_cents":0,
+         "allowance_to_fund_cents":null,"set_aside_remaining_cents":null,
+         "set_aside_credited_cents":null,"week_locked":false,
+         "pending_refund_excluded_cents":0,"unlinked_excess_cents":0}
         """
         return try JSONDecoder().decode(WeekResult.self, from: Data(json.utf8))
     }
