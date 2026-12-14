@@ -363,6 +363,16 @@ export function splitTzedakaCents(t) {
     .filter((p) => p && p.destination === 'tzedaka')
     .reduce((s, p) => s + Math.max(0, Math.floor(p.amount_cents ?? 0)), 0);
 }
+// Excluded part (owner, Dec 14, 2026): counts nowhere — not
+// spending, not Tzedaka. chargeContribution reads only the
+// Spending parts and charity reads only the Tzedaka parts, so an
+// 'excluded' part already falls through both; this helper names
+// the amount for display/reconciliation.
+export function splitExcludedCents(t) {
+  return splitParts(t)
+    .filter((p) => p && p.destination === 'excluded')
+    .reduce((s, p) => s + Math.max(0, Math.floor(p.amount_cents ?? 0)), 0);
+}
 
 // ---------------------------------------------------------------------------
 // N1 + N2 shared helpers (Nov 5, 2026, owner-approved math fixes).

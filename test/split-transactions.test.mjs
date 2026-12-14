@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   chargeContribution,
-  hasSplit, splitParts, splitSpendingCents, splitTzedakaCents,
+  hasSplit, splitParts, splitSpendingCents, splitTzedakaCents, splitExcludedCents,
   isExcludedFromMath,
 } from '../engine.mjs';
 
@@ -47,6 +47,33 @@ test('split: a split purchase contributes only its Spending parts to C', () => {
   assert.equal(splitSpendingCents(t), 6000);
   assert.equal(splitTzedakaCents(t), 4000);
   assert.equal(chargeContribution(t), 6000);
+});
+
+test('split: three-way split — excluded part counts nowhere (Dec 14)', () => {
+  const t = charge(10000, {
+    split_parts: [
+      { destination: 'spending', amount_cents: 5000 },
+      { destination: 'tzedaka', amount_cents: 3000 },
+      { destination: 'excluded', amount_cents: 2000 },
+    ],
+  });
+  assert.equal(splitSpendingCents(t), 5000);
+  assert.equal(splitTzedakaCents(t), 3000);
+  assert.equal(splitExcludedCents(t), 2000);
+  assert.equal(chargeContribution(t), 5000);
+  // Spending + excluded only, and tzedaka + excluded only.
+  const a = charge(8000, { split_parts: [
+    { destination: 'spending', amount_cents: 6000 },
+    { destination: 'excluded', amount_cents: 2000 },
+  ]});
+  assert.equal(chargeContribution(a), 6000);
+  assert.equal(splitTzedakaCents(a), 0);
+  const b = charge(8000, { split_parts: [
+    { destination: 'tzedaka', amount_cents: 6000 },
+    { destination: 'excluded', amount_cents: 2000 },
+  ]});
+  assert.equal(chargeContribution(b), 0);
+  assert.equal(splitTzedakaCents(b), 6000);
 });
 
 test('split: an all-Tzedaka split contributes 0 to C', () => {
@@ -89,6 +116,7 @@ test('split: helpers exist in every engine.mjs copy', () => {
     assert.ok(other.includes('export function hasSplit'), `${copy}/engine.mjs must export hasSplit`);
     assert.ok(other.includes('export function splitSpendingCents'), `${copy}/engine.mjs must export splitSpendingCents`);
     assert.ok(other.includes('export function splitTzedakaCents'), `${copy}/engine.mjs must export splitTzedakaCents`);
+    assert.ok(other.includes('export function splitExcludedCents'), `${copy}/engine.mjs must export splitExcludedCents`);
   }
 });
 
@@ -96,7 +124,7 @@ test('split: helpers exist in every engine.mjs copy', () => {
 
 test('split: migration creates both tables with the contract shape', () => {
   assert.ok(migration.includes('create table if not exists public.split_allocations'), 'split_allocations table');
-  assert.ok(migration.includes("check (destination in ('spending', 'tzedaka'))"), 'destination check');
+  assert.ok(migration.includes("check (destination in ('spending', 'tzedaka', 'excluded'))"), 'destination check incl. excluded (Dec 14)');
   assert.ok(migration.includes('check (amount_cents > 0)'), 'positive-amount check');
   assert.ok(migration.includes('unique (transaction_id, destination)'), 'one part per destination');
   assert.ok(migration.includes('create table if not exists public.split_refund_review_items'), 'review table');

@@ -1,14 +1,17 @@
 -- Split transactions (owner, Dec 1, 2026).
 --
 -- WHAT: a spending purchase (kind='charge') can be split between
--- Spending and Tzedaka. The parent bank row stays ONE row — it keeps
+-- Spending, Tzedaka and Exclude (owner, Dec 14, 2026 — third
+-- option added; originally Spending/Tzedaka only, Dec 1). The parent bank row stays ONE row — it keeps
 -- its full amount and bank identity. The parts are allocations, not
 -- new transactions: Plaid sync, dedupe/auto-merge and identical-
 -- charge review see one bank row, unchanged.
 --
--- SCOPE (owner-decided Dec 1, 2026): Purchases & Tzedaka ONLY.
--- Destinations are 'spending' and 'tzedaka' only — no Savings,
--- event-fund or Excluded destinations. NO income splits: only
+-- SCOPE: destinations are 'spending', 'tzedaka' and 'excluded'
+-- (Dec 14, 2026) — still no Savings or event-fund destinations.
+-- An 'excluded' part counts NOWHERE: no weekly spending, no
+-- Tzedaka given, no fund. The parts still sum exactly to the
+-- purchase, so the bank row reconciles. NO income splits: only
 -- kind='charge' rows split (a fund_charge is wholly fund-covered,
 -- a charity row is already a gift, an expense never counts in week
 -- math — splitting any of those between spending and tzedaka would
@@ -76,7 +79,7 @@ create table if not exists public.split_allocations (
   id uuid primary key default gen_random_uuid(),
   transaction_id uuid not null references public.transactions(id) on delete cascade,
   household_id uuid not null references public.households(id) on delete cascade,
-  destination text not null check (destination in ('spending', 'tzedaka')),
+  destination text not null check (destination in ('spending', 'tzedaka', 'excluded')),
   amount_cents integer not null check (amount_cents > 0),
   sort_order integer not null default 0,
   created_at timestamptz not null default now(),
@@ -108,7 +111,7 @@ create table if not exists public.split_refund_review_items (
   split_transaction_id uuid not null references public.transactions(id) on delete cascade,
   amount_cents integer not null check (amount_cents > 0),
   status text not null default 'pending' check (status in ('pending', 'decided', 'dismissed')),
-  decided_destination text check (decided_destination in ('spending', 'tzedaka')),
+  decided_destination text check (decided_destination in ('spending', 'tzedaka', 'excluded')),
   decided_at timestamptz,
   created_at timestamptz not null default now()
 );
@@ -127,6 +130,20 @@ create policy "members read own split refund review items"
                           where user_id = auth.uid()));
 grant select on public.split_refund_review_items to authenticated;
 
+-- Dec 14, 2026: widen the destination CHECKs on tables created
+-- before the Exclude option existed (create-if-not-exists above
+-- does not alter them). Idempotent: drop + re-add.
+alter table public.split_allocations
+  drop constraint if exists split_allocations_destination_check;
+alter table public.split_allocations
+  add constraint split_allocations_destination_check
+  check (destination in ('spending', 'tzedaka', 'excluded'));
+alter table public.split_refund_review_items
+  drop constraint if exists split_refund_review_items_decided_destination_check;
+alter table public.split_refund_review_items
+  add constraint split_refund_review_items_decided_destination_check
+  check (decided_destination in ('spending', 'tzedaka', 'excluded'));
+
 -- ---------------------------------------------------------------------
 -- 3. set_transaction_split(p_transaction_id, p_parts jsonb)
 -- returns jsonb — the parts now stored for the transaction
@@ -137,7 +154,8 @@ grant select on public.split_refund_review_items to authenticated;
 -- Validates: transaction exists; kind='charge'; not excluded or
 -- reversed; no fund allocation; not on an event fund; parts
 -- non-empty unless clearing; every amount a positive integer;
--- destinations only 'spending'/'tzedaka', at most one part each;
+-- destinations only 'spending'/'tzedaka'/'excluded', at most one
+-- part each;
 -- parts sum EXACTLY equals the transaction's amount. Deletes
 -- existing allocations, inserts the new ones. Passing an empty
 -- array clears the split (and deletes its pending review items,
@@ -164,6 +182,7 @@ declare
   v_count integer := 0;
   v_seen_spending boolean := false;
   v_seen_tzedaka boolean := false;
+  v_seen_excluded boolean := false;
   v_out jsonb;
 begin
   if auth.uid() is null then raise exception 'not authenticated'; end if;
@@ -214,15 +233,18 @@ begin
       raise exception 'each split part must be an object {destination, amount_cents}';
     end if;
     v_dest := v_part ->> 'destination';
-    if v_dest is null or v_dest not in ('spending', 'tzedaka') then
-      raise exception 'invalid split destination: % (expected spending or tzedaka)', coalesce(v_dest, '');
+    if v_dest is null or v_dest not in ('spending', 'tzedaka', 'excluded') then
+      raise exception 'invalid split destination: % (expected spending, tzedaka or excluded)', coalesce(v_dest, '');
     end if;
     if v_dest = 'spending' then
       if v_seen_spending then raise exception 'duplicate split destination: spending'; end if;
       v_seen_spending := true;
-    else
+    elsif v_dest = 'tzedaka' then
       if v_seen_tzedaka then raise exception 'duplicate split destination: tzedaka'; end if;
       v_seen_tzedaka := true;
+    else
+      if v_seen_excluded then raise exception 'duplicate split destination: excluded'; end if;
+      v_seen_excluded := true;
     end if;
     v_amt_text := v_part ->> 'amount_cents';
     if v_amt_text is null or v_amt_text !~ '^[0-9]+$' then
@@ -337,8 +359,8 @@ declare
   v_item public.split_refund_review_items%rowtype;
 begin
   if auth.uid() is null then raise exception 'not authenticated'; end if;
-  if p_destination is null or p_destination not in ('spending', 'tzedaka') then
-    raise exception 'invalid destination: % (expected spending or tzedaka)', coalesce(p_destination, '');
+  if p_destination is null or p_destination not in ('spending', 'tzedaka', 'excluded') then
+    raise exception 'invalid destination: % (expected spending, tzedaka or excluded)', coalesce(p_destination, '');
   end if;
   select * into v_item from public.split_refund_review_items where id = p_review_item_id for update;
   if not found then raise exception 'review item not found'; end if;
