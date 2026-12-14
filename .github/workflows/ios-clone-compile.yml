@@ -157,6 +157,7 @@ jobs:
             -only-testing:OnBudgetTests/RefundDestinationAppTests \
             -only-testing:OnBudgetTests/RowInfoPopupTests \
             -only-testing:OnBudgetTests/InfoIconPlacementTests \
+            -only-testing:OnBudgetTests/ToastBackButtonTests \
             -only-testing:OnBudgetTests/ExcludedRowsInListTests \
             -only-testing:OnBudgetTests/SpendingStyleHoldbackTests \
             -only-testing:OnBudgetTests/SurplusDestinationAppTests \

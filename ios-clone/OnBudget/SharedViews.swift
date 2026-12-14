@@ -1720,10 +1720,31 @@ public struct SheetSwipeBackEnabler: UIViewControllerRepresentable {
 public struct ToastBanner: View {
     public let toast: Toast
     public let onDismiss: () -> Void
+    /// Reports the visible pill's frame in global coordinates
+    /// (owner, Dec 14, 2026 — back buttons dead while a toast
+    /// was up). The banner's LAYOUT frame spans the full width
+    /// (the maxWidth frame + side padding below), and the toast
+    /// window used that whole strip as its hit area, so the
+    /// transparent ends of the strip swallowed taps meant for
+    /// the back/X button underneath. Only the pill itself may
+    /// take touches; everything else passes through.
+    public let onPillFrame: ((CGRect) -> Void)?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    public init(toast: Toast, onDismiss: @escaping () -> Void) {
+    public init(
+        toast: Toast,
+        onDismiss: @escaping () -> Void,
+        onPillFrame: ((CGRect) -> Void)? = nil
+    ) {
         self.toast = toast
         self.onDismiss = onDismiss
+        self.onPillFrame = onPillFrame
+    }
+
+    /// Whether a touch at `point` (window coordinates) belongs
+    /// to the toast: only inside the visible pill. A zero pill
+    /// frame (not yet laid out, or toast gone) takes nothing.
+    public static func pillContains(_ point: CGPoint, pillFrame: CGRect) -> Bool {
+        !pillFrame.isEmpty && pillFrame.contains(point)
     }
     /// Banner background + text by kind, straight from the
     /// `ToastStyle` spec — the ONE source of truth, so the banner
@@ -1786,6 +1807,15 @@ public struct ToastBanner: View {
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: 20))
+        // Hit shape is the pill, never the full-width layout
+        // frame below (owner, Dec 14, 2026): in the Funds /
+        // Settings overlays the transparent ends of the strip
+        // otherwise sit over the header's back/X button and
+        // swallow its taps for the toast's whole 4 seconds.
+        .contentShape(RoundedRectangle(cornerRadius: 20))
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+            onPillFrame?(frame)
+        }
         .shadow(color: Color.black.opacity(0.15), radius: 8, x: 0, y: 4)
         // Sized to its content (up to the 600pt iPad column),
         // never a thin strip and never edge-to-edge: the side
@@ -1817,12 +1847,16 @@ public final class ToastWindowPresenter {
     /// A window above every window the app owns (sheets and covers
     /// present inside the main window, below `.alert`).
     private final class ToastWindow: UIWindow {
-        /// The banner's frame in window coordinates, reported by
-        /// the hosted content. Touches inside it hit the banner;
-        /// touches outside it pass through to the app's window below.
+        /// The visible pill's frame in window coordinates,
+        /// reported by the banner itself — NOT its full-width
+        /// layout frame (owner, Dec 14, 2026: the layout strip
+        /// spans the screen at header height, so its transparent
+        /// ends covered the back/X button and ate its taps).
+        /// Touches inside the pill hit the banner; touches
+        /// outside it pass through to the app's window below.
         var bannerFrame: CGRect = .zero
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-            guard !isHidden, bannerFrame.contains(point) else { return nil }
+            guard !isHidden, ToastBanner.pillContains(point, pillFrame: bannerFrame) else { return nil }
             return super.hitTest(point, with: event)
         }
     }
@@ -1853,6 +1887,10 @@ public final class ToastWindowPresenter {
         // over a dark sheet). Applied on every show so an
         // Appearance change takes effect on the next toast.
         window?.overrideUserInterfaceStyle = AppearanceStore.current.uiStyle
+        // A new toast starts with no hit area until its pill
+        // reports its frame — the previous toast's pill rect
+        // must never block the page in the meantime.
+        window?.bannerFrame = .zero
         hostingController?.rootView = ToastWindowRootView(
             toast: toast,
             onDismiss: { [weak self] in self?.requestDismiss() },
@@ -1876,6 +1914,7 @@ public final class ToastWindowPresenter {
         dismissHandler = nil
         dismissTask?.cancel()
         dismissTask = nil
+        window?.bannerFrame = .zero
         window?.isHidden = true
     }
 
@@ -1914,11 +1953,13 @@ private struct ToastWindowRootView: View {
         GeometryReader { proxy in
             ZStack(alignment: .top) {
                 Color.clear
-                ToastBanner(toast: toast, onDismiss: onDismiss)
+                    .allowsHitTesting(false)
+                // The pill reports its own frame; the banner's
+                // layout frame spans the full width and must
+                // never become the window's hit area (Dec 14,
+                // 2026 — dead back buttons under a toast).
+                ToastBanner(toast: toast, onDismiss: onDismiss, onPillFrame: onBannerFrame)
                     .padding(.top, proxy.safeAreaInsets.top + 8)
-                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
-                        onBannerFrame(frame)
-                    }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
