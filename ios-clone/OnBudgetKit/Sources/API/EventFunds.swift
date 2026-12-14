@@ -176,15 +176,17 @@ public struct EventFund: Equatable, Codable, Identifiable, Sendable {
 
     /// The card face headline for this fund at this spent figure.
     /// Under the cap it is the amount left ("$125.00", suffix
-    /// "left of $500.00"); over the cap it states the overspend
-    /// ("Over by $104.08", suffix "of $500.00") so a card can
-    /// never read "$0.00 left" while the fund is over. The cap
-    /// stays visible in the suffix either way. Pure so the
-    /// wording is unit-testable.
+    /// "left of $500.00"); over the cap it is the plain negative
+    /// number ("-$104.08", suffix "of $500.00") so a card can
+    /// never read "$0.00 left" while the fund is over. Owner,
+    /// Dec 14, 2026: just the number in red with a minus sign,
+    /// not an "over by" — the card amount stays a number like
+    /// every other card. The cap stays visible in the suffix
+    /// either way. Pure so the wording is unit-testable.
     public func cardHeadline(spent: Int) -> (amountText: String, suffix: String, isOver: Bool) {
         let over = overspendCents(spent: spent)
         if over > 0 {
-            return ("Over by \(MoneyFormat.formatCents(over))", "of \(MoneyFormat.formatCents(amountCents))", true)
+            return (MoneyFormat.formatCents(-over), "of \(MoneyFormat.formatCents(amountCents))", true)
         }
         return (MoneyFormat.formatCents(leftCents(spent: spent)), "left of \(MoneyFormat.formatCents(amountCents))", false)
     }

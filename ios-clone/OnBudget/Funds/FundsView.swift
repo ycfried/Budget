@@ -1049,9 +1049,11 @@ public struct FundsView: View {
     /// cap (like the Spending card's Available), the expanded
     /// detail shows Allowance / Spent / Left plus the duration.
     /// Dec 9, 2026 (owner — the Chanuka card hid a $104.08
-    /// overspend): when the fund is over its cap the face reads
-    /// "Over by $X" in the standard error red (never "$0.00"),
-    /// and the detail's Left row becomes an Over row in red.
+    /// overspend): when the fund is over its cap the face shows
+    /// the plain negative number in the standard error red
+    /// (never "$0.00"; owner, Dec 14, 2026 — minus sign, no
+    /// "over by"), and the detail's Left row goes negative
+    /// in red to match.
     /// Admin-only Edit / End / Delete live in the detail: Edit
     /// is the primary blue, End the ink outline, Delete the
     /// standard destructive red text (no fill) — three buttons,
@@ -1111,9 +1113,11 @@ public struct FundsView: View {
                         // over its cap the Left row reads $0.00 and
                         // says nothing — show the overspend in red
                         // instead, so the detail agrees with the
-                        // card face.
+                        // card face. Owner, Dec 14, 2026: the Left
+                        // row itself goes negative ("-$104.08"),
+                        // no "over by" wording anywhere.
                         if headline.isOver {
-                            FundsBreakdownRow("Over", value: "Over by \(MoneyFormat.formatCents(fund.overspendCents(spent: spent)))", isNegative: true)
+                            FundsBreakdownRow("Left", value: MoneyFormat.formatCents(-fund.overspendCents(spent: spent)), isNegative: true)
                         } else {
                             FundsBreakdownRow("Left", value: MoneyFormat.formatCents(left))
                         }
