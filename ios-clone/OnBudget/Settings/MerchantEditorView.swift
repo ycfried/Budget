@@ -407,6 +407,28 @@ final class MerchantEditorViewModel: ObservableObject {
         scopeSuffixes = current.isEmpty ? nil : current.sorted()
     }
 
+    /// Whether the "Applies to" section renders. Regression
+    /// pin (owner, Dec 14, 2026): it must show whenever any
+    /// account exists — even one — or a scope is already set.
+    /// The old gate (`availableSuffixes.count > 1`) hid it for
+    /// single-account merchants and scoping became impossible.
+    var showsScopeSection: Bool {
+        !availableAccounts.isEmpty || scopeSuffixes != nil
+    }
+
+    /// The scope value every save path sends as
+    /// `p_scope_suffixes`: the picked suffixes, or nil for
+    /// all accounts (which clears a stored scope server-side).
+    var scopeSaveValue: [String]? { scopeSuffixes }
+
+    /// Whether a re-read rule's stored scope differs from the
+    /// scope this save sent — the verify step's scope check,
+    /// factored out so tests pin it (scoped save must persist
+    /// exactly those suffixes; all-accounts must persist nil).
+    static func scopeMismatch(saved: [String]?, sent: [String]?) -> Bool {
+        (saved ?? []).sorted() != (sent ?? []).sorted()
+    }
+
     /// Whether a load has started (blank-editor fix, Dec 1,
     /// 2026 — adopted from audit/merchants 38109ab): the
     /// Actions sheet prefetches this view model on open, so
@@ -839,7 +861,7 @@ final class MerchantEditorViewModel: ObservableObject {
         /// stay live during it, so the follow-up update and the
         /// verify must read the value this save started with,
         /// never the live property (audit, Dec 1, 2026).
-        let scopeValue = scopeSuffixes
+        let scopeValue = scopeSaveValue
         let scopeChanged = (scopeSuffixes ?? []).sorted() != (loadedScope ?? []).sorted()
         // A new website domain must actually have a usable
         // favicon, or the save refuses: saving it would leave
@@ -1322,7 +1344,7 @@ final class MerchantEditorViewModel: ObservableObject {
         guard let rule else { return .name }
         if MerchantDisplayName.key(rule.displayName) != MerchantDisplayName.key(display) { return .name }
         if rule.p2pMethod != method { return .method }
-        if (rule.scopeSuffixes ?? []).sorted() != (scope ?? []).sorted() { return .scope }
+        if Self.scopeMismatch(saved: rule.scopeSuffixes, sent: scope) { return .scope }
         if rule.iconDomain != icon { return .icon }
         if let kind, rule.fixedKind != kind { return .kind }
         // No kind was saved — the rule must carry none. A stale
@@ -1960,7 +1982,7 @@ struct MerchantEditorView: View {
     /// set for a specific card anymore).
     private var scopeSection: some View {
         Group {
-            if !viewModel.availableAccounts.isEmpty || viewModel.scopeSuffixes != nil {
+            if viewModel.showsScopeSection {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionLabel("Applies to")
                     VStack(alignment: .leading, spacing: 10) {

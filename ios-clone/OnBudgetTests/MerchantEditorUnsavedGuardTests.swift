@@ -215,4 +215,58 @@ final class MerchantEditorUnsavedGuardTests: XCTestCase {
         XCTAssertNil(viewModel.scopeSuffixes, "unpicking the last card is all accounts again")
         XCTAssertFalse(viewModel.isDirty)
     }
+
+    /// REGRESSION (owner, Dec 14, 2026 — "it doesn't allow you
+    /// to set it for a specific account/card anymore"): the
+    /// Applies-to section must render with even ONE account.
+    /// The old gate required more than one merchant-carrying
+    /// suffix, so this exact case hid the picker. This test
+    /// would have caught the original break.
+    func testScopeSectionAlwaysShowsWithOneAccount() throws {
+        let viewModel = try loadedViewModel()
+        XCTAssertFalse(viewModel.showsScopeSection, "no accounts and no scope: nothing to pick")
+        viewModel.availableAccounts = [
+            MerchantScopeAccount(suffix: "1636", label: "Rewards Checking", institutionName: "American Express")
+        ]
+        XCTAssertTrue(viewModel.showsScopeSection, "one account is enough to scope to it")
+        viewModel.availableAccounts = []
+        viewModel.scopeSuffixes = ["1636"]
+        XCTAssertTrue(viewModel.showsScopeSection, "a set scope always shows, so it can be cleared")
+    }
+
+    /// Editing a scoped rule prefills its scope, and the save
+    /// payload carries exactly those suffixes; the verify
+    /// check accepts that stored value and rejects any other.
+    func testScopedRulePrefillsAndSavePayloadPersistsScope() throws {
+        let viewModel = try loadedViewModel(rules: [try rule(scope: ["1636"])])
+        XCTAssertEqual(viewModel.scopeSuffixes, ["1636"], "scope prefills from the rule")
+        XCTAssertEqual(viewModel.scopeSaveValue, ["1636"], "save sends p_scope_suffixes")
+        XCTAssertFalse(
+            MerchantEditorViewModel.scopeMismatch(saved: ["1636"], sent: viewModel.scopeSaveValue),
+            "stored scope matching the sent scope verifies"
+        )
+        XCTAssertTrue(
+            MerchantEditorViewModel.scopeMismatch(saved: nil, sent: viewModel.scopeSaveValue),
+            "a save that dropped the scope is caught by verify"
+        )
+        XCTAssertTrue(
+            MerchantEditorViewModel.scopeMismatch(saved: ["1005"], sent: viewModel.scopeSaveValue),
+            "a save that scoped to the wrong card is caught by verify"
+        )
+    }
+
+    /// All-accounts save clears a stored scope: payload nil,
+    /// dirty against the loaded scoped rule, verify accepts
+    /// only a stored nil.
+    func testAllAccountsSaveClearsScope() throws {
+        let viewModel = try loadedViewModel(rules: [try rule(scope: ["1636"])])
+        viewModel.scopeSuffixes = nil
+        XCTAssertNil(viewModel.scopeSaveValue, "all accounts sends nil, clearing the stored scope")
+        XCTAssertTrue(viewModel.isDirty, "clearing a scope is a saveable change")
+        XCTAssertFalse(MerchantEditorViewModel.scopeMismatch(saved: nil, sent: nil))
+        XCTAssertTrue(
+            MerchantEditorViewModel.scopeMismatch(saved: ["1636"], sent: nil),
+            "a stale stored scope after an all-accounts save is caught"
+        )
+    }
 }
