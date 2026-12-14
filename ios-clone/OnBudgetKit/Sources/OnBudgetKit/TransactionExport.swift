@@ -46,21 +46,46 @@ public enum TransactionExportScope: String, Equatable, CaseIterable {
     }
 }
 
-/// Export format, picked at export time.
+/// Export format, picked at export time. Excel is a real .xlsx
+/// workbook (owner, Dec 14, 2026 — the CSV opened in Google Drive
+/// as a plain table with narrow clipped columns; he wants a
+/// formatted spreadsheet file). CSV stays for compatibility.
 public enum TransactionExportFormat: String, Equatable, CaseIterable {
     case pdf
+    case excel = "xlsx"
+    case word = "docx"
+    /// Kept for compatibility; no longer offered in the export
+    /// UI (owner, Dec 14, 2026 — PDF / Excel / Word only).
     case csv
 
     public var label: String {
         switch self {
         case .pdf: return "PDF"
+        case .excel: return "Excel"
+        case .word: return "Word"
         case .csv: return "CSV"
         }
     }
 
-    /// "transactions-2026-11-18.pdf" — the share-sheet filename.
+    /// "STAGE-Transactions-2026-11-18.xlsx" — the share-sheet
+    /// filename. The extension is the raw value, so Excel's file
+    /// carries the .xlsx extension Drive / Excel / Numbers use to
+    /// recognize the workbook (spreadsheetml.sheet).
     public func fileName(generatedDate: String = TransactionExport.todayString()) -> String {
-        "transactions-\(generatedDate).\(rawValue)"
+        "STAGE-Transactions-\(generatedDate).\(rawValue)"
+    }
+
+    /// "STAGE-Transactions-2026-11-15-to-2026-12-14.xlsx" — the
+    /// filename carries the exported set's own date range, so a
+    /// saved file says what it covers. One date alone when the
+    /// set spans a single day; the generated date when empty.
+    public func fileName(transactions: [Transaction], generatedDate: String = TransactionExport.todayString()) -> String {
+        let dates = transactions.map(\.date).sorted()
+        guard let first = dates.first, let last = dates.last else {
+            return fileName(generatedDate: generatedDate)
+        }
+        if first == last { return "STAGE-Transactions-\(first).\(rawValue)" }
+        return "STAGE-Transactions-\(first)-to-\(last).\(rawValue)"
     }
 }
 
@@ -367,6 +392,353 @@ public enum TransactionExport {
             lines.append(fields.map(csvField).joined(separator: ","))
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    // MARK: - Excel (.xlsx)
+
+    /// The whole Excel workbook: a real Office Open XML .xlsx
+    /// generated in-app with no external dependency (owner,
+    /// Dec 14, 2026 — the CSV opened in Google Drive as a plain
+    /// table with narrow clipped columns; he wants a formatted
+    /// spreadsheet). One sheet, "Transactions": a bold brand-blue
+    /// header row (frozen, and repeated as print titles), column
+    /// widths fitted to the content so nothing clips, dates as
+    /// real Excel dates, amounts as numeric currency cells (not
+    /// text), display merchant names exactly as the list shows
+    /// them, and a bold Total row whose amount is a live SUM
+    /// formula over the amount column with the computed value
+    /// cached. The package parts are stored uncompressed in the
+    /// zip, which every reader (Excel, Google Sheets, Numbers)
+    /// accepts.
+    public static func xlsxData(transactions: [Transaction], fundNames: [String: String] = [], rules: [MerchantRule] = [], aliases: [MerchantAlias] = []) -> Data {
+        let headers = ["Date", "Merchant", "Amount", "Kind", "Source", "Fund", "Card"]
+        let rows: [[String]] = transactions.map { transaction in
+            [
+                transaction.date,
+                merchantDisplay(for: transaction, rules: rules, aliases: aliases),
+                amountDecimalText(for: transaction),
+                kindName(for: transaction),
+                sourceName(for: transaction),
+                fundName(for: transaction, fundNames: fundNames),
+                cardDisplay(for: transaction),
+            ]
+        }
+        let sheet = xlsxSheetXML(headers: headers, rows: rows, transactions: transactions)
+        let parts: [(name: String, contents: String)] = [
+            ("[Content_Types].xml", """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>
+            """),
+            ("_rels/.rels", """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>
+            """),
+            ("xl/workbook.xml", """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Transactions" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">Transactions!$1:$1</definedName></definedNames><calcPr fullCalcOnLoad="1"/></workbook>
+            """),
+            ("xl/_rels/workbook.xml.rels", """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>
+            """),
+            ("xl/styles.xml", xlsxStylesXML),
+            ("xl/worksheets/sheet1.xml", sheet),
+        ]
+        return zipStored(parts: parts)
+    }
+
+    /// Styles: 1 = header (bold white on brand blue #0288dd),
+    /// 2 = date, 3 = currency, 4 = total label (bold),
+    /// 5 = total currency (bold). Currency shows the sign the
+    /// list shows — money in positive, money out negative where
+    /// the display rule signs it — with red negatives.
+    private static let xlsxStylesXML = """
+    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/><numFmt numFmtId="165" formatCode="$#,##0.00;[Red]-$#,##0.00"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0288DD"/><bgColor rgb="FF0288DD"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="165" fontId="2" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>
+    """
+
+    private static func xlsxSheetXML(headers: [String], rows: [[String]], transactions: [Transaction]) -> String {
+        // Column widths fitted to the longest content in each
+        // column (clamped), so nothing clips the way the CSV
+        // did in Drive. Amounts get room for "$1,000.00".
+        let minimums = [12, 18, 14, 10, 10, 10, 10]
+        let maximums = [12, 44, 16, 16, 12, 22, 10]
+        var widths = headers.indices.map { max(minimums[$0], headers[$0].count + 2) }
+        for row in rows {
+            for index in headers.indices where index != 2 {
+                widths[index] = max(widths[index], row[index].count + 2)
+            }
+        }
+        let cols = headers.indices.map { index in
+            let width = min(maximums[index], widths[index])
+            return "<col min=\"\(index + 1)\" max=\"\(index + 1)\" width=\"\(width)\" customWidth=\"1\"/>"
+        }.joined()
+
+        func textCell(_ ref: String, _ value: String, style: Int? = nil) -> String {
+            let styleAttribute = style.map { " s=\"\($0)\"" } ?? ""
+            return "<c r=\"\(ref)\"\(styleAttribute) t=\"inlineStr\"><is><t xml:space=\"preserve\">\(xmlEscaped(value))</t></is></c>"
+        }
+        let letters = ["A", "B", "C", "D", "E", "F", "G"]
+
+        var sheetRows: [String] = []
+        let headerCells = headers.indices.map { textCell("\(letters[$0])1", headers[$0], style: 1) }.joined()
+        sheetRows.append("<row r=\"1\">\(headerCells)</row>")
+        for (offset, row) in rows.enumerated() {
+            let rowNumber = offset + 2
+            var cells: [String] = []
+            // Date: a real Excel date (serial), not text, so the
+            // sheet can sort and filter by it.
+            if let serial = excelDateSerial(row[0]) {
+                cells.append("<c r=\"A\(rowNumber)\" s=\"2\"><v>\(serial)</v></c>")
+            } else {
+                cells.append(textCell("A\(rowNumber)", row[0]))
+            }
+            cells.append(textCell("B\(rowNumber)", row[1]))
+            // Amount: a numeric currency cell, never text.
+            cells.append("<c r=\"C\(rowNumber)\" s=\"3\"><v>\(row[2])</v></c>")
+            for index in 3..<headers.count {
+                cells.append(textCell("\(letters[index])\(rowNumber)", row[index]))
+            }
+            sheetRows.append("<row r=\"\(rowNumber)\">\(cells.joined())</row>")
+        }
+        // Total row: bold label + live SUM over the amount column
+        // with the computed value cached for readers that do not
+        // recalculate on open. The total adds up the amounts as
+        // shown, like the Transactions header total.
+        let totalRow = rows.count + 2
+        let totalCents = transactions.reduce(0) { $0 + displaySignedCents(for: $1) }
+        let totalSign = totalCents < 0 ? "-" : ""
+        let totalAbsolute = abs(totalCents)
+        let totalText = "\(totalSign)\(totalAbsolute / 100).\(String(format: "%02d", totalAbsolute % 100))"
+        let formula = rows.isEmpty ? "" : "<f>SUM(C2:C\(rows.count + 1))</f>"
+        sheetRows.append(
+            "<row r=\"\(totalRow)\">"
+                + textCell("B\(totalRow)", "Total", style: 4)
+                + "<c r=\"C\(totalRow)\" s=\"5\">\(formula)<v>\(totalText)</v></c>"
+                + "</row>"
+        )
+
+        return """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews><cols>\(cols)</cols><sheetData>\(sheetRows.joined())</sheetData><pageSetup orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>
+        """
+    }
+
+    private static func xmlEscaped(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    /// Excel date serial for a `YYYY-MM-DD` date (days since
+    /// 1899-12-30, Excel's epoch including its 1900 leap-year
+    /// bug). Nil for anything that is not a plain ISO date.
+    private static func excelDateSerial(_ isoDate: String) -> Int? {
+        let parts = isoDate.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+              (1...12).contains(month), (1...31).contains(day) else { return nil }
+        func daysFromCivil(_ y: Int, _ m: Int, _ d: Int) -> Int {
+            let adjustedYear = m <= 2 ? y - 1 : y
+            let era = (adjustedYear >= 0 ? adjustedYear : adjustedYear - 399) / 400
+            let yearOfEra = adjustedYear - era * 400
+            let shiftedMonth = m > 2 ? m - 3 : m + 9
+            let dayOfYear = (153 * shiftedMonth + 2) / 5 + d - 1
+            let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+            return era * 146097 + dayOfEra - 719468
+        }
+        return daysFromCivil(year, month, day) - daysFromCivil(1899, 12, 30)
+    }
+
+    /// A minimal zip archive with stored (uncompressed) entries —
+    /// all an .xlsx package needs, and every reader accepts it.
+    /// Fixed DOS timestamp keeps the output deterministic.
+    private static func zipStored(parts: [(name: String, contents: String)]) -> Data {
+        var archive = Data()
+        var central = Data()
+        func append16(_ value: UInt16, to data: inout Data) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        func append32(_ value: UInt32, to data: inout Data) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        for part in parts {
+            let name = Data(part.name.utf8)
+            let contents = Data(part.contents.utf8)
+            let crc = crc32(contents)
+            let offset = UInt32(archive.count)
+            // Local file header.
+            append32(0x04034b50, to: &archive)
+            append16(20, to: &archive)          // version needed
+            append16(0x0800, to: &archive)      // UTF-8 names
+            append16(0, to: &archive)           // stored
+            append16(0, to: &archive)           // mod time
+            append16(0x21, to: &archive)        // mod date 1980-01-01
+            append32(crc, to: &archive)
+            append32(UInt32(contents.count), to: &archive)
+            append32(UInt32(contents.count), to: &archive)
+            append16(UInt16(name.count), to: &archive)
+            append16(0, to: &archive)           // extra length
+            archive.append(name)
+            archive.append(contents)
+            // Central directory entry.
+            append32(0x02014b50, to: &central)
+            append16(20, to: &central)          // version made by
+            append16(20, to: &central)          // version needed
+            append16(0x0800, to: &central)
+            append16(0, to: &central)
+            append16(0, to: &central)
+            append16(0x21, to: &central)
+            append32(crc, to: &central)
+            append32(UInt32(contents.count), to: &central)
+            append32(UInt32(contents.count), to: &central)
+            append16(UInt16(name.count), to: &central)
+            append16(0, to: &central)           // extra
+            append16(0, to: &central)           // comment
+            append16(0, to: &central)           // disk number
+            append16(0, to: &central)           // internal attrs
+            append32(0, to: &central)           // external attrs
+            append32(offset, to: &central)
+            central.append(name)
+        }
+        let centralOffset = UInt32(archive.count)
+        archive.append(central)
+        append32(0x06054b50, to: &archive)
+        append16(0, to: &archive)
+        append16(0, to: &archive)
+        append16(UInt16(parts.count), to: &archive)
+        append16(UInt16(parts.count), to: &archive)
+        append32(UInt32(central.count), to: &archive)
+        append32(centralOffset, to: &archive)
+        append16(0, to: &archive)
+        return archive
+    }
+
+    private static func crc32(_ data: Data) -> UInt32 {
+        var table: [UInt32] = []
+        table.reserveCapacity(256)
+        for index in 0..<256 {
+            var value = UInt32(index)
+            for _ in 0..<8 {
+                value = value & 1 != 0 ? 0xEDB88320 ^ (value >> 1) : value >> 1
+            }
+            table.append(value)
+        }
+        var crc: UInt32 = 0xFFFF_FFFF
+        for byte in data {
+            crc = table[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8)
+        }
+        return crc ^ 0xFFFF_FFFF
+    }
+
+    // MARK: - Word (.docx)
+
+    /// The whole Word document: a real Office Open XML .docx
+    /// generated in-app with no external dependency (owner,
+    /// Dec 14, 2026 — PDF / Excel / Word are the three export
+    /// formats). It carries the same statement content as the
+    /// PDF — STAGE header, household, date range, filter line,
+    /// generated date — as a formatted table (Date, Merchant
+    /// display name, Amount, Kind) with a brand-blue header row,
+    /// then the Total In / Total Out / Net lines. Built from the
+    /// same `pdfStatement` model as the PDF, so the Word file,
+    /// the PDF, and the list can never disagree on names or
+    /// amounts. Opens in Word, Google Docs, and Pages.
+    public static func docxData(
+        transactions: [Transaction],
+        householdName: String,
+        generatedDate: String = todayString(),
+        filterLine: String? = nil,
+        rules: [MerchantRule] = [],
+        aliases: [MerchantAlias] = []
+    ) -> Data {
+        let statement = pdfStatement(
+            transactions: transactions,
+            householdName: householdName,
+            generatedDate: generatedDate,
+            filterLine: filterLine,
+            rules: rules,
+            aliases: aliases
+        )
+        let parts: [(name: String, contents: String)] = [
+            ("[Content_Types].xml", """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>
+            """),
+            ("_rels/.rels", """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>
+            """),
+            ("word/document.xml", docxDocumentXML(statement: statement)),
+        ]
+        return zipStored(parts: parts)
+    }
+
+    private static func docxDocumentXML(statement: TransactionExportPDFStatement) -> String {
+        func paragraph(_ text: String, size: Int, bold: Bool = false, color: String = "0F172A", alignment: String? = nil, spaceAfter: Int = 60) -> String {
+            let alignmentXML = alignment.map { "<w:jc w:val=\"\($0)\"/>" } ?? ""
+            let boldXML = bold ? "<w:b/>" : ""
+            return "<w:p><w:pPr>\(alignmentXML)<w:spacing w:after=\"\(spaceAfter)\"/></w:pPr>"
+                + "<w:r><w:rPr>\(boldXML)<w:color w:val=\"\(color)\"/><w:sz w:val=\"\(size)\"/></w:rPr>"
+                + "<w:t xml:space=\"preserve\">\(xmlEscaped(text))</w:t></w:r></w:p>"
+        }
+        func cell(_ text: String, width: Int, bold: Bool = false, color: String = "0F172A", shading: String? = nil, alignment: String? = nil) -> String {
+            let shadingXML = shading.map { "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"\($0)\"/>" } ?? ""
+            return "<w:tc><w:tcPr><w:tcW w:w=\"\(width)\" w:type=\"dxa\"/>\(shadingXML)</w:tcPr>"
+                + paragraph(text, size: 20, bold: bold, color: color, alignment: alignment, spaceAfter: 0)
+                + "</w:tc>"
+        }
+
+        let widths = [1800, 4200, 1800, 1800]
+        var tableRows: [String] = []
+        let header = ["Date", "Merchant", "Amount", "Kind"].indices.map { index in
+            cell(["Date", "Merchant", "Amount", "Kind"][index], width: widths[index], bold: true, color: "FFFFFF", shading: "0288DD", alignment: index == 2 ? "right" : nil)
+        }.joined()
+        tableRows.append("<w:tr><w:trPr><w:tblHeader w:val=\"true\"/></w:trPr>\(header)</w:tr>")
+        for row in statement.rows {
+            let amountColor = row.colorHex.replacingOccurrences(of: "#", with: "").uppercased()
+            tableRows.append(
+                "<w:tr>"
+                    + cell(row.date, width: widths[0])
+                    + cell(row.merchant, width: widths[1])
+                    + cell(row.amount, width: widths[2], color: amountColor, alignment: "right")
+                    + cell(row.kind, width: widths[3], color: amountColor)
+                    + "</w:tr>"
+            )
+        }
+        let borders = ["top", "left", "bottom", "right", "insideH", "insideV"]
+            .map { "<w:\($0) w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"E5E7EB\"/>" }
+            .joined()
+        let grid = widths.map { "<w:gridCol w:w=\"\($0)\"/>" }.joined()
+        let table = "<w:tbl><w:tblPr><w:tblW w:w=\"\(widths.reduce(0, +))\" w:type=\"dxa\"/><w:tblBorders>\(borders)</w:tblBorders></w:tblPr><w:tblGrid>\(grid)</w:tblGrid>\(tableRows.joined())</w:tbl>"
+
+        var body: [String] = []
+        body.append(paragraph("S T A G E", size: 36, bold: true, color: "0288DD", spaceAfter: 40))
+        body.append(paragraph("TRANSACTION STATEMENT", size: 20, bold: true, color: "6B7280", spaceAfter: 120))
+        body.append(paragraph(statement.householdName, size: 36, bold: true, spaceAfter: 60))
+        body.append(paragraph(statement.dateRange, size: 26, color: "6B7280", spaceAfter: 40))
+        if let filterLine = statement.filterLine {
+            body.append(paragraph(filterLine, size: 26, bold: true, color: "0288DD", spaceAfter: 40))
+        }
+        body.append(paragraph(statement.generatedLine, size: 24, color: "6B7280", spaceAfter: 240))
+        body.append(table)
+        body.append(paragraph("", size: 20, spaceAfter: 120))
+        if statement.totals.totalInCents > 0 {
+            body.append(paragraph("Total In    \(statement.totalInText)", size: 24, color: "1D4ED8", spaceAfter: 40))
+        }
+        if statement.totals.totalOutCents > 0 {
+            body.append(paragraph("Total Out    \(statement.totalOutText)", size: 24, spaceAfter: 40))
+        }
+        body.append(paragraph("Net    \(statement.netText)", size: 26, bold: true, color: "0288DD", spaceAfter: 40))
+
+        return """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>\(body.joined())<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/></w:sectPr></w:body></w:document>
+        """
     }
 
     // MARK: - Totals

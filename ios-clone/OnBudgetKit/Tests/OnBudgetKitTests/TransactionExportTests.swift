@@ -431,13 +431,92 @@ final class TransactionExportTests: XCTestCase {
         XCTAssertEqual(statement.charts.count, 1)
     }
 
+    // MARK: - Excel (.xlsx) + Word (.docx), owner Dec 14, 2026
+
+    /// The six Avraham Zelles from the owner's screenshots: the
+    /// Excel file is a real workbook (zip of OOXML parts), the
+    /// merchant reads AVRAHAM FRIEDMAN, amounts are numeric
+    /// currency cells, and the Total row carries a live SUM
+    /// formula with the $5,100 value cached. Parts are stored
+    /// uncompressed, so the XML reads straight out of the bytes.
+    func testExcelWorkbookIsValidAndFormatted() {
+        let rules = [rule(pattern: "ZELLE PAYMENT FROM AVRAHAM", matchType: "includes", display: "Avraham Friedman")]
+        let rows = [
+            txn(date: "2026-12-14", merchant: "ZELLE PAYMENT FROM AVRAHAM FRIEDMAN", amount: -100_000, suffix: "1636", kind: .transfer),
+            txn(date: "2026-12-09", merchant: "ZELLE PAYMENT FROM AVRAHAM FRIEDMAN", amount: -10_000, suffix: "1636", kind: .transfer),
+            txn(date: "2026-12-04", merchant: "ZELLE PAYMENT FROM AVRAHAM FRIEDMAN", amount: -100_000, suffix: "1636", kind: .transfer),
+            txn(date: "2026-11-29", merchant: "ZELLE PAYMENT FROM AVRAHAM FRIEDMAN", amount: -100_000, suffix: "1636", kind: .transfer),
+            txn(date: "2026-11-20", merchant: "ZELLE PAYMENT FROM AVRAHAM FRIEDMAN", amount: -100_000, suffix: "1636", kind: .transfer),
+            txn(date: "2026-11-15", merchant: "ZELLE PAYMENT FROM AVRAHAM FRIEDMAN", amount: -100_000, suffix: "1636", kind: .transfer),
+        ]
+        let data = TransactionExport.xlsxData(transactions: rows, rules: rules)
+        // Zip local-header + end-of-central-directory signatures.
+        XCTAssertEqual(Array(data.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
+        let text = String(decoding: data, as: UTF8.self)
+        for part in ["[Content_Types].xml", "xl/workbook.xml", "xl/worksheets/sheet1.xml", "xl/styles.xml"] {
+            XCTAssertTrue(text.contains(part), "missing part \(part)")
+        }
+        XCTAssertTrue(text.contains("spreadsheetml.sheet.main"))
+        XCTAssertTrue(text.contains("AVRAHAM FRIEDMAN"))
+        XCTAssertFalse(text.contains("TRANSFER FROM"))
+        // Amounts are numeric cells (no t="inlineStr" on column C),
+        // currency-styled, with the display-signed values.
+        XCTAssertTrue(text.contains("<c r=\"C2\" s=\"3\"><v>1000.00</v></c>"), text)
+        XCTAssertTrue(text.contains("<c r=\"C3\" s=\"3\"><v>100.00</v></c>"))
+        // Dates are real Excel serials: 2026-12-14 = 46370.
+        XCTAssertTrue(text.contains("<c r=\"A2\" s=\"2\"><v>46370</v></c>"), text)
+        // Header frozen + print titles + fitted merchant width
+        // (AVRAHAM FRIEDMAN is 16 chars, so the column is >= 18).
+        XCTAssertTrue(text.contains("state=\"frozen\""))
+        XCTAssertTrue(text.contains("Print_Titles"))
+        XCTAssertTrue(text.contains("<col min=\"2\" max=\"2\" width=\"18\""), text)
+        // Total row: live SUM formula, $5,100 cached.
+        XCTAssertTrue(text.contains("<f>SUM(C2:C7)</f><v>5100.00</v>"), text)
+    }
+
+    /// The Word file is a real .docx: zip of OOXML parts whose
+    /// document.xml carries the STAGE header, the display
+    /// merchant name, the amounts, and the net total.
+    func testWordDocumentIsValidAndFormatted() {
+        let rules = [rule(pattern: "ZELLE PAYMENT FROM AVRAHAM", matchType: "includes", display: "Avraham Friedman")]
+        let rows = [
+            txn(date: "2026-12-14", merchant: "ZELLE PAYMENT FROM AVRAHAM FRIEDMAN", amount: -100_000, suffix: "1636", kind: .transfer),
+            txn(date: "2026-12-09", merchant: "ZELLE PAYMENT FROM AVRAHAM FRIEDMAN", amount: -10_000, suffix: "1636", kind: .transfer),
+        ]
+        let data = TransactionExport.docxData(
+            transactions: rows, householdName: "Household",
+            generatedDate: "2026-12-14", filterLine: "\"avraham\"", rules: rules
+        )
+        XCTAssertEqual(Array(data.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
+        let text = String(decoding: data, as: UTF8.self)
+        for part in ["[Content_Types].xml", "word/document.xml"] {
+            XCTAssertTrue(text.contains(part), "missing part \(part)")
+        }
+        XCTAssertTrue(text.contains("wordprocessingml.document.main"))
+        XCTAssertTrue(text.contains("S T A G E"))
+        XCTAssertTrue(text.contains("Household"))
+        XCTAssertTrue(text.contains("AVRAHAM FRIEDMAN"))
+        XCTAssertFalse(text.contains("TRANSFER FROM"))
+        XCTAssertTrue(text.contains("+$1,000.00"))
+        XCTAssertTrue(text.contains("+$100.00"))
+        XCTAssertTrue(text.contains("Net    +$1,100.00"), text)
+        // Header row repeats on every page.
+        XCTAssertTrue(text.contains("<w:tblHeader"))
+    }
+
     // MARK: - Filenames
 
     func testExportFileNamesCarryTheDateAndFormat() {
-        XCTAssertEqual(TransactionExportFormat.csv.fileName(generatedDate: "2026-11-18"), "transactions-2026-11-18.csv")
-        XCTAssertEqual(TransactionExportFormat.pdf.fileName(generatedDate: "2026-11-18"), "transactions-2026-11-18.pdf")
-        XCTAssertEqual(TransactionExportFormat.csv.label, "CSV")
+        XCTAssertEqual(TransactionExportFormat.excel.fileName(generatedDate: "2026-11-18"), "STAGE-Transactions-2026-11-18.xlsx")
+        XCTAssertEqual(TransactionExportFormat.word.fileName(generatedDate: "2026-11-18"), "STAGE-Transactions-2026-11-18.docx")
+        XCTAssertEqual(TransactionExportFormat.pdf.fileName(generatedDate: "2026-11-18"), "STAGE-Transactions-2026-11-18.pdf")
+        XCTAssertEqual(TransactionExportFormat.excel.label, "Excel")
+        XCTAssertEqual(TransactionExportFormat.word.label, "Word")
         XCTAssertEqual(TransactionExportFormat.pdf.label, "PDF")
+        // The filename carries the exported set's own range.
+        let rows = [txn(date: "2026-11-15"), txn(date: "2026-12-14")]
+        XCTAssertEqual(TransactionExportFormat.excel.fileName(transactions: rows), "STAGE-Transactions-2026-11-15-to-2026-12-14.xlsx")
+        XCTAssertEqual(TransactionExportFormat.word.fileName(transactions: [txn(date: "2026-12-14")]), "STAGE-Transactions-2026-12-14.docx")
         XCTAssertEqual(TransactionExportScope.filtered.label, "Filtered")
         XCTAssertEqual(TransactionExportScope.all.label, "All")
     }
