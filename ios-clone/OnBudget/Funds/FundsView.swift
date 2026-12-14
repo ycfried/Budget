@@ -1635,7 +1635,7 @@ public struct FundsView: View {
             .alert(TitleCase.apply(to: "Weekly Set-Aside"), isPresented: $showingSetAsideInfo) {
                 Button("OK") {}
             } message: {
-                Text("This amount comes off your weekly allowance each week and goes to \(fundName). Set it here, under Spending, or in the Calculator — it is the same amount. Turn it off to pause it — the amount stays saved. A change takes effect from next week; this week's amount stays as it is.")
+                Text("This comes off your weekly allowance and goes to \(fundName). It's the same amount here, under Spending, and in the Calculator. Turn it off to pause it (the amount stays saved); changes start next week.")
             }
         }
 
@@ -4837,7 +4837,7 @@ public struct WeeklyBudgetCalculatorContent: View {
         .alert(TitleCase.apply(to: "Weekly Allowance Calculator"), isPresented: $showFormulaInfo) {
             Button("OK") {}
         } message: {
-            Text("Monthly income, minus expected charity, minus recurring charges, spread over the year's 52 weeks — then the spending-style holdback is kept back, then the amount you set aside for \(fundName) each week comes off (when it is on), and the amount you plan to save each week. The monthly figure beside the suggestion is the same weekly suggestion × 52 ÷ 12, for planning what to set aside each month. Household size shows the suggestion per person. This only suggests a weekly allowance — your weekly allowance does not change. Income is shared with your household; the other entries save on this device automatically.")
+            Text("We start with your monthly income, take off Tzedaka and recurring bills, then split what's left into weeks. \(fundName), savings, and your Spending Style come off that. This only suggests an amount — your allowance doesn't change.")
         }
     }
 
@@ -5050,7 +5050,7 @@ public struct WeeklyBudgetCalculatorContent: View {
             monthlyTotalCents: monthlyIncomeCents,
             onAdd: addIncomeItem,
             onRemove: removeIncomeItem,
-            infoMessage: "The monthly income the weekly allowance is worked out from. Add each person's income here, and remove one with its trash.",
+            infoMessage: "Add each person's monthly income here. It's shared with your household.",
             showInfo: $showIncomeInfo
         )
     }
@@ -5238,7 +5238,7 @@ public struct WeeklyBudgetCalculatorContent: View {
             // on the Weekly Budget popup is gone — there is no
             // separate list to manage them from anymore. Tap a
             // row here to edit it; the trash removes it.
-            Text("From your tagged expenses. Tap one to edit it, or remove one here with its trash.")
+            Text("These are your tagged recurring bills. Tap one to edit it, or remove it with its trash.")
         }
         // Build 78 (owner, Nov 25, 2026): the delete confirm —
         // a destructive dialog (soft-red Remove Expense primary,
@@ -5975,16 +5975,16 @@ public struct WeeklyBudgetCalculatorContent: View {
             // the "Holdback in effect…" line is gone — the preset
             // + the field already show the holdback in effect.
             if lifestyle == .custom, customHoldbackText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                FundsMuted("Enter your holdback percent — using Regular 5% until then.")
+                FundsMuted("Enter your percent — using Regular 5% until then.")
             }
             if customHoldbackInvalid {
-                FundsMuted("That holdback did not parse — using Regular 5% instead. Enter a percent between 0 and 100.")
+                FundsMuted("That percent didn't work — using Regular 5% instead. Enter a percent between 0 and 100.")
             }
         }
         .alert("Spending Style", isPresented: $showLifestyleInfo) {
             Button("OK") {}
         } message: {
-            Text("What kind of spender you are. Some of the weekly amount is kept back as a buffer for the unexpected, before working out the suggested allowance. Careful keeps 10% back, Regular keeps 5%, Big spender keeps nothing back, and Custom is your own percent.")
+            Text("Some money is kept back for surprises. Careful keeps 10% back, Regular keeps 5%, Big spender keeps nothing, and Custom is your own percent.")
         }
     }
 
