@@ -325,7 +325,9 @@ struct CSVImportView: View {
                 // still taller than its one-line skeleton — that
                 // residual is noted in the report.
                 VStack(alignment: .leading, spacing: 8) {
-                    SkeletonBlock(width: 260, height: 16)
+                    // Fractional width (owner, Dec 14, 2026): the
+                    // summary sentence scales with the page.
+                    SkeletonTextBar(fraction: 0.72, height: 16)
                     ForEach(0..<viewModel.pendingPreviewRowCount, id: \.self) { _ in
                         SkeletonBlock(width: nil, height: 20)
                     }

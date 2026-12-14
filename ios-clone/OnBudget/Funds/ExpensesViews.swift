@@ -1121,11 +1121,14 @@ public struct ExpenseTagPickerSheet: View {
     private var skeletonRow: some View {
         HStack(spacing: 10) {
             SkeletonBlock(width: 40, height: 40)
+            // Fractional widths (owner, Dec 14, 2026): the
+            // text lines scale with the row, like
+            // TransactionRowSkeleton.
             VStack(alignment: .leading, spacing: 6) {
-                SkeletonBlock(width: 140, height: 14)
-                SkeletonBlock(width: 90, height: 12)
+                SkeletonTextBar(fraction: 0.62, height: 14)
+                SkeletonTextBar(fraction: 0.42, height: 12)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             SkeletonBlock(width: 44, height: 12)
             SkeletonBlock(width: 56, height: 14)
         }

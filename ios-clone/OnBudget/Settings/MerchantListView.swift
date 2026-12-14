@@ -358,18 +358,19 @@ struct MerchantListView: View {
         VStack(spacing: 0) {
             ForEach(0..<skeletonRowCount, id: \.self) { index in
                 HStack(spacing: 12) {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(DesignTokens.skeleton)
-                        .frame(width: 40, height: 40)
+                    // Shared shimmer blocks (owner, Dec 14,
+                    // 2026): this skeleton was the one place
+                    // still drawing static grey rectangles with
+                    // fixed 140/90pt bars — no shimmer, and
+                    // tiny on a wide screen. Same language as
+                    // every other skeleton now, fractional
+                    // widths included.
+                    SkeletonBlock(width: 40, height: 40, cornerRadius: 8)
                     VStack(alignment: .leading, spacing: 6) {
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(DesignTokens.skeleton)
-                            .frame(width: 140, height: 16)
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(DesignTokens.skeleton)
-                            .frame(width: 90, height: 12)
+                        SkeletonTextBar(fraction: 0.55, height: 16, cornerRadius: 5)
+                        SkeletonTextBar(fraction: 0.35, height: 12, cornerRadius: 5)
                     }
-                    Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)

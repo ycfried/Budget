@@ -2678,7 +2678,9 @@ public struct RemoveFromSavingsSheet: View {
                 // A failed load shows nothing here (the remove
                 // still validates server-side); the error surfaces
                 // on the Funds page behind the sheet.
-                SkeletonBlock(width: 260, height: 28)
+                // Fractional width (owner, Dec 14, 2026): the
+                // figures line scales with the sheet.
+                SkeletonTextBar(fraction: 0.78, height: 28)
             }
             DollarTextField(text: $amountText, maxWidth: .infinity, minHeight: 48)
             FundsTextField("Note", text: $noteText)

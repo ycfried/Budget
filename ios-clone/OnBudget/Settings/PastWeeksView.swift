@@ -273,7 +273,9 @@ struct PastWeeksView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(0..<SkeletonFill.rows(rowHeight: 160, above: 330), id: \.self) { _ in
                                 VStack(alignment: .leading, spacing: 8) {
-                                    SkeletonBlock(width: 200, height: 20, cornerRadius: 6)
+                                    // Fractional width (owner, Dec 14, 2026):
+                                    // the week heading scales with the card.
+                                    SkeletonTextBar(fraction: 0.55, height: 20, cornerRadius: 6)
                                     skeletonMetricRow(labelWidth: 80)
                                     skeletonMetricRow(labelWidth: 70)
                                     skeletonMetricRow(labelWidth: 120)
