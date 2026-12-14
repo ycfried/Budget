@@ -412,7 +412,7 @@ final class ConnectedAccountsViewModel: ObservableObject {
         defer { isSyncing = false }
         toast.show("Syncing bank transactions…")
         do {
-            let outcome = try await context.client.functions.plaidSyncAllowingPartialFailure(householdId: context.householdId)
+            let outcome = try await context.client.functions.plaidSyncAllowingPartialFailure(householdId: context.householdId, forceRefresh: true)
             let (text, isError): (String, Bool)
             switch outcome {
             case .success(let result):

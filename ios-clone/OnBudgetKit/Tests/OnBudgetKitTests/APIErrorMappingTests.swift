@@ -240,6 +240,27 @@ final class APIErrorMappingTests: XCTestCase {
         XCTAssertEqual(partial.result.stale, true)
     }
 
+    /// Dec 14, 2026: an explicit manual Sync sends force_refresh
+    /// so the server makes Plaid pull fresh bank data first; the
+    /// default (automatic/open sync) must not.
+    func testPlaidSyncForceRefreshFlagInBody() async throws {
+        let transport = StubTransport(handler: { _ in
+            StubTransport.json([
+                "added": 0, "updated": 0, "reversed": 0, "skipped": 0,
+                "items": 1, "connected_items": 1,
+            ], status: 200)
+        })
+        let client = EdgeFunctionsClient(
+            configuration: testConfiguration(),
+            tokenProvider: testTokenProvider(),
+            transport: transport
+        )
+        _ = try await client.plaidSyncAllowingPartialFailure(householdId: UUID(), forceRefresh: true)
+        _ = try await client.plaidSyncAllowingPartialFailure(householdId: UUID())
+        XCTAssertEqual(jsonBody(of: transport.requests[0])["force_refresh"] as? Bool, true)
+        XCTAssertEqual(jsonBody(of: transport.requests[1])["force_refresh"] as? Bool, false)
+    }
+
     func testGmailOAuthStart409KeepsStatus() async throws {
         let transport = StubTransport(handler: { _ in
             StubTransport.json(

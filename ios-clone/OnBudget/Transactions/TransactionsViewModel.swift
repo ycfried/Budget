@@ -1979,7 +1979,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // words, no reload, no technical text.
         let outcome: EdgeFunctionsClient.PlaidSyncOutcome
         do {
-            outcome = try await client.functions.plaidSyncAllowingPartialFailure(householdId: householdId)
+            outcome = try await client.functions.plaidSyncAllowingPartialFailure(householdId: householdId, forceRefresh: !quiet)
         } catch let error as OnBudgetError {
             if !quiet {
                 if case .adminOnly = error {
