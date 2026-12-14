@@ -410,6 +410,10 @@ public struct FundsView: View {
     }
 
     private func fundsPageChain(_ proxy: ScrollViewProxy) -> some View {
+        AnyView(fundsPageTail(proxy))
+    }
+
+    private func fundsPageBase(_ proxy: ScrollViewProxy) -> some View {
         AnyView(
             ScrollView {
             // Dec 9, 2026 (owner — the gap above the Chanuka card
@@ -507,6 +511,12 @@ public struct FundsView: View {
         // Weekly-sheet sync (see syncWeeklySheetForTour).
         .onChange(of: appState.tourSheet) { _, _ in syncCalculatorForTour() }
         .onChange(of: appState.tour.stepIndex) { _, _ in syncCalculatorForTour() }
+        )
+    }
+
+    private func fundsPageTail(_ proxy: ScrollViewProxy) -> some View {
+        AnyView(
+        fundsPageBase(proxy)
         .background(DesignTokens.background)
         // Build 36 (owner, Nov 16, 2026 — iPad): the page reads as
         // a centered 900pt column on the regular size class (see
