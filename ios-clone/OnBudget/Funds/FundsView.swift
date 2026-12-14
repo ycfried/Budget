@@ -329,6 +329,70 @@ public struct FundsView: View {
 
     private var isAdmin: Bool { viewModel.context.isAdmin }
 
+    @ViewBuilder
+    private var fundsScrollContent: some View {
+    VStack(spacing: 24) {
+        // Build 65: the page select lives in the shell
+        // (AppShellView) now — one control for all tabs,
+        // so Funds no longer renders its own.
+        if let form = openForm {
+            // The balance the open form acts on stays visible
+            // above it (F-P2-12); the sections below the cards
+            // stay hidden while a form is open.
+            formBalanceStrip(for: form)
+            switch form {
+            case .add:
+                AddMoneyForm(viewModel: viewModel, fundName: FundSectionID.fund.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
+            case .income:
+                CharityIncomeForm(viewModel: viewModel, fundName: FundSectionID.charity.displayName(customNames: appState.fundNames), correcting: $correctingIncome, onClose: { openForm = nil })
+            case .temp:
+                TemporaryAllowanceView(viewModel: viewModel)
+            case .payDebt:
+                PayDebtForm(viewModel: viewModel, fundName: FundSectionID.fund.displayName(customNames: appState.fundNames), debtName: FundSectionID.debt.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
+            case .payDebtFromAllowance:
+                PayDebtFromAllowanceForm(viewModel: viewModel, debtName: FundSectionID.debt.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
+            case .addFromAllowance:
+                AddFromAllowanceForm(viewModel: viewModel, fundName: FundSectionID.fund.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
+            case .manageDebt(let mode):
+                DebtManagementSheet(viewModel: viewModel, initialMode: mode, onClose: { openForm = nil })
+            }
+        } else {
+            // While reordering, the bar lives in the pinned
+            // safeAreaInset below (Done is the only way out
+            // of the mode) — the in-content row is hidden so
+            // it never appears twice.
+            if !isRearranging {
+                rearrangeRow
+            }
+            // Four fund sections (owner, Nov 15, 2026): each
+            // fund is ONE container — its card heads the
+            // block and its rules, info and transactions sit
+            // inside the same card, not as loose rows below
+            // it. Review is NOT here any more (build 30): it
+            // lives on its own page off Transactions, with a
+            // count badge on the Review button there.
+            // Spending is first by default: the week's
+            // allowance is the fund the week runs on
+            // (build 30 — moved from Settings). The order is
+            // the user's own: reorder mode moves the
+            // containers with up/down arrows and remembers
+            // it per household.
+            VStack(spacing: 24) {
+                ForEach(fundOrder, id: \.rawValue) { id in
+                    fundContainer(for: id)
+                }
+            }
+            // Event spending funds (owner, Nov 28, 2026 —
+            // core): the active funds sit below the four
+            // built-in fund cards, each a small card that
+            // works like the Spending card (own allowance,
+            // spent, left) — plus the Add button, the one
+            // Funds-page entry point for creating a fund.
+            eventFundsSection
+        }
+    }
+    }
+
     public var body: some View {
         // Build 74 (tour): the ScrollViewReader lets the tour
         // scroll its current target into view on step change
@@ -343,66 +407,7 @@ public struct FundsView: View {
             // section), and the event-fund stacks below. The
             // control row above the cards shares the same 24pt
             // rhythm.
-            VStack(spacing: 24) {
-                // Build 65: the page select lives in the shell
-                // (AppShellView) now — one control for all tabs,
-                // so Funds no longer renders its own.
-                if let form = openForm {
-                    // The balance the open form acts on stays visible
-                    // above it (F-P2-12); the sections below the cards
-                    // stay hidden while a form is open.
-                    formBalanceStrip(for: form)
-                    switch form {
-                    case .add:
-                        AddMoneyForm(viewModel: viewModel, fundName: FundSectionID.fund.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
-                    case .income:
-                        CharityIncomeForm(viewModel: viewModel, fundName: FundSectionID.charity.displayName(customNames: appState.fundNames), correcting: $correctingIncome, onClose: { openForm = nil })
-                    case .temp:
-                        TemporaryAllowanceView(viewModel: viewModel)
-                    case .payDebt:
-                        PayDebtForm(viewModel: viewModel, fundName: FundSectionID.fund.displayName(customNames: appState.fundNames), debtName: FundSectionID.debt.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
-                    case .payDebtFromAllowance:
-                        PayDebtFromAllowanceForm(viewModel: viewModel, debtName: FundSectionID.debt.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
-                    case .addFromAllowance:
-                        AddFromAllowanceForm(viewModel: viewModel, fundName: FundSectionID.fund.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
-                    case .manageDebt(let mode):
-                        DebtManagementSheet(viewModel: viewModel, initialMode: mode, onClose: { openForm = nil })
-                    }
-                } else {
-                    // While reordering, the bar lives in the pinned
-                    // safeAreaInset below (Done is the only way out
-                    // of the mode) — the in-content row is hidden so
-                    // it never appears twice.
-                    if !isRearranging {
-                        rearrangeRow
-                    }
-                    // Four fund sections (owner, Nov 15, 2026): each
-                    // fund is ONE container — its card heads the
-                    // block and its rules, info and transactions sit
-                    // inside the same card, not as loose rows below
-                    // it. Review is NOT here any more (build 30): it
-                    // lives on its own page off Transactions, with a
-                    // count badge on the Review button there.
-                    // Spending is first by default: the week's
-                    // allowance is the fund the week runs on
-                    // (build 30 — moved from Settings). The order is
-                    // the user's own: reorder mode moves the
-                    // containers with up/down arrows and remembers
-                    // it per household.
-                    VStack(spacing: 24) {
-                        ForEach(fundOrder, id: \.rawValue) { id in
-                            fundContainer(for: id)
-                        }
-                    }
-                    // Event spending funds (owner, Nov 28, 2026 —
-                    // core): the active funds sit below the four
-                    // built-in fund cards, each a small card that
-                    // works like the Spending card (own allowance,
-                    // spent, left) — plus the Add button, the one
-                    // Funds-page entry point for creating a fund.
-                    eventFundsSection
-                }
-            }
+            fundsScrollContent
             .padding()
             // Owner, Nov 27, 2026 (item 1 — same as Transactions):
             // bottom content inset equal to the page-select bar's
