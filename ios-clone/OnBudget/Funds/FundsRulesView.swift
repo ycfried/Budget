@@ -1282,19 +1282,37 @@ public struct AdjustWeeklyBudgetSheet: View {
 
     private var addCents: Int? { MoneyFormat.parseDollarsStrict(addAmountText) }
     private var newTotalCents: Int? { MoneyFormat.parseDollarsStrict(newTotalText) }
-    private var currentTotalCents: Int? { viewModel.currentWeekTotalCents }
     private var tempOverrideCents: Int? { viewModel.debtWeek?.overrideCents }
     private var baseCents: Int? { viewModel.baseAllowanceCents }
 
-    /// Preview: "Base `$B` · New total `$N` · `W` week(s) · `Mon D, …`."
-    /// Empty until values are entered. Dates render short ("Nov 15,
-    /// Nov 22"), never raw ISO (F-P2-1).
+    /// The reconciling figures for the summary card (owner, Dec
+    /// 14, 2026): the old "Current Total" was the set allowance
+    /// minus debt/set-aside, excluding money added back — $196.05
+    /// on his screenshot, neither his $400 allowance nor the
+    /// $411.86 available to spend. Nil while loading (the card
+    /// keeps its skeleton/error state then).
+    private var figures: AdjustAllowanceFigures? {
+        viewModel.debtWeek?.adjustAllowanceFigures(baseAllowanceCents: baseCents)
+    }
+
+    /// Add-mode preview: what available to spend becomes. Empty
+    /// until a positive amount is entered.
+    private var addPreviewText: String {
+        guard let figures, let amount = addCents, amount > 0 else { return "" }
+        return "Available to spend becomes \(MoneyFormat.formatCents(figures.availableAfterAdding(amount)))."
+    }
+
+    /// Set Total preview, in plain words: the amount entered is
+    /// the new weekly ALLOWANCE — debt and Extra Spending set
+    /// aside still come off it — with this week's resulting
+    /// available to spend. Dates render short ("Nov 15, Nov 22"),
+    /// never raw ISO (F-P2-1).
     private var previewText: String {
-        guard let base = baseCents,
+        guard let figures,
               let total = newTotalCents, total >= 0 else { return "" }
         let dates = MoneyFormat.sundays(from: MoneyFormat.currentSundayNY(), count: weeks)
             .map { MoneyFormat.fmtShort($0) }
-        return "Base \(MoneyFormat.formatCents(base)) · New total \(MoneyFormat.formatCents(total)) · \(weeks) week(s) · \(dates.joined(separator: ", "))."
+        return "Weekly allowance \(MoneyFormat.formatCents(total)) for \(weeks) week\(weeks == 1 ? "" : "s") (\(dates.joined(separator: ", "))). Set aside still comes off it — available to spend this week would be about \(MoneyFormat.formatCents(figures.availableAfterSettingTotal(total)))."
     }
 
     /// Confirm-dialog text: the new total + weeks + dates, calling
@@ -1304,7 +1322,10 @@ public struct AdjustWeeklyBudgetSheet: View {
         guard let total = newTotalCents else { return "" }
         let dates = MoneyFormat.sundays(from: MoneyFormat.currentSundayNY(), count: weeks)
             .map { MoneyFormat.fmtShort($0) }
-        var message = "Set the weekly allowance to \(MoneyFormat.formatCents(total)) for \(weeks) week\(weeks == 1 ? "" : "s") (\(dates.joined(separator: ", ")))."
+        var message = "Set the weekly allowance to \(MoneyFormat.formatCents(total)) for \(weeks) week\(weeks == 1 ? "" : "s") (\(dates.joined(separator: ", "))). Debt and Extra Spending set aside still come off it."
+        if let figures {
+            message += " Available to spend this week would be about \(MoneyFormat.formatCents(figures.availableAfterSettingTotal(total)))."
+        }
         if total == 0 {
             message += " That is $0.00 — no spending room for those weeks."
         }
@@ -1329,14 +1350,29 @@ public struct AdjustWeeklyBudgetSheet: View {
             // the title and the total read as one planned header,
             // and the temporary total (with its red Remove) lives
             // inside the same card.
-            if let current = currentTotalCents {
+            if let figures {
+                // Owner, Dec 14, 2026: plain reconciling rows —
+                // the set allowance, what was added, what was set
+                // aside, and the available-to-spend answer. No
+                // single unexplained "Current Total".
                 VStack(alignment: .leading, spacing: 8) {
+                    figureRow("Your Weekly Allowance", figures.allowanceCents)
+                    if figures.addedCents > 0 {
+                        figureRow("Added This Week", figures.addedCents, signed: true)
+                    }
+                    if figures.temporaryDecreaseCents > 0 {
+                        figureRow("Temporary Decrease", -figures.temporaryDecreaseCents, signed: true)
+                    }
+                    if figures.setAsideCents > 0 {
+                        figureRow("Set Aside", -figures.setAsideCents, signed: true)
+                    }
+                    Divider()
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("Current Total")
-                            .font(.system(size: 15))
-                            .foregroundStyle(DesignTokens.muted)
+                        Text("Available to Spend")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
                         Spacer()
-                        Text(MoneyFormat.formatCents(current))
+                        Text(MoneyFormat.formatCents(figures.availableToSpendCents))
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)
                     }
@@ -1372,8 +1408,16 @@ public struct AdjustWeeklyBudgetSheet: View {
                 // in the same bordered card); see the report for
                 // the temporary-total case.
                 VStack(alignment: .leading, spacing: 8) {
+                    // Shaped like the figures card (owner, Dec 14,
+                    // 2026): allowance row, divider, available row.
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        SkeletonBlock(width: 110, height: 16)
+                        SkeletonBlock(width: 150, height: 16)
+                        Spacer()
+                        SkeletonBlock(width: 80, height: 16)
+                    }
+                    Divider()
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        SkeletonBlock(width: 130, height: 16)
                         Spacer()
                         SkeletonBlock(width: 90, height: 24)
                     }
@@ -1392,10 +1436,8 @@ public struct AdjustWeeklyBudgetSheet: View {
             // inline). The mode choice is the slider, not two
             // separate boxes.
             HStack(spacing: 6) {
-                SquarishPicker(
-                    [(Mode.add, "Add"), (Mode.setTotal, "Set Total")],
-                    selection: $mode
-                )
+                // Owner, Dec 14, 2026: info icons before the
+                // words, uniform column.
                 Button { showModeInfo = true } label: {
                     Image(systemName: "info.circle")
                         .font(.system(size: 17, weight: .semibold))
@@ -1404,6 +1446,10 @@ public struct AdjustWeeklyBudgetSheet: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("About this mode")
+                SquarishPicker(
+                    [(Mode.add, "Add"), (Mode.setTotal, "Set Total")],
+                    selection: $mode
+                )
             }
             if mode == .add {
                 // Build 78 (owner, Nov 25, 2026): the Add-mode
@@ -1415,11 +1461,21 @@ public struct AdjustWeeklyBudgetSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     FieldLabel("Amount to Add", required: true)
                     DollarTextField(text: $addAmountText, maxWidth: .infinity, minHeight: 52)
+                    if !addPreviewText.isEmpty {
+                        // Dynamic feedback, not an explainer.
+                        Text(addPreviewText)
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
                 }
             } else {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
-                        FieldLabel("New Total", required: true)
+                        // Owner, Dec 14, 2026: this sets the
+                        // weekly allowance itself (set-aside
+                        // still comes off it), so the field says
+                        // so instead of "New Total".
+                        FieldLabel("New Weekly Allowance", required: true)
                         DollarTextField(text: $newTotalText, maxWidth: .infinity, minHeight: 52)
                     }
                     VStack(alignment: .leading, spacing: 4) {
@@ -1482,7 +1538,7 @@ public struct AdjustWeeklyBudgetSheet: View {
         .alert(mode == .add ? "Add" : "Set Total", isPresented: $showModeInfo) {
             Button("OK") {}
         } message: {
-            Text(mode == .add ? "Adds a one-time amount to this week only." : "Sets a new weekly total for 1–4 weeks.")
+            Text(mode == .add ? "Adds a one-time amount to this week only. Your weekly allowance stays the same." : "Sets a new weekly allowance for 1–4 weeks. Debt and Extra Spending set aside still come off it.")
         }
         .alert("Set New Total", isPresented: $showConfirm) {
             Button(TitleCase.apply(to: "Set New Total")) {
@@ -1508,6 +1564,21 @@ public struct AdjustWeeklyBudgetSheet: View {
             Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
         } message: {
             Text("The base allowance applies again from this week.")
+        }
+    }
+
+    /// One summary-card figure row: plain label left, amount
+    /// right; signed rows carry their +/− so the card adds up in
+    /// plain sight (owner, Dec 14, 2026).
+    private func figureRow(_ label: String, _ cents: Int, signed: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .font(.system(size: 15))
+                .foregroundStyle(DesignTokens.muted)
+            Spacer()
+            Text(signed && cents > 0 ? "+\(MoneyFormat.formatCents(cents))" : MoneyFormat.formatCents(cents))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DesignTokens.ink)
         }
     }
 
