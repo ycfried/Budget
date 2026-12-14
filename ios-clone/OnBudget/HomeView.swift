@@ -1173,7 +1173,7 @@ public final class HomeViewModel: ObservableObject {
         // words, no reload, no technical text.
         let outcome: EdgeFunctionsClient.PlaidSyncOutcome
         do {
-            outcome = try await client.functions.plaidSyncAllowingPartialFailure(householdId: householdId)
+            outcome = try await client.functions.plaidSyncAllowingPartialFailure(householdId: householdId, forceRefresh: true)
         } catch let error as OnBudgetError {
             if case .adminOnly = error {
                 appState.showToast("Sync isn't available for members yet.", kind: .error)

@@ -506,8 +506,19 @@ public struct EdgeFunctionsClient {
     /// the counts) instead of thrown, so the UI can name the failed
     /// bank(s) (live.js:2857-2862, `bankSyncToast`). Any other
     /// failure still throws.
-    public func plaidSyncAllowingPartialFailure(householdId: UUID) async throws -> PlaidSyncOutcome {
-        let (data, response) = try await invokeData(name: "plaid-sync", body: ["household_id": householdId.uuidString])
+    /// `forceRefresh` (Dec 14, 2026): an explicit manual Sync tap
+    /// asks the server to make Plaid pull fresh data from the bank
+    /// (/transactions/refresh) before syncing — a plain sync only
+    /// re-reads what Plaid already extracted, so a transaction
+    /// visible at the bank could stay missing for an hour+.
+    /// Automatic/open syncs leave it false (Plaid rate-limits
+    /// refresh); the webhook sync lands anything extraction
+    /// finishes after the immediate sync.
+    public func plaidSyncAllowingPartialFailure(householdId: UUID, forceRefresh: Bool = false) async throws -> PlaidSyncOutcome {
+        let (data, response) = try await invokeData(name: "plaid-sync", body: [
+            "household_id": householdId.uuidString,
+            "force_refresh": forceRefresh,
+        ])
         if (200...299).contains(response.statusCode) {
             do {
                 return .success(try JSONDecoder().decode(PlaidSyncResult.self, from: data))
