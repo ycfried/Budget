@@ -1835,6 +1835,13 @@ public final class ToastWindowPresenter {
         guard currentId != toast.id else { return }
         currentId = toast.id
         ensureWindow()
+        // The toast window sits outside the SwiftUI root, so the
+        // root's preferredColorScheme never reaches it: without
+        // this, an app set to Dark on a Light system rendered
+        // light-theme toasts (owner, Dec 14, 2026 — white pill
+        // over a dark sheet). Applied on every show so an
+        // Appearance change takes effect on the next toast.
+        window?.overrideUserInterfaceStyle = AppearanceStore.current.uiStyle
         hostingController?.rootView = ToastWindowRootView(
             toast: toast,
             onDismiss: { [weak self] in self?.requestDismiss() },

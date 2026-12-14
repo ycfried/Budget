@@ -68,13 +68,12 @@ public enum ToastStyle {
     /// 2026 — dark theme): the same soft tints as the hex spec
     /// above, darkened in Dark Mode. The hex-string API above
     /// stays (kit tests pin it); screens must use this one.
-    /// EXCEPT the error kind (owner, Dec 3, 2026 — FIX 8a): the
-    /// darkened Dark Mode pair (#2d1215 / #f87171) reads as a dark
-    /// maroon pill on a dark sheet and was hard to read (CLEANING
-    /// LADY video) — never a dark pill on a dark sheet. The error
-    /// toast is the light soft-red box + dark red text in BOTH
-    /// modes, per the standing error style. Success and info keep
-    /// their darkened pairs.
+    /// Error included (owner, Dec 14, 2026): the Dec 3 FIX 8a
+    /// exception kept the error toast light soft-red in BOTH
+    /// modes, and on a dark sheet that white pill "doesn't fit
+    /// the theme". The dark error pair is now bright enough to
+    /// read on dark surfaces (see DesignTokens), so all three
+    /// kinds follow the theme the same way.
     public static func background(for kind: Kind) -> SwiftUI.Color {
         switch kind {
         case .info:
@@ -82,14 +81,13 @@ public enum ToastStyle {
         case .success:
             return DesignTokens.toastSuccessBackground
         case .error:
-            return Color(hex: DesignTokens.errorBackgroundHex)
+            return DesignTokens.errorBackground
         }
     }
 
     /// Toast text as an adaptive colour (owner, Nov 29, 2026 —
-    /// dark theme): same rule as `background(for:)`, including the
-    /// FIX 8a error exception above — dark red text on the light
-    /// soft-red box in both modes.
+    /// dark theme): same rule as `background(for:)` — every kind
+    /// follows the theme, error included (Dec 14, 2026).
     public static func text(for kind: Kind) -> SwiftUI.Color {
         switch kind {
         case .info:
@@ -97,7 +95,7 @@ public enum ToastStyle {
         case .success:
             return DesignTokens.toastSuccessText
         case .error:
-            return Color(hex: DesignTokens.errorTextHex)
+            return DesignTokens.errorText
         }
     }
 #endif
