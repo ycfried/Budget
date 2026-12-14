@@ -208,9 +208,14 @@ public enum DesignTokens {
     public static let bannerLightGreyDarkHex = "#2c2c2e"
     public static let loadingBannerDarkHex = "#1c1c1e"
     public static let infoBackgroundDarkHex = "#16233d"
-    public static let errorBackgroundDarkHex = "#2d1215"
-    public static let errorTextDarkHex = "#f87171"
-    public static let errorBorderDarkHex = "#7f1d1d"
+    // Dec 14, 2026: brightened from #2d1215 — the old pair was
+    // hard to read on a dark sheet, which is why the error toast
+    // stayed light in both modes until the owner called the white
+    // pill off-theme. #451a1e bg / #fca5a5 text / #b91c1c border
+    // reads clearly as an error on black and on #1c1c1e cards.
+    public static let errorBackgroundDarkHex = "#451a1e"
+    public static let errorTextDarkHex = "#fca5a5"
+    public static let errorBorderDarkHex = "#b91c1c"
     public static let heroOverBudgetDarkHex = "#f87171"
     public static let successBackgroundDarkHex = "#0d2b18"
     public static let successTextDarkHex = "#4ade80"

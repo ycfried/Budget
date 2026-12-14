@@ -59,6 +59,16 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(ToastStyle.backgroundHex(for: .error), DesignTokens.errorBackgroundHex)
         XCTAssertEqual(ToastStyle.textHex(for: .error), DesignTokens.errorTextHex)
         XCTAssertEqual(ToastStyle.placement, "top")
+        // Dec 14, 2026: every kind follows the theme — the error
+        // toast no longer stays light in Dark Mode (white pill
+        // over a dark sheet, owner report). Dark pairs pinned so
+        // a future token edit cannot silently revert to the
+        // unreadable #2d1215 maroon.
+        XCTAssertEqual(DesignTokens.errorBackgroundDarkHex, "#451a1e")
+        XCTAssertEqual(DesignTokens.errorTextDarkHex, "#fca5a5")
+        XCTAssertEqual(DesignTokens.errorBorderDarkHex, "#b91c1c")
+        XCTAssertEqual(DesignTokens.toastSuccessBackgroundDarkHex, "#0d2b18")
+        XCTAssertEqual(DesignTokens.toastInfoBackgroundDarkHex, "#16233d")
     }
 
     func testStatCardIconSymbolsResolve() {

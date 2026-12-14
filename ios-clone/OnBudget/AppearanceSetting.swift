@@ -10,6 +10,7 @@
 // test), so the test never depends on the stored value.
 
 import SwiftUI
+import UIKit
 
 /// Light / Dark / System — the Appearance row in Settings.
 public enum AppAppearance: String, CaseIterable {
@@ -23,6 +24,16 @@ public enum AppAppearance: String, CaseIterable {
         case .system: return "System"
         case .light: return "Light"
         case .dark: return "Dark"
+        }
+    }
+
+    /// UIKit form, for windows outside the SwiftUI root (the
+    /// toast window): `.unspecified` follows the system.
+    public var uiStyle: UIUserInterfaceStyle {
+        switch self {
+        case .system: return .unspecified
+        case .light: return .light
+        case .dark: return .dark
         }
     }
 

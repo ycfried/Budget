@@ -15,19 +15,22 @@ import XCTest
 /// These tests stub s2 with URLProtocol, no network.
 final class MerchantEditorFaviconTests: XCTestCase {
 
-    /// A 1×1 transparent PNG (decodable by UIImage) standing in
-    /// for a real s2 logo body.
-    private static let pngData = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+    /// A 32×32 PNG (decodable by UIImage, at the gate's minimum
+    /// icon size) standing in for a real logo body.
+    private static let pngData = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAALklEQVR4nO3OIQEAAAgDsDciGP31iYGZmF9m208REBAQEBAQEBAQEBAQEBD4DhzuvGCXAQsjywAAAABJRU5ErkJggg==")!
 
     private final class StubURLProtocol: URLProtocol {
         static var handler: ((URLRequest) -> (statusCode: Int, data: Data))?
         static var lastRequest: URLRequest?
+        static var requestedURLs: [String] = []
+        static var contentType = "image/png"
 
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
         override func startLoading() {
             Self.lastRequest = request
+            if let url = request.url { Self.requestedURLs.append(url.absoluteString) }
             guard let handler = Self.handler else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
                 return
@@ -35,7 +38,7 @@ final class MerchantEditorFaviconTests: XCTestCase {
             let (statusCode, data) = handler(request)
             let response = HTTPURLResponse(
                 url: request.url!, statusCode: statusCode,
-                httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "image/png"])!
+                httpVersion: "HTTP/1.1", headerFields: ["Content-Type": Self.contentType])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)
@@ -53,6 +56,8 @@ final class MerchantEditorFaviconTests: XCTestCase {
     override func tearDown() {
         StubURLProtocol.handler = nil
         StubURLProtocol.lastRequest = nil
+        StubURLProtocol.requestedURLs = []
+        StubURLProtocol.contentType = "image/png"
         super.tearDown()
     }
 
@@ -102,5 +107,109 @@ final class MerchantEditorFaviconTests: XCTestCase {
         let passed = await MerchantEditorViewModel.googleFaviconExists(
             for: "example.com", session: stubbedSession())
         XCTAssertFalse(passed)
+    }
+
+    // MARK: - Website icon stages (owner, Dec 14, 2026)
+
+    func testOnlyFaviconIcoPasses() async {
+        StubURLProtocol.handler = { request in
+            request.url?.path == "/favicon.ico" ? (200, Self.pngData) : (404, Data())
+        }
+        let passed = await MerchantEditorViewModel.websiteHasFavicon(
+            "only-ico.example.org", session: stubbedSession())
+        XCTAssertTrue(passed)
+    }
+
+    func testOnlyAppleTouchIconPasses() async {
+        StubURLProtocol.handler = { request in
+            request.url?.path == "/apple-touch-icon.png" ? (200, Self.pngData) : (404, Data())
+        }
+        let passed = await MerchantEditorViewModel.websiteHasFavicon(
+            "only-touch.example.org", session: stubbedSession())
+        XCTAssertTrue(passed)
+    }
+
+    func testWordPressDeclaredIconPasses() async {
+        // WordPress site icons live at declared upload paths,
+        // case-sensitive, not at the root.
+        let html = """
+        <html><head>
+        <link rel="icon" href="/wp-content/uploads/cropped-Logo-32x32.png" sizes="32x32">
+        <link rel="apple-touch-icon" href="/wp-content/uploads/cropped-Logo-180x180.png">
+        </head></html>
+        """
+        StubURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path == "/" { return (200, Data(html.utf8)) }
+            if path == "/wp-content/uploads/cropped-Logo-32x32.png" { return (200, Self.pngData) }
+            return (404, Data())
+        }
+        let passed = await MerchantEditorViewModel.websiteHasFavicon(
+            "wp-shul.example.org", session: stubbedSession())
+        XCTAssertTrue(passed)
+        XCTAssertTrue(StubURLProtocol.requestedURLs.contains(
+            "https://wp-shul.example.org/wp-content/uploads/cropped-Logo-32x32.png"))
+    }
+
+    func testHomepageFailureStillReachesGoogleFallback() async {
+        // The rabbitaubsshul.org regression: the site itself
+        // refuses direct fetching (403 everywhere), but Google
+        // s2 serves the icon — the gate must still pass. The old
+        // code returned false at the failed homepage fetch and
+        // never reached s2.
+        StubURLProtocol.handler = { request in
+            request.url?.host == "www.google.com" ? (200, Self.pngData) : (403, Data())
+        }
+        let passed = await MerchantEditorViewModel.websiteHasFavicon(
+            "rabbitaubsshul.org", session: stubbedSession())
+        XCTAssertTrue(passed)
+    }
+
+    func testWwwOnlySitePasses() async {
+        StubURLProtocol.handler = { request in
+            (request.url?.host == "www.www-only.example.org"
+                && request.url?.path == "/favicon.ico")
+                ? (200, Self.pngData) : (404, Data())
+        }
+        let passed = await MerchantEditorViewModel.websiteHasFavicon(
+            "www-only.example.org", session: stubbedSession())
+        XCTAssertTrue(passed)
+    }
+
+    func testNoIconAnywhereFails() async {
+        StubURLProtocol.handler = { request in
+            // s2's 404 globe body included: status decides.
+            (404, Self.pngData)
+        }
+        let passed = await MerchantEditorViewModel.websiteHasFavicon(
+            "no-icon.example.org", session: stubbedSession())
+        XCTAssertFalse(passed)
+    }
+
+    func testHTMLErrorPageAtFaviconPathFails() async {
+        StubURLProtocol.contentType = "text/html"
+        StubURLProtocol.handler = { request in
+            request.url?.path == "/favicon.ico"
+                ? (200, Data("<html>not found</html>".utf8)) : (404, Data())
+        }
+        let passed = await MerchantEditorViewModel.websiteHasFavicon(
+            "html-error.example.org", session: stubbedSession())
+        XCTAssertFalse(passed)
+    }
+
+    func testDeclaredIconURLsParsing() {
+        let html = """
+        <link href=/Icons/Fav.PNG rel=icon>
+        <meta property="og:image" content="https://cdn.example.org/og.png?a=1&amp;b=2">
+        <meta name="msapplication-TileImage" content="/tile.png">
+        <link rel="stylesheet" href="/icon.css">
+        """
+        let urls = MerchantEditorViewModel.declaredIconURLs(
+            inHTML: html, pageURL: URL(string: "https://example.org/")!)
+        XCTAssertEqual(urls.map(\.absoluteString), [
+            "https://example.org/Icons/Fav.PNG",
+            "https://cdn.example.org/og.png?a=1&b=2",
+            "https://example.org/tile.png",
+        ])
     }
 }

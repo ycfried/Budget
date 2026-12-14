@@ -531,80 +531,144 @@ final class MerchantEditorViewModel: ObservableObject {
         return nil
     }
 
-    /// Whether the site actually has a usable favicon: its
-    /// `/favicon.ico` answers 200, or its homepage declares a
-    /// `rel=icon` link whose target answers 200 (the same
-    /// liveness check the server's lookup runs — a site like
-    /// mackenzie-childs.com has no `/favicon.ico` but a real
-    /// icon at its declared link), or Google's favicon service
-    /// serves it (Dec 8, 2026 — Market Maven: the site's own
-    /// files are dead but s2 has the real logo, and the rows
-    /// render from s2, so the gate must agree with the
-    /// display). A site with none of those keeps the monogram:
-    /// the save refuses the domain with a red toast instead of
-    /// saving an icon that can never render.
-    private func websiteHasFavicon(_ domain: String) async -> Bool {
-        let session = URLSession(configuration: .default)
-        func ok(_ urlString: String) async -> Bool {
-            guard let url = URL(string: urlString) else { return false }
-            var request = URLRequest(url: url, timeoutInterval: 10)
+    /// Whether the site actually has a usable favicon. Tries, in
+    /// order: the standard root locations (`/favicon.ico`,
+    /// `/apple-touch-icon.png`, `/favicon.png`, `/favicon.svg`),
+    /// the homepage's declared icon links and `og:image` /
+    /// `msapplication-TileImage` meta (WordPress site icons live
+    /// at declared `wp-content/uploads/…-32x32.png` /
+    /// `-180x180.png` paths, not the root), then Google's
+    /// favicon service (the display path renders from s2, so a
+    /// domain s2 can serve must pass the gate — Market Maven,
+    /// Dec 8, 2026). Bare and `www.` hosts are both tried: the
+    /// saved domain is bare, but some sites only answer on www.
+    ///
+    /// Owner, Dec 14, 2026 (rabbitaubsshul.org refused): the old
+    /// check returned false the moment the homepage fetch failed
+    /// — no User-Agent on that request, strict UTF-8 decoding,
+    /// bare host only — and never reached the s2 fallback, so a
+    /// site with a real icon was refused. Every stage now falls
+    /// through to the next; only "nothing anywhere" refuses.
+    /// A candidate counts only when it answers 2xx with a real
+    /// image body (decodable, at least 16×16, or SVG) — an HTML
+    /// error page or a 1×1 pixel is not an icon. The session is
+    /// injectable so tests stub the network.
+    static func websiteHasFavicon(_ domain: String, session: URLSession = .shared) async -> Bool {
+        func fetch(_ url: URL) async -> (data: Data, http: HTTPURLResponse)? {
+            var request = URLRequest(url: url, timeoutInterval: 6)
             request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-            guard let (_, response) = try? await session.data(for: request),
-                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return false }
-            return true
+            guard let (data, response) = try? await session.data(for: request),
+                  let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode) else { return nil }
+            return (data, http)
         }
-        if await ok("https://\(domain)/favicon.ico") { return true }
-        guard let pageURL = URL(string: "https://\(domain)/"),
-              let (data, response) = try? await session.data(from: pageURL),
-              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              let html = String(data: data, encoding: .utf8) else { return false }
-        // Scan each <link …> tag for a declared icon, in EITHER
-        // attribute order (audit, Dec 1, 2026 — the old scan
-        // only found rel-before-href, so a site declaring
-        // <link href="…" rel="icon"> was refused even though
-        // the server's lookup accepts it; sephora.com and
-        // lidl.com keep their icons off the root path this way).
+        func isUsableIcon(data: Data, http: HTTPURLResponse) -> Bool {
+            guard !data.isEmpty else { return false }
+            let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+            if contentType.contains("text/html") { return false }
+            if contentType.contains("svg") { return true }
+            if let image = UIImage(data: data) {
+                return image.size.width >= 16 && image.size.height >= 16
+            }
+            // SVG bodies served without an SVG content type.
+            if let text = String(data: data.prefix(512), encoding: .utf8),
+               text.lowercased().contains("<svg") { return true }
+            return false
+        }
+        func iconOK(_ url: URL) async -> Bool {
+            guard let (data, http) = await fetch(url) else { return false }
+            return isUsableIcon(data: data, http: http)
+        }
+
+        let hosts = [domain, "www.\(domain)"]
+        // 1. Standard root locations.
+        for host in hosts {
+            for path in ["/favicon.ico", "/apple-touch-icon.png",
+                         "/apple-touch-icon-precomposed.png",
+                         "/favicon.png", "/favicon.svg"] {
+                if let url = URL(string: "https://\(host)\(path)"), await iconOK(url) {
+                    return true
+                }
+            }
+        }
+        // 2. Homepage-declared icons (WordPress site icon,
+        // apple-touch-icon link, og:image, TileImage).
+        for host in hosts {
+            guard let pageURL = URL(string: "https://\(host)/"),
+                  let (data, _) = await fetch(pageURL) else { continue }
+            // Lossy decode: a page with a few non-UTF-8 bytes
+            // must not hide its icon links.
+            let html = String(decoding: data, as: UTF8.self)
+            for target in Self.declaredIconURLs(inHTML: html, pageURL: pageURL) {
+                if await iconOK(target) { return true }
+            }
+        }
+        // 3. Google favicon service — always reached, even when
+        // the site itself blocks or fails direct fetching.
+        return await googleFaviconExists(for: domain, session: session)
+    }
+
+    /// Icon URLs a homepage declares: `<link rel="…icon…">`
+    /// (either attribute order, quoted or unquoted, href case
+    /// preserved — upload paths are case-sensitive) plus
+    /// `og:image` and `msapplication-TileImage` meta content.
+    /// Relative hrefs resolve against the page URL, so a
+    /// redirect to www keeps working.
+    static func declaredIconURLs(inHTML html: String, pageURL: URL) -> [URL] {
+        func attribute(_ name: String, in tag: String) -> String? {
+            let lower = tag.lowercased()
+            guard let range = lower.range(of: "\(name)=") else { return nil }
+            let rest = tag[range.upperBound...]
+            if let quote = rest.first, quote == "\"" || quote == "'" {
+                let start = rest.index(after: rest.startIndex)
+                guard let end = rest[start...].firstIndex(of: quote) else { return nil }
+                return String(rest[start..<end])
+            }
+            let value = rest.prefix { !$0.isWhitespace && $0 != ">" }
+            return value.isEmpty ? nil : String(value)
+        }
+        func resolve(_ href: String) -> URL? {
+            let cleaned = href.replacingOccurrences(of: "&amp;", with: "&")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty, !cleaned.hasPrefix("data:") else { return nil }
+            return URL(string: cleaned, relativeTo: pageURL)?.absoluteURL
+        }
+        var urls: [URL] = []
         let lower = html.lowercased()
-        var tagFrom = lower.startIndex
-        while let linkRange = lower.range(of: "<link", range: tagFrom..<lower.endIndex) {
-            guard let tagEnd = lower[linkRange.lowerBound...].firstIndex(of: ">") else { break }
-            let tag = String(lower[linkRange.lowerBound...tagEnd])
-            tagFrom = lower.index(after: tagEnd)
-            // The rel VALUE must name an icon — checking the
-            // whole tag for "icon" would also match a stylesheet
-            // whose href merely contains the word.
-            guard let relRange = tag.range(of: "rel=") else { continue }
-            let afterRel = tag[relRange.upperBound...]
-            let relQuote: Character = afterRel.first == "\"" ? "\"" : (afterRel.first == "'" ? "'" : "\0")
-            guard relQuote != "\0" else { continue }
-            let relStart = tag.index(after: relRange.upperBound)
-            guard let relEnd = tag[relStart...].firstIndex(of: relQuote) else { continue }
-            guard String(tag[relStart..<relEnd]).contains("icon") else { continue }
-            guard let hrefRange = tag.range(of: "href=") else { continue }
-            let afterHref = tag[hrefRange.upperBound...]
-            let hrefQuote: Character = afterHref.first == "\"" ? "\"" : (afterHref.first == "'" ? "'" : "\0")
-            guard hrefQuote != "\0" else { continue }
-            let hrefStart = tag.index(after: hrefRange.upperBound)
-            guard let hrefEnd = tag[hrefStart...].firstIndex(of: hrefQuote) else { continue }
-            let href = String(tag[hrefStart..<hrefEnd])
-            guard !href.isEmpty else { continue }
-            let target: String
-            if href.hasPrefix("http") { target = href }
-            else if href.hasPrefix("//") { target = "https:" + href }
-            else if href.hasPrefix("/") { target = "https://\(domain)\(href)" }
-            else { target = "https://\(domain)/\(href)" }
-            if await ok(target) { return true }
+        // Indices into `lower` are not valid in `html` when
+        // lowercasing changes character counts — convert by
+        // character distance.
+        func originalTag(from start: String.Index, to end: String.Index) -> String {
+            let startOffset = lower.distance(from: lower.startIndex, to: start)
+            let endOffset = lower.distance(from: lower.startIndex, to: end)
+            let originalStart = html.index(html.startIndex, offsetBy: startOffset, limitedBy: html.endIndex) ?? html.endIndex
+            let originalEnd = html.index(html.startIndex, offsetBy: endOffset, limitedBy: html.endIndex) ?? html.endIndex
+            guard originalStart <= originalEnd, originalEnd < html.endIndex else { return "" }
+            return String(html[originalStart...originalEnd])
         }
-        // Google favicon-service fallback (Dec 8, 2026 — Market
-        // Maven): the site's own icon files can be dead while
-        // Google's service still serves the real logo
-        // (marketmavenmd.com: /favicon.ico 404, declared icon
-        // 404, but s2 returns the 128×128 logo). The display
-        // path renders from s2 (TransactionIconLookup.
-        // faviconURL), so a domain s2 can serve must pass the
-        // gate — otherwise a domain the rows would render is
-        // refused at save.
-        return await Self.googleFaviconExists(for: domain)
+        var from = lower.startIndex
+        while let start = lower.range(of: "<link", range: from..<lower.endIndex)?.lowerBound,
+              let end = lower[start...].firstIndex(of: ">") {
+            let tag = originalTag(from: start, to: end)
+            from = lower.index(after: end)
+            guard let rel = attribute("rel", in: tag),
+                  rel.lowercased().contains("icon"),
+                  let href = attribute("href", in: tag),
+                  let url = resolve(href) else { continue }
+            urls.append(url)
+        }
+        from = lower.startIndex
+        while let start = lower.range(of: "<meta", range: from..<lower.endIndex)?.lowerBound,
+              let end = lower[start...].firstIndex(of: ">") {
+            let tag = originalTag(from: start, to: end)
+            from = lower.index(after: end)
+            let marker = (attribute("property", in: tag) ?? attribute("name", in: tag) ?? "").lowercased()
+            guard marker == "og:image" || marker == "msapplication-tileimage",
+                  let content = attribute("content", in: tag),
+                  let url = resolve(content) else { continue }
+            urls.append(url)
+        }
+        return urls
     }
 
     /// Google favicon-service check: only a 2xx response
@@ -617,7 +681,8 @@ final class MerchantEditorViewModel: ObservableObject {
         guard let url = TransactionIconLookup.faviconURL(forDomain: domain),
               let (data, response) = try? await session.data(from: url),
               let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              UIImage(data: data) != nil else { return false }
+              let image = UIImage(data: data),
+              image.size.width >= 16, image.size.height >= 16 else { return false }
         return true
     }
 
@@ -712,7 +777,7 @@ final class MerchantEditorViewModel: ObservableObject {
         // icon. Unknown domains still need the live check.
         if let iconValue, iconValue.contains("."), iconValue != loadedIconDomain,
            !TransactionIconLookup.isKnownIconDomain(iconValue) {
-            guard await websiteHasFavicon(iconValue) else {
+            guard await Self.websiteHasFavicon(iconValue) else {
                 formError = "That site has no icon we can use — check the address, or clear it to save without an icon."
                 showInSheetToast("That site has no icon we can use.", .error)
                 return false
