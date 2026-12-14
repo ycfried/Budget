@@ -485,6 +485,16 @@ public struct TransactionDetailView: View {
             if isRefunded {
                 detailRow(label: "Amount", value: TransactionFormatting.amountDisplay(for: transaction).text)
             }
+            // Auto-merged email shell (owner, Dec 14, 2026):
+            // backend only, hidden from Transactions — but
+            // wherever one can still surface expanded, it says
+            // plainly what it is instead of looking excluded.
+            if transaction.isAutoMergedShell {
+                Text("Merged into the bank charge — counted once.")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(DesignTokens.muted)
+                    .padding(.vertical, 9)
+            }
             detailRow(label: "Source") {
                 Text(TransactionFormatting.sourceLabel(for: transaction.source))
                     .font(.system(size: 14, weight: .medium))

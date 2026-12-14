@@ -4063,6 +4063,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// prior-state snapshot refuses with "cannot restore: no prior
     /// state recorded", surfaced verbatim.
     public func restoreTransaction(_ transaction: Transaction, confirmClosedWeek: Bool = false) async {
+        // Auto-merged shell (owner, Dec 14, 2026): never
+        // restorable — the bank row already counts the purchase.
+        guard !transaction.isAutoMergedShell else { return }
         // Closed-week guard (owner, Dec 3, 2026 — v1).
         if !confirmClosedWeek, let closed = await closedWeekFor(transaction) {
             pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .restore(transaction: transaction))

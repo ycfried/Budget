@@ -544,8 +544,12 @@ public enum TransactionFormatting {
     }
 
     /// `stateWord` (live.js:205): Posted / Pending / Reversed / Excluded.
-    /// "Reversed" renders as Reversed, never Posted.
+    /// "Reversed" renders as Reversed, never Posted. An
+    /// auto-merged email shell reads "Merged" wherever it can
+    /// still surface (owner, Dec 14, 2026) — it is not a user
+    /// exclusion and must never wear that label.
     public static func stateWord(for transaction: Transaction) -> String {
+        if transaction.isAutoMergedShell { return "Merged" }
         if transaction.isInTrash { return "Excluded" }
         switch transaction.state {
         case .reversed: return "Reversed"
@@ -1059,6 +1063,15 @@ public struct TransactionFilters: Equatable {
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let week = TransactionFormatting.currentWeekBounds()
         let filtered = transactions.filter { tx in
+            // Auto-merged email shells (owner, Dec 14, 2026) are
+            // backend only: hidden from Transactions entirely —
+            // All, search, every filter including Excluded and
+            // P2P. The guard sits at this shared seam, before
+            // every other test, so no filter combination (and
+            // no sibling search change) can resurrect a shell.
+            // The bank row carries the purchase; the count and
+            // total never see the shell.
+            guard !tx.isAutoMergedShell else { return false }
             // P2P (owner, Nov 29, 2026): the payment-method tag
             // (`TransactionIconLookup.isP2P` — the same detection
             // the icon uses, so the two can never disagree). When
@@ -1278,6 +1291,10 @@ public struct TransactionFilters: Equatable {
         spendingSplitRefundIds: Set<UUID> = [],
         eventFundId: UUID? = nil
     ) -> Int {
+        // Auto-merged shells never reach `shown` (the filter
+        // guard above), but the total must not count one even
+        // if a caller hands it in directly (owner, Dec 14, 2026).
+        let shown = shown.filter { !$0.isAutoMergedShell }
         if status == .charity {
             return shown.filter { !$0.isInTrash && $0.kind == .charity }
                 .reduce(0) { $0 + $1.amountCents }

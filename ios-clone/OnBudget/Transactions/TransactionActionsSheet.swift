@@ -392,8 +392,12 @@ public struct TransactionActionsSheet: View {
     /// is unit-testable; `actionGroups` uses it as the single
     /// source for the swap, so the action list can never offer
     /// both or neither.
-    static func removeActionId(for transaction: Transaction) -> ActionKind {
-        transaction.isInTrash ? .restore : .exclude
+    static func removeActionId(for transaction: Transaction) -> ActionKind? {
+        // Auto-merged email shell (owner, Dec 14, 2026):
+        // neither Restore (would double-count) nor Exclude
+        // (already out of the math) — no remove action at all.
+        if transaction.isAutoMergedShell { return nil }
+        return transaction.isInTrash ? .restore : .exclude
     }
 
     /// The Restore action (owner, Dec 9, 2026): label "Restore",
@@ -460,7 +464,9 @@ public struct TransactionActionsSheet: View {
         /// instead of Exclude (see `removeActionId`): the one
         /// swap, used by every kind table below, so no table can
         /// offer the dead Exclude on a trash row.
-        let removeAction = Self.removeActionId(for: transaction) == .restore ? restore : exclude
+        let removeAction: SheetAction? = Self.removeActionId(for: transaction).map {
+            $0 == .restore ? restore : exclude
+        }
         let charity = SheetAction(id: .charity, label: charityName, subline: charitySubline, colorHex: DesignTokens.inkHex, icon: "heart")
 
         /// A reclassify row for a kind — nil when it IS the row's
@@ -514,7 +520,7 @@ public struct TransactionActionsSheet: View {
                 // part of the purchase counts as Tzedaka — so it
                 // sits in Group 1 with the other counting rows.
                 if let split = splitAction { group1.append(split) }
-                group1.append(removeAction)
+                if let removeAction { group1.append(removeAction) }
                 group1.append(delete)
                 let group2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
                 return grouped(group1 + [rename], more: group2)
@@ -534,7 +540,7 @@ public struct TransactionActionsSheet: View {
             guard isAdmin else { return [] }
             var expenseGroup1 = [current()]
             expenseGroup1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
-            expenseGroup1.append(removeAction)
+            if let removeAction { expenseGroup1.append(removeAction) }
             expenseGroup1.append(delete)
             return grouped(expenseGroup1 + [rename], more: [])
         case .refund:
@@ -545,7 +551,7 @@ public struct TransactionActionsSheet: View {
             let link = SheetAction(id: .linkRefund, label: "Link to Purchase", subline: linkSubline, colorHex: DesignTokens.inkHex, icon: "link")
             var group1 = [current(), link]
             group1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
-            group1.append(removeAction)
+            if let removeAction { group1.append(removeAction) }
             group1.append(delete)
             let group2 = [reclassify(.transfer), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(group1 + [rename], more: group2)
@@ -553,7 +559,7 @@ public struct TransactionActionsSheet: View {
             guard isAdmin else { return [] }
             var group1 = [current()]
             group1 += [reclassify(.charge), reclassify(.income), reclassify(.expense)].compactMap { $0 }
-            group1.append(removeAction)
+            if let removeAction { group1.append(removeAction) }
             group1.append(delete)
             let group2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(group1 + [rename], more: group2)
@@ -566,7 +572,7 @@ public struct TransactionActionsSheet: View {
             guard isAdmin else { return [] }
             var fundChargeGroup1 = [current()]
             fundChargeGroup1 += [reclassify(.charge), reclassify(.income), reclassify(.expense)].compactMap { $0 }
-            fundChargeGroup1.append(removeAction)
+            if let removeAction { fundChargeGroup1.append(removeAction) }
             fundChargeGroup1.append(delete)
             let fundChargeGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(fundChargeGroup1 + [rename], more: fundChargeGroup2)
@@ -582,7 +588,7 @@ public struct TransactionActionsSheet: View {
             guard isAdmin else { return [] }
             var group1 = [current()]
             group1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
-            group1.append(removeAction)
+            if let removeAction { group1.append(removeAction) }
             group1.append(delete)
             return grouped(group1 + [rename], more: [])
         case .income:
@@ -592,7 +598,7 @@ public struct TransactionActionsSheet: View {
             // the current kind). No Expense here: an expense is
             // money out, and an income row is money in.
             incomeGroup1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
-            incomeGroup1.append(removeAction)
+            if let removeAction { incomeGroup1.append(removeAction) }
             incomeGroup1.append(delete)
             let incomeGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(incomeGroup1 + [rename], more: incomeGroup2)
@@ -603,7 +609,7 @@ public struct TransactionActionsSheet: View {
             // Expense is offered here (unlike Income, where money
             // in can never be an expense).
             otherGroup1 += [reclassify(.charge), reclassify(.income), reclassify(.expense)].compactMap { $0 }
-            otherGroup1.append(removeAction)
+            if let removeAction { otherGroup1.append(removeAction) }
             otherGroup1.append(delete)
             let otherGroup2 = [reclassify(.transfer), reclassify(.refund), reclassify(.payment), reclassify(.cashback)].compactMap { $0 }
             return grouped(otherGroup1 + [rename], more: otherGroup2)
