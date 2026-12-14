@@ -238,6 +238,82 @@ async function sendPush(admin: SupabaseAdmin, opts: SendOptions): Promise<{ sent
   return { sent, tokens: tokens.length };
 }
 
+/// Silent widget-refresh push (Dec 14, 2026 — widget auto-update).
+/// Content-available, background push type, priority 5 (Apple
+/// requires <=5 for background pushes and throttles them to a few
+/// per hour): wakes the app briefly to fetch fresh widget numbers
+/// and reload the timeline, so a rarely-opened app's widget stays
+/// current when new transactions land. No alert, no sound, no
+/// per-type toggle — it is not a notification. The master
+/// notifications_enabled switch still gates it. Collapse id keeps
+/// at most one pending per household. Best-effort: failures log
+/// and drop, exactly like alert sends; delivery is never proof
+/// the widget updated (iOS may defer/drop silent pushes).
+async function sendSilentWidgetPush(
+  admin: SupabaseAdmin,
+  householdId: string,
+  jwt: string,
+): Promise<{ sent: number }> {
+  const members = await loadMembers(admin, householdId);
+  if (members.length === 0) return { sent: 0 };
+  const { data: prefs } = await admin
+    .from('notification_preferences')
+    .select('user_id,notifications_enabled')
+    .eq('household_id', householdId)
+    .in('user_id', members);
+  const disabled = new Set(
+    (prefs ?? [])
+      .filter((p: Record<string, unknown>) => p.notifications_enabled === false)
+      .map((p: Record<string, unknown>) => String(p.user_id)),
+  );
+  const allowed = members.filter((id) => !disabled.has(id));
+  if (allowed.length === 0) return { sent: 0 };
+  const { data: tokens } = await admin
+    .from('push_tokens')
+    .select('device_token, environment')
+    .eq('household_id', householdId)
+    .in('user_id', allowed);
+  if (!tokens || tokens.length === 0) return { sent: 0 };
+  let sent = 0;
+  for (const token of tokens as TokenRow[]) {
+    const host = token.environment === 'sandbox' ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
+    try {
+      const res = await fetch(`https://${host}/3/device/${token.device_token}`, {
+        method: 'POST',
+        headers: {
+          authorization: `bearer ${jwt}`,
+          'apns-topic': APNS_BUNDLE_ID,
+          'apns-push-type': 'background',
+          'apns-priority': '5',
+          'apns-collapse-id': `${householdId}:widget_refresh`,
+        },
+        body: JSON.stringify({
+          aps: { 'content-available': 1 },
+          data: { type: 'widget_refresh', household_id: householdId },
+        }),
+      });
+      if (res.status === 200) {
+        sent += 1;
+      } else if (res.status === 410) {
+        await deleteToken(admin, householdId, token.device_token);
+      } else if (res.status === 400) {
+        const parsed = await res.json().catch(() => ({}));
+        const reason = String((parsed as { reason?: unknown }).reason ?? '');
+        if (reason === 'BadDeviceToken' || reason === 'Unregistered') {
+          await deleteToken(admin, householdId, token.device_token);
+        } else {
+          console.error('push-notify: silent APNs 400');
+        }
+      } else {
+        console.error('push-notify: silent APNs non-200 status');
+      }
+    } catch {
+      console.error('push-notify: silent APNs request failed');
+    }
+  }
+  return { sent };
+}
+
 /// Over-budget check, shared by the new-transaction and week-close
 /// paths: if the current week's available is below $0 and this week
 /// has not been notified yet, send one over-budget push.
@@ -353,7 +429,8 @@ Deno.serve(async (req) => {
           jwt,
         });
         const over = await maybeNotifyOverBudget(admin, householdId, jwt);
-        return json({ ok: true, sent: result.sent, over_budget_sent: over.sent });
+        const widget = await sendSilentWidgetPush(admin, householdId, jwt);
+        return json({ ok: true, sent: result.sent, over_budget_sent: over.sent, widget_refresh_sent: widget.sent });
       }
 
       case 'new_week': {
@@ -375,7 +452,8 @@ Deno.serve(async (req) => {
           collapseId: `${householdId}:new_week`,
           jwt,
         });
-        return json({ ok: true, sent: result.sent });
+        const widget = await sendSilentWidgetPush(admin, householdId, jwt);
+        return json({ ok: true, sent: result.sent, widget_refresh_sent: widget.sent });
       }
 
       case 'new_transaction': {
@@ -457,7 +535,11 @@ Deno.serve(async (req) => {
           }
         }
         const over = await maybeNotifyOverBudget(admin, householdId, jwt);
-        return json({ ok: true, sent: totalSent, per_kind: perKind, over_budget_sent: over.sent });
+        // Widget auto-update (Dec 14, 2026): wake member apps to
+        // refresh the widget, even when every alert above was
+        // deduped or toggled off.
+        const widget = await sendSilentWidgetPush(admin, householdId, jwt);
+        return json({ ok: true, sent: totalSent, per_kind: perKind, over_budget_sent: over.sent, widget_refresh_sent: widget.sent });
       }
 
       case 'monthly_statement': {
