@@ -259,6 +259,36 @@ public enum DesignTokens {
     public static let slateHex = "#3c4654"
     public static let slateDarkHex = "#cbd5e1"
 
+    // MARK: - Segmented bar metrics (owner, Dec 14, 2026)
+    //
+    // ONE height for every segmented selector bar in the app —
+    // the Calculator's Expected Tzedaka % bar and its Set Aside
+    // On/Off bar sat near each other at different thicknesses
+    // (one sized to its content, the other forced taller by a
+    // per-caller minimum) and the owner called it out: "These
+    // two bars are near each other but different thicknesses it
+    // doesn't look good, please match them." Every segmented
+    // control (SquarishPicker, SegmentedPill) now reads these
+    // tokens and takes NO per-caller height, so two bars can
+    // never drift apart again — a redesign inherits the match
+    // by using the same components. 52pt total = a 44pt segment
+    // (the minimum comfortable tap target) inside a 4pt track
+    // inset top and bottom; it also matches the 52pt editor
+    // fields the bars sit above on the Funds page.
+    public static let segmentedBarHeight: Double = 52
+    /// Track inset around the segments (the selected thumb's
+    /// inset from the track edge), all four sides.
+    public static let segmentedBarInset: Double = 4
+    /// Outer track corner radius.
+    public static let segmentedBarTrackRadius: Double = 10
+    /// Selected thumb corner radius (track radius − inset, so
+    /// the thumb's curve nests inside the track's).
+    public static let segmentedBarThumbRadius: Double = 8
+    /// One segment's height: the bar minus the track inset.
+    public static var segmentedBarCellHeight: Double {
+        segmentedBarHeight - segmentedBarInset * 2
+    }
+
     // MARK: - SwiftUI colours
 
     #if canImport(SwiftUI)

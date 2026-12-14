@@ -481,9 +481,10 @@ public struct TransactionExportView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(DesignTokens.ink)
             // Build 74 (B4): the Funds slider (SquarishPicker),
-            // not a segmented pill — 48pt tall, like the
-            // segmented control it replaces.
-            SquarishPicker([(TransactionExportFormat.pdf, "PDF"), (TransactionExportFormat.csv, "CSV")], selection: $format, minHeight: 48)
+            // not a segmented pill. Height is the shared
+            // segmented-bar token (owner, Dec 14, 2026), like
+            // every other segmented bar in the app.
+            SquarishPicker([(TransactionExportFormat.pdf, "PDF"), (TransactionExportFormat.csv, "CSV")], selection: $format)
                 .accessibilityIdentifier("export.format")
             // Build 68 (item 14): the format sentence lives behind
             // a blue info icon now, not as inline text — the short

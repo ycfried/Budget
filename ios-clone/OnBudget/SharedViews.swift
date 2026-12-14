@@ -109,6 +109,10 @@ public struct SmallSoftButtonStyle: ButtonStyle {
 /// mode is obvious at a glance — one action below, never two
 /// side-by-side buttons to confuse. Each instance owns its
 /// namespace, so two pills never share an indicator.
+/// Owner, Dec 14, 2026: same shared segmented-bar metrics as
+/// SquarishPicker (`DesignTokens.segmentedBar*`) — one height,
+/// inset, and corner radii for every segmented bar in the app,
+/// so neighbouring bars can never differ in thickness.
 public struct SegmentedPill<Selection: Hashable>: View {
     @Binding var selection: Selection
     let options: [(Selection, String)]
@@ -130,13 +134,13 @@ public struct SegmentedPill<Selection: Hashable>: View {
                         .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? .white : DesignTokens.ink)
                         .lineLimit(1)
-                        .padding(.vertical, 12)
                         .padding(.horizontal, 16)
                         .frame(maxWidth: .infinity)
+                        .frame(height: DesignTokens.segmentedBarCellHeight)
                         .background(
                             Group {
                                 if isSelected {
-                                    RoundedRectangle(cornerRadius: 10)
+                                    RoundedRectangle(cornerRadius: DesignTokens.segmentedBarThumbRadius)
                                         .fill(DesignTokens.primaryFill)
                                         .matchedGeometryEffect(id: "segmentedPillIndicator", in: indicatorNamespace)
                                 }
@@ -148,11 +152,11 @@ public struct SegmentedPill<Selection: Hashable>: View {
                 .accessibilityIdentifier("segmented.\(option.1.lowercased().replacingOccurrences(of: " ", with: "-"))")
             }
         }
-        .padding(4)
+        .padding(DesignTokens.segmentedBarInset)
         .background(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: DesignTokens.segmentedBarTrackRadius)
                 .fill(DesignTokens.fieldBackground)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: DesignTokens.segmentedBarTrackRadius).stroke(DesignTokens.border, lineWidth: 1))
         )
         .animation(.easeInOut(duration: 0.25), value: selection)
     }

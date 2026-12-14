@@ -482,21 +482,24 @@ public struct FundsBlueOutlineButton: View {
 /// segmented control anywhere in these screens. One cell per
 /// option; the caller passes (value, label) pairs so enums
 /// without a display string still read plainly.
+/// Owner, Dec 14, 2026: the height is the shared
+/// `DesignTokens.segmentedBarHeight` for EVERY instance — the
+/// per-caller `minHeight` is gone, because it let neighbouring
+/// bars render at different thicknesses (the Calculator's
+/// Expected Tzedaka % bar content-sized next to its taller
+/// Set Aside On/Off bar). No caller can make one bar thicker
+/// than another any more.
 public struct SquarishPicker<Option: Hashable>: View {
     public let options: [(Option, String)]
     @Binding public var selection: Option
-    /// Minimum cell height (e.g. 52pt beside the debt-rule Apply
-    /// button); nil sizes the cells to their content.
-    public let minHeight: CGFloat?
     /// The namespace for the sliding thumb — the pale-blue
     /// selected segment glides between stops via
     /// matchedGeometryEffect (see the background below).
     @Namespace private var thumbNamespace
 
-    public init(_ options: [(Option, String)], selection: Binding<Option>, minHeight: CGFloat? = nil) {
+    public init(_ options: [(Option, String)], selection: Binding<Option>) {
         self.options = options
         self._selection = selection
-        self.minHeight = minHeight
     }
 
     public var body: some View {
@@ -512,14 +515,19 @@ public struct SquarishPicker<Option: Hashable>: View {
                     Text(label)
                         .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? DesignTokens.ink : DesignTokens.segmentInactive)
+                        // One line always (standing rule): a long
+                        // label in a narrow segment (five-way
+                        // Duration picker, "Lifetime") scales down
+                        // a touch instead of wrapping or clipping.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
                         .padding(.horizontal, 8)
-                        .frame(minHeight: minHeight)
+                        .frame(height: DesignTokens.segmentedBarCellHeight)
                         .background(
                             Group {
                                 if isSelected {
-                                    RoundedRectangle(cornerRadius: 8)
+                                    RoundedRectangle(cornerRadius: DesignTokens.segmentedBarThumbRadius)
                                         .fill(DesignTokens.softFill)
                                         .matchedGeometryEffect(id: "squarishPickerThumb", in: thumbNamespace)
                                 }
@@ -531,11 +539,11 @@ public struct SquarishPicker<Option: Hashable>: View {
                 .accessibilityLabel(label + (isSelected ? ", selected" : ""))
             }
         }
-        .padding(4)
+        .padding(DesignTokens.segmentedBarInset)
         .background(DesignTokens.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.segmentedBarTrackRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: DesignTokens.segmentedBarTrackRadius)
                 .stroke(DesignTokens.border, lineWidth: 1)
         )
         .animation(.easeInOut(duration: 0.25), value: selection)
