@@ -900,6 +900,46 @@ public struct WeekResult: Equatable, Codable {
         setAsideDebtCents + setAsideExtraSpendingCents
     }
 
+    /// The Adjust This Week's Allowance figures (owner, Dec 14,
+    /// 2026): the sheet used to headline "Current Total" as
+    /// `baseAvailableCents + tempCents` — the set allowance minus
+    /// this week's debt payment and set-aside, EXCLUDING money
+    /// added back (fund returns). On the owner's Dec 10 screenshot
+    /// that read $196.05 ($400 − $203.95), which is neither the
+    /// $400 allowance he set nor the $411.86 available to spend,
+    /// so it read as inaccurate. These figures reconcile in plain
+    /// sight: allowance + added − temporary decrease − set aside
+    /// = available to spend (the Weekly Allowance sheet's first
+    /// row, `availableCents + chargesCents`).
+    ///
+    /// Semantics the previews rely on, from the RPCs: Add
+    /// (`add_to_weekly_budget`) raises this week's override by the
+    /// amount, so available to spend rises by the amount. Set
+    /// Total (`set_weekly_allowance_override`) sets the weekly
+    /// ALLOWANCE itself for 1–4 weeks — debt payment and set-aside
+    /// still come off it, so the amount available to spend is the
+    /// new allowance minus this week's set-aside, plus money
+    /// already added back this week. Nil when the stored base is
+    /// unknown (the sheet keeps its loading/error card then).
+    public func adjustAllowanceFigures(baseAllowanceCents: Int?) -> AdjustAllowanceFigures? {
+        guard let base = baseAllowanceCents else { return nil }
+        let overrideDelta: Int
+        if let override = overrideCents, !weekLocked {
+            overrideDelta = override - base
+        } else {
+            overrideDelta = 0
+        }
+        let tempDelta = overrideDelta != 0 ? overrideDelta : tempCents
+        return AdjustAllowanceFigures(
+            allowanceCents: base,
+            addedCents: fundReturnsCents + max(tempDelta, 0),
+            temporaryDecreaseCents: max(-tempDelta, 0),
+            setAsideCents: setAsideTotalCents,
+            fundReturnsCents: fundReturnsCents,
+            availableToSpendCents: availableCents + chargesCents
+        )
+    }
+
     /// The Home math line for the Carried Debt fund (build 29):
     /// "Base $400.00 − Debt $100.00 = $300.00" — the week explaining
     /// why it starts where it does (closes the R6 P1-1 Home-side gap:
@@ -962,6 +1002,56 @@ public struct WeekResult: Equatable, Codable {
             return "Base \(MoneyFormat.formatCents(base)) − Set Aside \(MoneyFormat.formatCents(target)) = \(MoneyFormat.formatCents(baseAvailableCents))"
         }
         return "Base \(MoneyFormat.formatCents(base))"
+    }
+}
+
+/// See `WeekResult.adjustAllowanceFigures` (owner, Dec 14, 2026).
+public struct AdjustAllowanceFigures: Equatable, Sendable {
+    /// The weekly allowance the user set.
+    public let allowanceCents: Int
+    /// Money added this week: fund returns + any temporary
+    /// increase/top-up. Shown only when > 0.
+    public let addedCents: Int
+    /// A temporary allowance below the set allowance, as a
+    /// positive deduction. Shown only when > 0.
+    public let temporaryDecreaseCents: Int
+    /// Debt payment + Extra Spending set-aside already taken this
+    /// week. Shown only when > 0.
+    public let setAsideCents: Int
+    /// Fund returns alone — already inside `addedCents`; the Set
+    /// Total preview needs it separately because setting a new
+    /// allowance replaces the temporary increase but not returns.
+    public let fundReturnsCents: Int
+    /// Allowance + added − decrease − set aside: what there is to
+    /// spend this week before charges.
+    public let availableToSpendCents: Int
+
+    public init(
+        allowanceCents: Int, addedCents: Int, temporaryDecreaseCents: Int,
+        setAsideCents: Int, fundReturnsCents: Int, availableToSpendCents: Int
+    ) {
+        self.allowanceCents = allowanceCents
+        self.addedCents = addedCents
+        self.temporaryDecreaseCents = temporaryDecreaseCents
+        self.setAsideCents = setAsideCents
+        self.fundReturnsCents = fundReturnsCents
+        self.availableToSpendCents = availableToSpendCents
+    }
+
+    /// Add mode: a one-time top-up raises available to spend by
+    /// exactly the amount added.
+    public func availableAfterAdding(_ amountCents: Int) -> Int {
+        availableToSpendCents + amountCents
+    }
+
+    /// Set Total mode, this week: the new allowance replaces the
+    /// set allowance and any temporary increase/decrease; this
+    /// week's set-aside still comes off it and fund returns
+    /// already added stay added. Later weeks' set-aside can
+    /// differ (debt payment moves), so the sheet words this as
+    /// "this week … about".
+    public func availableAfterSettingTotal(_ newAllowanceCents: Int) -> Int {
+        newAllowanceCents - setAsideCents + fundReturnsCents
     }
 }
 
