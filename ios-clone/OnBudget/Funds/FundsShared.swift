@@ -1155,12 +1155,16 @@ public struct FundsBreakdownRow: View {
     /// spoken label (the member rate row's "How it works").
     public let onInfoAccessibilityLabel: String?
     public let onInfoGlyphSize: CGFloat
+    /// The Available to Spend subtotal (owner, Dec 14, 2026):
+    /// label and value bold, matching the Weekly Allowance sheet.
+    public let isEmphasized: Bool
 
-    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false, icon: String? = nil, detail: String? = nil, onInfo: (() -> Void)? = nil, onInfoAccessibilityLabel: String? = nil, onInfoGlyphSize: CGFloat = 16) {
+    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false, isEmphasized: Bool = false, icon: String? = nil, detail: String? = nil, onInfo: (() -> Void)? = nil, onInfoAccessibilityLabel: String? = nil, onInfoGlyphSize: CGFloat = 16) {
         self.label = label
         self.value = value
         self.isNegative = isNegative
         self.isInflow = isInflow
+        self.isEmphasized = isEmphasized
         self.icon = icon
         self.detail = detail
         self.onInfo = onInfo
@@ -1180,7 +1184,8 @@ public struct FundsBreakdownRow: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
-                    .foregroundStyle(DesignTokens.muted)
+                    .fontWeight(isEmphasized ? .bold : .regular)
+                    .foregroundStyle(isEmphasized ? DesignTokens.ink : DesignTokens.muted)
                 if let detail {
                     Text(detail)
                         .font(.system(size: 13))
@@ -1189,7 +1194,7 @@ public struct FundsBreakdownRow: View {
             }
             Spacer()
             Text(value)
-                .fontWeight(.semibold)
+                .fontWeight(isEmphasized ? .bold : .semibold)
                 .foregroundStyle(isNegative ? DesignTokens.errorText : (isInflow ? DesignTokens.deep : DesignTokens.ink))
         }
         .font(.system(size: 15))

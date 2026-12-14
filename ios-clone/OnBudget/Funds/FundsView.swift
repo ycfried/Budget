@@ -1325,8 +1325,8 @@ public struct FundsView: View {
                 // so the rows and the buttons breathe. Same
                 // treatment on all four fund cards.
                 VStack(alignment: .leading, spacing: 20) {
-                    // Dec 9, 2026 — Funds six-row alignment
-                    // (owner): the SAME six rows as the Weekly
+                    // Dec 9, 2026 — Funds seven-row alignment
+                    // (owner): the SAME seven rows as the Weekly
                     // Allowance sheet, from the SAME
                     // `WeekResult.sheetRows` — so the two can never
                     // disagree again. The old reconciliation (Base
@@ -1334,11 +1334,8 @@ public struct FundsView: View {
                     // / Set Aside / From Allowance / Total) listed
                     // every action as its own line; the sheet
                     // replaced it with fixed NET rows, and this
-                    // card now reads the same way. Top-ups are
-                    // inside the override the sheet rows read, so
-                    // they live in Added Allowance (or baked into
-                    // the Weekly Allowance when the delta is
-                    // negative) — no separate Top Ups line. The
+                    // card now reads the same way, from the set
+                    // allowance down to the Balance. The
                     // Set Aside split lives in the ⓘ popup, not
                     // under the row — the same as the sheet.
                     VStack(alignment: .leading, spacing: 12) {
@@ -1346,16 +1343,16 @@ public struct FundsView: View {
                             let row = spendingBreakdownRows[index]
                             // Owner, Dec 9, 2026: every row carries
                             // the same ⓘ, and the whole row is
-                            // tappable — the icon signals it. Owner,
-                            // Dec 14, 2026: the ⓘ sits BEFORE the
-                            // label so the six icons form one
-                            // uniform column — the same rule as the
-                            // Weekly sheet, via FundsBreakdownRow's
-                            // onInfo. The 44×44 tap area lives in
-                            // an overlay, so every row stays one
-                            // line of text tall and all six rows
-                            // are exactly the same height.
-                            FundsBreakdownRow(row.label, value: row.value, detail: row.detail, onInfo: {
+                            // tappable — the icon signals it. The ⓘ
+                            // sits before the label (owner, Dec 14,
+                            // 2026) — the same rule as the Weekly
+                            // sheet. The ⓘ is an
+                            // InfoGlyphButton: its 44×44 tap area
+                            // lives in an overlay, so every row
+                            // stays one line of text tall and all
+                            // rows are exactly the same height.
+                            FundsBreakdownRow(row.label, value: row.value, isNegative: row.isNegative,
+                                              isEmphasized: row.isSubtotal, detail: row.detail, onInfo: {
                                 showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: viewModel.debtWeek)
                             })
                             .contentShape(Rectangle())
@@ -1441,15 +1438,14 @@ public struct FundsView: View {
     }
 
     /// The Spending breakdown's rows (owner, Dec 9, 2026 — Funds
-    /// six-row alignment): the SAME six rows as the Weekly
+    /// seven-row alignment): the SAME seven rows as the Weekly
     /// Allowance sheet, from the SAME `WeekResult.sheetRows` —
-    /// so the two can never disagree again. Deduction rows print
-    /// with a leading minus (audit H-P2-2) so Weekly Allowance
-    /// − Spent = Balance adds up on sight; the model cents stay
-    /// positive. Purchases is a count, not money — same row
+    /// so the two can never disagree again. Signed rows print
+    /// their sign so the calculation adds up on sight. Purchases
+    /// is a count, not money — same row
     /// shape, no dollar sign (owner, Nov 14, 2026). Empty while
     /// the week's figures are unknown.
-    private var spendingBreakdownRows: [(label: String, value: String, detail: String?)] {
+    private var spendingBreakdownRows: [(label: String, value: String, detail: String?, isSubtotal: Bool, isNegative: Bool)] {
         guard let week = viewModel.debtWeek else { return [] }
         return FundsSpendingRows.rows(
             week: week,
@@ -3955,24 +3951,25 @@ enum CalculatorCompactBar {
 }
 
 /// The Spending breakdown's rows, as pure data (owner, Dec 9,
-/// 2026 — Funds six-row alignment): the SAME six rows as the
+/// 2026 — Funds seven-row alignment): the SAME seven rows as the
 /// Weekly Allowance sheet, from the SAME `WeekResult.sheetRows`
-/// — so the two can never disagree again. Deduction rows print
-/// with a leading minus (audit H-P2-2) so Weekly Allowance
-/// − Spent = Balance adds up on sight; the model cents stay
-/// positive. Purchases is a count, not money — same row shape,
+/// — so the two can never disagree again. Signed rows print
+/// their sign so the calculation adds up on sight. Purchases
+/// is a count, not money — same row shape,
 /// no dollar sign (owner, Nov 14, 2026). Pure math, no view
 /// state — pinned by FundsSpendingBreakdownTests with the
 /// owner's live figures.
 enum FundsSpendingRows {
     static func rows(
         week: WeekResult, baseAllowanceCents: Int?, purchases: Int?
-    ) -> [(label: String, value: String, detail: String?)] {
+    ) -> [(label: String, value: String, detail: String?, isSubtotal: Bool, isNegative: Bool)] {
         var rows = week.sheetRows(baseAllowanceCents: baseAllowanceCents).map { row in
-            (label: row.label, value: MoneyFormat.string(cents: row.isDeduction ? -row.cents : row.cents), detail: row.detail)
+            (label: row.label, value: row.displayValue, detail: row.detail,
+             isSubtotal: row.isSubtotal, isNegative: row.isNegative)
         }
         if let purchases {
-            rows.append((label: "Purchases", value: String(purchases), detail: nil))
+            rows.append((label: "Purchases", value: String(purchases), detail: nil,
+                         isSubtotal: false, isNegative: false))
         }
         return rows
     }

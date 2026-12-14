@@ -107,12 +107,13 @@ final class DebtRuleTests: XCTestCase {
         let rows = weekResult(baseAvailable: 30000, debt: 348546, debtPayment: 10000, charges: 5000, available: 25000)
             .sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows.map(\.label),
-                       ["Weekly Allowance", "Set Aside", "Spent", "Balance"])
-        XCTAssertEqual(rows[0].cents, 30000)
+                       ["Weekly Allowance", "Set Aside", "Available to Spend", "Spent", "Balance"])
+        XCTAssertEqual(rows[0].cents, 40000)
         XCTAssertEqual(rows[1].cents, 10000)
         XCTAssertTrue(rows[1].isDeduction)
-        XCTAssertEqual(rows[2].cents, 5000)
-        XCTAssertEqual(rows[3].cents, 25000)
+        XCTAssertEqual(rows[2].cents, 30000)
+        XCTAssertEqual(rows[3].cents, 5000)
+        XCTAssertEqual(rows[4].cents, 25000)
     }
 
     func testWeekSheetRowsRuleOffShowsNoSetAside() {
@@ -122,9 +123,9 @@ final class DebtRuleTests: XCTestCase {
         let rows = weekResult(baseAvailable: 40000, debt: 348546, debtPayment: 0, charges: 0, available: 40000)
             .sheetRows(baseAllowanceCents: 40000)
         XCTAssertEqual(rows.map(\.label),
-                       ["Weekly Allowance", "Spent", "Balance"])
+                       ["Weekly Allowance", "Available to Spend", "Spent", "Balance"])
         XCTAssertEqual(rows[0].cents, 40000)
-        XCTAssertEqual(rows[2].cents, 40000)
+        XCTAssertEqual(rows[3].cents, 40000)
     }
 
     func testWeekSheetRowsOldServerShowsSimpleRows() {
@@ -135,14 +136,14 @@ final class DebtRuleTests: XCTestCase {
         let rows = weekResult(baseAvailable: 0, debt: 34810, charges: 12169, available: -9479)
             .sheetRows(baseAllowanceCents: 37500)
         XCTAssertEqual(rows.map(\.label),
-                       ["Weekly Allowance", "Spent", "Balance"])
+                       ["Weekly Allowance", "Available to Spend", "Spent", "Balance"])
         XCTAssertEqual(rows[0].cents, 2690)
     }
 
     func testWeekSheetRowsNoDebtShowsNoDebtRows() {
         let rows = weekResult(baseAvailable: 40000, debt: 0, debtPayment: 0, charges: 0, available: 40000)
             .sheetRows(baseAllowanceCents: 40000)
-        XCTAssertEqual(rows.map(\.label), ["Weekly Allowance", "Spent", "Balance"])
+        XCTAssertEqual(rows.map(\.label), ["Weekly Allowance", "Available to Spend", "Spent", "Balance"])
     }
 
     // MARK: - Home math line
@@ -266,7 +267,7 @@ final class DebtRuleTests: XCTestCase {
         """)
         XCTAssertNil(week.debtPaymentCents)
         XCTAssertEqual(week.sheetRows(baseAllowanceCents: 37500).map(\.label),
-                       ["Weekly Allowance", "Spent", "Balance"])
+                       ["Weekly Allowance", "Available to Spend", "Spent", "Balance"])
     }
 
     func testDebtRuleDecodes() throws {

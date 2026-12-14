@@ -2,48 +2,58 @@ import XCTest
 @testable import OnBudget
 import OnBudgetKit
 
-/// The Funds Spending breakdown (owner, Dec 9, 2026 — Funds
-/// six-row alignment): the SAME six rows as the Weekly Allowance
+/// The Funds Spending breakdown (owner, Dec 14, 2026 — Funds
+/// seven-row alignment): the SAME seven rows as the Weekly Allowance
 /// sheet, from the SAME `WeekResult.sheetRows` — so the two can
 /// never disagree again. These tests pin the rows with the
 /// owner's live figures, and the Purchases count rule the
 /// breakdown shares with Home.
 final class FundsSpendingBreakdownTests: XCTestCase {
 
-    // MARK: - The six rows, owner's live week (Dec 9, 2026)
+    // MARK: - The seven rows, owner's exact figures (Dec 14, 2026)
 
-    /// The owner's live week, Dec 9, 2026: Weekly Allowance
-    /// $411.86, Added Allowance $215.81 (fund return), Set Aside
-    /// −$203.95 (Debt $78.95 + Extra Spending $125.00 — $75.00
-    /// weekly target + $50.00 moved by hand), Spent $386.50,
-    /// Balance $25.36, Purchases 15.
+    /// The owner's exact figures, Dec 14, 2026: Weekly Allowance
+    /// $400.00 (the set allowance), Added Allowance +$215.81 (fund
+    /// return), Set Aside −$203.95 (Debt $78.95 + Extra Spending
+    /// $125.00 — $75.00 weekly target + $50.00 moved by hand),
+    /// Available to Spend $411.86, Spent $435.40, Balance −$23.54,
+    /// Purchases 17.
     private func ownersLiveWeek() -> WeekResult {
         WeekResult(
-            weekStart: "2026-12-06", baseAvailableCents: 41186, tempCents: 0,
-            carriedDebtCents: 0, chargesCents: 38650, availableCents: 2536,
+            weekStart: "2026-12-06", baseAvailableCents: 19605, tempCents: 0,
+            carriedDebtCents: 0, chargesCents: 43540, availableCents: -2354,
             weekLocked: false, pendingRefundExcludedCents: 0,
             unlinkedExcessCents: 0, overrideCents: nil,
             debtPaymentCents: 7895,
             weeklySetAsideCents: 7500, allowanceOutCents: 5000,
             allowanceToFundCents: 5000, setAsideRemainingCents: 0,
-            setAsideCreditedCents: 7500, fundReturnsCents: 21581
+            setAsideCreditedCents: 7500, fundReturnsCents: 21581,
+            baseCents: 40000
         )
     }
 
-    func testOwnersLiveWeekIsSixRows() {
-        let rows = FundsSpendingRows.rows(week: ownersLiveWeek(), baseAllowanceCents: 40000, purchases: 15)
+    func testOwnersLiveWeekIsSevenRows() {
+        let rows = FundsSpendingRows.rows(week: ownersLiveWeek(), baseAllowanceCents: 40000, purchases: 17)
         XCTAssertEqual(rows.map(\.label),
-                       ["Weekly Allowance", "Added Allowance", "Set Aside", "Spent", "Balance", "Purchases"])
+                       ["Weekly Allowance", "Added Allowance", "Set Aside",
+                        "Available to Spend", "Spent", "Balance", "Purchases"])
         XCTAssertEqual(rows.map(\.value),
-                       ["$411.86", "$215.81", "-$203.95", "$386.50", "$25.36", "15"])
+                       ["$400.00", "+$215.81", "-$203.95", "$411.86", "$435.40", "-$23.54", "17"])
+        // Available to Spend is the bold subtotal; the negative
+        // Balance is flagged red; Set Aside is not.
+        XCTAssertTrue(rows[3].isSubtotal)
+        XCTAssertTrue(rows[5].isNegative)
+        XCTAssertFalse(rows[2].isNegative)
     }
 
     func testBalanceAddsUp() {
-        // Weekly Allowance − Spent = Balance, on the rendered rows.
-        let rows = FundsSpendingRows.rows(week: ownersLiveWeek(), baseAllowanceCents: 40000, purchases: 15)
-        XCTAssertEqual(rows[0].value, "$411.86")
-        XCTAssertEqual(rows[3].value, "$386.50")
-        XCTAssertEqual(rows[4].value, "$25.36")
+        // $400.00 + $215.81 − $203.95 = $411.86 Available, and
+        // Available − Spent = Balance, on the rendered rows.
+        let rows = FundsSpendingRows.rows(week: ownersLiveWeek(), baseAllowanceCents: 40000, purchases: 17)
+        XCTAssertEqual(rows[0].value, "$400.00")
+        XCTAssertEqual(rows[3].value, "$411.86")
+        XCTAssertEqual(rows[4].value, "$435.40")
+        XCTAssertEqual(rows[5].value, "-$23.54")
     }
 
     func testPurchasesRowAbsentWhenCountUnknown() {
@@ -51,12 +61,14 @@ final class FundsSpendingBreakdownTests: XCTestCase {
         // row off — the breakdown never shows a stale count.
         let rows = FundsSpendingRows.rows(week: ownersLiveWeek(), baseAllowanceCents: 40000, purchases: nil)
         XCTAssertEqual(rows.map(\.label),
-                       ["Weekly Allowance", "Added Allowance", "Set Aside", "Spent", "Balance"])
+                       ["Weekly Allowance", "Added Allowance", "Set Aside",
+                        "Available to Spend", "Spent", "Balance"])
     }
 
     func testPlainWeekHasNoAddedOrSetAsideRows() {
-        // A plain week reads Weekly Allowance / Spent / Balance /
-        // Purchases — the same fixed structure, fewer rows.
+        // A plain week reads Weekly Allowance / Available to Spend
+        // / Spent / Balance / Purchases — zero Added and zero Set
+        // Aside rows are omitted, never shown as $0.00.
         let week = WeekResult(
             weekStart: "2026-12-06", baseAvailableCents: 37500, tempCents: 0,
             carriedDebtCents: 0, chargesCents: 1059, availableCents: 36441,
@@ -65,8 +77,8 @@ final class FundsSpendingBreakdownTests: XCTestCase {
         )
         let rows = FundsSpendingRows.rows(week: week, baseAllowanceCents: 37500, purchases: 3)
         XCTAssertEqual(rows.map(\.label),
-                       ["Weekly Allowance", "Spent", "Balance", "Purchases"])
-        XCTAssertEqual(rows.map(\.value), ["$375.00", "$10.59", "$364.41", "3"])
+                       ["Weekly Allowance", "Available to Spend", "Spent", "Balance", "Purchases"])
+        XCTAssertEqual(rows.map(\.value), ["$375.00", "$375.00", "$10.59", "$364.41", "3"])
     }
 
     // MARK: - Purchases count (same rule as Home)

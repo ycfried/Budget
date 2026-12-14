@@ -4757,13 +4757,12 @@ struct SheetActionDivider: View {
 // MARK: - Weekly sheet
 
 /// Weekly sheet (CLONE_SPEC §14, live.js:3457-3500). Opened by
-/// tapping the hero number. Six simple rows, in order (owner,
-/// Dec 9, 2026 — the old reconciliation listed every action and
-/// read as a transaction log, not a calculation): Weekly Allowance
-/// (the amount available to spend this week), Added Allowance
-/// (money added this week, only when > 0), Set Aside (ONE combined
-/// line for debt payment + Extra Spending, only when > 0 — the ⓘ
-/// opens the breakdown popup), Spent, Balance, then the Purchases
+/// tapping the hero number. Seven rows reconciling top-to-bottom
+/// (owner, Dec 14, 2026): Weekly Allowance (the set allowance),
+/// Added Allowance (signed, only when non-zero), Set Aside (ONE
+/// combined line for debt payment + Extra Spending, only when
+/// > 0 — the ⓘ opens the breakdown popup), Available to Spend
+/// (bold subtotal), Spent, Balance, then the Purchases
 /// count. No explainer line under the header (owner,
 /// Nov 12 2026): the "Pending transactions are included and
 /// marked." line crowded the header, and pending state is already
@@ -4812,24 +4811,26 @@ public struct WeeklySheet: View {
     }
 
     /// Build 66 (owner, Nov 23, 2026 — item 5): the numbers as
-    /// one list for the numbers card below — the six rows from
-    /// `WeekResult.sheetRows` (owner, Dec 9, 2026) plus the
+    /// one list for the numbers card below — the seven rows from
+    /// `WeekResult.sheetRows` (owner, Dec 14, 2026) plus the
     /// Purchases count — so the card can lay them out with
     /// hairline dividers like the actions card.
-    /// Deduction rows print with a leading minus (audit H-P2-2) so
-    /// Weekly Allowance $411.86 − Spent $386.50 = Balance $25.36
-    /// adds up on sight; the model cents stay positive. Purchases
+    /// Signed rows print their sign (+$215.81 Added, −$203.95 Set
+    /// Aside) so $400.00 + $215.81 − $203.95 = $411.86 Available to
+    /// Spend adds up on sight. Purchases
     /// is a count, not money — same row shape, no dollar sign
     /// (owner, Nov 14, 2026).
-    private var weeklyNumbersRows: [(label: String, value: String, detail: String?)] {
+    private var weeklyNumbersRows: [(label: String, value: String, detail: String?, isSubtotal: Bool, isNegative: Bool)] {
         var rows = week.sheetRows(
             baseAllowanceCents: baseAllowanceCents,
             fundName: FundSectionID.fund.displayName(customNames: appState.fundNames)
         ).map { row in
-            (label: row.label, value: MoneyFormat.string(cents: row.isDeduction ? -row.cents : row.cents), detail: row.detail)
+            (label: row.label, value: row.displayValue, detail: row.detail,
+             isSubtotal: row.isSubtotal, isNegative: row.isNegative)
         }
         if let purchases = purchasesThisWeek {
-            rows.append((label: "Purchases", value: String(purchases), detail: nil))
+            rows.append((label: "Purchases", value: String(purchases), detail: nil,
+                         isSubtotal: false, isNegative: false))
         }
         return rows
     }
@@ -4865,10 +4866,10 @@ public struct WeeklySheet: View {
             // "Pending transactions are included and marked." line
             // crowded the header. Pending state is already marked
             // on the rows themselves, so nothing replaces it.
-            // Six simple rows (owner, Dec 9, 2026 — the answer,
-            // not the history): Weekly Allowance, Added Allowance,
-            // Set Aside, Spent, Balance, Purchases. The Set Aside
-            // row carries the ⓘ that opens its breakdown popup.
+            // Seven rows (owner, Dec 14, 2026 — one calculation
+            // from the set allowance): Weekly Allowance, Added
+            // Allowance, Set Aside, Available to Spend, Spent,
+            // Balance, Purchases. Every row carries the ⓘ.
             // Build 66 (owner, Nov 23, 2026 — item 5): the numbers
             // live on a white card matching the actions card below
             // — plain rows on the sheet background read as
@@ -4905,11 +4906,12 @@ public struct WeeklySheet: View {
                                        action: { showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: week) },
                                        accessibilityLabel: "About \(row.label)") {
                             Text(row.label)
-                                .font(.system(size: 15))
+                                .font(.system(size: 15, weight: row.isSubtotal ? .bold : .regular))
                         }
                         Spacer()
                         Text(row.value)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 15, weight: row.isSubtotal ? .bold : .semibold))
+                            .foregroundStyle(row.isNegative ? DesignTokens.errorText : DesignTokens.ink)
                     }
                     .padding(.vertical, 10)
                     .contentShape(Rectangle())
