@@ -405,6 +405,12 @@ public struct FundsView: View {
         // scroll its current target into view on step change
         // (see scrollTourAnchorIntoView).
         ScrollViewReader { proxy in
+            fundsPageChain(proxy)
+        }
+    }
+
+    private func fundsPageChain(_ proxy: ScrollViewProxy) -> some View {
+        AnyView(
             ScrollView {
             // Dec 9, 2026 (owner — the gap above the Chanuka card
             // was smaller than the gaps between the other cards):
@@ -691,7 +697,7 @@ public struct FundsView: View {
         .refreshable {
             await viewModel.refresh()
         }
-        }
+        )
     }
 
     /// Reorder / Done, above the funds (build 30). Reorder mode
