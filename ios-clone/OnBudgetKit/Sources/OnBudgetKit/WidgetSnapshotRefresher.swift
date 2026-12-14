@@ -50,11 +50,14 @@ public enum WidgetBackgroundRefresh {
     /// The BGAppRefreshTask identifier, used everywhere (register,
     /// schedule, Info.plist). Must match exactly.
     public static let taskIdentifier = "com.onbudget.ios.widget-refresh"
-    /// How far out the next run is requested: ~1 hour. A hint only —
-    /// iOS decides when the task actually runs, and may run it later
-    /// (or not at all) based on usage, battery, and how often the
-    /// task has completed. Never a 5-minute timer.
-    public static let requestInterval: TimeInterval = 3600
+    /// How far out the next run is requested: ~30 minutes. A hint
+    /// only — iOS decides when the task actually runs, and may run
+    /// it later (or not at all) based on usage, battery, and how
+    /// often the task has completed. Never a 5-minute timer.
+    /// Dec 14, 2026: tightened from 1h — for a rarely-opened app
+    /// the BG task is one of only three update paths, and asking
+    /// sooner costs nothing when iOS defers anyway.
+    public static let requestInterval: TimeInterval = 1800
 
     /// The earliestBeginDate for the next run, ~1 hour from `date`.
     public static func nextBeginDate(from date: Date = Date()) -> Date {
@@ -73,8 +76,60 @@ public enum WidgetBackgroundRefresh {
 /// return forced every caller to re-read the suite, and a suite that
 /// silently drops the write left the timeline with nil).
 public enum WidgetSnapshotRefresher {
+    /// In-flight fetch, shared by every caller in this process
+    /// (Dec 14, 2026 — widget auto-update). Several widget
+    /// instances rebuild together and each used to start its own
+    /// fetch: duplicate network work AND concurrent refresh-token
+    /// rotation on the shared session, where one rotation wins and
+    /// the others are refused. Now concurrent callers join the one
+    /// fetch and all receive its result.
+    private final class RefreshBox: @unchecked Sendable {
+        let task: Task<WidgetSnapshot?, Never>
+        init(_ task: Task<WidgetSnapshot?, Never>) { self.task = task }
+    }
+    private static let refreshLock = NSLock()
+    private static var refreshBox: RefreshBox?
+
     @discardableResult
     public static func refreshSnapshot() async -> WidgetSnapshot? {
+        let box: RefreshBox = {
+            refreshLock.lock()
+            defer { refreshLock.unlock() }
+            if let existing = refreshBox { return existing }
+            let created = RefreshBox(Task { await performRefreshSnapshot() })
+            refreshBox = created
+            return created
+        }()
+        let result = await box.task.value
+        refreshLock.lock()
+        if refreshBox === box { refreshBox = nil }
+        refreshLock.unlock()
+        return result
+    }
+
+    /// refreshSnapshot with a deadline (Dec 14, 2026): the widget
+    /// provider AWAITS the self-heal fetch before completing its
+    /// timeline — the old detached Task raced extension suspension
+    /// and often never landed, which is why a rarely-opened app's
+    /// widget stayed stale. The deadline bounds that wait; on
+    /// timeout the caller serves its last-known snapshot and the
+    /// underlying fetch keeps running (coalesced), so a late
+    /// success still writes the App Group for the next rebuild.
+    @discardableResult
+    public static func refreshSnapshot(timeout: TimeInterval) async -> WidgetSnapshot? {
+        await withTaskGroup(of: WidgetSnapshot?.self) { group in
+            group.addTask { await refreshSnapshot() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private static func performRefreshSnapshot() async -> WidgetSnapshot? {
         // The session in the shared App Group Keychain item (build
         // 64, audit F-17): the app's default store IS this item, and
         // when Face ID unlock is on the mirror keeps it in sync —

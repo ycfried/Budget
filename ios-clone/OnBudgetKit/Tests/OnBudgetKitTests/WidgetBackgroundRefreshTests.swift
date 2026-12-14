@@ -17,13 +17,13 @@ final class WidgetBackgroundRefreshTests: XCTestCase {
         XCTAssertEqual(WidgetBackgroundRefresh.taskIdentifier, "com.onbudget.ios.widget-refresh")
     }
 
-    func testNextBeginDateIsOneHourOut() {
+    func testNextBeginDateIsThirtyMinutesOut() {
         let now = Date(timeIntervalSince1970: 1_763_000_000)
         let next = WidgetBackgroundRefresh.nextBeginDate(from: now)
-        XCTAssertEqual(next.timeIntervalSince(now), 3600, accuracy: 0.001)
+        XCTAssertEqual(next.timeIntervalSince(now), 1800, accuracy: 0.001)
     }
 
-    func testRequestIntervalIsOneHour() {
-        XCTAssertEqual(WidgetBackgroundRefresh.requestInterval, 3600)
+    func testRequestIntervalIsThirtyMinutes() {
+        XCTAssertEqual(WidgetBackgroundRefresh.requestInterval, 1800)
     }
 }
