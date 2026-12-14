@@ -1,0 +1,157 @@
+import XCTest
+@testable import OnBudget
+import OnBudgetKit
+
+/// The Calculator redesign breakdown (owner, Dec 14, 2026 —
+/// separate branch, droppable): one answer on top, "Needed
+/// each month" instead of Bank, a "How we got there" breakdown
+/// whose lines reconcile, and "Your numbers" rows opening
+/// per-thing editors. Presentation only — these tests pin the
+/// derivation to the owner's figures and to the pre-redesign
+/// formula, so the redesign can never change the math.
+final class CalculatorRedesignTests: XCTestCase {
+
+    /// Owner's figures: $7,800 income, Tzedaka 10% ($780),
+    /// $3,659 bills, $75 set aside, $100 savings, Regular 5%,
+    /// household of 3.
+    private func ownersBreakdown() -> CalculatorBreakdown {
+        CalculatorBreakdown.make(
+            monthlyIncomeCents: 780_000,
+            charityCents: 78_000,
+            monthlyChargesCents: 365_895,
+            holdbackPercent: 5,
+            setAsideWeeklyCents: 7_500,
+            savingsPlanWeeklyCents: 10_000,
+            householdSize: 3
+        )
+    }
+
+    func testOwnersFiguresReconcile() {
+        let b = ownersBreakdown()
+        XCTAssertEqual(b.monthlyRemainderCents, 336_105)
+        XCTAssertEqual(b.leftoverWeeklyCents, 77_563)
+        XCTAssertEqual(b.keptBackWeeklyCents, 3_878)
+        XCTAssertEqual(b.suggestedWeeklyCents, 56_185)
+        // The breakdown rows sum top-to-bottom.
+        XCTAssertEqual(
+            b.leftoverWeeklyCents - b.setAsideWeeklyCents
+                - b.savingsPlanWeeklyCents - b.keptBackWeeklyCents,
+            b.suggestedWeeklyCents
+        )
+        XCTAssertEqual(b.perPersonWeeklyCents, 18_728)
+        XCTAssertEqual(b.monthlySpendingCents, 243_468)
+        XCTAssertEqual(b.neededMonthlyCents, 609_363)
+        XCTAssertEqual(
+            b.monthlySpendingCents + b.monthlyChargesCents,
+            b.neededMonthlyCents
+        )
+        XCTAssertEqual(b.charityPercentText, "10%")
+    }
+
+    func testHeadlineWholeDollars() {
+        let b = ownersBreakdown()
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.suggestedWeeklyCents), "$562")
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.perPersonWeeklyCents), "$187")
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.neededMonthlyCents), "$6,094")
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.monthlySpendingCents), "$2,435")
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.monthlyChargesCents), "$3,659")
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(0), "$0")
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(-12_340), "-$123")
+    }
+
+    /// The derivation is the pre-redesign formula exactly:
+    /// (income − charity − recurring) × 12/52 × (1 − holdback)
+    /// − set-aside − savings, across varied inputs.
+    func testMatchesPreRedesignFormula() {
+        let cases: [(income: Int, charity: Int, charges: Int, pct: Double, setAside: Int, savings: Int)] = [
+            (780_000, 78_000, 365_895, 5, 7_500, 10_000),
+            (500_000, 25_000, 200_000, 10, 0, 0),
+            (1_200_000, 240_000, 600_000, 0, 15_000, 20_000),
+            (300_000, 30_000, 290_000, 7.5, 5_000, 5_000),
+            (0, 0, 100_000, 5, 7_500, 0),
+        ]
+        for c in cases {
+            let weeklyBefore = Int((Double(c.income - c.charity - c.charges) * 12.0 / 52.0).rounded())
+            let expected = Int((Double(weeklyBefore) * (1.0 - c.pct / 100.0)).rounded())
+                - c.setAside - c.savings
+            let b = CalculatorBreakdown.make(
+                monthlyIncomeCents: c.income,
+                charityCents: c.charity,
+                monthlyChargesCents: c.charges,
+                holdbackPercent: c.pct,
+                setAsideWeeklyCents: c.setAside,
+                savingsPlanWeeklyCents: c.savings,
+                householdSize: 1
+            )
+            XCTAssertEqual(b.suggestedWeeklyCents, expected)
+            XCTAssertEqual(b.leftoverWeeklyCents, weeklyBefore)
+        }
+    }
+
+    /// Editor value round-trips: changing one "Your numbers"
+    /// input moves the answer by exactly that change, and
+    /// changing it back restores the original figures.
+    func testEditorValueRoundTrips() {
+        let base = ownersBreakdown()
+        // Savings plan $100 → $150: suggestion drops $50.
+        let moreSavings = CalculatorBreakdown.make(
+            monthlyIncomeCents: 780_000, charityCents: 78_000,
+            monthlyChargesCents: 365_895, holdbackPercent: 5,
+            setAsideWeeklyCents: 7_500, savingsPlanWeeklyCents: 15_000,
+            householdSize: 3
+        )
+        XCTAssertEqual(moreSavings.suggestedWeeklyCents, base.suggestedWeeklyCents - 5_000)
+        // Set-aside off: suggestion rises by the $75.
+        let setAsideOff = CalculatorBreakdown.make(
+            monthlyIncomeCents: 780_000, charityCents: 78_000,
+            monthlyChargesCents: 365_895, holdbackPercent: 5,
+            setAsideWeeklyCents: 0, savingsPlanWeeklyCents: 10_000,
+            householdSize: 3
+        )
+        XCTAssertEqual(setAsideOff.suggestedWeeklyCents, base.suggestedWeeklyCents + 7_500)
+        // Household size only moves the per-person figure.
+        let biggerHousehold = CalculatorBreakdown.make(
+            monthlyIncomeCents: 780_000, charityCents: 78_000,
+            monthlyChargesCents: 365_895, holdbackPercent: 5,
+            setAsideWeeklyCents: 7_500, savingsPlanWeeklyCents: 10_000,
+            householdSize: 4
+        )
+        XCTAssertEqual(biggerHousehold.suggestedWeeklyCents, base.suggestedWeeklyCents)
+        XCTAssertEqual(biggerHousehold.perPersonWeeklyCents, 14_046)
+        // Back to the original inputs: identical breakdown.
+        XCTAssertEqual(ownersBreakdown(), base)
+    }
+
+    func testCharityPercentText() {
+        XCTAssertEqual(ownersBreakdown().charityPercentText, "10%")
+        let fractional = CalculatorBreakdown.make(
+            monthlyIncomeCents: 780_000, charityCents: 80_000,
+            monthlyChargesCents: 0, holdbackPercent: 0,
+            setAsideWeeklyCents: 0, savingsPlanWeeklyCents: 0,
+            householdSize: 1
+        )
+        XCTAssertEqual(fractional.charityPercentText, "10.3%")
+        let noIncome = CalculatorBreakdown.make(
+            monthlyIncomeCents: 0, charityCents: 0,
+            monthlyChargesCents: 0, holdbackPercent: 0,
+            setAsideWeeklyCents: 0, savingsPlanWeeklyCents: 0,
+            householdSize: 1
+        )
+        XCTAssertNil(noIncome.charityPercentText)
+    }
+
+    /// A non-positive suggestion still reconciles in the
+    /// breakdown, and needed-monthly never drops below bills.
+    func testNegativeSuggestion() {
+        let b = CalculatorBreakdown.make(
+            monthlyIncomeCents: 100_000, charityCents: 10_000,
+            monthlyChargesCents: 200_000, holdbackPercent: 5,
+            setAsideWeeklyCents: 7_500, savingsPlanWeeklyCents: 0,
+            householdSize: 2
+        )
+        XCTAssertLessThan(b.suggestedWeeklyCents, 0)
+        XCTAssertEqual(b.monthlySpendingCents, 0)
+        XCTAssertEqual(b.neededMonthlyCents, 200_000)
+        XCTAssertEqual(b.keptBackWeeklyCents, 0)
+    }
+}

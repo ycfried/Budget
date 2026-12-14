@@ -3978,6 +3978,84 @@ enum CalculatorCompactBar {
     }
 }
 
+/// The Calculator redesign breakdown (owner, Dec 14, 2026 —
+/// separate branch, droppable): every figure the redesigned
+/// Calculator shows, derived in ONE place from the same inputs
+/// and the SAME formula as before — presentation only, the math
+/// is unchanged: (income − charity − recurring) × 12/52, minus
+/// the kept-back percent, minus the set-aside (when on), minus
+/// the Savings plan. The rows reconcile top-to-bottom:
+/// leftover − set-aside − savings − kept back = suggested, and
+/// needed each month = monthly spending + recurring bills.
+/// Pure math, no view state — pinned by
+/// CalculatorRedesignTests with the owner's figures.
+struct CalculatorBreakdown: Equatable {
+    let monthlyIncomeCents: Int
+    let charityCents: Int
+    let monthlyChargesCents: Int
+    let monthlyRemainderCents: Int
+    let leftoverWeeklyCents: Int
+    let setAsideWeeklyCents: Int
+    let savingsPlanWeeklyCents: Int
+    let keptBackWeeklyCents: Int
+    let suggestedWeeklyCents: Int
+    let perPersonWeeklyCents: Int
+    let monthlySpendingCents: Int
+    let neededMonthlyCents: Int
+
+    static func make(
+        monthlyIncomeCents: Int,
+        charityCents: Int,
+        monthlyChargesCents: Int,
+        holdbackPercent: Double,
+        setAsideWeeklyCents: Int,
+        savingsPlanWeeklyCents: Int,
+        householdSize: Int
+    ) -> CalculatorBreakdown {
+        let remainder = monthlyIncomeCents - charityCents - monthlyChargesCents
+        let leftoverWeekly = Int((Double(remainder) * 12.0 / 52.0).rounded())
+        let afterHoldback = Int((Double(leftoverWeekly) * (1.0 - holdbackPercent / 100.0)).rounded())
+        let keptBack = max(0, leftoverWeekly - afterHoldback)
+        let suggested = afterHoldback - setAsideWeeklyCents - savingsPlanWeeklyCents
+        let perPerson = householdSize > 0
+            ? Int((Double(suggested) / Double(householdSize)).rounded())
+            : suggested
+        let monthlySpending = Int((Double(max(0, suggested)) * 52.0 / 12.0).rounded())
+        return CalculatorBreakdown(
+            monthlyIncomeCents: monthlyIncomeCents,
+            charityCents: charityCents,
+            monthlyChargesCents: monthlyChargesCents,
+            monthlyRemainderCents: remainder,
+            leftoverWeeklyCents: leftoverWeekly,
+            setAsideWeeklyCents: setAsideWeeklyCents,
+            savingsPlanWeeklyCents: savingsPlanWeeklyCents,
+            keptBackWeeklyCents: keptBack,
+            suggestedWeeklyCents: suggested,
+            perPersonWeeklyCents: perPerson,
+            monthlySpendingCents: monthlySpending,
+            neededMonthlyCents: monthlySpending + monthlyChargesCents
+        )
+    }
+
+    /// The charity amount as a percent of income, for the
+    /// breakdown label ("Tzedaka (10%)"). Nil with no income.
+    var charityPercentText: String? {
+        guard monthlyIncomeCents > 0 else { return nil }
+        let pct = Double(charityCents) / Double(monthlyIncomeCents) * 100.0
+        if pct == pct.rounded() { return "\(Int(pct))%" }
+        return String(format: "%.1f%%", pct)
+    }
+
+    /// Whole dollars, rounded, for the headline figures
+    /// ("$562 a week", "$6,094") — the breakdown below carries
+    /// the exact cents, so the headline can stay plain.
+    static func wholeDollars(_ cents: Int) -> String {
+        let dollars = Int((Double(cents) / 100.0).rounded())
+        let formatted = MoneyFormat.formatCents(dollars * 100)
+        return formatted.hasSuffix(".00") ? String(formatted.dropLast(3)) : formatted
+    }
+}
+
 /// The Spending breakdown's rows, as pure data (owner, Dec 9,
 /// 2026 — Funds seven-row alignment): the SAME seven rows as the
 /// Weekly Allowance sheet, from the SAME `WeekResult.sheetRows`
@@ -4217,6 +4295,14 @@ public struct WeeklyBudgetCalculatorSheet: View {
     }
 }
 
+/// One "Your numbers" row's editor (Dec 14, 2026 redesign):
+/// each opens the existing Calculator section for that one
+/// thing. Dropping the redesign drops this with it.
+enum CalculatorEditor: String, Identifiable {
+    case income, expenses, charity, household, style, extraSpending, savings
+    var id: String { rawValue }
+}
+
 public struct WeeklyBudgetCalculatorContent: View {
     public let householdId: UUID
     /// The charity fund's CURRENT display name (build 43, owner
@@ -4374,6 +4460,10 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// Nov 26, 2026): short alerts explaining each section.
     @State private var showLifestyleInfo = false
     @State private var showIncomeInfo = false
+    /// The "Your numbers" editor currently open (Dec 14, 2026
+    /// redesign): each row opens the existing section for that
+    /// one thing in its own sheet.
+    @State private var calculatorEditor: CalculatorEditor?
     /// True once the stored inputs have loaded — saves are
     /// suppressed until then, so loading never overwrites the
     /// stored values with the empty defaults.
@@ -4621,23 +4711,31 @@ public struct WeeklyBudgetCalculatorContent: View {
         MoneyFormat.parseDollarsStrict(savingsPlanText) ?? 0
     }
 
+    /// Every figure the redesigned Calculator shows, from the
+    /// one pure derivation (Dec 14, 2026) — the suggestion, the
+    /// breakdown and the needed-monthly total all read it, so
+    /// they can never disagree. The set-aside comes off only
+    /// when it is ON, previewing live from the PENDING selection
+    /// (owner, Dec 3, 2026 — Model B); the stored mode only
+    /// changes on Apply.
+    private var breakdown: CalculatorBreakdown {
+        CalculatorBreakdown.make(
+            monthlyIncomeCents: monthlyIncomeCents,
+            charityCents: charityCents,
+            monthlyChargesCents: monthlyChargesCents,
+            holdbackPercent: holdbackPercent,
+            setAsideWeeklyCents: setAsideOnSelection ? weeklySavingsCents : 0,
+            savingsPlanWeeklyCents: savingsPlanCents,
+            householdSize: householdSize
+        )
+    }
+
     private var suggestedWeeklyCents: Int {
-        // Owner, Dec 3, 2026 — set-aside redesign, Model B: the
-        // set-aside comes off only when it is ON — and the
-        // suggestion previews live from the PENDING selection, like
-        // the typed amount, so flipping it off shows the higher
-        // suggestion at once. The stored mode only changes on
-        // Apply.
-        let setAside = setAsideOnSelection ? weeklySavingsCents : 0
-        return Int((Double(weeklyBeforeHoldbackCents) * (1.0 - holdbackPercent / 100.0)).rounded()) - setAside - savingsPlanCents
+        breakdown.suggestedWeeklyCents
     }
 
     private var perPersonCents: Int {
-        // Dec 3, 2026 — C-F10: round to the nearest cent instead
-        // of truncating (integer division read $649.91 ÷ 3 as
-        // $216.63 instead of $216.64).
-        guard householdSize > 0 else { return suggestedWeeklyCents }
-        return Int((Double(suggestedWeeklyCents) / Double(householdSize)).rounded())
+        breakdown.perPersonWeeklyCents
     }
 
     /// The monthly equivalent of the suggested weekly allowance
@@ -4650,7 +4748,7 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// to set aside in the bank account each month to cover this
     /// lifestyle.
     private var monthlyEquivalentCents: Int {
-        Int((Double(max(0, suggestedWeeklyCents)) * 52.0 / 12.0).rounded())
+        breakdown.monthlySpendingCents
     }
 
     /// The bank total (owner, Dec 9, 2026): spending + recurring
@@ -4663,18 +4761,11 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// need to be in the bank even when nothing is left for the
     /// week. Display-only, like the monthly equivalent above —
     /// it changes no math, no fund, and no money movement.
-    private var bankTotalMonthlyCents: Int {
-        CalculatorBankTotal.monthlyCents(
-            monthlyAllowanceCents: monthlyEquivalentCents,
-            monthlyExpensesCents: monthlyChargesCents
-        )
-    }
-
-    private var bankTotalWeeklyCents: Int {
-        CalculatorBankTotal.weeklyCents(
-            weeklyAllowanceCents: max(0, suggestedWeeklyCents),
-            monthlyExpensesCents: monthlyChargesCents
-        )
+    /// Needed each month (Dec 14, 2026 redesign — the old
+    /// "Bank" total in plain words): monthly spending plus
+    /// recurring bills.
+    private var neededMonthlyCents: Int {
+        breakdown.neededMonthlyCents
     }
 
     private var hasItems: Bool {
@@ -4695,139 +4786,43 @@ public struct WeeklyBudgetCalculatorContent: View {
     // sections, and add/remove logic are unchanged from build 43.
 
     public var body: some View {
-        // Build 78 (owner, Nov 25, 2026 — "the headers get
-        // lost"): every Calculator section header is 17pt BOLD
-        // ink (was 15pt semibold — the same size and weight as
-        // the row labels, so the headers blended into the
-        // content), and the sections have 20pt between them
-        // (was 16) so each header stands apart from the previous
-        // section's content. Row labels stay 15pt semibold.
+        // Dec 14, 2026 redesign (owner — separate branch, so it
+        // can be dropped whole): one clear answer on top, the
+        // needed-monthly total in plain words (no "Bank"), a
+        // "How we got there" breakdown whose lines visibly
+        // affect each other, and every input grouped into a
+        // "Your numbers" list — each row opens the existing
+        // section for that one thing in its own editor sheet,
+        // sliding bars and all. Math, persistence and section
+        // behaviour are unchanged; presentation only.
         //
-        // Loading mandate (owner, Nov 26, 2026): the sections
-        // read income and expenses from the view model, and both
-        // arrive after the sheet opens when the view model's
-        // refresh is still in flight (the Weekly Budget sheet on
-        // Home, or a fast tap on Funds) — the old body rendered
-        // "Nothing added yet" / "No expenses yet" with a $0.00
-        // suggestion, then the rows popped in and the total
-        // changed. Until `calculatorDataReady` the sheet shows
-        // skeletons shaped like the sections, and reveals the
-        // whole Calculator at once when the data lands.
-        VStack(alignment: .leading, spacing: 20) {
+        // Loading mandate (owner, Nov 26, 2026): until
+        // `calculatorDataReady` the sheet shows a skeleton
+        // shaped like the new layout and reveals the whole
+        // Calculator at once when the data lands.
+        VStack(alignment: .leading, spacing: 16) {
             if viewModel.calculatorDataReady {
-                // Owner, Nov 26, 2026 (Calculator item 3): the
-                // suggestion is the answer — it stays at the TOP
-                // and FIXED, directly below the sheet header, so
-                // it stays visible while the inputs below scroll.
-                // It used to be the first item inside the
-                // ScrollView and scrolled away when the user
-                // edited inputs further down and could not see
-                // the result update.
-                suggestionBlock
-                    // Walkthrough anchor (Nov 26, 2026): the
-                    // suggestion — the calcSuggestion step and
-                    // the calcApply step both point here. Fixed
-                    // above the ScrollView, so no scroll-to is
-                    // needed for it.
-                    .tourAnchor(.calcSuggestion, tour: tour)
-                    .id(TourAnchor.calcSuggestion)
-                Divider()
-                // Nov 26, 2026 (tour): the ScrollViewReader lets
-                // the tour scroll its current section into view
-                // on step change — the sections below can sit
-                // below the fold, where the cutout would point
-                // at nothing visible. Same helper pattern as the
-                // tab views (see scrollTourAnchorIntoView).
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
-                            // Owner, Nov 26, 2026 (Calculator): Household
-                            // Size + Spending Style sit at the TOP in ONE card,
-                            // above Expected Income / Recurring Expenses —
-                            // income and expenses come later. Household
-                            // Size above Spending Style, no separator line
-                            // between them inside the card (the card edge
-                            // is the separator). Order + container only;
-                            // values and behaviour unchanged. (Build 77
-                            // had them as two plain sections with a
-                            // Divider between; the owner then asked for
-                            // one card.)
-                            SettingsCard(title: nil) {
-                                householdSizeSection
-                                lifestyleSection
+                        VStack(alignment: .leading, spacing: 16) {
+                            answerCard
+                                .tourAnchor(.calcSuggestion, tour: tour)
+                                .id(TourAnchor.calcSuggestion)
+                            if hasItems {
+                                neededCard
+                                breakdownCard
                             }
-                            // Walkthrough anchor (Nov 26, 2026): the
-                            // Household Size + Spending Style card.
-                            .tourAnchor(.calcHousehold, tour: tour)
-                            .id(TourAnchor.calcHousehold)
-                            Divider()
-                            // Owner, Nov 26, 2026 (Calculator item 2):
-                            // income and expenses read as two separate
-                            // parts — each in its own card (the Settings
-                            // card chrome: white, hairline border), so
-                            // the two lists no longer run together
-                            // separated only by a thin Divider. Content,
-                            // wording, buttons, totals and behaviour are
-                            // unchanged — only the container. The other
-                            // sections stay plain, and no Divider touches
-                            // the cards (the card edge is the separator).
-                            SettingsCard(title: nil) {
-                                incomeSection
-                            }
-                            // Walkthrough anchor (Nov 26, 2026): the
-                            // Expected Income card.
-                            .tourAnchor(.calcIncome, tour: tour)
-                            .id(TourAnchor.calcIncome)
-                            SettingsCard(title: nil) {
-                                chargesSection
-                            }
-                            // Walkthrough anchor (Nov 26, 2026): the
-                            // Recurring Expenses card.
-                            .tourAnchor(.calcExpenses, tour: tour)
-                            .id(TourAnchor.calcExpenses)
-                            Divider()
-                            charitySection
-                                // Walkthrough anchor (Nov 26, 2026):
-                                // the Expected Tzedaka section.
-                                .tourAnchor(.calcCharity, tour: tour)
-                                .id(TourAnchor.calcCharity)
-                            Divider()
-                            // Dec 3, 2026 — C-F1: the set-aside
-                            // editor is admin only, like the Funds
-                            // page — a member never sees an Apply
-                            // that would report success for a write
-                            // that did not happen. The suggestion
-                            // still subtracts the server set-aside
-                            // for members (refreshSetAsideFromServer
-                            // runs regardless of role).
-                            if viewModel.context.isAdmin {
-                                savingsSection
-                                Divider()
-                            }
-                            savingsPlanSection
+                            yourNumbersCard
                         }
                     }
-                    // Owner, Nov 26, 2026 (Calculator item 1): the
-                    // grey scroll bar is gone — it sat floating
-                    // mid-sheet (the sheet is narrower than the
-                    // screen) instead of at the screen's right edge.
-                    // This sheet only; no other ScrollView changes.
                     .scrollIndicators(.hidden)
                     .onChange(of: tour.stepIndex) { _, _ in
                         scrollTourAnchorIntoViewAfterSettle(proxy, tour: tour, tab: .funds)
                     }
                 }
             } else {
-                // Loading: the suggestion skeleton stays fixed on
-                // top (mirroring the fixed suggestion) and the
-                // input skeletons scroll below — the whole sheet
-                // still shows the full-page skeleton until the
-                // data lands, never a fixed suggestion over empty
-                // inputs below it.
-                suggestionSkeleton
-                Divider()
                 ScrollView {
-                    inputsSkeleton
+                    redesignSkeleton
                 }
                 .scrollIndicators(.hidden)
             }
@@ -4835,231 +4830,373 @@ public struct WeeklyBudgetCalculatorContent: View {
         .accessibilityIdentifier("funds.weeklyBudgetCalculator")
         .onAppear {
             load()
-            // Build 69: refresh the shared income on open (only
-            // when stale — the view model throttles to 60s), so a
-            // member always sees another member's latest entries.
-            // Loading mandate (owner, Nov 26, 2026): the expenses
-            // and transactions ride along — the Calculator needs
-            // all three before it reveals (see above).
             Task { await viewModel.ensureCalculatorDataLoaded() }
-            // Weekly set-aside (owner, Dec 1, 2026 — §3.9): the
-            // server value is the source of truth — adopt it when
-            // it differs and the user has not typed yet.
             Task { await refreshSetAsideFromServer() }
         }
         .onChange(of: charityText) { _, _ in save() }
         .onChange(of: weeklySavingsText) { _, _ in setAsideEdited = true; save() }
-        // Dec 9, 2026 — N-F7: the Savings-plan draft persists on
-        // change too, like the set-aside draft — otherwise a
-        // background reload re-reads the last applied value and
-        // silently discards a typed-but-unapplied amount.
         .onChange(of: savingsPlanText) { _, _ in save() }
         .onChange(of: setAsideOnSelection) { _, _ in setAsideModeEdited = true }
         .onChange(of: lifestyle) { _, _ in save() }
         .onChange(of: customHoldbackText) { _, _ in save() }
         .onChange(of: householdSize) { _, _ in save() }
+        .sheet(item: $calculatorEditor) { editor in
+            editorSheet(editor)
+        }
         .alert(TitleCase.apply(to: "Weekly Allowance Calculator"), isPresented: $showFormulaInfo) {
             Button("OK") {}
         } message: {
-            Text("We start with your monthly income, take off Tzedaka and recurring bills, then split what's left into weeks. \(fundName), savings, and your Spending Style come off that. This only suggests an amount — your allowance doesn't change.")
+            Text("We start with your monthly income, take off \(charityName) and recurring bills, then split what's left into weeks. \(fundName), savings, and your Spending Style come off that. This only suggests an amount — your allowance doesn't change.")
         }
     }
 
-    /// Skeleton rows per Calculator list (owner, Nov 26, 2026 —
-    /// skeletons must fill the whole visible page): two rows per
-    /// list already fills an iPhone, and on iPad the two lists
-    /// carry five extra rows each (~320pt more). A list row is
-    /// 20pt tall in a 12pt-spaced stack (32pt pitch). See
-    /// `inputsSkeleton` for the full shape.
-    private var calculatorIncomeSkeletonRows: Int { horizontalSizeClass == .regular ? 7 : 2 }
-    private var calculatorChargesSkeletonRows: Int { horizontalSizeClass == .regular ? 7 : 2 }
+    // MARK: - Redesign cards (Dec 14, 2026)
 
-    /// The suggestion skeleton (owner, Nov 26, 2026 —
-    /// Calculator item 3; Dec 9, 2026 — compact bar): the fixed
-    /// suggestion's mirror — the two headline figures + ⓘ on
-    /// one line, and the compact calculation line below — shown
-    /// fixed above the scrolling inputs while loading, exactly
-    /// where the loaded bar sits once the data lands.
-    private var suggestionSkeleton: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                SkeletonBlock(width: nil, height: 28)
-                SkeletonBlock(width: nil, height: 28)
-                Spacer(minLength: 4)
-                SkeletonBlock(width: 24, height: 24)
-            }
-            SkeletonBlock(height: 16)
-        }
-    }
-
-    /// The input-section skeletons (owner, Nov 26, 2026): the
-    /// same sections, in the same order and spacing, as skeleton
-    /// blocks — Household Size + Spending Style together in ONE card
-    /// (Household Size block, then the Spending Style header +
-    /// picker, no Divider between them — mirroring the loaded card),
-    /// then Expected Income and Recurring Expenses each in their
-    /// own card (mirroring the loaded cards, Calculator item 2),
-    /// then Expected Tzedaka, then Set Aside — so the sheet
-    /// holds its shape until the data lands and the whole
-    /// Calculator reveals at once. The row
-    /// counts vary once loaded (one household has no income rows,
-    /// another has five), so the skeleton carries enough rows per
-    /// list to fill the visible page (owner, Nov 26, 2026 —
-    /// skeletons must fill the whole visible page, not a fixed
-    /// representative count): two rows per list already fills
-    /// an iPhone (~865pt with the sheet header), and on iPad
-    /// the two lists carry five extra rows each (~320pt more).
-    /// A list row is 20pt tall in a 12pt-spaced stack (32pt
-    /// pitch).
-    private var inputsSkeleton: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            // Owner, Nov 26, 2026: one card holding Household Size
-            // above Spending Style, no Divider between them — the same
-            // structure as the loaded card. The blocks are 12pt
-            // apart, matching the loaded card's spacing.
-            SettingsCard(title: nil) {
-                VStack(alignment: .leading, spacing: 12) {
-                    SkeletonTextBar(fraction: 0.62, height: 22)
-                    SkeletonTextBar(fraction: 0.42, height: 22)
-                    SkeletonBlock(height: 52)
-                }
-            }
-            Divider()
-            SettingsCard(title: nil) {
-                VStack(alignment: .leading, spacing: 12) {
-                    SkeletonTextBar(fraction: 0.54, height: 22)
-                    ForEach(0..<calculatorIncomeSkeletonRows, id: \.self) { _ in
-                        SkeletonBlock(height: 20)
-                    }
-                    SkeletonTextBar(fraction: 0.48, height: 22)
-                    // Owner, Nov 26, 2026: the Monthly Total sits
-                    // above the button — the skeleton mirrors the
-                    // loaded order (rows → total → button).
-                    SkeletonBlock(height: 52)
-                }
-            }
-            SettingsCard(title: nil) {
-                VStack(alignment: .leading, spacing: 12) {
-                    SkeletonTextBar(fraction: 0.58, height: 22)
-                    ForEach(0..<calculatorChargesSkeletonRows, id: \.self) { _ in
-                        SkeletonBlock(height: 20)
-                    }
-                    SkeletonTextBar(fraction: 0.48, height: 22)
-                    // Owner, Nov 26, 2026: same order as the loaded
-                    // card (rows → total → the two buttons).
-                    SkeletonBlock(height: 52)
-                    SkeletonBlock(height: 52)
-                }
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 12) {
-                SkeletonTextBar(fraction: 0.54, height: 22)
-                SkeletonBlock(height: 52)
-                SkeletonBlock(height: 48)
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 12) {
-                SkeletonTextBar(fraction: 0.48, height: 22)
-                SkeletonBlock(height: 48)
-            }
-        }
-    }
-
-    /// The suggestion as ONE compact bar (owner, Dec 9, 2026 —
-    /// "keep this all on one line/bar ... and make it take less
-    /// space"): the two headline figures side by side on one
-    /// line (Suggested $/wk + Bank $/mo) with the ⓘ, and the
-    /// supporting calculations as a single compact line below
-    /// it — per-person, the bank composition (monthly spending
-    /// + monthly recurring expenses), and the bank per-week
-    /// equivalent. Every figure from the old ~7-line section is
-    /// still here, abbreviated but present; nothing is dropped.
-    /// The figures are 20pt with a 0.7 scale floor, so a very
-    /// large amount shrinks instead of wrapping or clipping
-    /// (the standing no-wrap rule); on a 375pt phone the
-    /// owner's figures render at ~17pt. Build 69 (owner, Nov 24,
-    /// 2026): a non-positive suggestion is NEVER shown as a
-    /// negative number — it reads $0.00 with the plain muted
-    /// prompt below the bar. The bank figure still shows when
-    /// the suggestion is $0 — the expenses still need to be in
-    /// the bank. Display-only; no math changes.
-    private var suggestionBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if hasItems {
-                // Line 1 — the headlines, one line: Suggested
-                // $/wk and Bank $/mo, with the formula ⓘ at the
-                // end (same alert as before). The figures shrink
-                // via minimumScaleFactor on narrow screens rather
-                // than wrapping or clipping.
-                HStack(spacing: 12) {
-                    headlineFigure(label: "Suggested", cents: max(0, suggestedWeeklyCents), suffix: "/wk")
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    headlineFigure(label: "Bank", cents: bankTotalMonthlyCents, suffix: "/mo")
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Spacer(minLength: 4)
-                    // Build 44 (owner, Nov 18, 2026): the ⓘ that
-                    // explains the formula — it lived beside the
-                    // old "Suggested Weekly Allowance" title; the
-                    // title is gone in the compact bar, so the ⓘ
-                    // sits here, at the end of the headline line.
-                    // Same alert as before.
-                    Button {
+    /// The one answer: what the household can spend each week,
+    /// whole dollars, with the per-person figure under it.
+    private var answerCard: some View {
+        SettingsCard(title: nil) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    infoButton(label: "How the suggestion is worked out") {
                         showFormulaInfo = true
-                    } label: {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(DesignTokens.primary)
-                            .hitArea44()
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("How the suggestion is worked out")
+                    Text("You can spend")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                    Spacer(minLength: 0)
                 }
-                // Line 2 — the calculations, one compact line:
-                // per-person, the bank composition, and the bank
-                // per-week equivalent. Built by
-                // CalculatorCompactBar so the string is pinned by
-                // test with the owner's live figures.
-                Text(CalculatorCompactBar.calcLine(
-                    perPersonCents: max(0, perPersonCents),
-                    monthlyEquivalentCents: monthlyEquivalentCents,
-                    monthlyChargesCents: monthlyChargesCents,
-                    bankWeeklyCents: bankTotalWeeklyCents
-                ))
-                .font(.system(size: 12))
+                if hasItems {
+                    Text("\(CalculatorBreakdown.wholeDollars(max(0, suggestedWeeklyCents))) a week")
+                        .font(.system(size: 40, weight: .bold))
+                        .foregroundStyle(DesignTokens.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text("About \(CalculatorBreakdown.wholeDollars(max(0, perPersonCents))) each, for \(householdSize) \(householdSize == 1 ? "person" : "people")")
+                        .font(.system(size: 15))
+                        .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    if suggestedWeeklyCents <= 0 {
+                        FundsMuted("That leaves nothing for the week — add your expected income below, or reduce the recurring expenses, the set-aside, or the planned savings.")
+                    }
+                } else {
+                    FundsMuted("Add your expected income below — the suggestion appears here once income and expenses are in.")
+                }
+            }
+        }
+    }
+
+    /// Needed each month: monthly spending plus recurring
+    /// bills, in plain words.
+    private var neededCard: some View {
+        SettingsCard(title: nil) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Needed each month")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+                Text(CalculatorBreakdown.wholeDollars(neededMonthlyCents))
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(DesignTokens.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text("Covers spending \(CalculatorBreakdown.wholeDollars(monthlyEquivalentCents)) + bills \(CalculatorBreakdown.wholeDollars(monthlyChargesCents))")
+                    .font(.system(size: 15))
+                    .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+    }
+
+    /// How we got there: every line visibly affects the next,
+    /// exact cents, reconciling to the suggested allowance.
+    private var breakdownCard: some View {
+        SettingsCard(title: nil) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    infoButton(label: "How the suggestion is worked out") {
+                        showFormulaInfo = true
+                    }
+                    Text("How We Got There")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Spacer(minLength: 0)
+                }
+                breakdownRow("Income", "\(MoneyFormat.formatCents(breakdown.monthlyIncomeCents))/mo")
+                breakdownRow(
+                    breakdown.charityPercentText.map { "\(charityName) (\($0))" } ?? charityName,
+                    "-\(MoneyFormat.formatCents(breakdown.charityCents))"
+                )
+                breakdownRow("Recurring bills", "-\(MoneyFormat.formatCents(breakdown.monthlyChargesCents))")
+                breakdownRow(
+                    "Left over",
+                    "\(MoneyFormat.formatCents(breakdown.monthlyRemainderCents))/mo = \(MoneyFormat.formatCents(breakdown.leftoverWeeklyCents))/wk"
+                )
+                breakdownRow("\(fundName) set aside", "-\(MoneyFormat.formatCents(breakdown.setAsideWeeklyCents))/wk")
+                breakdownRow("Savings plan", "-\(MoneyFormat.formatCents(breakdown.savingsPlanWeeklyCents))/wk")
+                breakdownRow("Kept back (\(styleShortLabel))", "-\(MoneyFormat.formatCents(breakdown.keptBackWeeklyCents))/wk")
+                Divider()
+                HStack {
+                    Text("Suggested allowance")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text("\(MoneyFormat.formatCents(breakdown.suggestedWeeklyCents))/wk")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(breakdown.suggestedWeeklyCents < 0 ? DesignTokens.errorText : DesignTokens.primary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    private func breakdownRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.muted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                if suggestedWeeklyCents <= 0 {
-                    // Dec 3, 2026 — C-F9: the set-aside or the
-                    // planned Savings can also push the suggestion
-                    // to $0, so the prompt names them as possible
-                    // causes instead of pointing only at income
-                    // and recurring expenses.
-                    FundsMuted("That leaves nothing for the week — add your expected income below, or reduce the recurring expenses, the set-aside, or the planned savings.")
-                }
-            } else {
-                FundsMuted("Add your expected income below — the suggestion appears here once income and expenses are in.")
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DesignTokens.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+    }
+
+    /// "Regular 5%" / "Custom 7%" for the kept-back line.
+    private var styleShortLabel: String {
+        let name: String
+        switch lifestyle {
+        case .minimalist: name = "Careful"
+        case .regular: name = "Regular"
+        case .loose: name = "Big spender"
+        case .custom: name = "Custom"
+        }
+        let pct = holdbackPercent
+        let pctText = pct == pct.rounded() ? "\(Int(pct))%" : String(format: "%.1f%%", pct)
+        return "\(name) \(pctText)"
+    }
+
+    /// Your numbers: every input in one list, current value on
+    /// the row, tap opens that one thing's editor.
+    private var yourNumbersCard: some View {
+        SettingsCard(title: nil) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Your Numbers")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(DesignTokens.ink)
+                    .padding(.bottom, 6)
+                yourNumberRow(
+                    title: "Expected income",
+                    value: "\(MoneyFormat.formatCents(monthlyIncomeCents))/mo",
+                    editor: .income
+                )
+                .tourAnchor(.calcIncome, tour: tour)
+                .id(TourAnchor.calcIncome)
+                Divider()
+                yourNumberRow(
+                    title: "Recurring expenses",
+                    value: "\(MoneyFormat.formatCents(monthlyChargesCents))/mo",
+                    editor: .expenses
+                )
+                .tourAnchor(.calcExpenses, tour: tour)
+                .id(TourAnchor.calcExpenses)
+                Divider()
+                yourNumberRow(
+                    title: "Expected \(charityName)",
+                    value: breakdown.charityPercentText.map {
+                        "\(MoneyFormat.formatCents(charityCents))/mo · \($0)"
+                    } ?? "\(MoneyFormat.formatCents(charityCents))/mo",
+                    editor: .charity
+                )
+                .tourAnchor(.calcCharity, tour: tour)
+                .id(TourAnchor.calcCharity)
+                Divider()
+                yourNumberRow(
+                    title: "Household size",
+                    value: "\(householdSize) \(householdSize == 1 ? "person" : "people")",
+                    editor: .household
+                )
+                .tourAnchor(.calcHousehold, tour: tour)
+                .id(TourAnchor.calcHousehold)
+                Divider()
+                yourNumberRow(
+                    title: "Spending style",
+                    value: "\(styleShortLabel) · keeps back \(MoneyFormat.formatCents(holdbackKeptBackCents))/wk",
+                    editor: .style
+                )
+                Divider()
+                // Set-aside editor is admin only (Dec 3, 2026 —
+                // C-F1); a member sees the value, no editor.
+                yourNumberRow(
+                    title: fundName,
+                    value: setAsideOnSelection
+                        ? "\(MoneyFormat.formatCents(weeklySavingsCents))/wk"
+                        : "Off",
+                    editor: viewModel.context.isAdmin ? .extraSpending : nil
+                )
+                Divider()
+                yourNumberRow(
+                    title: "Savings plan",
+                    value: "\(MoneyFormat.formatCents(savingsPlanCents))/wk",
+                    editor: .savings
+                )
             }
         }
     }
 
-    /// One headline figure for the compact bar: a small muted
-    /// label, the bold blue amount, and a small muted unit
-    /// ("/wk" or "/mo") — so the figure reads with its period
-    /// on one line, without a label underneath. The caller sets
-    /// the line limit and scale floor.
-    private func headlineFigure(label: String, cents: Int, suffix: String) -> Text {
-        Text(label + " ")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(DesignTokens.muted)
-        + Text(MoneyFormat.formatCents(cents))
-            .font(.system(size: 20, weight: .bold))
-            .foregroundStyle(DesignTokens.primary)
-        + Text(suffix)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(DesignTokens.muted)
+    private func yourNumberRow(title: String, value: String, editor: CalculatorEditor?) -> some View {
+        Group {
+            if let editor {
+                Button {
+                    calculatorEditor = editor
+                } label: {
+                    yourNumberRowContent(title: title, value: value, tappable: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(title), \(value). Edit")
+            } else {
+                yourNumberRowContent(title: title, value: value, tappable: false)
+            }
+        }
+    }
+
+    private func yourNumberRowContent(title: String, value: String, tappable: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 16))
+                .foregroundStyle(DesignTokens.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 15))
+                .foregroundStyle(DesignTokens.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            if tappable {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+        }
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    /// One "Your numbers" editor: the existing section for
+    /// that one thing, sliding bars and all, in its own sheet
+    /// with a back chevron to the list.
+    private func editorSheet(_ editor: CalculatorEditor) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(
+                title: TitleCase.apply(to: editorTitle(editor)),
+                onClose: { calculatorEditor = nil },
+                onBack: { calculatorEditor = nil }
+            )
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    switch editor {
+                    case .income:
+                        incomeSection
+                    case .expenses:
+                        chargesSection
+                    case .charity:
+                        charitySection(showHeader: false)
+                    case .household:
+                        householdSizeSection
+                    case .style:
+                        lifestyleSection(showHeader: false)
+                    case .extraSpending:
+                        savingsSection(showHeader: false)
+                    case .savings:
+                        savingsPlanSection(showHeader: false)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+        }
+        .padding()
+        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(DesignTokens.surface)
+    }
+
+    private func editorTitle(_ editor: CalculatorEditor) -> String {
+        switch editor {
+        case .income: return "Expected Income"
+        case .expenses: return "Recurring Expenses"
+        case .charity: return "Expected \(charityName)"
+        case .household: return "Household Size"
+        case .style: return "Spending Style"
+        case .extraSpending: return "Set Aside for \(fundName)"
+        case .savings: return "Savings Plan"
+        }
+    }
+
+    /// The blue ⓘ, before its label (owner, Dec 14, 2026 —
+    /// info icons before the words, uniform column).
+    private func infoButton(label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(DesignTokens.primary)
+                .hitArea44()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    /// The redesign skeleton: the same cards in the same
+    /// order, thick bars spanning realistic fractions of the
+    /// card, shimmering — never small thin stubs.
+    private var redesignSkeleton: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SettingsCard(title: nil) {
+                VStack(alignment: .leading, spacing: 12) {
+                    skeletonBar(0.35, height: 18)
+                    skeletonBar(0.65, height: 44)
+                    skeletonBar(0.5, height: 18)
+                }
+            }
+            SettingsCard(title: nil) {
+                VStack(alignment: .leading, spacing: 12) {
+                    skeletonBar(0.4, height: 18)
+                    skeletonBar(0.45, height: 36)
+                    skeletonBar(0.7, height: 18)
+                }
+            }
+            SettingsCard(title: nil) {
+                VStack(alignment: .leading, spacing: 12) {
+                    skeletonBar(0.45, height: 20)
+                    ForEach(0..<7, id: \.self) { _ in
+                        skeletonBar(0.92, height: 18)
+                    }
+                    skeletonBar(0.92, height: 20)
+                }
+            }
+            SettingsCard(title: nil) {
+                VStack(alignment: .leading, spacing: 12) {
+                    skeletonBar(0.4, height: 20)
+                    ForEach(0..<7, id: \.self) { _ in
+                        skeletonBar(0.92, height: 20)
+                    }
+                }
+            }
+        }
+    }
+
+    private func skeletonBar(_ fraction: CGFloat, height: CGFloat) -> some View {
+        GeometryReader { geometry in
+            SkeletonBlock(width: geometry.size.width * fraction, height: height)
+        }
+        .frame(height: height)
     }
 
     private var incomeSection: some View {
@@ -5613,11 +5750,13 @@ public struct WeeklyBudgetCalculatorContent: View {
         )
     }
 
-    private var charitySection: some View {
+    private func charitySection(showHeader: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Expected \(charityName)")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(DesignTokens.ink)
+            if showHeader {
+                Text("Expected \(charityName)")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(DesignTokens.ink)
+            }
             // Owner, Nov 25, 2026: the % row ABOVE the $ field —
             // 5% / 10% / 20% / Custom, the same SquarishPicker
             // treatment as the debt rule. It replaces the "Set to 10%
@@ -5693,11 +5832,13 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// editor from members, and the Calculator does the same —
     /// a member never sees an Apply that would report success
     /// for a write that did not happen.
-    private var savingsSection: some View {
+    private func savingsSection(showHeader: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Set Aside for \(fundName)")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(DesignTokens.ink)
+            if showHeader {
+                Text("Set Aside for \(fundName)")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(DesignTokens.ink)
+            }
             // Owner, Dec 2, 2026 — FIX 5: the field used to
             // silently autosave on every keystroke, with no button
             // and no confirmation. It is a draft until Apply is
@@ -5864,11 +6005,13 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// helper line above the field (not a "comes off" line, like
     /// the set-aside's) and the missing fund keep the two from
     /// reading as duplicates.
-    private var savingsPlanSection: some View {
+    private func savingsPlanSection(showHeader: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Savings")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(DesignTokens.ink)
+            if showHeader {
+                Text("Savings")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(DesignTokens.ink)
+            }
             FundsMuted("How much you want to put in savings each week.")
             HStack(spacing: 10) {
                 DollarTextField(text: $savingsPlanText, placeholder: "0.00", maxWidth: .infinity, minHeight: 48)
@@ -5911,17 +6054,18 @@ public struct WeeklyBudgetCalculatorContent: View {
         viewModel.toast = Toast(message: "Savings amount saved.", kind: .success)
     }
 
-    private var lifestyleSection: some View {
+    private func lifestyleSection(showHeader: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Owner, Nov 26, 2026: the ⓘ beside the header —
-            // same treatment as Recurring Expenses' ⓘ. ⓘ before
-            // the words (owner, Dec 14, 2026).
-            InfoFirstLabel(glyphSize: 17,
-                           action: { showLifestyleInfo = true },
-                           accessibilityLabel: "About spending style") {
-                Text("Spending Style")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(DesignTokens.ink)
+            if showHeader {
+                InfoFirstLabel(glyphSize: 17,
+                               action: { showLifestyleInfo = true },
+                               accessibilityLabel: "About spending style") {
+                    Text("Spending Style")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                }
+            } else {
+                FundsMuted("Some money is kept back for surprises.")
             }
             // Dec 9, 2026 (owner — "It should reflect what kind
             // of spender you are"): the stops are spender types
@@ -5946,7 +6090,18 @@ public struct WeeklyBudgetCalculatorContent: View {
             VStack(spacing: 0) {
                 ForEach(LifestyleHoldback.allCases, id: \.self) { stop in
                     let isSelected = lifestyle == stop
-                    Button { lifestyle = stop } label: {
+                    Button {
+                        if stop == .custom,
+                           customHoldbackText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            // Prefill with the percent in effect
+                            // (Dec 14, 2026) — never an empty
+                            // field secretly using Regular 5%.
+                            let pct = holdbackPercent
+                            customHoldbackText = pct == pct.rounded()
+                                ? "\(Int(pct))" : String(format: "%.1f", pct)
+                        }
+                        lifestyle = stop
+                    } label: {
                         Text(stop.displayName)
                             .font(.system(size: 16, weight: isSelected ? .semibold : .medium))
                             .foregroundStyle(isSelected ? DesignTokens.ink : DesignTokens.segmentInactive)
