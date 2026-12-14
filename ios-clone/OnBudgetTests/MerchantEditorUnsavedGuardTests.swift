@@ -159,4 +159,114 @@ final class MerchantEditorUnsavedGuardTests: XCTestCase {
         viewModel.iconDomain = "kahanakosher.com"
         XCTAssertFalse(viewModel.isDirty)
     }
+
+    /// Scope picker accounts (owner, Dec 14, 2026): every
+    /// connected account is offered — including cards this
+    /// merchant has never appeared on — disconnected accounts
+    /// are not, and a scoped suffix with no connected account
+    /// still shows so it can be un-picked.
+    func testScopeAccountsListEveryConnectedCard() throws {
+        func decode<T: Decodable>(_ json: [String: Any], as type: T.Type) throws -> T {
+            try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let item = try decode([
+            "id": UUID().uuidString, "household_id": UUID().uuidString,
+            "plaid_item_id": "item-1", "institution_name": "American Express",
+            "status": "active", "created_at": "2026-11-01T00:00:00Z",
+        ], as: PlaidItemPublic.self)
+        func account(mask: String, name: String, disconnected: Bool = false) throws -> PlaidAccount {
+            var json: [String: Any] = [
+                "id": UUID().uuidString, "household_id": UUID().uuidString,
+                "plaid_item_id": "item-1", "plaid_account_id": "acct-\(mask)",
+                "name": name, "mask": mask, "type": "credit",
+            ]
+            if disconnected { json["disconnected_at"] = "2026-12-01T00:00:00Z" }
+            return try decode(json, as: PlaidAccount.self)
+        }
+        let built = MerchantScopeAccount.build(
+            items: [item],
+            accounts: [
+                try account(mask: "1636", name: "Rewards Checking"),
+                try account(mask: "1005", name: "Gold Card"),
+                try account(mask: "9999", name: "Old Card", disconnected: true),
+            ],
+            nicknames: [],
+            extraSuffixes: ["1636", "7777"]
+        )
+        XCTAssertEqual(Set(built.map(\.suffix)), ["1636", "1005", "7777"])
+        XCTAssertEqual(built.first { $0.suffix == "1005" }?.label, "Gold Card")
+        XCTAssertEqual(built.first { $0.suffix == "1005" }?.institutionName, "American Express")
+        XCTAssertEqual(built.first { $0.suffix == "7777" }?.label, "Card")
+    }
+
+    /// Picking a card scopes the save payload to that suffix;
+    /// unpicking the last card returns to all accounts (nil),
+    /// never an empty scope that would match nothing.
+    func testToggleScopePayload() throws {
+        let viewModel = try loadedViewModel(rules: [try rule(scope: nil)])
+        XCTAssertNil(viewModel.scopeSuffixes, "all accounts is nil scope")
+        viewModel.toggleScope("1636")
+        XCTAssertEqual(viewModel.scopeSuffixes, ["1636"])
+        XCTAssertTrue(viewModel.isDirty, "scoping to one card is a saveable change")
+        viewModel.toggleScope("1005")
+        XCTAssertEqual(viewModel.scopeSuffixes, ["1005", "1636"], "multi-select, sorted")
+        viewModel.toggleScope("1636")
+        viewModel.toggleScope("1005")
+        XCTAssertNil(viewModel.scopeSuffixes, "unpicking the last card is all accounts again")
+        XCTAssertFalse(viewModel.isDirty)
+    }
+
+    /// REGRESSION (owner, Dec 14, 2026 — "it doesn't allow you
+    /// to set it for a specific account/card anymore"): the
+    /// Applies-to section must render with even ONE account.
+    /// The old gate required more than one merchant-carrying
+    /// suffix, so this exact case hid the picker. This test
+    /// would have caught the original break.
+    func testScopeSectionAlwaysShowsWithOneAccount() throws {
+        let viewModel = try loadedViewModel()
+        XCTAssertFalse(viewModel.showsScopeSection, "no accounts and no scope: nothing to pick")
+        viewModel.availableAccounts = [
+            MerchantScopeAccount(suffix: "1636", label: "Rewards Checking", institutionName: "American Express")
+        ]
+        XCTAssertTrue(viewModel.showsScopeSection, "one account is enough to scope to it")
+        viewModel.availableAccounts = []
+        viewModel.scopeSuffixes = ["1636"]
+        XCTAssertTrue(viewModel.showsScopeSection, "a set scope always shows, so it can be cleared")
+    }
+
+    /// Editing a scoped rule prefills its scope, and the save
+    /// payload carries exactly those suffixes; the verify
+    /// check accepts that stored value and rejects any other.
+    func testScopedRulePrefillsAndSavePayloadPersistsScope() throws {
+        let viewModel = try loadedViewModel(rules: [try rule(scope: ["1636"])])
+        XCTAssertEqual(viewModel.scopeSuffixes, ["1636"], "scope prefills from the rule")
+        XCTAssertEqual(viewModel.scopeSaveValue, ["1636"], "save sends p_scope_suffixes")
+        XCTAssertFalse(
+            MerchantEditorViewModel.scopeMismatch(saved: ["1636"], sent: viewModel.scopeSaveValue),
+            "stored scope matching the sent scope verifies"
+        )
+        XCTAssertTrue(
+            MerchantEditorViewModel.scopeMismatch(saved: nil, sent: viewModel.scopeSaveValue),
+            "a save that dropped the scope is caught by verify"
+        )
+        XCTAssertTrue(
+            MerchantEditorViewModel.scopeMismatch(saved: ["1005"], sent: viewModel.scopeSaveValue),
+            "a save that scoped to the wrong card is caught by verify"
+        )
+    }
+
+    /// All-accounts save clears a stored scope: payload nil,
+    /// dirty against the loaded scoped rule, verify accepts
+    /// only a stored nil.
+    func testAllAccountsSaveClearsScope() throws {
+        let viewModel = try loadedViewModel(rules: [try rule(scope: ["1636"])])
+        viewModel.scopeSuffixes = nil
+        XCTAssertNil(viewModel.scopeSaveValue, "all accounts sends nil, clearing the stored scope")
+        XCTAssertTrue(viewModel.isDirty, "clearing a scope is a saveable change")
+        XCTAssertFalse(MerchantEditorViewModel.scopeMismatch(saved: nil, sent: nil))
+        XCTAssertTrue(
+            MerchantEditorViewModel.scopeMismatch(saved: ["1636"], sent: nil),
+            "a stale stored scope after an all-accounts save is caught"
+        )
+    }
 }
