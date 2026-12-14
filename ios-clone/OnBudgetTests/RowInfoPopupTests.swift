@@ -16,21 +16,22 @@ final class RowInfoPopupTests: XCTestCase {
 
     // MARK: - Owner's live week (Dec 9, 2026)
 
-    /// The owner's live week, Dec 9, 2026: Weekly Allowance
-    /// $411.86, Added Allowance $215.81 (fund return), Set Aside
+    /// The owner's exact figures, Dec 14, 2026: Weekly Allowance
+    /// $400.00, Added Allowance +$215.81 (fund return), Set Aside
     /// −$203.95 (Debt $78.95 + Extra Spending $125.00 — $75.00
-    /// weekly target + $50.00 moved by hand), Spent $386.50,
-    /// Balance $25.36, Purchases 15.
+    /// weekly target + $50.00 moved by hand), Available to Spend
+    /// $411.86, Spent $435.40, Balance −$23.54, Purchases 17.
     private func ownersLiveWeek() -> WeekResult {
         WeekResult(
-            weekStart: "2026-12-06", baseAvailableCents: 41186, tempCents: 0,
-            carriedDebtCents: 0, chargesCents: 38650, availableCents: 2536,
+            weekStart: "2026-12-06", baseAvailableCents: 19605, tempCents: 0,
+            carriedDebtCents: 0, chargesCents: 43540, availableCents: -2354,
             weekLocked: false, pendingRefundExcludedCents: 0,
             unlinkedExcessCents: 0, overrideCents: nil,
             debtPaymentCents: 7895,
             weeklySetAsideCents: 7500, allowanceOutCents: 5000,
             allowanceToFundCents: 5000, setAsideRemainingCents: 0,
-            setAsideCreditedCents: 7500, fundReturnsCents: 21581
+            setAsideCreditedCents: 7500, fundReturnsCents: 21581,
+            baseCents: 40000
         )
     }
 
@@ -54,8 +55,8 @@ final class RowInfoPopupTests: XCTestCase {
         // Debt with no Extra Spending: the popup names only the
         // destination that actually took money.
         let week = WeekResult(
-            weekStart: "2026-12-06", baseAvailableCents: 41186, tempCents: 0,
-            carriedDebtCents: 0, chargesCents: 38650, availableCents: 2536,
+            weekStart: "2026-12-06", baseAvailableCents: 19605, tempCents: 0,
+            carriedDebtCents: 0, chargesCents: 43540, availableCents: -2354,
             weekLocked: false, pendingRefundExcludedCents: 0,
             unlinkedExcessCents: 0, overrideCents: nil,
             debtPaymentCents: 7895,
@@ -72,8 +73,8 @@ final class RowInfoPopupTests: XCTestCase {
         // Extra Spending from the target alone: no "moved by
         // hand" to show, so no detail line.
         let week = WeekResult(
-            weekStart: "2026-12-06", baseAvailableCents: 41186, tempCents: 0,
-            carriedDebtCents: 0, chargesCents: 38650, availableCents: 2536,
+            weekStart: "2026-12-06", baseAvailableCents: 19605, tempCents: 0,
+            carriedDebtCents: 0, chargesCents: 43540, availableCents: -2354,
             weekLocked: false, pendingRefundExcludedCents: 0,
             unlinkedExcessCents: 0, overrideCents: nil,
             debtPaymentCents: 0,
@@ -99,11 +100,12 @@ final class RowInfoPopupTests: XCTestCase {
     func testSimpleRowsExplainInOneShortLineAndMatchTheRowFigure() {
         let week = ownersLiveWeek()
         let cases: [(label: String, value: String, explanation: String)] = [
-            ("Weekly Allowance", "$411.86", "What you had to spend this week."),
-            ("Added Allowance", "$215.81", "Money added to your allowance this week, returned from funds or added one time."),
-            ("Spent", "$386.50", "What you spent this week."),
-            ("Balance", "$25.36", "What is left to spend."),
-            ("Purchases", "15", "How many purchases you made this week."),
+            ("Weekly Allowance", "$400.00", "Your set weekly allowance."),
+            ("Added Allowance", "+$215.81", "Money added this week, returned from funds or added one time."),
+            ("Available to Spend", "$411.86", "Your allowance, plus additions, minus what was set aside."),
+            ("Spent", "$435.40", "What you spent this week."),
+            ("Balance", "-$23.54", "What is left to spend."),
+            ("Purchases", "17", "How many purchases you made this week."),
         ]
         for (label, value, explanation) in cases {
             let content = RowInfo.content(label: label, value: value, week: week)

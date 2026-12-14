@@ -612,6 +612,16 @@ public struct MemberListRow: Equatable, Codable, Identifiable {
 /// the engine's carriedDebt output (max(0, D − B)).
 public struct WeekResult: Equatable, Codable {
     public let weekStart: String
+    /// The week's EFFECTIVE base allowance in cents (owner, Dec 14,
+    /// 2026 — seven-row sheet): compute-week sends it as
+    /// `base_cents`, already snapshot/override-aware (a stored close
+    /// snapshot wins, then a weekly override, then the household's
+    /// set base). The sheet's first row is this figure, so the rows
+    /// reconcile from the allowance the user set. Nil on older
+    /// servers (no `base_cents` key) — the sheet then falls back to
+    /// the stored household base, or derives it from the week's own
+    /// figures so the rows still add up.
+    public let baseCents: Int?
     public let baseAvailableCents: Int
     public let tempCents: Int
     /// Money returned from the Extra Spending fund to Spending
@@ -701,6 +711,7 @@ public struct WeekResult: Equatable, Codable {
 
     enum CodingKeys: String, CodingKey {
         case weekStart = "week_start"
+        case baseCents = "base_cents"
         case baseAvailableCents = "base_available_cents"
         case tempCents = "temp_cents"
         case fundReturnsCents = "fund_returns_cents"
@@ -723,6 +734,7 @@ public struct WeekResult: Equatable, Codable {
     enum EnvelopeKeys: String, CodingKey {
         case result
         case weekStart = "week_start"
+        case baseCents = "base_cents"
         case baseAvailableCents = "base_available_cents"
         case tempCents = "temp_cents"
         case fundReturnsCents = "fund_returns_cents"
@@ -754,6 +766,7 @@ public struct WeekResult: Equatable, Codable {
             flat = try WeekResultFlat(fromEnvelope: container)
         }
         self.weekStart = flat.weekStart
+        self.baseCents = flat.baseCents
         self.baseAvailableCents = flat.baseAvailableCents
         self.tempCents = flat.tempCents
         self.fundReturnsCents = flat.fundReturnsCents
@@ -778,9 +791,10 @@ public struct WeekResult: Equatable, Codable {
         weekLocked: Bool, pendingRefundExcludedCents: Int, unlinkedExcessCents: Int,
         overrideCents: Int? = nil, debtPaymentCents: Int? = nil, weeklySetAsideCents: Int = 0, allowanceOutCents: Int = 0,
         allowanceToFundCents: Int? = nil, setAsideRemainingCents: Int? = nil, setAsideCreditedCents: Int? = nil,
-        fundReturnsCents: Int = 0
+        fundReturnsCents: Int = 0, baseCents: Int? = nil
     ) {
         self.weekStart = weekStart
+        self.baseCents = baseCents
         self.baseAvailableCents = baseAvailableCents
         self.tempCents = tempCents
         self.fundReturnsCents = fundReturnsCents
@@ -799,61 +813,73 @@ public struct WeekResult: Equatable, Codable {
         self.unlinkedExcessCents = unlinkedExcessCents
     }
 
-    /// The Weekly Budget sheet's rows — rebuilt (owner, Dec 9, 2026):
-    /// six simple rows that show the ANSWER, not the history. The old
-    /// sheet listed every action as its own reconciliation line
-    /// (Base / Returned / Debt Payment / Set Aside / From Allowance /
-    /// Allowance), so a manual move added a line and a reversal added
-    /// another — the sheet read as a transaction log, not a
-    /// calculation. The new sheet has a FIXED set of rows, each a NET
-    /// total computed from the server's current figures, so a manual
-    /// move or a reversal updates the totals at once and opposite
-    /// moves cancel in the headline (Weekly Allowance / Balance,
-    /// which the server already nets). The rows, in order:
-    /// Weekly Allowance (available + charges — the amount available
-    /// to spend this week), Added Allowance (fund returns + temp
-    /// increases, only when > 0), Set Aside (ONE combined line:
-    /// debt payment + set-aside target + allowance outflows, only
-    /// when > 0 — the ⓘ opens the breakdown popup), Spent
-    /// (charges), Balance (available). Purchases is appended by the
-    /// sheet itself, not here. `baseAllowanceCents` is the stored
-    /// base from the household row — it only feeds the override
-    /// delta for the Added Allowance row now (a locked week ignores
-    /// a later override, as before). `fundName` is retained for
-    /// signature compatibility; the new labels are fixed plain
-    /// words and never carry the fund name.
+    /// The Weekly Allowance sheet's rows — rebuilt again (owner,
+    /// Dec 14, 2026): SEVEN rows that reconcile top-to-bottom from
+    /// the allowance the user set. The Dec 9 six-row sheet led with
+    /// the post-adjustment total ($411.86) under the name "Weekly
+    /// Allowance", so the set $400 appeared nowhere and Added / Set
+    /// Aside were already inside row 1 — the rows could not be
+    /// added up. The rows now read as one calculation:
+    /// Weekly Allowance (the effective base — snapshot/override
+    /// aware, `baseCents`), Added Allowance (fund returns + any
+    /// temporary change, signed, only when non-zero), Set Aside
+    /// (ONE combined deduction: debt payment + set-aside target +
+    /// allowance outflows, only when > 0 — the ⓘ opens the
+    /// breakdown popup), Available to Spend (the bold subtotal:
+    /// base + added − set aside, which is the server's available +
+    /// charges), Spent (charges), Balance (available). Purchases
+    /// is appended by the sheet itself, not here. A temporary
+    /// override IS the effective base, so it shows as the Weekly
+    /// Allowance itself, never as an Added row; a temporary
+    /// decrease shows as a negative Added row so the math still
+    /// reconciles. `baseAllowanceCents` is the stored household
+    /// base, used only when the server sent no `base_cents` (older
+    /// server); with neither, the base is derived from the week's
+    /// own figures so the rows always add up. `fundName` is
+    /// retained for signature compatibility; the labels are fixed
+    /// plain words and never carry the fund name.
     ///
     /// Front-loading (owner, Dec 9, 2026): the Set Aside total is
     /// money that already left at the start of the week — the debt
     /// payment is deducted from the base by compute-week's engine
     /// whenever the week is computed, the set-aside target is locked
     /// by the week-start snapshot, and manual outflows leave the
-    /// allowance the moment they are tapped — so the Weekly
-    /// Allowance is accurate from day one and never changes
-    /// mid-week because of a late deduction. No server change was
-    /// needed for this: compute-week v49 already deducts all three
-    /// from the open week's available.
+    /// allowance the moment they are tapped — so Available to Spend
+    /// is accurate from day one and never changes mid-week because
+    /// of a late deduction.
     public func sheetRows(baseAllowanceCents: Int?, fundName: String = "Extra Spending") -> [WeekSheetRow] {
-        let overrideDelta: Int
-        if let override = overrideCents, let base = baseAllowanceCents, !weekLocked {
-            overrideDelta = override - base
+        // Added is signed: fund returns plus the temporary change.
+        // Under an override the server reports temp 0 and the
+        // override itself is the effective base below.
+        let added = fundReturnsCents + tempCents
+        let effectiveBase: Int
+        if let baseCents {
+            // Server-authoritative, snapshot/override-aware.
+            effectiveBase = baseCents
+        } else if let overrideCents, !weekLocked {
+            // Older server, override in the payload: the override
+            // drives the week, so it is the Weekly Allowance row.
+            effectiveBase = overrideCents
+        } else if let baseAllowanceCents, debtPaymentCents != nil {
+            // Older server with a debt payment reported: the stored
+            // household base is the set allowance.
+            effectiveBase = baseAllowanceCents
         } else {
-            overrideDelta = 0
+            // No authoritative base (oldest server, or the household
+            // read failed): derive it from the identity
+            // available + charges = base + added − set aside, so
+            // the rows reconcile exactly instead of showing a base
+            // the week's figures contradict.
+            effectiveBase = availableCents + chargesCents - added + setAsideTotalCents
         }
-        let tempDelta = overrideDelta != 0 ? overrideDelta : tempCents
         var rows: [WeekSheetRow] = []
-        // 1. Weekly Allowance — the amount available to spend this
-        // week (server's available + charges). Always shown: it is
-        // the single number that matters, and Balance below is
-        // always Weekly Allowance − Spent.
-        rows.append(WeekSheetRow(label: "Weekly Allowance", cents: availableCents + chargesCents))
+        // 1. Weekly Allowance — the set allowance for this week.
+        rows.append(WeekSheetRow(label: "Weekly Allowance", cents: effectiveBase))
         // 2. Added Allowance — money added this week, netted into
-        // one number: fund returns plus any temporary increase. A
-        // temporary decrease is baked into the Weekly Allowance
-        // above, never its own row.
-        let added = fundReturnsCents + max(tempDelta, 0)
-        if added > 0 {
-            rows.append(WeekSheetRow(label: "Added Allowance", cents: added))
+        // one signed number. Omitted at exactly zero: a $0 row is
+        // noise, and the calculation reads the same without it.
+        if added != 0 {
+            rows.append(WeekSheetRow(label: "Added Allowance", cents: added, showsPlusSign: true))
         }
         // 3. Set Aside — ONE combined line for everything that left
         // for debt + Extra Spending (see setAsideTotalCents). Only
@@ -861,7 +887,12 @@ public struct WeekResult: Equatable, Codable {
         if setAsideTotalCents > 0 {
             rows.append(WeekSheetRow(label: "Set Aside", cents: setAsideTotalCents, isDeduction: true))
         }
-        // 4. Spent, 5. Balance — the server's charges and available.
+        // 4. Available to Spend — the bold subtotal the rows above
+        // add up to (the server's available + charges). Under debt
+        // ALL it can be deeply negative; the views render negative
+        // figures red.
+        rows.append(WeekSheetRow(label: "Available to Spend", cents: availableCents + chargesCents, isSubtotal: true))
+        // 5. Spent, 6. Balance — the server's charges and available.
         rows.append(WeekSheetRow(label: "Spent", cents: chargesCents))
         rows.append(WeekSheetRow(label: "Balance", cents: availableCents))
         return rows
@@ -979,17 +1010,50 @@ public struct WeekSheetRow: Equatable {
     /// the set-aside row's split ("$75.00 weekly target + $50.00
     /// moved by hand"). Nil on every other row.
     public let detail: String?
+    /// The Available to Spend subtotal (owner, Dec 14, 2026):
+    /// rendered bold so the calculation's answer stands out from
+    /// the lines that feed it.
+    public let isSubtotal: Bool
+    /// Added Allowance prints an explicit plus when positive
+    /// ("+$215.81") so the direction of each line reads at a
+    /// glance; a negative Added (temporary decrease) keeps its
+    /// minus. Display only.
+    public let showsPlusSign: Bool
 
-    public init(label: String, cents: Int, isDeduction: Bool = false, detail: String? = nil) {
+    public init(label: String, cents: Int, isDeduction: Bool = false, detail: String? = nil,
+                isSubtotal: Bool = false, showsPlusSign: Bool = false) {
         self.label = label
         self.cents = cents
         self.isDeduction = isDeduction
         self.detail = detail
+        self.isSubtotal = isSubtotal
+        self.showsPlusSign = showsPlusSign
+    }
+
+    /// The signed figure as displayed: deductions negate their
+    /// stored positive cents; every other row shows its cents
+    /// as-is (Added and Balance can genuinely be negative).
+    public var displayCents: Int { isDeduction ? -cents : cents }
+
+    /// Negative figures render red (owner, Dec 14, 2026) — a
+    /// negative Available to Spend under debt ALL, a negative
+    /// Balance, a negative Added. The Set Aside deduction is not
+    /// "negative" in this sense: it is a planned set-aside, shown
+    /// with its minus in the normal ink.
+    public var isNegative: Bool { !isDeduction && cents < 0 }
+
+    /// The row's figure as printed: "+$215.81" for a positive
+    /// Added row, "-$203.95" for the Set Aside deduction,
+    /// "-$23.54" for a negative Balance.
+    public var displayValue: String {
+        let formatted = MoneyFormat.string(cents: displayCents)
+        return showsPlusSign && cents > 0 ? "+" + formatted : formatted
     }
 }
 
 private struct WeekResultFlat: Decodable {
     let weekStart: String
+    let baseCents: Int?
     let baseAvailableCents: Int
     let tempCents: Int
     let fundReturnsCents: Int
@@ -1009,6 +1073,7 @@ private struct WeekResultFlat: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case weekStart = "week_start"
+        case baseCents = "base_cents"
         case baseAvailableCents = "base_available_cents"
         case tempCents = "temp_cents"
         case fundReturnsCents = "fund_returns_cents"
@@ -1037,6 +1102,7 @@ private struct WeekResultFlat: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.weekStart = try container.decode(String.self, forKey: .weekStart)
+        self.baseCents = try container.decodeIfPresent(Int.self, forKey: .baseCents)
         self.baseAvailableCents = try container.decode(Int.self, forKey: .baseAvailableCents)
         self.tempCents = try container.decode(Int.self, forKey: .tempCents)
         self.fundReturnsCents = try container.decodeIfPresent(Int.self, forKey: .fundReturnsCents) ?? 0
@@ -1059,6 +1125,7 @@ private struct WeekResultFlat: Decodable {
     /// key strings as `CodingKeys`, plus the `result` key).
     init(fromEnvelope container: KeyedDecodingContainer<WeekResult.EnvelopeKeys>) throws {
         self.weekStart = try container.decode(String.self, forKey: .weekStart)
+        self.baseCents = try container.decodeIfPresent(Int.self, forKey: .baseCents)
         self.baseAvailableCents = try container.decode(Int.self, forKey: .baseAvailableCents)
         self.tempCents = try container.decode(Int.self, forKey: .tempCents)
         self.fundReturnsCents = try container.decodeIfPresent(Int.self, forKey: .fundReturnsCents) ?? 0

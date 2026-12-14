@@ -485,11 +485,12 @@ public struct RowInfoContent: Identifiable, Equatable {
 }
 
 /// The popup content for one Weekly Allowance / Funds breakdown
-/// row (owner, Dec 9, 2026). The figure is the row's own
-/// displayed value, so the popup can never disagree with the
-/// row. Copy is short and plain — one or two lines, no
-/// paragraphs — and accurate: the Weekly Allowance is what the
-/// week had to spend, the Balance is what is left. The Set
+/// row (owner, Dec 9, 2026; seven rows Dec 14, 2026). The
+/// figure is the row's own displayed value, so the popup can
+/// never disagree with the row. Copy is short and plain — one
+/// line, no paragraphs — and accurate: the Weekly Allowance is
+/// the set allowance, Available to Spend is what the week had
+/// to spend, the Balance is what is left. The Set
 /// Aside breakdown reads the same WeekResult halves the row's
 /// total comes from, and names only the destinations that
 /// actually took money.
@@ -501,13 +502,19 @@ public enum RowInfo {
         case "Weekly Allowance":
             return RowInfoContent(
                 title: label,
-                explanation: "What you had to spend this week.",
+                explanation: "Your set weekly allowance.",
                 lines: [RowInfoLine(label: label, value: value)]
             )
         case "Added Allowance":
             return RowInfoContent(
                 title: label,
-                explanation: "Money added to your allowance this week, returned from funds or added one time.",
+                explanation: "Money added this week, returned from funds or added one time.",
+                lines: [RowInfoLine(label: label, value: value)]
+            )
+        case "Available to Spend":
+            return RowInfoContent(
+                title: label,
+                explanation: "Your allowance, plus additions, minus what was set aside.",
                 lines: [RowInfoLine(label: label, value: value)]
             )
         case "Spent":

@@ -1137,12 +1137,16 @@ public struct FundsBreakdownRow: View {
     /// area lives in an overlay, so the row stays one line of
     /// text tall. Nil on every other use of this row: no icon.
     public let onInfo: (() -> Void)?
+    /// The Available to Spend subtotal (owner, Dec 14, 2026):
+    /// label and value bold, matching the Weekly Allowance sheet.
+    public let isEmphasized: Bool
 
-    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false, icon: String? = nil, detail: String? = nil, onInfo: (() -> Void)? = nil) {
+    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false, isEmphasized: Bool = false, icon: String? = nil, detail: String? = nil, onInfo: (() -> Void)? = nil) {
         self.label = label
         self.value = value
         self.isNegative = isNegative
         self.isInflow = isInflow
+        self.isEmphasized = isEmphasized
         self.icon = icon
         self.detail = detail
         self.onInfo = onInfo
@@ -1156,12 +1160,15 @@ public struct FundsBreakdownRow: View {
                     .foregroundStyle(DesignTokens.muted)
             }
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(label)
-                        .foregroundStyle(DesignTokens.muted)
+                HStack(spacing: 6) {
+                    // Info icon BEFORE the label (owner, Dec 14,
+                    // 2026): a uniform column down the breakdown.
                     if let onInfo {
                         InfoGlyphButton(action: onInfo, accessibilityLabel: "About \(label)")
                     }
+                    Text(label)
+                        .fontWeight(isEmphasized ? .bold : .regular)
+                        .foregroundStyle(isEmphasized ? DesignTokens.ink : DesignTokens.muted)
                 }
                 if let detail {
                     Text(detail)
@@ -1171,7 +1178,7 @@ public struct FundsBreakdownRow: View {
             }
             Spacer()
             Text(value)
-                .fontWeight(.semibold)
+                .fontWeight(isEmphasized ? .bold : .semibold)
                 .foregroundStyle(isNegative ? DesignTokens.errorText : (isInflow ? DesignTokens.deep : DesignTokens.ink))
         }
         .font(.system(size: 15))
