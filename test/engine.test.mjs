@@ -25,6 +25,8 @@ import {
   isPendingRefund,
   pendingRefundExcludedCents,
   chargeContribution,
+  lockedLateChargesTotal,
+  shouldWriteSurplusNotice,
 } from '../engine.mjs';
 import {
   simulateWeeks,
@@ -616,4 +618,59 @@ test('FINAL A4: split fund purchase uses fund-first ordering (owner-confirmed No
   assert.equal(total.fundCreditCents, 6000);
   assert.equal(total.restoredSurplusCents, 2000);
   assert.equal(total.fundCreditCents + total.restoredSurplusCents, 8000);
+});
+
+// --- Fake-debt late adjustment (Dec 14, 2026) ----------------------------
+// Live incident: the Nov 1 week locked on Dec 13 and its WHOLE charge
+// total ($4,321.13, none late) was re-added as a late adjustment,
+// inflating debt $360.92 -> $4,682.05. Only charges that arrived after
+// the locked week's close was last recomputed may post as late.
+test('lockedLateChargesTotal: locking a week with existing charges posts $0 late', () => {
+  const closes = [{ week_start: '2026-11-01', late_adjustment_cents: 0, created_at: '2026-11-08T05:59:10Z', updated_at: '2026-12-13T03:54:23Z' }];
+  const txns = [
+    { date: '2026-11-02', amount_cents: 200000, kind: 'charge', state: 'verified', excluded: false, created_at: '2026-11-02T12:00:00Z' },
+    { date: '2026-11-05', amount_cents: 232113, kind: 'charge', state: 'verified', excluded: false, created_at: '2026-11-20T12:00:00Z' },
+  ];
+  // Current week Dec 13: Nov 1 week is locked, nothing arrived late.
+  assert.equal(lockedLateChargesTotal(txns, closes, '2026-12-13'), 0);
+  // A week later (Nov 8 week locking) still $0 for these charges.
+  assert.equal(lockedLateChargesTotal(txns, closes, '2026-12-20'), 0);
+});
+
+test('lockedLateChargesTotal: backdated charge created after the lock posts only itself', () => {
+  const closes = [{ week_start: '2026-11-01', late_adjustment_cents: 0, created_at: '2026-11-08T05:59:10Z', updated_at: '2026-12-13T03:54:23Z' }];
+  const txns = [
+    { date: '2026-11-02', amount_cents: 432113, kind: 'charge', state: 'verified', excluded: false, created_at: '2026-11-02T12:00:00Z' },
+    { date: '2026-11-04', amount_cents: 2599, kind: 'charge', state: 'verified', excluded: false, created_at: '2026-12-14T15:00:00Z' },
+    // Excluded / reversed / event-fund / non-charge arrivals never post.
+    { date: '2026-11-04', amount_cents: 1000, kind: 'charge', state: 'verified', excluded: true, created_at: '2026-12-14T15:00:00Z' },
+    { date: '2026-11-04', amount_cents: 1000, kind: 'charge', state: 'reversed', excluded: false, created_at: '2026-12-14T15:00:00Z' },
+    { date: '2026-11-04', amount_cents: 1000, kind: 'charge', state: 'verified', excluded: false, event_fund_id: 'fund-1', created_at: '2026-12-14T15:00:00Z' },
+    { date: '2026-11-04', amount_cents: 1000, kind: 'income', state: 'verified', excluded: false, created_at: '2026-12-14T15:00:00Z' },
+  ];
+  assert.equal(lockedLateChargesTotal(txns, closes, '2026-12-13'), 2599);
+});
+
+test('lockedLateChargesTotal: charge included in a pre-lock recompute never double-posts; unclosed/unlocked weeks post nothing', () => {
+  // Charge arrived Dec 10 (after lock date Dec 6) but a Dec 12 recompute
+  // already included it in the stored close (updated_at Dec 13 03:54Z).
+  const closes = [{ week_start: '2026-11-01', late_adjustment_cents: 0, created_at: '2026-11-08T05:59:10Z', updated_at: '2026-12-13T03:54:23Z' }];
+  const included = [{ date: '2026-11-03', amount_cents: 5000, kind: 'charge', state: 'verified', excluded: false, created_at: '2026-12-10T12:00:00Z' }];
+  assert.equal(lockedLateChargesTotal(included, closes, '2026-12-13'), 0);
+  // Same arrival, but no recompute since Nov 8: it is not in the stored
+  // close, so it must post as late rather than vanish.
+  const stale = [{ ...closes[0], updated_at: '2026-11-08T05:59:10Z' }];
+  assert.equal(lockedLateChargesTotal(included, stale, '2026-12-13'), 5000);
+  // Not yet locked (Dec 6 current week) and no close row: nothing posts.
+  assert.equal(lockedLateChargesTotal(included, closes, '2026-12-06'), 0);
+  assert.equal(lockedLateChargesTotal(included, [], '2026-12-13'), 0);
+});
+
+test('shouldWriteSurplusNotice: $0 surplus + $0 shortfall writes no notice; any real money does', () => {
+  assert.equal(shouldWriteSurplusNotice(0, 0), false);
+  assert.equal(shouldWriteSurplusNotice(27500, 0), true);
+  // Surplus fully covering a shortfall (nothing reaches a destination)
+  // still writes its notice.
+  assert.equal(shouldWriteSurplusNotice(27500, 27500), true);
+  assert.equal(shouldWriteSurplusNotice(10000, 10000), true);
 });

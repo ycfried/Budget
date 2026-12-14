@@ -38,7 +38,9 @@
 //   Tzedaka Available from the notice), or an event fund (its cap
 //   rises). Every release writes a surplus_notices row naming the
 //   amount and the final destination, even when the whole surplus
-//   covered the shortfall. The close-time surplus-to-debt step is
+//   covered the shortfall — except a $0 release covering $0 of
+//   shortfall, which moved no money and writes no notice
+//   (Dec 14, 2026 noise fix). The close-time surplus-to-debt step is
 //   unchanged: the setting governs only the release destination
 //   of the remainder.
 // - Locked-week late charges (P0-9) post as current-week adjustments:
@@ -86,12 +88,14 @@
 // exactly what succeeded so a re-run is safe.
 //
 // Late-charge freezing rule (total-minus-stored, idempotent):
-//   lockedAlreadyClosed = sum of charges dated in weeks that are
-//     locked AND already have a close row (a charge is "late" only
-//     once its week is closed; a first-ever close counts the charge
-//     as its own week's charge, not as late).
+//   lockedLateTotal = sum of charges dated in locked, already-
+//     closed weeks that ARRIVED after that week's close was last
+//     recomputed (engine lockedLateChargesTotal; Dec 14, 2026
+//     fake-debt fix — the old rule summed the locked week's whole
+//     charge total, re-adding charges already inside the stored
+//     close the day the week locked).
 //   alreadyPosted = sum of late_adjustment_cents over all close rows.
-//   unposted = max(0, lockedAlreadyClosed - alreadyPosted).
+//   unposted = max(0, lockedLateTotal - alreadyPosted).
 //   The most recent completed week being (re)computed in this run
 //   absorbs `unposted` on top of its stored late value; every other
 //   week keeps its stored late value. A re-run then computes
@@ -105,6 +109,7 @@ import {
   chargeContribution, hasSplit, linkedRefundSpendingPortionCents,
   restorationDebtCutsAfterClose,
   debtRulePayment, debtPaymentsAfterClose, debtAdjustmentsAfterClose,
+  lockedLateChargesTotal, shouldWriteSurplusNotice,
 } from './engine.mjs';
 import {
   computeRestorationTotal, computeIncrementalRestoration,
@@ -808,18 +813,12 @@ Deno.serve(async (req) => {
     const earliest = candidateWeeks.sort()[0];
 
     // ---- Late-charge precompute (total-minus-stored) ----
-    const lockedAlreadyClosedTotal = txns
-      .filter((t: any) => {
-        const w = weekStartOf(t.date);
-        return isWeekLocked(w, currentWeekStart) && closeByWeek.has(w)
-          && (t.kind === 'charge' || t.kind === 'fund_charge')
-          && t.excluded !== true && t.state !== 'reversed' && !t.event_fund_id;
-      })
-      // Split-aware (Dec 1, 2026): chargeContribution counts only
-      // the Spending parts of a split purchase.
-      .reduce((s: number, t: any) => s + chargeContribution(t), 0);
+    // Dec 14, 2026: only charges that arrived after their locked
+    // week's close was last recomputed count as late (see engine
+    // lockedLateChargesTotal). Split-aware via chargeContribution.
+    const lockedLateTotal = lockedLateChargesTotal(txns, closes, currentWeekStart);
     const alreadyPostedLate = closes.reduce((s: number, c: any) => s + (c.late_adjustment_cents ?? 0), 0);
-    const unpostedLate = Math.max(0, lockedAlreadyClosedTotal - alreadyPostedLate);
+    const unpostedLate = Math.max(0, lockedLateTotal - alreadyPostedLate);
 
     // Restoration debt cuts by posting week (for the walk's D input).
     const cutsByWeek = new Map<string, number>();
@@ -1030,13 +1029,15 @@ Deno.serve(async (req) => {
         shortfall -= applied;
         // Surplus notice (Dec 9, 2026): created AFTER the money
         // moves, only when this run won the claim, and EVEN when
-        // toFund = 0 (all surplus covered the shortfall). The unique
+        // toFund = 0 (all surplus covered the shortfall) — but NOT
+        // for a $0 surplus covering $0 shortfall, which moved no
+        // money (Dec 14, 2026 noise fix). The unique
         // key + 23505 ignore make a re-run a no-op, same pattern as
         // insertRelease. A notice failure after money moved must
         // never revert the claim (that would double-pay on re-run)
         // and never 500 the run: it is logged, and the money + audit
         // rows below are still the record.
-        if (surplusNoticesAvailable) {
+        if (surplusNoticesAvailable && shouldWriteSurplusNotice(surplusCents, applied)) {
           const notice = {
             household_id: householdId, week_start: ws,
             surplus_cents: surplusCents, amount_cents: amountAtDest,
