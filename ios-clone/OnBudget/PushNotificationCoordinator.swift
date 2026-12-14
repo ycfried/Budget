@@ -73,21 +73,23 @@ public final class PushNotificationCoordinator {
         }
         UserDefaults.standard.set(true, forKey: PushNotifications.permissionAskedKey)
         do {
-            let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
-            if granted {
-                UIApplication.shared.registerForRemoteNotifications()
-            }
+            _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+            // Register regardless of the alert grant (Dec 14, 2026
+            // — widget auto-update): silent content-available
+            // pushes need a device token but no alert permission,
+            // and a user who declines banners should still get a
+            // current widget.
+            UIApplication.shared.registerForRemoteNotifications()
         } catch {
             // Silent: a failed prompt is not the user's problem.
         }
     }
 
-    /// Re-register the token on launch when already authorized
-    /// (tokens rotate). A no-op when not authorized or when APNs has
-    /// not issued a token yet.
+    /// Re-register the token on launch (tokens rotate). Dec 14,
+    /// 2026: no longer gated on alert authorization — silent
+    /// widget-refresh pushes need the token even when banners are
+    /// declined. A no-op only when APNs has not issued a token yet.
     public func reregisterIfAuthorized() async {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        guard settings.authorizationStatus == .authorized else { return }
         UIApplication.shared.registerForRemoteNotifications()
     }
 

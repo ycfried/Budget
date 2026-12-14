@@ -118,6 +118,15 @@ struct OnBudgetApp: App {
                     syncAppearanceToWidget()
                 }
                 .onChange(of: scenePhase) { _, newPhase in
+                    if newPhase == .background {
+                        // Dec 14, 2026 — widget auto-update: ask
+                        // for the next background refresh as the
+                        // app leaves, not only when it returns —
+                        // a rarely-opened app may not return for
+                        // days, and this is the last chance to
+                        // keep the chain alive.
+                        WidgetBackgroundRefreshTask.schedule()
+                    }
                     if newPhase == .active {
                         appState.reloadWidgetTimelinesIfSnapshotChanged()
                         WidgetBackgroundRefreshTask.schedule()

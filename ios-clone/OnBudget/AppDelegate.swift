@@ -1,5 +1,6 @@
 import UIKit
 import UserNotifications
+import WidgetKit
 import OnBudgetKit
 
 /// AppDelegate (Nov 16, 2026): the push-notification plumbing. The
@@ -39,6 +40,38 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) {
         Task { @MainActor in
             PushNotificationCoordinator.shared.didFailToRegister(error: error)
+        }
+    }
+
+    /// Silent push (Dec 14, 2026 — widget auto-update): the server
+    /// sends a content-available push when new transactions land;
+    /// iOS wakes the app briefly, we fetch fresh widget numbers
+    /// through the shared kit path and reload the timeline — so
+    /// the widget updates even when the app is never opened.
+    /// iOS throttles silent pushes (a few per hour at most, fewer
+    /// for rarely-used apps) and may drop them entirely in Low
+    /// Power Mode; this is one of three update paths, never the
+    /// only one. Alert pushes do not come through here.
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        let type = (userInfo["data"] as? [String: Any])?["type"] as? String
+            ?? userInfo["type"] as? String
+        guard type == "widget_refresh" else {
+            completionHandler(.noData)
+            return
+        }
+        Task {
+            let snapshot = await WidgetSnapshotRefresher.refreshSnapshot(timeout: 20)
+            if snapshot != nil {
+                WidgetCenter.shared.reloadAllTimelines()
+                WidgetBackgroundRefreshTask.schedule()
+                completionHandler(.newData)
+            } else {
+                completionHandler(.failed)
+            }
         }
     }
 

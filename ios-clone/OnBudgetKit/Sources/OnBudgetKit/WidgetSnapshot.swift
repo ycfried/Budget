@@ -419,6 +419,28 @@ public enum WidgetTimeline {
     /// staleness rule: the amber dot flips at the first hourly
     /// boundary after the snapshot goes stale.
     public static let entryInterval: TimeInterval = 3600
+    /// Dec 14, 2026 — widget auto-update: ask WidgetKit for a new
+    /// timeline every hour, NOT at the last entry (+5h). The policy
+    /// date and the entry span are independent: entries still cover
+    /// ~5 hours, so if iOS throttles the hourly rebuild there is
+    /// always a valid entry (no build-35 placeholder window), but
+    /// when iOS honours it the stale self-heal runs hourly instead
+    /// of every ~5 hours. 24 policy rebuilds/day is inside
+    /// WidgetKit's ~40-70/day budget for a viewed widget, and the
+    /// fetch gate below coalesces the actual network work.
+    public static let reloadInterval: TimeInterval = 3600
+    /// Fetch when the snapshot is older than this (45 min), so the
+    /// hourly rebuild actually refreshes instead of finding a
+    /// 59-minute-old snapshot "fresh enough" and waiting another
+    /// hour. The DISPLAY staleness rule (amber dot) stays 1 hour.
+    public static let fetchAgeThreshold: TimeInterval = 2700
+    /// Minimum spacing between self-heal fetch ATTEMPTS (15 min),
+    /// across every widget instance and process: several widgets
+    /// rebuilding together, or a failing fetch, must not burst
+    /// network calls or rotate the shared refresh token repeatedly
+    /// (the build-149 reload-loop regression guard, applied to
+    /// fetches). A user sync tap bypasses this gate.
+    public static let minFetchAttemptInterval: TimeInterval = 900
 
     /// The 6 hourly entry dates starting at `start` (inclusive):
     /// `start`, `start + 1h`, …, `start + 5h`.
@@ -434,11 +456,11 @@ public enum WidgetTimeline {
         entryDates(from: start).map { WidgetTimelineEntry(date: $0, snapshot: snapshot) }
     }
 
-    /// The reload-after date for a timeline starting at `start`: the
-    /// LAST entry's date, so WidgetKit asks for a fresh timeline
-    /// exactly when the last hourly entry becomes current.
+    /// The reload-after date for a timeline starting at `start`:
+    /// one reload interval out (hourly), while the entries still
+    /// span ~5 hours as throttle cover. See reloadInterval.
     public static func reloadAfterDate(from start: Date) -> Date {
-        start.addingTimeInterval(TimeInterval(entryCount - 1) * entryInterval)
+        start.addingTimeInterval(reloadInterval)
     }
 
     /// Whether a timeline rebuild should fetch fresh numbers in the
@@ -453,6 +475,42 @@ public enum WidgetTimeline {
     /// decision is the part the package tests pin.
     public static func shouldFetchFreshSnapshot(stored: WidgetSnapshot?, at date: Date = Date()) -> Bool {
         guard let stored else { return true }
-        return stored.isStale(at: date)
+        let age = date.timeIntervalSince(stored.computedAt)
+        return age > fetchAgeThreshold || stored.computedAt > date
+    }
+
+    /// Whether a self-heal fetch may START now: the snapshot needs
+    /// one AND the last attempt (any widget, any process — the
+    /// attempt stamp lives in the App Group) was at least
+    /// minFetchAttemptInterval ago. This is the coalescing /
+    /// backoff gate that keeps hourly policy rebuilds, multiple
+    /// widget instances, and a failing network from turning into
+    /// a fetch burst or a reload loop.
+    public static func shouldAttemptFetch(
+        stored: WidgetSnapshot?,
+        lastAttempt: Date?,
+        at date: Date = Date()
+    ) -> Bool {
+        guard shouldFetchFreshSnapshot(stored: stored, at: date) else { return false }
+        guard let lastAttempt else { return true }
+        return date.timeIntervalSince(lastAttempt) >= minFetchAttemptInterval
+    }
+}
+
+/// Last self-heal fetch attempt, in the App Group so every widget
+/// instance and the app share one gate (Dec 14, 2026 — widget
+/// auto-update). `defaults` injectable for tests.
+public enum WidgetFetchAttemptStore {
+    public static let key = "widgetLastFetchAttempt"
+
+    public static func read(from defaults: UserDefaults? = nil) -> Date? {
+        let store = defaults ?? UserDefaults(suiteName: WidgetSnapshotStore.groupID)
+        guard let number = store?.object(forKey: key) as? NSNumber else { return nil }
+        return Date(timeIntervalSinceReferenceDate: number.doubleValue)
+    }
+
+    public static func write(_ date: Date = Date(), to defaults: UserDefaults? = nil) {
+        let store = defaults ?? UserDefaults(suiteName: WidgetSnapshotStore.groupID)
+        store?.set(date.timeIntervalSinceReferenceDate, forKey: key)
     }
 }

@@ -208,65 +208,37 @@ struct Provider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (WidgetEntry) -> Void) {
-        // Dec 6, 2026 — broken widget: getSnapshot used to await the
-        // network fetch when no snapshot was stored, and a slow or
-        // failing fetch left WidgetKit with no entry at all
-        // (placeholder / skeletons). Return the stored snapshot
-        // immediately; when there is none, fetch in the background
-        // and reload on success, and return the empty entry now.
-        // Dec 7, 2026 — widget doesn't auto-update: a stored
-        // snapshot that is stale (>1h old) also fetches in the
-        // background (see refreshInBackground), so the gallery /
-        // preview snapshot refreshes itself instead of serving a
-        // day-old number.
-        if let snapshot = WidgetSnapshotStore.read() {
-            Self.refreshInBackground(stored: snapshot)
-            completion(WidgetEntry(date: Date(), snapshot: snapshot, isRealData: true))
+        // Dec 14, 2026 — widget auto-update: a fresh stored
+        // snapshot returns immediately. A stale/missing one is
+        // fetched and AWAITED (bounded) before completing — the
+        // old detached background fetch raced extension
+        // suspension and often never landed. On timeout/failure
+        // the last-known entry completes as before.
+        let stored = WidgetSnapshotStore.read()
+        if let stored, !WidgetTimeline.shouldFetchFreshSnapshot(stored: stored) {
+            completion(WidgetEntry(date: Date(), snapshot: stored, isRealData: true))
             return
         }
-        Self.refreshInBackground(stored: nil)
-        completion(WidgetEntry(date: Date(), snapshot: nil, isRealData: false))
+        Task {
+            let snapshot = await Self.freshSnapshotIfNeeded(stored: stored, timeout: 8)
+            completion(WidgetEntry(date: Date(), snapshot: snapshot, isRealData: snapshot != nil))
+        }
     }
 
-    /// Fetch fresh numbers in the background and reload the timeline
-    /// when they land (Dec 6, 2026 — broken widget). Runs when no
-    /// snapshot is stored, OR when the stored snapshot is stale
-    /// (>1h old, Dec 7, 2026 — widget doesn't auto-update). A
-    /// healthy (fresh) snapshot never pays for a network call on a
-    /// timeline rebuild. The fetch is detached from the timeline
-    /// build: getTimeline always completes immediately with a valid
-    /// timeline, and the reload brings the real numbers when the
-    /// fetch lands. A failed fetch reloads nothing — the widget
-    /// keeps its last-known numbers (and the sync button / opening
-    /// the app are the recovery paths), never a crash and never
-    /// invented numbers.
-    /// The fetch uses refreshSnapshot() directly, not
-    /// snapshotAllowingRefresh(): the latter returns a stored
-    /// snapshot as-is and therefore never fetches when one exists —
-    /// which is exactly the stale case this must fix. A fresh
-    /// snapshot written by the fetch stops further fetches (the
-    /// next rebuild is not stale), so there is no loop.
-    /// Dec 7, 2026 — blank white widget: only reload when the
-    /// fetched snapshot actually landed in the App Group (the
-    /// write round-tripped). A fetch that succeeds in memory but
-    /// whose suite write is silently dropped would otherwise
-    /// reload into another getTimeline that still reads nil / stale
-    /// and starts yet another fetch — an infinite reload loop that
-    /// burns WidgetKit's reload budget and leaves the widget
-    /// blank. A dropped write keeps the last-known numbers (and the
-    /// sync button / opening the app are the recovery paths).
-    private static func refreshInBackground(stored: WidgetSnapshot?) {
-        // The fetch decision lives in OnBudgetKit (WidgetTimeline.
-        // shouldFetchFreshSnapshot, unit-tested): fetch when there
-        // is no snapshot, or when the stored one is stale. A fresh
-        // snapshot fetches nothing.
-        guard WidgetTimeline.shouldFetchFreshSnapshot(stored: stored) else { return }
-        Task {
-            let fetched = await WidgetSnapshotRefresher.refreshSnapshot()
-            if fetched != nil, WidgetSnapshotStore.read() != nil {
-                WidgetCenter.shared.reloadAllTimelines()
-            }
-        }
+    /// The snapshot to render: fresh numbers when the stored one
+    /// is stale/missing and the fetch gate allows an attempt,
+    /// otherwise the stored one. The fetch is awaited with a
+    /// deadline (see WidgetSnapshotRefresher.refreshSnapshot(
+    /// timeout:)) — never detached. No reloadAllTimelines here:
+    /// the caller completes its timeline with the result, so
+    /// there is no reload loop to guard (build 149).
+    private static func freshSnapshotIfNeeded(stored: WidgetSnapshot?, timeout: TimeInterval) async -> WidgetSnapshot? {
+        guard WidgetTimeline.shouldAttemptFetch(
+            stored: stored,
+            lastAttempt: WidgetFetchAttemptStore.read()
+        ) else { return stored }
+        WidgetFetchAttemptStore.write()
+        return await WidgetSnapshotRefresher.refreshSnapshot(timeout: timeout) ?? stored
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<WidgetEntry>) -> Void) {
@@ -283,86 +255,87 @@ struct Provider: TimelineProvider {
         // fetch fails (signed out, offline) do the entries carry
         // nil (the empty state), which is the correct behaviour
         // for a signed-out user.
-        let snapshot = WidgetSnapshotStore.read()
-        // Build 36 (Dec 7, 2026: 6 HOURLY entries spanning ~5 hours
-        // — was 24 / next day), each carrying the snapshot read once
-        // here, policy .after the LAST entry's date — so there is
-        // always a valid entry and WidgetKit never falls back to the
-        // placeholder once a snapshot exists. A stale snapshot keeps
-        // showing its last-known numbers with the amber dot + "As of
-        // …" footer; the grey skeleton bars appear ONLY when the
-        // widget has never loaded a snapshot.
-        //
-        // Dec 7, 2026 — widget doesn't auto-update: 6 HOURLY
-        // entries spanning ~5 hours (was 24 / next day). The
-        // timeline expiry is what drives the stale self-heal in
-        // refreshInBackground — with a 24h timeline the widget
-        // could sit on a day-old snapshot (owner, Dec 7, 2026:
-        // his wife's widget showed "Updated 25h ago") because
-        // nothing rebuilt the timeline. A 6h span still always has
-        // a valid entry (unlike the build-35 single 15-minute
-        // entry), so the placeholder-stuck failure cannot recur;
-        // it just rebuilds — and self-heals when stale — several
-        // times a day instead of once.
-        //
-        // The build-35 single entry with a 15-minute backstop was
-        // the bug, not the fix: the timeline expired 4×/hour, and
-        // every expiry left a window with no valid entry while
-        // WidgetKit fetched the next one — on an idle / throttled
-        // device (overnight, low power) that window stretched
-        // indefinitely and the widget got stuck on grey bars
-        // (owner, Nov 16, 2026: small + one medium stuck on
-        // placeholder while another medium showed real numbers).
-        // A 6-entry hourly span is not that bug: there is always
-        // a valid entry (the entries cover the whole span), so an
-        // expiry only rebuilds the timeline — it never leaves a
-        // window with no entry. Shortening to a SINGLE short entry
-        // would be the wrong direction; shortening a multi-entry
-        // span only makes the self-heal below run more often.
-        //
-        // The entry dates MUST advance hourly: the view computes
-        // staleness from entry.date, so a single far-future entry
-        // or a .never policy would never go stale. Freshness comes
-        // from the app — it calls reloadAllTimelines() on launch,
-        // on every foreground, and on every Home refresh — which
-        // re-reads the snapshot and rebuilds this timeline; and
-        // from the stale self-heal below, which fetches fresh
-        // numbers when a rebuild finds a stale snapshot (so the
-        // widget updates even when the app is never opened and the
-        // background task does not run).
-        // The entry-date math lives in OnBudgetKit.WidgetTimeline
-        // (pure, unit-tested); this Provider just maps it.
-        let now = Date()
-        var entries = WidgetTimeline.entries(from: now, snapshot: snapshot)
-            .map { WidgetEntry(date: $0.date, snapshot: $0.snapshot, isRealData: $0.snapshot != nil) }
-        // Build 42: while a transient sync state is live (syncing,
-        // or a recent success mark), add one short entry 20 seconds
-        // out, so WidgetKit re-renders then and the success mark
-        // clears promptly instead of lingering on the rendered entry
-        // until the next hourly one. The view itself also expires
-        // the mark by time, so this entry is only the prompt
-        // re-render. Build 54: a FAILED mark gets the same short
-        // entry — the red mark must actually appear, so a failed
-        // tap re-renders promptly like a success (the mark itself
-        // still PERSISTS until the next sync; the entry only forces
-        // the render). The decision lives in OnBudgetKit
-        // (WidgetSyncStateStore.needsShortTimelineEntry) so the
-        // package tests pin it.
-        let (syncState, syncDate) = WidgetSyncStateStore.read()
-        if WidgetSyncStateStore.needsShortTimelineEntry(state: syncState, at: syncDate, now: now) {
-            entries.append(WidgetEntry(date: now.addingTimeInterval(WidgetSyncStateStore.clearAfter), snapshot: snapshot, isRealData: snapshot != nil))
-            entries.sort { $0.date < $1.date }
+        // Dec 14, 2026 — widget auto-update: await the stale
+        // self-heal fetch (bounded, gated, coalesced) BEFORE
+        // completing, instead of detaching it. The detached Task
+        // raced extension suspension after completion() and often
+        // never landed — the rarely-opened-app stale widget.
+        Task {
+            let stored = WidgetSnapshotStore.read()
+            let snapshot = await Self.freshSnapshotIfNeeded(stored: stored, timeout: 15)
+            // Build 36 (Dec 7, 2026: 6 HOURLY entries spanning ~5 hours
+            // — was 24 / next day), each carrying the snapshot read once
+            // here, policy .after one hour (Dec 14, 2026 — entries still span ~5h as throttle cover) — so there is
+            // always a valid entry and WidgetKit never falls back to the
+            // placeholder once a snapshot exists. A stale snapshot keeps
+            // showing its last-known numbers with the amber dot + "As of
+            // …" footer; the grey skeleton bars appear ONLY when the
+            // widget has never loaded a snapshot.
+            //
+            // Dec 7, 2026 — widget doesn't auto-update: 6 HOURLY
+            // entries spanning ~5 hours (was 24 / next day). The
+            // timeline expiry is what drives the stale self-heal — with a 24h timeline the widget
+            // could sit on a day-old snapshot (owner, Dec 7, 2026:
+            // his wife's widget showed "Updated 25h ago") because
+            // nothing rebuilt the timeline. A 6h span still always has
+            // a valid entry (unlike the build-35 single 15-minute
+            // entry), so the placeholder-stuck failure cannot recur;
+            // it just rebuilds — and self-heals when stale — several
+            // times a day instead of once.
+            //
+            // The build-35 single entry with a 15-minute backstop was
+            // the bug, not the fix: the timeline expired 4×/hour, and
+            // every expiry left a window with no valid entry while
+            // WidgetKit fetched the next one — on an idle / throttled
+            // device (overnight, low power) that window stretched
+            // indefinitely and the widget got stuck on grey bars
+            // (owner, Nov 16, 2026: small + one medium stuck on
+            // placeholder while another medium showed real numbers).
+            // A 6-entry hourly span is not that bug: there is always
+            // a valid entry (the entries cover the whole span), so an
+            // expiry only rebuilds the timeline — it never leaves a
+            // window with no entry. Shortening to a SINGLE short entry
+            // would be the wrong direction; shortening a multi-entry
+            // span only makes the self-heal below run more often.
+            //
+            // The entry dates MUST advance hourly: the view computes
+            // staleness from entry.date, so a single far-future entry
+            // or a .never policy would never go stale. Freshness comes
+            // from the app — it calls reloadAllTimelines() on launch,
+            // on every foreground, and on every Home refresh — which
+            // re-reads the snapshot and rebuilds this timeline; and
+            // from the stale self-heal below, which fetches fresh
+            // numbers when a rebuild finds a stale snapshot (so the
+            // widget updates even when the app is never opened and the
+            // background task does not run).
+            // The entry-date math lives in OnBudgetKit.WidgetTimeline
+            // (pure, unit-tested); this Provider just maps it.
+            let now = Date()
+            var entries = WidgetTimeline.entries(from: now, snapshot: snapshot)
+                .map { WidgetEntry(date: $0.date, snapshot: $0.snapshot, isRealData: $0.snapshot != nil) }
+            // Build 42: while a transient sync state is live (syncing,
+            // or a recent success mark), add one short entry 20 seconds
+            // out, so WidgetKit re-renders then and the success mark
+            // clears promptly instead of lingering on the rendered entry
+            // until the next hourly one. The view itself also expires
+            // the mark by time, so this entry is only the prompt
+            // re-render. Build 54: a FAILED mark gets the same short
+            // entry — the red mark must actually appear, so a failed
+            // tap re-renders promptly like a success (the mark itself
+            // still PERSISTS until the next sync; the entry only forces
+            // the render). The decision lives in OnBudgetKit
+            // (WidgetSyncStateStore.needsShortTimelineEntry) so the
+            // package tests pin it.
+            let (syncState, syncDate) = WidgetSyncStateStore.read()
+            if WidgetSyncStateStore.needsShortTimelineEntry(state: syncState, at: syncDate, now: now) {
+                entries.append(WidgetEntry(date: now.addingTimeInterval(WidgetSyncStateStore.clearAfter), snapshot: snapshot, isRealData: snapshot != nil))
+                entries.sort { $0.date < $1.date }
+            }
+            completion(Timeline(
+                entries: entries,
+                policy: .after(WidgetTimeline.reloadAfterDate(from: now))
+            ))
         }
-        // No stored snapshot, or a stale one: fetch in the
-        // background and reload when it lands (the timeline above
-        // already completed with the last-known / nil entries, so
-        // the widget shows its numbers meanwhile, never a stuck
-        // placeholder). A fresh snapshot fetches nothing.
-        Self.refreshInBackground(stored: snapshot)
-        completion(Timeline(
-            entries: entries,
-            policy: .after(WidgetTimeline.reloadAfterDate(from: now))
-        ))
     }
 }
 

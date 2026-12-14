@@ -254,10 +254,19 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(dates.last?.timeIntervalSince(start) ?? -1, 5 * 3600, accuracy: 0.001)
     }
 
-    func testTimelineReloadDateIsLastEntryDate() {
+    func testTimelineReloadDateIsOneHourOut() {
+        // Dec 14, 2026 — widget auto-update: policy asks for a new
+        // timeline hourly (self-heal cadence), while entries still
+        // span ~5h so a throttled rebuild never leaves the widget
+        // without a valid entry (build-35 placeholder regression).
         let start = Date(timeIntervalSince1970: 1_763_000_000)
-        let dates = WidgetTimeline.entryDates(from: start)
-        XCTAssertEqual(WidgetTimeline.reloadAfterDate(from: start), dates.last)
+        XCTAssertEqual(WidgetTimeline.reloadAfterDate(from: start), start.addingTimeInterval(3600))
+        XCTAssertEqual(WidgetTimeline.reloadInterval, 3600)
+        // Daily policy-rebuild budget: 24/day, inside WidgetKit's
+        // ~40-70/day for a viewed widget.
+        XCTAssertLessThanOrEqual(86400 / WidgetTimeline.reloadInterval, 24)
+        // Entries outlast the policy date (throttle cover).
+        XCTAssertGreaterThan(WidgetTimeline.entryDates(from: start).last!, WidgetTimeline.reloadAfterDate(from: start))
     }
 
     func testTimelineEntriesCarryTheSnapshot() {
@@ -329,7 +338,10 @@ final class WidgetSnapshotTests: XCTestCase {
         )
         XCTAssertFalse(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start))
         XCTAssertFalse(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start.addingTimeInterval(1800)))
-        XCTAssertFalse(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start.addingTimeInterval(3599)))
+        // Dec 14, 2026: fetch threshold is 45 min (so the hourly
+        // rebuild refreshes); display staleness stays 1 hour.
+        XCTAssertFalse(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start.addingTimeInterval(2699)))
+        XCTAssertTrue(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start.addingTimeInterval(2701)))
     }
 
     func testShouldFetchWhenSnapshotStale() {
@@ -358,6 +370,40 @@ final class WidgetSnapshotTests: XCTestCase {
             computedAt: start.addingTimeInterval(3600)
         )
         XCTAssertTrue(WidgetTimeline.shouldFetchFreshSnapshot(stored: snapshot, at: start))
+    }
+
+    // MARK: - Fetch gate (Dec 14, 2026 — widget auto-update)
+
+    func testFetchGateCoalescesAttempts() {
+        let start = Date(timeIntervalSince1970: 1_763_000_000)
+        let stale = WidgetSnapshot(
+            weekStart: "2026-11-08", availableCents: 37000,
+            charityRemainingCents: 4200, computedAt: start.addingTimeInterval(-7200)
+        )
+        // No prior attempt: fetch.
+        XCTAssertTrue(WidgetTimeline.shouldAttemptFetch(stored: stale, lastAttempt: nil, at: start))
+        // Attempt 5 min ago (another widget instance / a failure):
+        // gated — no burst, no reload loop.
+        XCTAssertFalse(WidgetTimeline.shouldAttemptFetch(
+            stored: stale, lastAttempt: start.addingTimeInterval(-300), at: start))
+        // Attempt 15 min ago: gate opens again.
+        XCTAssertTrue(WidgetTimeline.shouldAttemptFetch(
+            stored: stale, lastAttempt: start.addingTimeInterval(-900), at: start))
+        // Fresh snapshot: never fetch, whatever the attempt stamp.
+        let fresh = WidgetSnapshot(
+            weekStart: "2026-11-08", availableCents: 37000,
+            charityRemainingCents: 4200, computedAt: start
+        )
+        XCTAssertFalse(WidgetTimeline.shouldAttemptFetch(stored: fresh, lastAttempt: nil, at: start))
+        XCTAssertEqual(WidgetTimeline.minFetchAttemptInterval, 900)
+    }
+
+    func testFetchAttemptStoreRoundTrips() {
+        let suite = UserDefaults(suiteName: "widget-fetch-gate-test-\(UUID().uuidString)")!
+        XCTAssertNil(WidgetFetchAttemptStore.read(from: suite))
+        let date = Date(timeIntervalSince1970: 1_763_000_000)
+        WidgetFetchAttemptStore.write(date, to: suite)
+        XCTAssertEqual(WidgetFetchAttemptStore.read(from: suite), date)
     }
 
     // MARK: - Fund names (build 37 — fund rename)
