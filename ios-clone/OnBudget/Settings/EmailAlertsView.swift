@@ -616,14 +616,14 @@ struct EmailAlertsView: View {
 
     private var emailLoadingSkeleton: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SkeletonBlock(width: 150, height: 20)
+            SkeletonTextBar(fraction: 0.5, height: 20)
             ForEach(0..<connectionSkeletonRowCount, id: \.self) { _ in
                 connectionRowSkeleton
             }
             if viewModel.isAdmin {
                 HStack(spacing: 12) {
-                    SkeletonBlock(width: 140, height: 44, cornerRadius: 10)
-                    SkeletonBlock(width: 150, height: 44, cornerRadius: 10)
+                    SkeletonBlock(width: nil, height: 48, cornerRadius: 10)
+                    SkeletonBlock(width: nil, height: 48, cornerRadius: 10)
                 }
             }
         }
@@ -634,9 +634,9 @@ struct EmailAlertsView: View {
     private var connectionRowSkeleton: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                SkeletonBlock(width: 200, height: 14)
-                SkeletonBlock(width: 100, height: 12)
-                SkeletonBlock(width: 160, height: 12)
+                SkeletonTextBar(fraction: 0.74, height: 16)
+                SkeletonTextBar(fraction: 0.44, height: 14)
+                SkeletonTextBar(fraction: 0.64, height: 14)
             }
             Spacer()
             // Owner, Dec 1, 2026: the one-line Disconnect is

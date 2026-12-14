@@ -1192,11 +1192,11 @@ public struct ResetPasswordView: View {
                         // form renders — no spinner, no text.
                         VStack(alignment: .leading, spacing: 12) {
                             VStack(alignment: .leading, spacing: 6) {
-                                SkeletonBlock(width: 110, height: 17, cornerRadius: 6)
+                                SkeletonTextBar(fraction: 0.36, height: 18, cornerRadius: 6)
                                 SkeletonBlock(width: nil, height: 48, cornerRadius: 12)
                             }
                             VStack(alignment: .leading, spacing: 6) {
-                                SkeletonBlock(width: 150, height: 17, cornerRadius: 6)
+                                SkeletonTextBar(fraction: 0.5, height: 18, cornerRadius: 6)
                                 SkeletonBlock(width: nil, height: 48, cornerRadius: 12)
                             }
                             SkeletonBlock(width: nil, height: 45, cornerRadius: 10)

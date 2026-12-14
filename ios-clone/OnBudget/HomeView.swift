@@ -2121,7 +2121,7 @@ private struct HomeCardSkeletonBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SkeletonBlock(width: 110, height: 14, cornerRadius: 6)
+            SkeletonTextBar(fraction: 0.46, height: 16, cornerRadius: 6)
             HStack(spacing: 16) {
                 SkeletonBlock(width: amountSkeletonWidth, height: amountSkeletonHeight, cornerRadius: 6)
                 Spacer()
@@ -2129,8 +2129,8 @@ private struct HomeCardSkeletonBody: View {
             }
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    SkeletonBlock(width: 180, height: 14, cornerRadius: 6)
-                    SkeletonBlock(width: 200, height: 14, cornerRadius: 6)
+                    SkeletonTextBar(fraction: 0.78, height: 16, cornerRadius: 6)
+                    SkeletonTextBar(fraction: 0.88, height: 16, cornerRadius: 6)
                 }
                 Spacer()
                 SkeletonBlock(width: 13, height: 13, cornerRadius: 3)
@@ -2241,7 +2241,7 @@ private struct HomeCardSkeletonBody: View {
                         Spacer()
                         SkeletonBlock(width: heroDonutSize, height: heroDonutSize, cornerRadius: heroDonutSize / 2)
                     }
-                    SkeletonBlock(width: 180, height: 14, cornerRadius: 6)
+                    SkeletonTextBar(fraction: 0.78, height: 16, cornerRadius: 6)
                 }
             case .failed(let error):
                 // One failure message only: the ErrorBox. The grey
@@ -2957,9 +2957,9 @@ private struct HomeCardSkeletonBody: View {
                     if section == .charity {
                         HomeCardSkeletonBody(amountSkeletonWidth: heroAmountSkeletonWidth, amountSkeletonHeight: heroAmountSkeletonHeight, donutSize: heroDonutSize)
                     } else {
-                        SkeletonBlock(width: 110, height: 14, cornerRadius: 6)
+                        SkeletonTextBar(fraction: 0.46, height: 16, cornerRadius: 6)
                         SkeletonBlock(width: 180, height: amountSize + 8, cornerRadius: 6)
-                        SkeletonBlock(width: 180, height: 14, cornerRadius: 6)
+                        SkeletonTextBar(fraction: 0.78, height: 16, cornerRadius: 6)
                         // The chevron row (loaded only when !hero) —
                         // without it the skeleton card reads ~24pt
                         // shorter than the loaded card.
@@ -3295,7 +3295,7 @@ private struct HomeCardSkeletonBody: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 SkeletonBlock(width: 22, height: 22, cornerRadius: 6)
-                SkeletonBlock(width: 120, height: 20, cornerRadius: 6)
+                SkeletonTextBar(fraction: 0.52, height: 20, cornerRadius: 6)
                 Spacer()
                 SkeletonBlock(width: 12, height: 12, cornerRadius: 3)
             }
@@ -3303,7 +3303,7 @@ private struct HomeCardSkeletonBody: View {
                 SkeletonBlock(width: 110, height: 28, cornerRadius: 6)
                 SkeletonBlock(width: 90, height: 16, cornerRadius: 6)
             }
-            SkeletonBlock(width: 190, height: 16, cornerRadius: 6)
+            SkeletonTextBar(fraction: 0.72, height: 16, cornerRadius: 6)
             SkeletonBlock(width: nil, height: 6, cornerRadius: 3)
         }
         .padding(16)
@@ -3355,7 +3355,7 @@ private struct HomeCardSkeletonBody: View {
                 } else {
                     // Loading: only the amount is a skeleton — the
                     // icon + name above already show the fund.
-                    SkeletonBlock(width: 60, height: 15, cornerRadius: 6)
+                    SkeletonBlock(width: 72, height: 16, cornerRadius: 6)
                 }
                 // Build 48 (owner, Nov 19, 2026): the remove control
                 // lives ON the row — an eye-off button, admin-only,

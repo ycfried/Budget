@@ -389,23 +389,23 @@ public struct ExpensesListView: View {
     /// with the divider); the rows start ~230pt down the sheet
     /// (sheet header + summary card).
     private var expensesSkeletonRowCount: Int {
-        SkeletonFill.rows(rowHeight: 37, above: 230)
+        SkeletonFill.rows(rowHeight: 39, above: 230)
     }
 
     private var expensesListSkeleton: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(spacing: 0) {
                 HStack {
-                    SkeletonBlock(width: 110, height: 16)
+                    SkeletonTextBar(fraction: 0.5, height: 18)
                     Spacer()
-                    SkeletonBlock(width: 80, height: 16)
+                    SkeletonBlock(width: 96, height: 18)
                 }
                 .padding(.vertical, 10)
                 SheetActionDivider()
                 HStack {
-                    SkeletonBlock(width: 110, height: 16)
+                    SkeletonTextBar(fraction: 0.5, height: 18)
                     Spacer()
-                    SkeletonBlock(width: 80, height: 16)
+                    SkeletonBlock(width: 96, height: 18)
                 }
                 .padding(.vertical, 10)
             }
@@ -422,10 +422,10 @@ public struct ExpensesListView: View {
                 ForEach(0..<expensesSkeletonRowCount, id: \.self) { index in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
-                            SkeletonBlock(width: 140, height: 16)
+                            SkeletonTextBar(fraction: 0.6, height: 18)
                         }
                         Spacer()
-                        SkeletonBlock(width: 90, height: 16)
+                        SkeletonBlock(width: 96, height: 18)
                     }
                     .padding(.vertical, 10)
                     if index < expensesSkeletonRowCount - 1 {

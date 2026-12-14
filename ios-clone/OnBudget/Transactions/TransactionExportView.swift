@@ -241,7 +241,7 @@ public struct TransactionExportView: View {
                     // the file built. The slot stays (clear) when
                     // idle, so the bar never changes height.
                     if isGenerating {
-                        SkeletonBlock(width: 140, height: 13)
+                        SkeletonTextBar(fraction: 0.52, height: 16)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .accessibilityLabel("Preparing your file")
                     } else {
@@ -529,7 +529,7 @@ public struct TransactionExportView: View {
             // block was taller than what replaces it and the
             // section shrank on arrival. No spinner, no
             // "Loading..." text (owner loading language).
-            SkeletonBlock(width: 220, height: 13)
+            SkeletonTextBar(fraction: 0.74, height: 16)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .accessibilityLabel("Loading transactions")
         } else if rowsForScope.isEmpty {

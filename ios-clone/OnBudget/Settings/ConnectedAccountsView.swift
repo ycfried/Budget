@@ -754,13 +754,13 @@ struct ConnectedAccountsView: View {
         VStack(alignment: .leading, spacing: 12) {
             if viewModel.isAdmin {
                 HStack(spacing: 12) {
-                    SkeletonBlock(width: 150, height: 44, cornerRadius: 10)
-                    SkeletonBlock(width: 150, height: 44, cornerRadius: 10)
+                    SkeletonBlock(width: nil, height: 48, cornerRadius: 10)
+                    SkeletonBlock(width: nil, height: 48, cornerRadius: 10)
                 }
-                SkeletonBlock(width: 220, height: 32)
+                SkeletonTextBar(fraction: 0.64, height: 32)
             }
-            SkeletonBlock(width: 200, height: 16)
-            SkeletonBlock(width: 170, height: 20)
+            SkeletonTextBar(fraction: 0.62, height: 18)
+            SkeletonTextBar(fraction: 0.52, height: 20)
             ForEach(0..<accountSkeletonRowCount, id: \.self) { _ in
                 accountRowSkeleton
             }
@@ -773,9 +773,9 @@ struct ConnectedAccountsView: View {
         HStack(alignment: .top, spacing: 12) {
             SkeletonBlock(width: 40, height: 40, cornerRadius: 8)
             VStack(alignment: .leading, spacing: 6) {
-                SkeletonBlock(width: 150, height: 14)
-                SkeletonBlock(width: 180, height: 12)
-                SkeletonBlock(width: 120, height: 12)
+                SkeletonTextBar(fraction: 0.6, height: 16)
+                SkeletonTextBar(fraction: 0.78, height: 14)
+                SkeletonTextBar(fraction: 0.48, height: 14)
             }
             Spacer()
             // Owner, Dec 1, 2026: the one-line Disconnect is

@@ -796,7 +796,7 @@ public struct FundsView: View {
                     } else if let error = viewModel.fundError {
                         FundsErrorBox(error)
                     } else {
-                        SkeletonBlock(width: 200, height: 20)
+                        SkeletonTextBar(fraction: 0.72, height: 20)
                     }
                 }
             }
@@ -809,7 +809,7 @@ public struct FundsView: View {
                     } else if let error = viewModel.charityError {
                         FundsErrorBox(error)
                     } else {
-                        SkeletonBlock(width: 200, height: 20)
+                        SkeletonTextBar(fraction: 0.72, height: 20)
                     }
                 }
             }
@@ -821,7 +821,7 @@ public struct FundsView: View {
                     } else if let error = viewModel.allowanceError {
                         FundsErrorBox(error)
                     } else {
-                        SkeletonBlock(width: 200, height: 20)
+                        SkeletonTextBar(fraction: 0.72, height: 20)
                     }
                 }
             }
@@ -833,7 +833,7 @@ public struct FundsView: View {
                     } else if let error = viewModel.debtError {
                         FundsErrorBox(error)
                     } else {
-                        SkeletonBlock(width: 200, height: 20)
+                        SkeletonTextBar(fraction: 0.72, height: 20)
                     }
                     if let summary = viewModel.fundSummary {
                         FundsBreakdownRow("Available in \(FundSectionID.fund.displayName(customNames: appState.fundNames))", value: MoneyFormat.formatCents(summary.availableCents), isNegative: summary.availableCents < 0)
@@ -845,7 +845,7 @@ public struct FundsView: View {
                         // old bare `if let` left the strip one row
                         // short until the fund summary landed, so
                         // the form below it jumped down a row.
-                        SkeletonBlock(width: 200, height: 20)
+                        SkeletonTextBar(fraction: 0.72, height: 20)
                     }
                 }
             }
@@ -857,7 +857,7 @@ public struct FundsView: View {
                     } else if let error = viewModel.debtError {
                         FundsErrorBox(error)
                     } else {
-                        SkeletonBlock(width: 200, height: 20)
+                        SkeletonTextBar(fraction: 0.72, height: 20)
                     }
                 }
             }
@@ -869,14 +869,14 @@ public struct FundsView: View {
                     } else if let error = viewModel.debtError {
                         FundsErrorBox(error)
                     } else {
-                        SkeletonBlock(width: 200, height: 20)
+                        SkeletonTextBar(fraction: 0.72, height: 20)
                     }
                     if let available = viewModel.debtWeek?.availableCents {
                         FundsBreakdownRow("This Week's Allowance", value: MoneyFormat.formatCents(available), isNegative: available < 0)
                     } else if let error = viewModel.debtError {
                         FundsErrorBox(error)
                     } else {
-                        SkeletonBlock(width: 200, height: 20)
+                        SkeletonTextBar(fraction: 0.72, height: 20)
                     }
                 }
             }
@@ -889,14 +889,14 @@ public struct FundsView: View {
                     } else if let error = viewModel.fundError {
                         FundsErrorBox(error)
                     } else {
-                        SkeletonBlock(width: 200, height: 20)
+                        SkeletonTextBar(fraction: 0.72, height: 20)
                     }
                     if let available = viewModel.debtWeek?.availableCents {
                         FundsBreakdownRow("This Week's Allowance", value: MoneyFormat.formatCents(available), isNegative: available < 0)
                     } else if let error = viewModel.debtError {
                         FundsErrorBox(error)
                     } else {
-                        SkeletonBlock(width: 200, height: 20)
+                        SkeletonTextBar(fraction: 0.72, height: 20)
                     }
                 }
             }
@@ -2851,17 +2851,17 @@ public struct SavingsSection: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(0..<4, id: \.self) { _ in
                 HStack {
-                    SkeletonBlock(width: 130, height: 16)
+                    SkeletonTextBar(fraction: 0.52, height: 18)
                     Spacer()
-                    SkeletonBlock(width: 80, height: 16)
+                    SkeletonBlock(width: 88, height: 18)
                 }
             }
             Divider()
             ForEach(0..<2, id: \.self) { _ in
                 HStack(spacing: 4) {
-                    SkeletonBlock(width: 120, height: 16)
+                    SkeletonTextBar(fraction: 0.48, height: 18)
                     Spacer()
-                    SkeletonBlock(width: 80, height: 16)
+                    SkeletonBlock(width: 88, height: 18)
                 }
                 .padding(.vertical, 4)
             }
@@ -4769,8 +4769,8 @@ public struct WeeklyBudgetCalculatorContent: View {
     private var suggestionSkeleton: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                SkeletonBlock(width: 140, height: 26)
-                SkeletonBlock(width: 140, height: 26)
+                SkeletonBlock(width: nil, height: 28)
+                SkeletonBlock(width: nil, height: 28)
                 Spacer(minLength: 4)
                 SkeletonBlock(width: 24, height: 24)
             }
@@ -4805,19 +4805,19 @@ public struct WeeklyBudgetCalculatorContent: View {
             // apart, matching the loaded card's spacing.
             SettingsCard(title: nil) {
                 VStack(alignment: .leading, spacing: 12) {
-                    SkeletonBlock(width: 200, height: 22)
-                    SkeletonBlock(width: 120, height: 22)
+                    SkeletonTextBar(fraction: 0.62, height: 22)
+                    SkeletonTextBar(fraction: 0.42, height: 22)
                     SkeletonBlock(height: 52)
                 }
             }
             Divider()
             SettingsCard(title: nil) {
                 VStack(alignment: .leading, spacing: 12) {
-                    SkeletonBlock(width: 160, height: 22)
+                    SkeletonTextBar(fraction: 0.54, height: 22)
                     ForEach(0..<calculatorIncomeSkeletonRows, id: \.self) { _ in
                         SkeletonBlock(height: 20)
                     }
-                    SkeletonBlock(width: 140, height: 22)
+                    SkeletonTextBar(fraction: 0.48, height: 22)
                     // Owner, Nov 26, 2026: the Monthly Total sits
                     // above the button — the skeleton mirrors the
                     // loaded order (rows → total → button).
@@ -4826,11 +4826,11 @@ public struct WeeklyBudgetCalculatorContent: View {
             }
             SettingsCard(title: nil) {
                 VStack(alignment: .leading, spacing: 12) {
-                    SkeletonBlock(width: 180, height: 22)
+                    SkeletonTextBar(fraction: 0.58, height: 22)
                     ForEach(0..<calculatorChargesSkeletonRows, id: \.self) { _ in
                         SkeletonBlock(height: 20)
                     }
-                    SkeletonBlock(width: 140, height: 22)
+                    SkeletonTextBar(fraction: 0.48, height: 22)
                     // Owner, Nov 26, 2026: same order as the loaded
                     // card (rows → total → the two buttons).
                     SkeletonBlock(height: 52)
@@ -4839,13 +4839,13 @@ public struct WeeklyBudgetCalculatorContent: View {
             }
             Divider()
             VStack(alignment: .leading, spacing: 12) {
-                SkeletonBlock(width: 160, height: 22)
+                SkeletonTextBar(fraction: 0.54, height: 22)
                 SkeletonBlock(height: 52)
                 SkeletonBlock(height: 48)
             }
             Divider()
             VStack(alignment: .leading, spacing: 12) {
-                SkeletonBlock(width: 140, height: 22)
+                SkeletonTextBar(fraction: 0.48, height: 22)
                 SkeletonBlock(height: 48)
             }
         }
