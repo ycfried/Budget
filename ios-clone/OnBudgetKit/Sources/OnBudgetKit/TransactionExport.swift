@@ -410,7 +410,7 @@ public enum TransactionExport {
     /// cached. The package parts are stored uncompressed in the
     /// zip, which every reader (Excel, Google Sheets, Numbers)
     /// accepts.
-    public static func xlsxData(transactions: [Transaction], fundNames: [String: String] = [], rules: [MerchantRule] = [], aliases: [MerchantAlias] = []) -> Data {
+    public static func xlsxData(transactions: [Transaction], fundNames: [String: String] = [:], rules: [MerchantRule] = [], aliases: [MerchantAlias] = []) -> Data {
         let headers = ["Date", "Merchant", "Amount", "Kind", "Source", "Fund", "Card"]
         let rows: [[String]] = transactions.map { transaction in
             [
