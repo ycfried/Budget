@@ -1010,7 +1010,7 @@ public struct SpendingAllowanceSection: View {
         .alert(TitleCase.apply(to: "Set Aside for \(viewModel.fundName)"), isPresented: $showingSetAsideInfo) {
             Button("OK") {}
         } message: {
-            Text("This amount comes off your weekly allowance each week and goes to \(viewModel.fundName). Set it here or in the Calculator — it is the same amount. Turn it off to pause it — the amount stays saved. A change takes effect from next week; this week's amount stays as it is.")
+            Text("This comes off your weekly allowance and goes to \(viewModel.fundName). It's the same amount here and in the Calculator. Turn it off to pause it (the amount stays saved); changes start next week.")
         }
     }
 
