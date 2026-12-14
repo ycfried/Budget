@@ -111,20 +111,54 @@ final class TransactionExportTests: XCTestCase {
     // Build 65 (merchant names ALL CAPS, display-only): the
     // export merchant name is uppercased, matching the app list
     // — the expectations below read ALL CAPS, not Title Case.
-    func testMerchantUppercasesAndTransferTitlesDeriveDirection() {
+    // Owner, Dec 14, 2026: transfers export under the name the
+    // list shows, never a derived "TRANSFER FROM" — a PDF of six
+    // Avraham Zelles read "TRANSFER FROM" on every row.
+    func testMerchantUppercasesAndTransfersShowListName() {
         XCTAssertEqual(TransactionExport.merchantDisplay(for: txn(merchant: "TRADER JOES")), "TRADER JOES")
         XCTAssertEqual(
             TransactionExport.merchantDisplay(for: txn(merchant: "INTERNAL TRANSFER CREDIT: SAVINGS -5939", amount: -9000, kind: .transfer)),
-            "TRANSFER FROM ••5939"
+            "INTERNAL TRANSFER CREDIT: SAVINGS -5939"
         )
         XCTAssertEqual(
             TransactionExport.merchantDisplay(for: txn(merchant: "TRANSFER TO SAVINGS", amount: 10_000, kind: .transfer)),
-            "TRANSFER TO"
+            "TRANSFER TO SAVINGS"
         )
         XCTAssertEqual(
             TransactionExport.merchantDisplay(for: txn(merchant: "TRANSFER", amount: 0, kind: .transfer)),
             "TRANSFER"
         )
+    }
+
+    private func rule(pattern: String, matchType: String, display: String) -> MerchantRule {
+        let json = """
+        {"id": "\(UUID().uuidString)", "household_id": "\(UUID().uuidString)",
+         "pattern_text": "\(pattern)", "match_type": "\(matchType)",
+         "display_name": "\(display)", "fixed_kind": null,
+         "created_at": null, "source_merchant": null}
+        """.data(using: .utf8)!
+        return try! JSONDecoder().decode(MerchantRule.self, from: json)
+    }
+
+    /// Owner, Dec 14, 2026: a rule-renamed Zelle transfer exports
+    /// as the person ("AVRAHAM FRIEDMAN") in the PDF statement
+    /// data and the CSV — the way Transactions shows it — never
+    /// "TRANSFER FROM" and never the raw bank merchant.
+    func testRenamedTransferExportsDisplayNameInPDFAndCSV() {
+        let rules = [rule(pattern: "ZELLE PAYMENT FROM AVRAHAM", matchType: "includes", display: "Avraham Friedman")]
+        let zelle = txn(merchant: "ZELLE PAYMENT FROM AVRAHAM FRIEDMAN", amount: -100_000, suffix: "1636", kind: .transfer)
+        XCTAssertEqual(TransactionExport.merchantDisplay(for: zelle, rules: rules), "AVRAHAM FRIEDMAN")
+
+        let statement = TransactionExport.pdfStatement(transactions: [zelle], householdName: "Household", rules: rules)
+        XCTAssertEqual(statement.rows.first?.merchant, "AVRAHAM FRIEDMAN")
+
+        let csv = TransactionExport.csvString(transactions: [zelle], rules: rules)
+        XCTAssertTrue(csv.contains(",AVRAHAM FRIEDMAN,1000.00,Transfer,"), csv)
+        XCTAssertFalse(csv.contains("TRANSFER FROM"))
+
+        // Unrenamed merchant exports as shown (stored, uppercased).
+        let plain = txn(merchant: "WALMART", amount: 1234)
+        XCTAssertEqual(TransactionExport.merchantDisplay(for: plain, rules: rules), "WALMART")
     }
 
     func testCardDisplayUsesCashForNoCard() {

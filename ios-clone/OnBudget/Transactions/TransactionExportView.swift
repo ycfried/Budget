@@ -187,6 +187,7 @@ public struct TransactionExportView: View {
                         filterSection
                         formatSection
                         statusSection
+                        previewSection
                     }
                     .padding()
                 }
@@ -555,6 +556,123 @@ public struct TransactionExportView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 .accessibilityIdentifier("export.count")
         }
+    }
+
+    /// Preview list (owner, Dec 14, 2026 — "What's all this
+    /// empty space about?"): the matching transactions
+    /// themselves fill the sheet under the count line, so the
+    /// space earns its place and the user confirms exactly what
+    /// the file will contain before generating. The rows are
+    /// already loaded (`rowsForScope` — the same array the
+    /// count, preview, and file are built from), so the list
+    /// updates live with every Filter By pick at no extra cost.
+    /// Many matches scroll inside the sheet's ScrollView with
+    /// the action buttons pinned below; zero matches and the
+    /// loading state get a card of the same shape, never a void.
+    @ViewBuilder
+    private var previewSection: some View {
+        if fetchError == nil {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Preview")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                if allRows == nil {
+                    // Loading: skeleton rows in the preview card's
+                    // shape — thick, full-width bars mirroring a
+                    // merchant line + amount, shimmering.
+                    VStack(spacing: 0) {
+                        ForEach(0..<6, id: \.self) { index in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    SkeletonTextBar(fraction: 0.62, height: 16)
+                                    SkeletonTextBar(fraction: 0.34, height: 13)
+                                }
+                                Spacer()
+                                SkeletonBlock(width: 72, height: 16)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            if index < 5 { Divider().padding(.leading, 14) }
+                        }
+                    }
+                    .background(DesignTokens.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(DesignTokens.border, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityLabel("Loading transactions")
+                } else if rowsForScope.isEmpty {
+                    // Zero matches: one plain line in a card, not
+                    // a black void (the status line above already
+                    // explains; this keeps the sheet's shape).
+                    Text("Nothing to preview yet.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                        .frame(maxWidth: .infinity, minHeight: 120)
+                        .background(DesignTokens.surface)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(DesignTokens.border, lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .accessibilityIdentifier("export.preview.empty")
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(rowsForScope.enumerated()), id: \.element.id) { index, transaction in
+                            previewRow(transaction)
+                            if index < rowsForScope.count - 1 {
+                                Divider().padding(.leading, 14)
+                            }
+                        }
+                    }
+                    .background(DesignTokens.surface)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(DesignTokens.border, lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityIdentifier("export.preview.list")
+                }
+            }
+        }
+    }
+
+    /// One preview row: display merchant (aliases applied, ALL
+    /// CAPS as everywhere), day + card under it, amount in the
+    /// shared kind colour rule — the same rendering language as
+    /// the Transactions list, minus the icon and chevron (this
+    /// is a confirmation list, not a tappable one).
+    private func previewRow(_ transaction: Transaction) -> some View {
+        let amount = TransactionFormatting.amountDisplay(for: transaction)
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                // The list's own title helper, so the preview
+                // reads exactly as Transactions does — display
+                // name for every kind, transfers included
+                // (owner, Dec 14, 2026).
+                Text(TransactionFormatting.rowTitle(
+                    for: transaction,
+                    rules: viewModel.merchantRules,
+                    aliases: viewModel.merchantAliases
+                ))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                    .lineLimit(1)
+                Text("\(TransactionFormatting.displayDay(transaction.date)) · \(transaction.cardSuffix)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Text(amount.text)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(amount.color)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Fetch + generate

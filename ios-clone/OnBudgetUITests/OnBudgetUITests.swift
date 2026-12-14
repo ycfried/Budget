@@ -463,6 +463,14 @@ final class OnBudgetUITests: XCTestCase {
             app.staticTexts["export.count"].waitForExistence(timeout: 60),
             "Export popup did not show a transaction count after fetching the history"
         )
+        // Dec 14, 2026 (owner: "What's all this empty space
+        // about?"): the matching transactions preview-list fills
+        // the sheet under the count — it must be there whenever
+        // the count is.
+        XCTAssertTrue(
+            app.otherElements["export.preview.list"].waitForExistence(timeout: 15),
+            "Export popup did not show the matching-transactions preview list"
+        )
         attachScreenshot(named: "09-export-popup")
 
         // -- Filter picker (build 61) -------------------------------

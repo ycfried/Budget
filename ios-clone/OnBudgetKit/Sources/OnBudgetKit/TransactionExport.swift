@@ -285,40 +285,18 @@ public enum TransactionExport {
         return fallback
     }
 
-    /// The row's merchant as shown: ALL CAPS, except transfers,
-    /// which read "TRANSFER FROM ••5939" / "TRANSFER TO ••5939"
-    /// (direction from the signed amount, other account from the
-    /// bank description — mirrors `TransactionFormatting.
-    /// transferTitle`, app target; the parsing is restated here so
-    /// the kit stays self-contained).
-    /// Build 65 (merchant names ALL CAPS, display-only): the
-    /// export merchant name is uppercased, matching the app list
-    /// (`TransactionFormatting.displayMerchant`). Stored data,
-    /// dedupe, and search are untouched.
-    /// Alias tier (owner, Dec 2, 2026): like the list, a merged
-    /// bank row reads under its rule's display name through a
-    /// confirmed alias — the non-transfer branch resolves through
-    /// `MerchantDisplayName` with the household's rules + aliases
-    /// (both default to empty, so callers without them behave
-    /// exactly as before). Transfers keep the direction rendering
-    /// below, never a merchant name.
+    /// The row's merchant exactly as the Transactions list shows
+    /// it (owner, Dec 14, 2026 — a PDF of six Avraham Zelles read
+    /// "TRANSFER FROM" on every row): the resolved display name
+    /// through the household's rules + aliases, ALL CAPS, for
+    /// EVERY kind — transfers included. A rule-renamed person
+    /// exports under the name the owner set ("AVRAHAM FRIEDMAN"),
+    /// never the raw bank merchant and never a derived
+    /// "Transfer from" title (that rendering is detail-panel
+    /// only in the app, build 50). With no rule or alias the
+    /// stored merchant is shown uppercased, as the list shows it.
     public static func merchantDisplay(for transaction: Transaction, rules: [MerchantRule] = [], aliases: [MerchantAlias] = []) -> String {
-        guard transaction.kind == .transfer else {
-            return MerchantDisplayName.displayName(for: transaction.merchant, rules: rules, aliases: aliases, cardSuffix: transaction.cardSuffix).uppercased()
-        }
-        let direction: String?
-        if transaction.amountCents < 0 {
-            direction = "from"
-        } else if transaction.amountCents > 0 {
-            direction = "to"
-        } else {
-            direction = nil
-        }
-        guard let direction else { return "TRANSFER" }
-        if let last4 = otherAccountLast4(for: transaction) {
-            return TitleCase.apply(to: "Transfer \(direction) ••\(last4)").uppercased()
-        }
-        return TitleCase.apply(to: "Transfer \(direction)").uppercased()
+        MerchantDisplayName.displayName(for: transaction.merchant, rules: rules, aliases: aliases, cardSuffix: transaction.cardSuffix).uppercased()
     }
 
     /// The OTHER account's last 4 digits from the bank's merchant
