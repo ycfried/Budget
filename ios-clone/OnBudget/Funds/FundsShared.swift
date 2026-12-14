@@ -1203,7 +1203,8 @@ public struct FundsExpandableCard<Expanded: View>: View {
     /// The amount's colour. Nil keeps the theme's number colour
     /// (the default for every fund). Dec 9, 2026 (event fund
     /// overspend): an over-cap fund passes the standard error
-    /// red here, so the face amount reads "Over by $X" in red.
+    /// red here, so the face amount is the plain negative
+    /// number in red (owner, Dec 14, 2026 — no "over by").
     public let amountColor: Color?
     public let isExpanded: Bool
     /// When true the face text is a loading/error status, not an

@@ -3220,8 +3220,9 @@ private struct HomeCardSkeletonBody: View {
     /// is still reachable from the Funds tab.
     /// Dec 9, 2026 (owner — the Chanuka card hid a $104.08
     /// overspend): when the fund is over its cap the headline
-    /// reads "Over by $X" in the standard error red (never
-    /// "$0.00 left"), and the progress bar turns red too — the
+    /// is the plain negative number in the standard error red
+    /// (never "$0.00 left"; owner, Dec 14, 2026 — minus sign,
+    /// no "over by"), and the progress bar turns red too — the
     /// bar is full either way (the fraction is clamped at 1),
     /// so the colour is what says the fund is over.
     private func eventFundCard(_ fund: EventFund) -> some View {

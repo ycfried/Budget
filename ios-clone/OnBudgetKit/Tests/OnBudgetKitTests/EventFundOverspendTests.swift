@@ -60,10 +60,21 @@ final class EventFundOverspendTests: XCTestCase {
 
     func testCardHeadlineOverCapStatesOverspend() {
         // The owner's live figures: $500 cap, $604.08 spent.
+        // Owner, Dec 14, 2026: just the number in red with a
+        // minus sign, not an "over by".
         let headline = fund().cardHeadline(spent: 60408)
-        XCTAssertEqual(headline.amountText, "Over by $104.08")
+        XCTAssertEqual(headline.amountText, "-$104.08")
         XCTAssertEqual(headline.suffix, "of $500.00")
         XCTAssertTrue(headline.isOver)
+    }
+
+    func testCardHeadlineOverCapNegativeFormatting() {
+        // One cent over is already a negative number, and a
+        // large overspend keeps thousands separators after the
+        // minus sign — same MoneyFormat spelling as every other
+        // negative amount in the app.
+        XCTAssertEqual(fund().cardHeadline(spent: 50001).amountText, "-$0.01")
+        XCTAssertEqual(fund().cardHeadline(spent: 50000 + 123456).amountText, "-$1,234.56")
     }
 
     // MARK: - Over-cap banner wording
