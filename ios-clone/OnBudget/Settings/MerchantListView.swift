@@ -67,9 +67,15 @@ final class MerchantListViewModel: ObservableObject {
                 guard entry.p2pMethod != nil else { return false }
             }
             guard !query.isEmpty else { return true }
-            let squashQuery = MerchantDisplayName.squash(query)
-            return MerchantDisplayName.squash(entry.displayName).contains(squashQuery)
-                || MerchantDisplayName.squash(entry.bankName).contains(squashQuery)
+            // Same matcher as Transactions search (owner,
+            // Dec 14, 2026): every query word must match, in
+            // any order — over the squashed names, so
+            // "7eleven" still finds "7-ELEVEN".
+            let fields = [MerchantDisplayName.squash(entry.displayName),
+                          MerchantDisplayName.squash(entry.bankName)]
+            return SearchMatch.tokens(query).allSatisfy { word in
+                SearchMatch.matches(query: MerchantDisplayName.squash(word), fields: fields)
+            }
         }
     }
 

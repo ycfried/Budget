@@ -2411,10 +2411,10 @@ private struct IconPickerSheet: View {
     @State private var query = ""
 
     private var icons: [(keyword: String, domain: String, isBank: Bool)] {
-        let squashQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let all = TransactionIconLookup.knownIcons
-        guard !squashQuery.isEmpty else { return all }
-        return all.filter { $0.keyword.contains(squashQuery) || $0.domain.contains(squashQuery) }
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return all }
+        // Shared SearchMatch rules (owner, Dec 14, 2026).
+        return all.filter { SearchMatch.matches(query: query, fields: [$0.keyword, $0.domain]) }
     }
 
     var body: some View {

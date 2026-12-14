@@ -345,12 +345,14 @@ public struct TransactionRowView: View {
                             // Date + card sit at the row's trailing edge —
                             // a fixed column that never moves with the
                             // badge widths (owner, Nov 11, 2026).
-                            // Dec 3, 2026 — T-14: the date line
-                            // highlights a search match too, like the
-                            // merchant and the amount above it — a
-                            // search for "Nov", "22" or a card suffix
-                            // used to match the row with no visible
-                            // highlight anywhere on it.
+                            // Owner, Dec 14, 2026: the date label
+                            // ("Today", "Dec 4") is NEVER a search
+                            // match and NEVER highlighted — it is
+                            // plain text, outside the highlight
+                            // path entirely. Only the card suffix
+                            // beside it can light up, and only
+                            // when a query word actually matches
+                            // the suffix digits.
                             // Dec 3, 2026 — T-21: the badges above have
                             // no truncation guard beyond the fund
                             // label's `lineLimit(1)` — a long fund name
@@ -359,10 +361,13 @@ public struct TransactionRowView: View {
                             // (`layoutPriority`) and the badges give:
                             // the fund label truncates first, the short
                             // badges never wrap.
-                            TransactionFormatting.highlightedSearchText(
-                                "\(TransactionFormatting.displayDay(transaction.date)) · \(TransactionFormatting.cardLabel(for: transaction))",
-                                query: searchQuery
-                            )
+                            (Text("\(TransactionFormatting.displayDay(transaction.date)) · ")
+                                + TransactionFormatting.highlightedSearchText(
+                                    TransactionFormatting.cardLabel(for: transaction),
+                                    query: SearchMatch.tokens(searchQuery)
+                                        .filter { transaction.cardSuffix.contains($0) }
+                                        .joined(separator: " ")
+                                ))
                                 .font(.system(size: 13))
                                 .foregroundStyle(DesignTokens.muted)
                                 .lineLimit(1)

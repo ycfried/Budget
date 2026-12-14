@@ -1254,12 +1254,12 @@ public struct TransactionsView: View {
         // never greyed out (PrimaryButtonStyle has no disabled
         // treatment), so it reads as busy, not dead.
         if viewModel.showsLoadMore, reviewReady {
-            Button(viewModel.isLoadingMore ? "Loading…" : "Load More") {
+            Button(viewModel.isLoadingMore || viewModel.isSearchingAllHistory ? "Loading…" : "Load More") {
                 Task { await viewModel.loadMore() }
             }
             .buttonStyle(PrimaryButtonStyle())
-            .disabled(viewModel.isLoadingMore)
-            .accessibilityLabel(viewModel.isLoadingMore ? "Loading more transactions" : "Load more transactions")
+            .disabled(viewModel.isLoadingMore || viewModel.isSearchingAllHistory)
+            .accessibilityLabel(viewModel.isLoadingMore || viewModel.isSearchingAllHistory ? "Loading more transactions" : "Load more transactions")
         }
     }
 }

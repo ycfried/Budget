@@ -845,7 +845,8 @@ public struct ExpenseTagPickerSheet: View {
     }
 
     /// The candidates after the merchant search (build 78):
-    /// case-insensitive contains on the merchant name. An
+    /// the shared SearchMatch rules on the merchant name
+    /// (every word must match, any order). An
     /// empty search shows the full list. Reads the cached list —
     /// empty until the first computation lands, so the sheet
     /// shows skeletons (never a premature "No charges") while
@@ -854,7 +855,7 @@ public struct ExpenseTagPickerSheet: View {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidates = cachedCandidates ?? []
         guard !query.isEmpty else { return candidates }
-        return candidates.filter { $0.merchant.localizedCaseInsensitiveContains(query) }
+        return candidates.filter { SearchMatch.matches(query: query, fields: [$0.merchant]) }
     }
 
     /// The rows actually shown (build 78): the first
