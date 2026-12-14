@@ -469,6 +469,18 @@ public struct FundsView: View {
         .onChange(of: appState.tour.stepIndex) { _, _ in
             scrollTourAnchorIntoViewAfterSettle(proxy, tour: appState.tour, tab: .funds)
         }
+        // Ended fund's Home banner tap (owner, Dec 14, 2026):
+        // land here with Previous Funds expanded and that fund
+        // open, scrolled into view. Consumed on appear, on the
+        // handoff arriving, and when the funds finish loading
+        // (the banner can be tapped before Funds first loads).
+        .onAppear { consumePendingPreviousFund(proxy) }
+        .onChange(of: appState.pendingPreviousFundId) { _, _ in
+            consumePendingPreviousFund(proxy)
+        }
+        .onChange(of: viewModel.previousEventFunds.count) { _, _ in
+            consumePendingPreviousFund(proxy)
+        }
         // The tour's Calculator sheet (Nov 26, 2026 — the tour
         // walks THROUGH the Calculator): `appState.tourSheet`
         // drives `showCalculator`, but ONLY while the tour is
@@ -1060,7 +1072,27 @@ public struct FundsView: View {
             if showPreviousFunds {
                 ForEach(viewModel.previousEventFunds) { fund in
                     eventFundCard(fund, isPrevious: true)
+                        .id(fund.id)
                 }
+            }
+        }
+    }
+
+    /// Consume the ended-fund banner handoff (owner, Dec 14,
+    /// 2026): expand Previous Funds, open that fund, scroll it
+    /// into view. Waits until the fund is actually in the
+    /// previous list (Funds may not have loaded yet when the
+    /// banner is tapped); the handoff stays pending until then.
+    private func consumePendingPreviousFund(_ proxy: ScrollViewProxy) {
+        guard let id = appState.pendingPreviousFundId,
+              viewModel.previousEventFunds.contains(where: { $0.id == id }) else { return }
+        appState.pendingPreviousFundId = nil
+        showPreviousFunds = true
+        expandedEventFundId = id
+        // Let the section expand and lay out before scrolling.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                proxy.scrollTo(id, anchor: .top)
             }
         }
     }

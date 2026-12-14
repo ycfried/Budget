@@ -161,6 +161,15 @@ public final class HomeViewModel: ObservableObject {
     /// never renders in the event-fund list — it has its own card
     /// (see `savingsSpentCents`).
     @Published public var activeEventFunds: [EventFund] = []
+    /// Funds that may carry the over-cap banner (owner, Dec 14,
+    /// 2026): the active funds, plus funds whose time is up
+    /// within the last week — their cards leave Home the day
+    /// after the end date, but the popup may stay for a week
+    /// (`EventFund.isOverCapBannerEligible`). Active first, in
+    /// card order, then recently ended, most recent first.
+    /// Spent figures for all of them live in
+    /// `eventFundSpentCents`.
+    @Published public var overCapBannerEventFunds: [EventFund] = []
     @Published public var eventFundSpentCents: [UUID: Int] = [:]
     /// What the Savings fund has spent (owner, Dec 1, 2026 —
     /// Savings is a spending fund): its tagged charges minus
@@ -262,15 +271,18 @@ public final class HomeViewModel: ObservableObject {
         }
     }
 
-    /// The first visible active event fund that is over its cap
-    /// and whose banner should show (first in card order, so at
-    /// most one banner is on Home — like the late-charge banner,
-    /// which shows only the newest notice). Nil when no fund is
-    /// over, or every over fund is dismissed at its current
-    /// overage. The same visibility filter as the Home cards, so
-    /// a fund hidden from Home never banners there.
+    /// The first banner-eligible event fund that is over its cap
+    /// and whose banner should show (active funds first in card
+    /// order, then recently ended — owner, Dec 14, 2026: the
+    /// popup may stay a week after the fund's time is up, even
+    /// though its card is gone). At most one banner is on Home,
+    /// like the late-charge banner. Nil when no fund is over,
+    /// or every over fund is dismissed at its current overage.
+    /// The same visibility filter as the Home cards, so a fund
+    /// hidden from Home never banners there.
     public var overCapBannerFund: (fund: EventFund, spent: Int, overspend: Int)? {
-        let visible = activeEventFunds.filter { fund in
+        let candidates = overCapBannerEventFunds.isEmpty ? activeEventFunds : overCapBannerEventFunds
+        let visible = candidates.filter { fund in
             !FundHomeVisibility.isEventFundHidden(fundId: fund.id, hiddenMap: appState.fundHidden)
         }
         let dismissed = overCapBannerDismissed
@@ -299,14 +311,18 @@ public final class HomeViewModel: ObservableObject {
     }
 
     /// Drop dismissals for funds that are no longer over their
-    /// cap (or no longer active): a fund back under its cap
-    /// clears its dismissal, so the next over always alerts
-    /// again instead of staying silenced by an old dismissal.
-    /// Runs on every event-funds refresh, next to the load.
+    /// cap (or no longer banner-eligible): a fund back under
+    /// its cap clears its dismissal, so the next over always
+    /// alerts again instead of staying silenced by an old
+    /// dismissal. A fund that merely ended keeps its dismissal
+    /// while its banner window runs (owner, Dec 14, 2026) —
+    /// ending must never resurrect a dismissed popup. Runs on
+    /// every event-funds refresh, next to the load.
     private func pruneOverCapBannerDismissals() {
         var dismissed = overCapBannerDismissed
+        let candidates = overCapBannerEventFunds.isEmpty ? activeEventFunds : overCapBannerEventFunds
         let stale = dismissed.keys.filter { id in
-            guard let fund = activeEventFunds.first(where: { $0.id == id }) else { return true }
+            guard let fund = candidates.first(where: { $0.id == id }) else { return true }
             return fund.overspendCents(spent: eventFundSpentCents[id] ?? 0) == 0
         }
         guard !stale.isEmpty else { return }
@@ -735,12 +751,20 @@ public final class HomeViewModel: ObservableObject {
         // Owner, Dec 1, 2026 (Savings is a spending fund): the
         // Savings row is fetched the same way for its Spent figure,
         // but it never joins the active list — it has its own card.
-        let eventFundsTask = Task<(pairs: [(fund: EventFund, spentCents: Int)], allFunds: [EventFund], savingsSpentCents: Int), Error> {
+        let eventFundsTask = Task<(pairs: [(fund: EventFund, spentCents: Int)], bannerPairs: [(fund: EventFund, spentCents: Int)], allFunds: [EventFund], savingsSpentCents: Int), Error> {
             let funds = try await client.postgrest.eventFunds(householdId: householdId)
             let today = TransactionFormatting.nyTodayString()
             let active = funds.filter { !$0.isSavings && $0.isActive(asOf: today) }
+            // Owner, Dec 14, 2026: the card leaves Home once the
+            // fund's time is up, but the over-cap popup may stay
+            // for a week — so recently ended funds still load
+            // their spent figure for the banner, active first.
+            let recentlyEnded = funds
+                .filter { !$0.isActive(asOf: today) && $0.isOverCapBannerEligible(asOf: today) }
+                .sorted { ($0.endsOn ?? "") > ($1.endsOn ?? "") }
+            let bannerFunds = active + recentlyEnded
             let savings = funds.first(where: \.isSavings)
-            guard !active.isEmpty || savings != nil else { return (pairs: [], allFunds: funds, savingsSpentCents: 0) }
+            guard !bannerFunds.isEmpty || savings != nil else { return (pairs: [], bannerPairs: [], allFunds: funds, savingsSpentCents: 0) }
             let refunds = try await client.postgrest.refundRows(householdId: householdId)
             // Build 140 (Home slow load): each fund's tagged rows
             // were fetched SEQUENTIALLY — one round trip per fund,
@@ -749,7 +773,7 @@ public final class HomeViewModel: ObservableObject {
             // result is re-assembled in fund order.
             var spentById: [UUID: Int] = [:]
             try await withThrowingTaskGroup(of: (UUID, Int).self) { group in
-                for fund in active {
+                for fund in bannerFunds {
                     group.addTask {
                         let tagged = try await self.client.postgrest.eventFundTransactions(fundId: fund.id)
                         return (fund.id, EventFund.spentCents(transactions: tagged + refunds, fundId: fund.id))
@@ -766,7 +790,8 @@ public final class HomeViewModel: ObservableObject {
                 }
             }
             let pairs = active.map { (fund: $0, spentCents: spentById[$0.id] ?? 0) }
-            return (pairs: pairs, allFunds: funds, savingsSpentCents: savings.map { spentById[$0.id] ?? 0 } ?? 0)
+            let bannerPairs = bannerFunds.map { (fund: $0, spentCents: spentById[$0.id] ?? 0) }
+            return (pairs: pairs, bannerPairs: bannerPairs, allFunds: funds, savingsSpentCents: savings.map { spentById[$0.id] ?? 0 } ?? 0)
         }
 
         // Collect every result FIRST, then assign all sections
@@ -1005,7 +1030,8 @@ public final class HomeViewModel: ObservableObject {
         // Dec 1, 2026).
         if let loaded = try? await eventFundsTask.value {
             activeEventFunds = loaded.pairs.map(\.fund)
-            eventFundSpentCents = Dictionary(uniqueKeysWithValues: loaded.pairs.map { ($0.fund.id, $0.spentCents) })
+            overCapBannerEventFunds = loaded.bannerPairs.map(\.fund)
+            eventFundSpentCents = Dictionary(uniqueKeysWithValues: loaded.bannerPairs.map { ($0.fund.id, $0.spentCents) })
             eventFundNamesById = Dictionary(uniqueKeysWithValues: loaded.allFunds.map { ($0.id, $0.name) })
             savingsSpentCents = loaded.savingsSpentCents
             // Remember how many VISIBLE active funds there are, so
@@ -4037,8 +4063,11 @@ private struct HomeCardSkeletonBody: View {
             // Dec 9, 2026 (owner — the Chanuka card hid a $104.08
             // overspend, and "there's no indication on it that
             // I'm in the negatives"): when an event fund is over
-            // its cap, Home says so out loud at the top, naming
-            // the fund and the overage. Error-red style (unlike
+            // its cap, Home says so out loud at the top — the
+            // fund name and the plain negative amount in red
+            // (owner, Dec 14, 2026: no "over by" wording). The
+            // popup may stay for a week after the fund's time is
+            // up, even though its card is gone. Error-red style (unlike
             // the late-charge banner's info blue): the fund IS in
             // the negatives. Tap opens the fund's transactions
             // (the same action as tapping its card); X dismisses
@@ -4055,7 +4084,15 @@ private struct HomeCardSkeletonBody: View {
             if let over = viewModel.overCapBannerFund {
                 HStack(alignment: .center, spacing: 8) {
                     Button {
-                        appState.showFundTransactions(.eventFund(id: over.fund.id, name: over.fund.name))
+                        // An ended fund's card is gone from Home;
+                        // its banner lands on Funds with Previous
+                        // Funds expanded and the fund open. An
+                        // active fund keeps the transactions tap.
+                        if over.fund.isPrevious(asOf: TransactionFormatting.nyTodayString()) {
+                            appState.openPreviousFund(id: over.fund.id)
+                        } else {
+                            appState.showFundTransactions(.eventFund(id: over.fund.id, name: over.fund.name))
+                        }
                     } label: {
                         HStack(alignment: .center, spacing: 8) {
                             VStack(alignment: .leading, spacing: 4) {
@@ -4077,7 +4114,7 @@ private struct HomeCardSkeletonBody: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(over.fund.overCapBannerTitle(spent: over.spent)). \(over.fund.overCapBannerDetail(spent: over.spent)). Tap to view the fund's transactions.")
+                    .accessibilityLabel("\(over.fund.overCapBannerTitle(spent: over.spent)). \(over.fund.overCapBannerDetail(spent: over.spent)). Tap to view the fund.")
                     Button {
                         viewModel.dismissOverCapBanner(fund: over.fund, overspend: over.overspend)
                     } label: {

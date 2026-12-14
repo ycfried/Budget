@@ -411,6 +411,12 @@ public final class AppViewModel: ObservableObject {
     /// so the tab switch does not clear it.
     @Published public var pendingFundFilter: FundTransactionsTarget?
 
+    /// Handoff from an ended fund's Home over-cap banner (owner,
+    /// Dec 14, 2026 — the popup may stay a week after the fund's
+    /// time is up): open Funds with Previous Funds expanded and
+    /// this fund open. Cleared by the Funds screen once consumed.
+    @Published public var pendingPreviousFundId: UUID?
+
     /// A "Show Transactions" tap from a sheet that must run AFTER
     /// the sheet is fully dismissed (owner, Nov 26, 2026 — the
     /// Tzedaka sheet lingered over the Transactions tab because
@@ -892,6 +898,16 @@ public final class AppViewModel: ObservableObject {
     /// Spending): expands that fund's card and selects Funds.
     public func openFund(_ section: FundSectionID) {
         expandedCard = section.expandedCard
+        suppressNextTabReset = true
+        selectedTab = .funds
+    }
+
+    /// Open the Funds tab on an ended fund (owner, Dec 14,
+    /// 2026): Previous Funds expanded, that fund open. The
+    /// Funds screen consumes `pendingPreviousFundId`.
+    public func openPreviousFund(id: UUID) {
+        pendingPreviousFundId = id
+        expandedCard = nil
         suppressNextTabReset = true
         selectedTab = .funds
     }
