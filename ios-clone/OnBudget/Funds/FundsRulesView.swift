@@ -144,22 +144,13 @@ public struct CharityRateSection: View {
             } else if isAdmin {
                 rateEditor
             } else {
-                HStack(spacing: 8) {
-                    FundsBreakdownRow(
-                        "Default \(charityName) Rate",
-                        value: "\(MoneyFormat.formatRateBp(defaultRateBp))%"
-                    )
-                    Button {
-                        showHowItWorks = true
-                    } label: {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(DesignTokens.primary)
-                            .hitArea44()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("How it works")
-                }
+                FundsBreakdownRow(
+                    "Default \(charityName) Rate",
+                    value: "\(MoneyFormat.formatRateBp(defaultRateBp))%",
+                    onInfo: { showHowItWorks = true },
+                    onInfoAccessibilityLabel: "How it works",
+                    onInfoGlyphSize: 17
+                )
                 FundsMuted("Only the admin can change the default rate.")
             }
         }
@@ -182,20 +173,12 @@ public struct CharityRateSection: View {
     /// itself is unchanged.
     private var rateEditor: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+            InfoFirstLabel(spacing: 8, glyphSize: 17,
+                           action: { showHowItWorks = true },
+                           accessibilityLabel: "How it works") {
                 Text("Default \(charityName) Rate")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
-                Button {
-                    showHowItWorks = true
-                } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("How it works")
             }
             HStack(spacing: 8) {
                 // Build 36 (owner, Nov 16, 2026): the editor controls
@@ -877,18 +860,12 @@ public struct SpendingAllowanceSection: View {
     /// above this amount sends a large purchase notification.
     private var thresholdEditor: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
+            InfoFirstLabel(glyphSize: 14,
+                           action: { showingThresholdInfo = true },
+                           accessibilityLabel: "About the large purchase threshold") {
                 Text("Large Purchase Threshold")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
-                Button(action: { showingThresholdInfo = true }) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About the large purchase threshold")
             }
             HStack(spacing: 10) {
                 DollarTextField(text: $thresholdText, placeholder: "0.00", maxWidth: .infinity, minHeight: 52)
@@ -945,18 +922,12 @@ public struct SpendingAllowanceSection: View {
     /// this is a smaller setting.
     private var setAsideEditor: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
+            InfoFirstLabel(glyphSize: 14,
+                           action: { showingSetAsideInfo = true },
+                           accessibilityLabel: "About the amount set aside") {
                 Text("Set Aside for \(viewModel.fundName)")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
-                Button(action: { showingSetAsideInfo = true }) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About the amount set aside")
             }
             // The on/off picker (owner, Dec 3, 2026 — set-aside
             // redesign, Model B): the same SquarishPicker pattern
@@ -1033,18 +1004,12 @@ public struct SpendingAllowanceSection: View {
 
     private var allowanceEditor: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
+            InfoFirstLabel(glyphSize: 14,
+                           action: { showingAllowanceInfo = true },
+                           accessibilityLabel: "About the weekly allowance") {
                 Text("Weekly Allowance")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
-                Button(action: { showingAllowanceInfo = true }) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About the weekly allowance")
             }
             HStack(spacing: 10) {
                 // Build 36 (owner, Nov 16, 2026): the allowance
@@ -1125,18 +1090,12 @@ public struct SpendingAllowanceSection: View {
             // label + status with no chevron and no tap.
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                    InfoFirstLabel(glyphSize: 14,
+                                   action: { showingTempInfo = true },
+                                   accessibilityLabel: "About the temporary allowance") {
                         Text("Temporary Allowance")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)
-                        Button(action: { showingTempInfo = true }) {
-                            Image(systemName: "info.circle")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(DesignTokens.primary)
-                                .hitArea44()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("About the temporary allowance")
                     }
                     Text(tempOverrideCents.map { MoneyFormat.formatCents($0) } ?? "Not set")
                         .font(.system(size: 15))

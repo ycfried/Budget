@@ -427,25 +427,75 @@ public extension View {
 /// The whole row is tappable too, so the icon's tap and the row's
 /// tap open the same thing; the icon signals it.
 public struct InfoGlyphButton: View {
+    /// The HIG-minimum tap target, carried in an overlay so it
+    /// never grows the row (see above).
+    public static let tapTargetSize: CGFloat = 44
+
     public let action: () -> Void
     public let accessibilityLabel: String
+    public let glyphSize: CGFloat
 
-    public init(action: @escaping () -> Void, accessibilityLabel: String) {
+    public init(action: @escaping () -> Void, accessibilityLabel: String, glyphSize: CGFloat = 16) {
         self.action = action
         self.accessibilityLabel = accessibilityLabel
+        self.glyphSize = glyphSize
     }
 
     public var body: some View {
         Image(systemName: "info.circle")
-            .font(.system(size: 16, weight: .semibold))
+            .font(.system(size: glyphSize, weight: .semibold))
             .foregroundStyle(DesignTokens.primary)
             .overlay {
                 Button(action: action) {
-                    Color.clear.frame(width: 44, height: 44)
+                    Color.clear.frame(width: Self.tapTargetSize, height: Self.tapTargetSize)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(accessibilityLabel)
             }
+    }
+}
+
+/// The two elements of a label + ⓘ pairing, in render order.
+public enum InfoLabelElement: Equatable {
+    case infoIcon
+    case label
+}
+
+/// A label with its ⓘ BEFORE the words (owner, Dec 14, 2026 —
+/// "Info icons should be before the words, not after.. that way
+/// it looks uniform.."). After the words, the icon's x position
+/// depended on each label's length, so a list of rows showed a
+/// ragged column of icons; before the words, every icon sits in
+/// one uniform column and every label starts at the same x. This
+/// is the one shared seam for label + ⓘ pairings cross-app, so
+/// the order can never drift between screens. The glyph is an
+/// InfoGlyphButton: blue, natural size, 44×44 tap target in an
+/// overlay, so the row stays one line of text tall.
+public struct InfoFirstLabel<Label: View>: View {
+    /// Render order, pinned by InfoIconPlacementTests.
+    public static var elementOrder: [InfoLabelElement] { [.infoIcon, .label] }
+
+    public let spacing: CGFloat
+    public let glyphSize: CGFloat
+    public let action: () -> Void
+    public let accessibilityLabel: String
+    public let label: Label
+
+    public init(spacing: CGFloat = 6, glyphSize: CGFloat = 16,
+                action: @escaping () -> Void, accessibilityLabel: String,
+                @ViewBuilder label: () -> Label) {
+        self.spacing = spacing
+        self.glyphSize = glyphSize
+        self.action = action
+        self.accessibilityLabel = accessibilityLabel
+        self.label = label()
+    }
+
+    public var body: some View {
+        HStack(alignment: .center, spacing: spacing) {
+            InfoGlyphButton(action: action, accessibilityLabel: accessibilityLabel, glyphSize: glyphSize)
+            label
+        }
     }
 }
 

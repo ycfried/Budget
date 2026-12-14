@@ -1243,14 +1243,15 @@ public struct FundsView: View {
                             let row = spendingBreakdownRows[index]
                             // Owner, Dec 9, 2026: every row carries
                             // the same ⓘ, and the whole row is
-                            // tappable — the icon signals it. The ⓘ
-                            // sits right after the label on the
-                            // left, not after the amount — the same
-                            // rule as the Weekly sheet. The ⓘ is an
-                            // InfoGlyphButton: its 44×44 tap area
-                            // lives in an overlay, so every row
-                            // stays one line of text tall and all
-                            // six rows are exactly the same height.
+                            // tappable — the icon signals it. Owner,
+                            // Dec 14, 2026: the ⓘ sits BEFORE the
+                            // label so the six icons form one
+                            // uniform column — the same rule as the
+                            // Weekly sheet, via FundsBreakdownRow's
+                            // onInfo. The 44×44 tap area lives in
+                            // an overlay, so every row stays one
+                            // line of text tall and all six rows
+                            // are exactly the same height.
                             FundsBreakdownRow(row.label, value: row.value, detail: row.detail, onInfo: {
                                 showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: viewModel.debtWeek)
                             })
@@ -1491,18 +1492,12 @@ public struct FundsView: View {
         /// together.
         private var setAsideEditor: some View {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 6) {
+                InfoFirstLabel(glyphSize: 14,
+                               action: { showingSetAsideInfo = true },
+                               accessibilityLabel: "About the weekly set-aside") {
                     Text("Weekly Set-Aside")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
-                    Button(action: { showingSetAsideInfo = true }) {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(DesignTokens.primary)
-                            .hitArea44()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("About the weekly set-aside")
                 }
                 SquarishPicker(
                     [(true, "On"), (false, "Off")],
@@ -2656,18 +2651,10 @@ public struct RemoveFromSavingsSheet: View {
                 // Build 43 (owner, Nov 17, 2026 — long explanations
                 // behind ⓘ): the live figures stay visible; the
                 // cap explanation lives behind the info icon.
-                HStack(spacing: 8) {
+                InfoFirstLabel(spacing: 8, glyphSize: 17,
+                               action: { showCapInfo = true },
+                               accessibilityLabel: "How the amount is taken") {
                     FundsMuted("Cap: \(MoneyFormat.formatCents(capCents)) · Spent: \(MoneyFormat.formatCents(spentCents)) · Remaining: \(MoneyFormat.formatCents(remainingCents)).")
-                    Button {
-                        showCapInfo = true
-                    } label: {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(DesignTokens.primary)
-                            .hitArea44()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("How the amount is taken")
                 }
             } else if viewModel.fundError == nil {
                 // Loading mandate (owner, Nov 26, 2026): the
@@ -4987,23 +4974,16 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// Calculator read — never a second, disconnected store.
     private var chargesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
+            // Build 68 (item 14): the "From your tagged
+            // expenses…" line lives behind this ⓘ now, not
+            // inline under the rows. ⓘ before the words
+            // (owner, Dec 14, 2026).
+            InfoFirstLabel(glyphSize: 17,
+                           action: { showChargesInfo = true },
+                           accessibilityLabel: "About recurring expenses") {
                 Text("Recurring Expenses")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
-                // Build 68 (item 14): the "From your tagged
-                // expenses…" line lives behind this ⓘ now, not
-                // inline under the rows.
-                Button {
-                    showChargesInfo = true
-                } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About recurring expenses")
             }
             // Owner, Dec 2, 2026 — FIX 6: one-time expenses don't
             // show here — this is the Recurring Expenses card. They
@@ -5285,25 +5265,23 @@ public struct WeeklyBudgetCalculatorContent: View {
         showInfo: Binding<Bool> = .constant(false)
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
+            // Owner, Nov 26, 2026: the ⓘ beside the header —
+            // same treatment as Recurring Expenses' ⓘ. Only
+            // when the caller passes an info message. ⓘ before
+            // the words (owner, Dec 14, 2026); without an info
+            // message the header is the bare title, unchanged.
+            if infoMessage != nil {
+                InfoFirstLabel(glyphSize: 17,
+                               action: { showInfo.wrappedValue = true },
+                               accessibilityLabel: "About \(title.lowercased())") {
+                    Text(TitleCase.apply(to: title))
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                }
+            } else {
                 Text(TitleCase.apply(to: title))
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
-                // Owner, Nov 26, 2026: the ⓘ beside the header —
-                // same treatment as Recurring Expenses' ⓘ. Only
-                // when the caller passes an info message.
-                if infoMessage != nil {
-                    Button {
-                        showInfo.wrappedValue = true
-                    } label: {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(DesignTokens.primary)
-                            .hitArea44()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("About \(title.lowercased())")
-                }
             }
             if items.isEmpty {
                 FundsMuted("Nothing added yet.")
@@ -5807,22 +5785,15 @@ public struct WeeklyBudgetCalculatorContent: View {
 
     private var lifestyleSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
+            // Owner, Nov 26, 2026: the ⓘ beside the header —
+            // same treatment as Recurring Expenses' ⓘ. ⓘ before
+            // the words (owner, Dec 14, 2026).
+            InfoFirstLabel(glyphSize: 17,
+                           action: { showLifestyleInfo = true },
+                           accessibilityLabel: "About spending style") {
                 Text("Spending Style")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
-                // Owner, Nov 26, 2026: the ⓘ beside the header —
-                // same treatment as Recurring Expenses' ⓘ.
-                Button {
-                    showLifestyleInfo = true
-                } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About spending style")
             }
             // Dec 9, 2026 (owner — "It should reflect what kind
             // of spender you are"): the stops are spender types

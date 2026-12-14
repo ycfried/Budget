@@ -488,15 +488,8 @@ public struct TransactionExportView: View {
             // Build 68 (item 14): the format sentence lives behind
             // a blue info icon now, not as inline text — the short
             // line beside it is all that stays visible.
-            HStack(spacing: 6) {
-                Button { showingFormatInfo = true } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About This Format")
+            InfoFirstLabel(action: { showingFormatInfo = true },
+                           accessibilityLabel: "About This Format") {
                 Text(format == .pdf ? "Preview it before sharing." : "Opens in any spreadsheet.")
                     .font(.system(size: 13))
                     .foregroundStyle(DesignTokens.muted)

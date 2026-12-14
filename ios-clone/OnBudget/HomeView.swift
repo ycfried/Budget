@@ -2437,23 +2437,16 @@ private struct HomeCardSkeletonBody: View {
             // hit-area frame top-aligned with the 14pt text, so the
             // 16pt icon (centred in the 44pt frame) sat ~14pt below
             // the text line, floating in the empty space under it.
-            // Centered (the sheet's Allowance-row ⓘ already uses
-            // the default .center alignment), the icon sits right
-            // after the words, on the text line. The 44pt tap
-            // target stays — only the alignment changes, so the row
-            // height is unchanged.
-            HStack(alignment: .center, spacing: 4) {
+            // Centered, the icon sits on the text line. Owner,
+            // Dec 14, 2026: the ⓘ goes before the words, like
+            // every label + ⓘ pairing (InfoFirstLabel) — the 44pt
+            // tap target stays in its overlay.
+            InfoFirstLabel(spacing: 4,
+                           action: { showEmptyWeekHint.toggle() },
+                           accessibilityLabel: showEmptyWeekHint ? "Hide explanation" : "Why is the full allowance still available?") {
                 Text("No transactions this week yet.")
                     .font(.system(size: 14))
                     .foregroundStyle(DesignTokens.muted)
-                Button { showEmptyWeekHint.toggle() } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(showEmptyWeekHint ? "Hide explanation" : "Why is the full allowance still available?")
             }
             if showEmptyWeekHint {
                 Text("The full allowance is still available. Add one by hand, or connect a bank account in Settings.")
@@ -4642,24 +4635,27 @@ public struct WeeklySheet: View {
                     let row = weeklyNumbersRows[index]
                     // Owner, Dec 9, 2026: every row carries the
                     // same ⓘ, and the whole row is tappable — the
-                    // icon signals it. The ⓘ sits right after
-                    // the label on the left ("Set Aside ⓘ …
-                    // −$203.95"), not after the amount on the
+                    // icon signals it. Owner, Dec 14, 2026: the
+                    // ⓘ sits BEFORE the label ("ⓘ Set Aside …
+                    // −$203.95") so the six icons form one
+                    // uniform column and every label starts at
+                    // the same x — after the label, each icon
+                    // landed wherever that label's length put
+                    // it. Still never after the amount on the
                     // right — "$203.95 ⓘ" reads as the icon
                     // belonging to the amount and looks wrong
-                    // (Dec 4, 2026 — same rule as the old
-                    // Allowance ⓘ). The ⓘ is an InfoGlyphButton:
-                    // its 44×44 tap area lives in an overlay, so
-                    // every row stays one line of text tall and
-                    // all six rows are exactly the same height.
-                    // The Set Aside split lives in the popup,
-                    // never as a second line under the row.
+                    // (Dec 4, 2026). InfoFirstLabel carries the
+                    // 44×44 tap area in an overlay, so every row
+                    // stays one line of text tall and all six
+                    // rows are exactly the same height. The Set
+                    // Aside split lives in the popup, never as a
+                    // second line under the row.
                     HStack {
-                        HStack(spacing: 4) {
+                        InfoFirstLabel(spacing: 4,
+                                       action: { showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: week) },
+                                       accessibilityLabel: "About \(row.label)") {
                             Text(row.label)
                                 .font(.system(size: 15))
-                            InfoGlyphButton(action: { showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: week) },
-                                            accessibilityLabel: "About \(row.label)")
                         }
                         Spacer()
                         Text(row.value)

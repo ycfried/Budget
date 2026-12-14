@@ -221,21 +221,14 @@ struct PastWeeksView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 6) {
+                // Build 68 (item 14): the explainer lives behind
+                // this blue ⓘ, not as an inline line under the
+                // title. ⓘ before the words (owner, Dec 14, 2026).
+                InfoFirstLabel(action: { showingAboutInfo = true },
+                               accessibilityLabel: "About Past Weeks") {
                     Text("Past Weeks")
                         .font(.largeTitle)
                         .fontWeight(.bold)
-                    // Build 68 (item 14): the explainer lives behind
-                    // this blue ⓘ, not as an inline line under the
-                    // title.
-                    Button { showingAboutInfo = true } label: {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(DesignTokens.primary)
-                            .hitArea44()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("About Past Weeks")
                 }
                 .alert("Past Weeks", isPresented: $showingAboutInfo) {
                     Button("OK") {}

@@ -594,20 +594,11 @@ struct MembersSettingsView: View {
             // explanations live behind the ⓘ now, not as inline
             // paragraphs under the list. Same ⓘ + alert pattern as
             // the fund descriptions in FundsShared.swift.
-            HStack(spacing: 6) {
+            InfoFirstLabel(glyphSize: 16,
+                           action: { showingRolesInfo = true },
+                           accessibilityLabel: "About Member Roles") {
                 Text("Members")
                     .font(.headline)
-                Button { showingRolesInfo = true } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 16, weight: .semibold))
-                        // Build 68 (item 28): info icons are brand
-                        // primary blue #2f6bff everywhere — never
-                        // black/grey.
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About Member Roles")
             }
             .padding(.top, 4)
             .alert("Roles", isPresented: $showingRolesInfo) {
@@ -931,20 +922,11 @@ struct MembersSettingsView: View {
             // Account explanation lives behind the ⓘ, not as an
             // inline paragraph. Same ⓘ + alert pattern as the fund
             // descriptions in FundsShared.swift.
-            HStack(spacing: 6) {
+            InfoFirstLabel(glyphSize: 16,
+                           action: { showingDeleteInfo = true },
+                           accessibilityLabel: "About Delete Account") {
                 Text("Delete Account")
                     .font(.headline)
-                Button { showingDeleteInfo = true } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 16, weight: .semibold))
-                        // Build 68 (item 28): info icons are brand
-                        // primary blue #2f6bff everywhere — never
-                        // black/grey.
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About Delete Account")
             }
             .padding(.top, 8)
             .alert("Delete Account", isPresented: $showingDeleteInfo) {

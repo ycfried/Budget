@@ -1730,16 +1730,10 @@ struct MerchantEditorView: View {
     /// more (owner, Dec 1, 2026).
     private var showAsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+            InfoFirstLabel(glyphSize: 14,
+                           action: { viewModel.showNamingRule.toggle() },
+                           accessibilityLabel: "About the naming rule") {
                 sectionLabel("Show as")
-                Button(action: { viewModel.showNamingRule.toggle() }) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About the naming rule")
             }
             TextField("Name to show", text: $viewModel.displayName)
                 .textInputAutocapitalization(.characters)

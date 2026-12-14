@@ -176,15 +176,9 @@ public struct ExpensesListView: View {
                     // not below it — and it shows always, not
                     // only when there are expenses. The tap →
                     // info alert behaviour is unchanged.
-                    HStack(spacing: 6) {
-                        Button(action: { showAboutInfo = true }) {
-                            Image(systemName: "info.circle")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(DesignTokens.primary)
-                                .hitArea44()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("About recurring expenses")
+                    InfoFirstLabel(glyphSize: 17,
+                                   action: { showAboutInfo = true },
+                                   accessibilityLabel: "About recurring expenses") {
                         Text("About These Expenses")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(DesignTokens.ink)

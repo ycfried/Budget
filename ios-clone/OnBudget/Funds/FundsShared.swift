@@ -1131,14 +1131,21 @@ public struct FundsBreakdownRow: View {
     /// already-moved amount inside it, mirroring the Weekly
     /// sheet's `sheetRow` detail — never a second deduction row).
     public let detail: String?
-    /// Optional ⓘ after the label (owner, Dec 9, 2026 — the
-    /// Weekly sheet / Funds breakdown rows): opens the row's info
-    /// popup. The icon is an InfoGlyphButton — its 44×44 tap
-    /// area lives in an overlay, so the row stays one line of
-    /// text tall. Nil on every other use of this row: no icon.
+    /// Optional ⓘ before the label (owner, Dec 9, 2026 — the
+    /// Weekly sheet / Funds breakdown rows; before the words
+    /// since Dec 14, 2026, so the icons form one uniform
+    /// column): opens the row's info popup. The icon is an
+    /// InfoGlyphButton — its 44×44 tap area lives in an
+    /// overlay, so the row stays one line of text tall. Nil on
+    /// every other use of this row: no icon.
     public let onInfo: (() -> Void)?
+    /// The ⓘ's accessibility label; nil reads "About <label>".
+    /// Callers whose ⓘ predates the row seam keep their exact
+    /// spoken label (the member rate row's "How it works").
+    public let onInfoAccessibilityLabel: String?
+    public let onInfoGlyphSize: CGFloat
 
-    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false, icon: String? = nil, detail: String? = nil, onInfo: (() -> Void)? = nil) {
+    public init(_ label: String, value: String, isNegative: Bool = false, isInflow: Bool = false, icon: String? = nil, detail: String? = nil, onInfo: (() -> Void)? = nil, onInfoAccessibilityLabel: String? = nil, onInfoGlyphSize: CGFloat = 16) {
         self.label = label
         self.value = value
         self.isNegative = isNegative
@@ -1146,23 +1153,23 @@ public struct FundsBreakdownRow: View {
         self.icon = icon
         self.detail = detail
         self.onInfo = onInfo
+        self.onInfoAccessibilityLabel = onInfoAccessibilityLabel
+        self.onInfoGlyphSize = onInfoGlyphSize
     }
 
     public var body: some View {
-        HStack {
+        HStack(spacing: 4) {
             if let icon {
                 Image(systemName: icon)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(DesignTokens.muted)
             }
+            if let onInfo {
+                InfoGlyphButton(action: onInfo, accessibilityLabel: onInfoAccessibilityLabel ?? "About \(label)", glyphSize: onInfoGlyphSize)
+            }
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(label)
-                        .foregroundStyle(DesignTokens.muted)
-                    if let onInfo {
-                        InfoGlyphButton(action: onInfo, accessibilityLabel: "About \(label)")
-                    }
-                }
+                Text(label)
+                    .foregroundStyle(DesignTokens.muted)
                 if let detail {
                     Text(detail)
                         .font(.system(size: 13))

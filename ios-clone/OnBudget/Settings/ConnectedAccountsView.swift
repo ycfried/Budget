@@ -899,18 +899,12 @@ struct ConnectedAccountsView: View {
             SheetHeader(title: "Nickname", onClose: { viewModel.nicknameTarget = nil })
             // Build 68 (item 14): the long nickname explainer lives
             // behind a blue ⓘ — only a short line stays visible.
-            HStack(spacing: 6) {
+            InfoFirstLabel(glyphSize: 16,
+                           action: { showingNicknameInfo = true },
+                           accessibilityLabel: "About Nicknames") {
                 Text("A short name for this account.")
                     .font(.subheadline)
                     .foregroundStyle(DesignTokens.muted)
-                Button { showingNicknameInfo = true } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .hitArea44()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About Nicknames")
             }
             .alert("Nickname", isPresented: $showingNicknameInfo) {
                 Button("OK") {}

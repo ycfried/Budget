@@ -205,20 +205,16 @@ struct NotificationsSettingsView: View {
                 // state. Only the "Open Settings" button remains,
                 // when this device has notifications off.
                 HStack {
-                    Text("Notifications")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(DesignTokens.ink)
                     // Build 68 (item 14): the explainer lives behind
                     // this blue ⓘ, not as an inline line under the
-                    // heading.
-                    Button { showingAboutInfo = true } label: {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(DesignTokens.primary)
-                            .hitArea44()
+                    // heading. ⓘ before the words (owner, Dec 14,
+                    // 2026).
+                    InfoFirstLabel(action: { showingAboutInfo = true },
+                                   accessibilityLabel: "About Notifications") {
+                        Text("Notifications")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("About Notifications")
                     Spacer()
                     if !viewModel.systemIsOn {
                         Button("Open Settings") {
@@ -324,8 +320,8 @@ struct NotificationsSettingsView: View {
     private var notificationsLoadingSkeleton: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
+                SkeletonBlock(width: 16, height: 16, cornerRadius: 8)
                 SkeletonBlock(width: 130, height: 16)
-                SkeletonBlock(width: 28, height: 28, cornerRadius: 14)
                 Spacer()
             }
             Divider()

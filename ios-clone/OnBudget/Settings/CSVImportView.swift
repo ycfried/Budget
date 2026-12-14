@@ -284,19 +284,12 @@ struct CSVImportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
+            InfoFirstLabel(glyphSize: 16,
+                           action: { showingFormatInfo = true },
+                           accessibilityLabel: "About CSV Import") {
                 Text("Import Transactions from a CSV File")
                     .font(.title3)
                     .fontWeight(.bold)
-                Button { showingFormatInfo = true } label: {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(DesignTokens.primary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About CSV Import")
             }
             .alert("CSV Import", isPresented: $showingFormatInfo) {
                 Button("OK") {}

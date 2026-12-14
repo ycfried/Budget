@@ -112,7 +112,9 @@ public struct CharityIncomeForm: View {
                 // needs, since new income always follows the
                 // default rate (owner, Dec 2, 2026 — the Rate
                 // field lives on the Correct flow only).
-                HStack(spacing: 6) {
+                InfoFirstLabel(glyphSize: 14,
+                               action: { showingRateInfo = true },
+                               accessibilityLabel: "About the default rate") {
                     // Loading mandate (owner, Nov 26, 2026): the
                     // rate reads from the charity settings, which
                     // can still be loading when this form opens
@@ -131,14 +133,6 @@ public struct CharityIncomeForm: View {
                         Text("Current default rate: \(MoneyFormat.formatRateBp(defaultRateBp))%.")
                             .font(.system(size: 15))
                     }
-                    Button(action: { showingRateInfo = true }) {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(DesignTokens.primary)
-                            .hitArea44()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("About the default rate")
                 }
 
                 Divider()
@@ -150,18 +144,12 @@ public struct CharityIncomeForm: View {
                 // already say it. Correcting shows one short line;
                 // the reversal detail lives behind the ⓘ.
                 if correcting != nil {
-                    HStack(spacing: 6) {
+                    InfoFirstLabel(glyphSize: 14,
+                                   action: { showingCorrectionInfo = true },
+                                   accessibilityLabel: "About correcting an entry") {
                         Text("Correcting an earlier entry.")
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
-                        Button(action: { showingCorrectionInfo = true }) {
-                            Image(systemName: "info.circle")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(DesignTokens.primary)
-                                .hitArea44()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("About correcting an entry")
                     }
                 }
                 VStack(alignment: .leading, spacing: 4) {
@@ -262,18 +250,12 @@ public struct CharityIncomeForm: View {
                             // Build 74 (B17): one short line + ⓘ —
                             // the full reversal note lives in the
                             // alert, not as an inline paragraph.
-                            HStack(spacing: 6) {
+                            InfoFirstLabel(glyphSize: 14,
+                                           action: { showingDeleteIncomeInfo = true },
+                                           accessibilityLabel: "About reversing this income") {
                                 Text("Reverse this income?")
                                     .font(.system(size: 14))
                                     .foregroundStyle(DesignTokens.ink)
-                                Button(action: { showingDeleteIncomeInfo = true }) {
-                                    Image(systemName: "info.circle")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(DesignTokens.primary)
-                                        .hitArea44()
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("About reversing this income")
                             }
                             HStack(spacing: 12) {
                                 FundsDangerButton("Delete Income", isBusy: viewModel.busyAction == "delete-income") {
@@ -1001,18 +983,12 @@ public struct CharityIncomeHistory: View {
                             // Build 74 (B17): one short line + ⓘ —
                             // the full removal note lives in the
                             // alert, not as an inline paragraph.
-                            HStack(spacing: 6) {
+                            InfoFirstLabel(glyphSize: 14,
+                                           action: { showingDeleteCashGiftInfo = true },
+                                           accessibilityLabel: "About removing this donation") {
                                 Text("Remove this donation?")
                                     .font(.system(size: 14))
                                     .foregroundStyle(DesignTokens.ink)
-                                Button(action: { showingDeleteCashGiftInfo = true }) {
-                                    Image(systemName: "info.circle")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(DesignTokens.primary)
-                                        .hitArea44()
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("About removing this donation")
                             }
                             HStack(spacing: 12) {
                                 FundsDangerButton("Delete", isBusy: viewModel.busyAction == "delete-cash-gift") {
