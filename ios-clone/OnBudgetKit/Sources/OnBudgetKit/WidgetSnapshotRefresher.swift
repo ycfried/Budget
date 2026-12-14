@@ -88,22 +88,20 @@ public enum WidgetSnapshotRefresher {
         init(_ task: Task<WidgetSnapshot?, Never>) { self.task = task }
     }
     private static let refreshLock = NSLock()
-    private static var refreshBox: RefreshBox?
+    private nonisolated(unsafe) static var refreshBox: RefreshBox?
 
     @discardableResult
     public static func refreshSnapshot() async -> WidgetSnapshot? {
-        let box: RefreshBox = {
-            refreshLock.lock()
-            defer { refreshLock.unlock() }
+        let box: RefreshBox = refreshLock.withLock {
             if let existing = refreshBox { return existing }
             let created = RefreshBox(Task { await performRefreshSnapshot() })
             refreshBox = created
             return created
-        }()
+        }
         let result = await box.task.value
-        refreshLock.lock()
-        if refreshBox === box { refreshBox = nil }
-        refreshLock.unlock()
+        refreshLock.withLock {
+            if refreshBox === box { refreshBox = nil }
+        }
         return result
     }
 
