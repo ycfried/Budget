@@ -948,15 +948,29 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             }
             return "No matching transactions. Try a different search, or clear the search and filters."
         }
-        let total = TransactionFilters.shownTotal(
-            for: shown,
-            status: filters.status,
-            linkedRefundAmounts: isWeekMode ? hiddenLinkedRefundAmounts : [:],
-            splitParts: splitParts,
-            nonSpendingRefundIds: nonSpendingRefundIds,
-            spendingSplitRefundIds: spendingSplitRefundIds,
-            eventFundId: filters.eventFundId
-        )
+        // Owner, Dec 14, 2026: the header Total is the signed
+        // sum of ALL shown rows, excluded included ("6
+        // transactions · Total $0.00" over +$5,100 of Avraham
+        // transfers, three excluded, was the bug). Week mode
+        // keeps its money-math meaning — the week's netted
+        // spending — under its own label, "Spent", so the two
+        // meanings never share the word Total. Tzedaka mode's
+        // shown rows are the gifts; their plain sum is the
+        // gifts total, so it stays "Total".
+        let total: Int
+        let totalLabel: String
+        if isWeekMode {
+            total = WeekTransactionsNetting.spendingTotal(
+                shown: shown,
+                linkedRefundAmounts: hiddenLinkedRefundAmounts,
+                splitParts: splitParts,
+                nonSpendingRefundIds: nonSpendingRefundIds,
+                spendingSplitRefundIds: spendingSplitRefundIds)
+            totalLabel = "Spent"
+        } else {
+            total = TransactionFilters.shownTotal(for: shown)
+            totalLabel = "Total"
+        }
         // A negative net total is money in overall, so it reads
         // "+$X" (MoneyFormat.netTotalText); the line stays muted —
         // the total is a summary, not a row. Owner, Nov 16, 2026
@@ -964,7 +978,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // — tap Load more for older ones") is gone — the line is
         // just the count and the total, centered (see
         // TransactionsView.countLine).
-        return "\(shown.count) transactions · Total \(MoneyFormat.netTotalText(cents: total))"
+        return "\(shown.count) transactions · \(totalLabel) \(MoneyFormat.netTotalText(cents: total))"
     }
 
     /// The shown charges that have a linked refund (build 52 —
@@ -990,10 +1004,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// not a row, but the week's total must still net it out.
     /// Keyed by the charge's id. Only refunds not in `shown` are
     /// included — a refund that IS shown is already subtracted by
-    /// `shownTotal`'s refund arm, so nothing is subtracted twice.
-    /// Empty outside week mode: the normal list total nets only
-    /// what the shown rows carry (fund-tagged rows contribute 0,
-    /// split rows only their Spending part — see the header doc).
+    /// the week total's refund arm, so nothing is subtracted twice.
+    /// Only week mode uses this: the normal list Total is the
+    /// plain signed sum of shown rows (owner, Dec 14, 2026).
     private var hiddenLinkedRefundAmounts: [UUID: Int] {
         guard isWeekMode else { return [:] }
         // Build 53 (audit C6): the netting lives in OnBudgetKit

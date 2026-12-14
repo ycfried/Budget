@@ -183,7 +183,7 @@ final class TransactionExportFilterTests: XCTestCase {
         var filters = TransactionFilters()
         filters.status = .income
         let shown = filters.apply(to: rows)
-        XCTAssertEqual(TransactionFilters.shownTotal(for: shown, status: .income), -300000)
+        XCTAssertEqual(TransactionFilters.shownTotal(for: shown), -300000)
         // And the other kind-ish statuses still match as before.
         for (status, merchant) in [
             (TransactionStatusFilter.charity, "TOIREMORG"),

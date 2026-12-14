@@ -25,6 +25,7 @@ final class TransactionSearchTests: XCTestCase {
         amount: Int = 10000,
         kind: String = "income",
         state: String = "verified",
+        excluded: Bool = false,
         eventFundId: UUID? = nil
     ) throws -> Transaction {
         var json: [String: Any] = [
@@ -38,13 +39,13 @@ final class TransactionSearchTests: XCTestCase {
             "state": state,
             "kind": kind,
             "fund_allocation_cents": 0,
-            "excluded": false,
-            "exclude_reason": "",
+            "excluded": excluded,
+            "exclude_reason": excluded ? "not spending" : "",
             "late": false,
             "external_id": NSNull(),
             "dedupe_hash": UUID().uuidString,
             "original_purchase_id": NSNull(),
-            "pre_exclusion_state": NSNull(),
+            "pre_exclusion_state": excluded ? "verified" : NSNull(),
             "plaid_pending_transaction_id": NSNull(),
             "plaid_transaction_id": NSNull(),
             "created_at": "2026-11-22T00:00:00Z",
@@ -272,18 +273,17 @@ final class TransactionSearchTests: XCTestCase {
         XCTAssertFalse(filters.isSearchOrFilterActive)
     }
 
-    func testShownTotalForFundFilter() throws {
-        // The fund list's total is the plain sum of the shown rows —
-        // the spending total would read $0 (a fund-tagged charge
-        // contributes 0 to weekly spending), which is exactly why
-        // the fund branch exists.
+    func testShownTotalIsPlainSumOfShownRows() throws {
+        // Owner, Dec 14, 2026: the header Total is the signed
+        // sum of all shown rows — fund-tagged charges included,
+        // whatever the filter. (It used to be net spending
+        // only, which read $0 over fund rows and transfers.)
         let fundId = UUID()
         let rows = [
             try txn(merchant: "TARGET", amount: 10000, kind: "charge", eventFundId: fundId),
             try txn(merchant: "WALMART", amount: 5000, kind: "charge", eventFundId: fundId),
         ]
-        XCTAssertEqual(TransactionFilters.shownTotal(for: rows, status: .all, eventFundId: fundId), 15000)
-        XCTAssertEqual(TransactionFilters.shownTotal(for: rows, status: .all), 0)
+        XCTAssertEqual(TransactionFilters.shownTotal(for: rows), 15000)
     }
 
     // MARK: - Owner, Dec 14, 2026: "avraham" must not flag CHABAD
@@ -400,6 +400,55 @@ final class TransactionSearchTests: XCTestCase {
         await viewModel.loadMore()
         XCTAssertEqual(viewModel.shownTransactions.count, 60)
         XCTAssertFalse(viewModel.showsLoadMore)
+    }
+
+    // MARK: - Owner, Dec 14, 2026: Total sums all shown rows
+
+    @MainActor
+    func testAvrahamSearchTotalIncludesExcludedRows() throws {
+        // The owner's screenshot: search "avraham" shows six
+        // transfer rows — +$1,000 today, +$100 excluded,
+        // +$1,000, +$1,000, +$1,000 excluded, +$1,000 excluded
+        // — and the header read "6 transactions · Total $0.00"
+        // because the old total counted net spending only.
+        // Money in is stored negative, so the signed sum is
+        // -510000, reading "+$5,100.00".
+        let rows = [
+            try txn(date: "2026-12-14", merchant: "AVRAHAM FRIEDMAN", amount: -100000, kind: "transfer"),
+            try txn(date: "2026-12-09", merchant: "AVRAHAM FRIEDMAN", amount: -10000, kind: "transfer", state: "excluded", excluded: true),
+            try txn(date: "2026-12-04", merchant: "AVRAHAM FRIEDMAN", amount: -100000, kind: "transfer"),
+            try txn(date: "2026-11-29", merchant: "AVRAHAM FRIEDMAN", amount: -100000, kind: "transfer"),
+            try txn(date: "2026-11-20", merchant: "AVRAHAM FRIEDMAN", amount: -100000, kind: "transfer", state: "excluded", excluded: true),
+            try txn(date: "2026-11-15", merchant: "AVRAHAM FRIEDMAN", amount: -100000, kind: "transfer", state: "excluded", excluded: true),
+        ]
+        let viewModel = makeViewModel()
+        viewModel.adoptLoadedPageForTesting(rows, hasMore: false)
+        viewModel.adoptSearchCorpus(rows)
+        viewModel.filters.search = "avraham"
+        XCTAssertEqual(viewModel.shownTransactions.count, 6)
+        XCTAssertEqual(viewModel.countLine, "6 transactions · Total +$5,100.00")
+    }
+
+    func testShownTotalSignsAcrossKinds() throws {
+        // Spending keeps its sign (stored positive, total
+        // positive); income is money in (stored negative);
+        // a mixed list nets the visible amounts.
+        let spending = [
+            try txn(merchant: "WALMART", amount: 10000, kind: "charge"),
+            try txn(merchant: "TARGET", amount: 5000, kind: "charge"),
+        ]
+        XCTAssertEqual(TransactionFilters.shownTotal(for: spending), 15000)
+        let income = [
+            try txn(merchant: "CHEDER", amount: -200000, kind: "income"),
+            try txn(merchant: "CHEDER", amount: -100000, kind: "income"),
+        ]
+        XCTAssertEqual(TransactionFilters.shownTotal(for: income), -300000)
+        let mixed = spending + income + [
+            try txn(merchant: "WALMART", amount: -2000, kind: "refund"),
+            try txn(merchant: "TOIREM", amount: 100, kind: "charity"),
+        ]
+        // 15000 - 300000 - 2000 + 100
+        XCTAssertEqual(TransactionFilters.shownTotal(for: mixed), -286900)
     }
 }
 

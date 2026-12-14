@@ -104,8 +104,9 @@ public enum WeekTransactionsNetting {
         return byPurchase.filter { shownIds.contains($0.key) }
     }
 
-    /// The spending total over `shown` (TransactionFormatting
-    /// .shownTotal's non-charity arm, same rule): the owner's
+    /// The spending total over `shown` (week mode's "Spent"
+    /// header figure; the normal list Total is the plain
+    /// signed sum of shown rows): the owner's
     /// rule (build 64, Nov 23, 2026), NOT the audit's fund-first
     /// logic:
     /// - A charge counts `amount − fund_allocation` (gross for a

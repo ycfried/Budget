@@ -1024,9 +1024,10 @@ public struct TransactionFilters: Equatable {
     /// transactions list.. just should be clear that they are
     /// excluded.."), clearly marked: the row reads "Excluded" in
     /// the state slot (`stateWord`) and the amount renders in
-    /// the Excluded grey (`amountDisplay`). The money total
-    /// still excludes them (`spendingTotal` filters trash out),
-    /// so showing them changes the count, never the total. Under
+    /// the Excluded grey (`amountDisplay`). The list total is
+    /// the signed sum of all shown rows, excluded included
+    /// (owner, Dec 14, 2026 — see `shownTotal`), so count and
+    /// total always cover the same rows. Under
     /// any other status the old guard stands — an excluded row
     /// appears only under All, under .excluded, or (P2P) under
     /// the P2P filter (owner, Nov 29, 2026): the P2P tag is the
@@ -1092,8 +1093,8 @@ public struct TransactionFilters: Equatable {
                 // Dec 9, 2026 (owner): excluded rows still show
                 // under All — no trash guard here. The row marks
                 // them itself ("Excluded" in the state slot, grey
-                // amount), and the money total still excludes
-                // them (spendingTotal filters trash out).
+                // amount); the list total sums shown rows,
+                // excluded included (see `shownTotal`).
             } else {
                 guard !tx.isInTrash else { return false }
             }
@@ -1249,102 +1250,34 @@ public struct TransactionFilters: Equatable {
         }
     }
 
-    /// The list total (live.js:863-872): net spending only — charges
-    /// + fund charges − refunds (refunds as −|amount|); payments,
-    /// cashback, transfers, income, charity never count. On the
-    /// Charity filter the total is the gifts total.
+    /// The list total (owner, Dec 14, 2026): the signed sum of
+    /// ALL shown rows, excluded included — a list total, not a
+    /// spending-math total. The owner's screenshot: search
+    /// "avraham" showed six transfer rows summing to +$5,100
+    /// (three of them excluded) while the header read
+    /// "Total $0.00", because the old total counted net
+    /// spending only and transfers/excluded rows contribute 0
+    /// there. Count and total now cover the same rows, so the
+    /// header always reconciles with what is on screen: money
+    /// out is stored positive and money in negative, so the
+    /// signed sum reads through `MoneyFormat.netTotalText`
+    /// (a negative sum is money in overall, "+$5,100.00").
+    /// Auto-merged shells are hidden from the list entirely
+    /// (backend only), so they are in neither count nor total;
+    /// the filter here is belt-and-braces for a caller handing
+    /// one in directly.
     ///
-    /// `linkedRefundAmounts` (build 52 — week mode): refund amounts
-    /// linked to the shown charges, for refunds that are NOT
-    /// themselves in `shown` — the week list is spending-only, so
-    /// a linked refund is not a row, but the week's total must
-    /// still net it out (a fully-refunded purchase nets to $0).
-    /// Refunds that ARE in `shown` are already subtracted by the
-    /// refund arm below — the caller only ever passes refunds not
-    /// in `shown`, so nothing is subtracted twice.
-    ///
-    /// `eventFundId` (Dec 5, 2026 — Item C): when a fund filter is
-    /// on, the shown rows are the fund's tagged charges, so the
-    /// spending total would read $0 (a fund-tagged charge
-    /// contributes 0 — it counts against the fund, not the week).
-    /// The honest total for this list is the plain sum of the
-    /// shown rows, like .excluded.
-    ///
-    /// Build 64 (owner rule, Nov 23, 2026 — supersedes the audit's
-    /// fund-first logic): a refund restores to the classification
-    /// of the charge it links to (fund charge → fund, spending
-    /// charge → reduces spending); a pending refund counts right
-    /// away; a fund charge counts 0 toward spending (the whole
-    /// charge is fund-covered); each charge's netting is capped at
-    /// that charge and the total is floored at 0. Split purchases
-    /// (owner, Dec 1, 2026): a split charge counts only its
-    /// Spending part, and a split-refund still pending review (or
-    /// decided Tzedaka) nets nothing — see
-    /// WeekTransactionsNetting.spendingTotal, which defines the
-    /// rule once.
-    public static func shownTotal(
-        for shown: [Transaction],
-        status: TransactionStatusFilter,
-        linkedRefundAmounts: [UUID: Int] = [:],
-        splitParts: [UUID: [SplitAllocation]] = [:],
-        nonSpendingRefundIds: Set<UUID> = [],
-        spendingSplitRefundIds: Set<UUID> = [],
-        eventFundId: UUID? = nil
-    ) -> Int {
-        // Auto-merged shells never reach `shown` (the filter
-        // guard above), but the total must not count one even
-        // if a caller hands it in directly (owner, Dec 14, 2026).
-        let shown = shown.filter { !$0.isAutoMergedShell }
-        if status == .charity {
-            return shown.filter { !$0.isInTrash && $0.kind == .charity }
-                .reduce(0) { $0 + $1.amountCents }
-        }
-        // Tzedaka filter (build 70, owner Nov 24, 2026): the
-        // shown rows are the gifts given (kind .charity) ONLY —
-        // income rows that accrued charity are NOT in this list,
-        // so the total is the plain sum of the shown gift rows.
-        // It is lower than the popup's Given + Pending by exactly
-        // the off-card cash gifts (Nov 26, 2026 — live $67.68),
-        // which Given includes but no transaction row carries.
-        if status == .tzedaka {
-            return shown.filter { !$0.isInTrash }
-                .reduce(0) { $0 + $1.amountCents }
-        }
-        // Build 140 (owner, Dec 2, 2026 — Excluded filter): the
-        // shown rows are ALL trash, so the spending total would
-        // read $0 (spendingTotal filters trash out). The honest
-        // total for this list is the plain sum of the shown rows.
-        if status == .excluded {
-            return shown.reduce(0) { $0 + $1.amountCents }
-        }
-        // Build 155 (owner, Dec 8, 2026 — Income filter): the shown
-        // rows are income only, so the spending total would read $0
-        // (spendingTotal counts only charges / fund charges /
-        // refunds). The honest total is the plain sum of the shown
-        // rows — money in, so a negative sum reads "+$X" via
-        // netTotalText on the count line.
-        if status == .income {
-            return shown.reduce(0) { $0 + $1.amountCents }
-        }
-        // Dec 5, 2026 (Item C — fund filter): the shown rows are
-        // the fund's tagged charges, so the spending total would
-        // read $0 (spendingTotal counts a fund-tagged charge as 0).
-        // The honest total is the plain sum of the shown rows.
-        if eventFundId != nil {
-            return shown.reduce(0) { $0 + $1.amountCents }
-        }
-        // Build 53 (audit C6): the spending total lives in
-        // OnBudgetKit (WeekTransactionsNetting.spendingTotal) so
-        // the week's total has unit tests — this stays the one
-        // call site, so the rule is defined once. Dec 9, 2026
-        // (owner — excluded rows show under All): `shown` may
-        // now carry trash rows under .all; spendingTotal filters
-        // them out, so the total is unchanged by their presence
-        // — only the count line grows, by the rows actually shown.
-        return WeekTransactionsNetting.spendingTotal(
-            shown: shown, linkedRefundAmounts: linkedRefundAmounts,
-            splitParts: splitParts, nonSpendingRefundIds: nonSpendingRefundIds,
-            spendingSplitRefundIds: spendingSplitRefundIds)
+    /// Week mode is the one exception, and it does not use
+    /// this: its header is the week's netted spending figure
+    /// (`WeekTransactionsNetting.spendingTotal` — linked
+    /// refunds netted, split charges at their Spending part),
+    /// labeled "Spent" on the count line so the two meanings
+    /// never share one label. Tzedaka mode needs no exception:
+    /// its shown rows are the gifts, and their plain sum is
+    /// the gifts total.
+    public static func shownTotal(for shown: [Transaction]) -> Int {
+        shown.filter { !$0.isAutoMergedShell }
+            .reduce(0) { $0 + $1.amountCents }
     }
 
     /// Months present in the loaded page, newest first.

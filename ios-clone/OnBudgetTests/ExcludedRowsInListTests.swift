@@ -10,9 +10,10 @@ import OnBudgetKit
 /// excluded.."). Under All, trash rows appear in the list,
 /// marked by the row itself: the state slot reads "Excluded"
 /// (`stateWord`) and the amount renders in the Excluded grey
-/// (#6b7280, `amountDisplay`). The money total still excludes
-/// them — `spendingTotal` filters trash out — so showing them
-/// changes the count, never the total. Every other status keeps
+/// (#6b7280, `amountDisplay`). The list total is the signed
+/// sum of all shown rows, excluded included (owner, Dec 14,
+/// 2026), so count and total cover the same rows. Every other
+/// status keeps
 /// the old guard; the Excluded filter still shows trash only;
 /// the P2P exception still holds.
 ///
@@ -119,17 +120,32 @@ final class ExcludedRowsInListTests: XCTestCase {
         XCTAssertEqual(pending.apply(to: [livePending, trashed]).map(\.id), [livePending.id])
     }
 
-    func testListTotalExcludesExcludedRows() throws {
-        // The count grows, the money does not: a $100 excluded
-        // charge next to a $50 live charge totals $50 — the
-        // excluded row contributes $0. A trashed refund nets
-        // nothing either (it is excluded from the week math).
+    func testListTotalIncludesExcludedRows() throws {
+        // Owner, Dec 14, 2026: the header Total is the signed
+        // sum of ALL shown rows, excluded included — a list
+        // total, not a spending-math total. A $50 live charge,
+        // a $100 excluded charge, and a $20 excluded refund
+        // (stored negative, money in) total $130.
         let live = try txn(merchant: "SION'S BAKERY", amount: 5000)
         let trashedCharge = try txn(merchant: "OLD GROCER", amount: 10000, state: "excluded", excluded: true)
         let trashedRefund = try txn(merchant: "OLD GROCER", amount: -2000, kind: "refund", state: "excluded", excluded: true)
         let shown = TransactionFilters().apply(to: [live, trashedCharge, trashedRefund])
         XCTAssertEqual(shown.count, 3)
-        XCTAssertEqual(TransactionFilters.shownTotal(for: shown, status: .all), 5000)
+        XCTAssertEqual(TransactionFilters.shownTotal(for: shown), 13000)
+    }
+
+    func testExcludedFilterTotalSumsExcludedRows() throws {
+        // The Excluded filter's total sums the excluded rows it
+        // shows (owner, Dec 14, 2026) — never $0 over visible
+        // money.
+        let live = try txn(merchant: "SION'S BAKERY", amount: 5000)
+        let trashedA = try txn(merchant: "OLD GROCER", amount: 10000, state: "excluded", excluded: true)
+        let trashedB = try txn(merchant: "OLD BAKER", amount: 2500, state: "excluded", excluded: true)
+        var filters = TransactionFilters()
+        filters.status = .excluded
+        let shown = filters.apply(to: [live, trashedA, trashedB])
+        XCTAssertEqual(shown.count, 2)
+        XCTAssertEqual(TransactionFilters.shownTotal(for: shown), 12500)
     }
 
     func testP2PExceptionStillHolds() throws {
@@ -201,10 +217,11 @@ final class ExcludedRowsInListTests: XCTestCase {
         let merged = try shell()
         let shown = TransactionFilters().apply(to: [bank, merged])
         XCTAssertEqual(shown.count, 1)
-        XCTAssertEqual(TransactionFilters.shownTotal(for: shown, status: .all), 2700)
-        // Even handed in directly, the total never counts it.
+        XCTAssertEqual(TransactionFilters.shownTotal(for: shown), 2700)
+        // Even handed in directly, the total never counts the
+        // shell — only the bank row's $27.
         XCTAssertEqual(
-            TransactionFilters.shownTotal(for: [bank, merged], status: .excluded), 0)
+            TransactionFilters.shownTotal(for: [bank, merged]), 2700)
     }
 
     func testAutoMergedShellLabeledMergedNotExcluded() throws {
