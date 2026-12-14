@@ -17,6 +17,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  amountChangedPlausible,
   buildBankClaimUpdate,
   canonicalHash,
   flagLookalikes,
@@ -88,6 +89,7 @@ function fakeDb({ txRows, candRows = [], aliasRows = [], inserted }) {
         gte(k, v) { chain._filters.push([`>=${k}`, v]); return chain; },
         lte(k, v) { chain._filters.push([`<=${k}`, v]); return chain; },
         or() { return chain; },
+        order() { return chain; },
         limit() { return chain; },
         maybeSingle() { return chain._exec(); },
         insert(row) { inserted.push({ table, row }); return Promise.resolve({ error: null }); },
@@ -439,4 +441,96 @@ test('claim: a trashed row never has its state overwritten', async () => {
   // The bank facts still land (source + ids), but the Trash state stands.
   assert.equal(update.source, 'plaid');
   assert.equal(update.state, undefined);
+});
+
+// --- flagLookalikes pass 4: pending→posted amount-changed --------------
+// Dec 6, 2026 MacKenzie-Childs case, narrowed Dec 14, 2026 after the
+// WALMART spray: a posted $6.86 was flagged against five provisional
+// WALMART rows ($1.00/$21.32/$22.14/$33.79/$61.70), all clearly
+// different purchases. Pass 4 now requires amount plausibility
+// (within 2x, same sign) AND exactly one plausible predecessor.
+
+test('amountChangedPlausible: MacKenzie $233.69 -> $182.50 is plausible', () => {
+  assert.equal(amountChangedPlausible(18250, 23369), true);
+  assert.equal(amountChangedPlausible(23369, 18250), true);
+});
+
+test('amountChangedPlausible: WALMART $6.86 vs far amounts is NOT plausible', () => {
+  for (const pending of [100, 2132, 2214, 3379, 6170]) {
+    assert.equal(amountChangedPlausible(686, pending), false, `pending ${pending}`);
+  }
+  assert.equal(amountChangedPlausible(686, -686), false);
+  assert.equal(amountChangedPlausible(0, 686), false);
+});
+
+const provisional = (id, merchant, amount, date = '2026-12-10') => ({
+  id, household_id: HH, date, merchant, amount_cents: amount,
+  card_suffix: '1636', source: 'plaid', state: 'provisional', excluded: false,
+  created_at: `${date}T05:27:34Z`,
+});
+
+test('pass 4: the WALMART spray flags NOTHING (owner Dec 14)', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [
+      provisional('w-100', 'WALMART', 100),
+      provisional('w-2132', 'WALMART', 2132, '2026-12-08'),
+      provisional('w-2214', 'WALMART', 2214),
+      provisional('w-3379', 'WALMART', 3379),
+      provisional('w-6170', 'WALMART', 6170),
+    ],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'w-686', merchant: 'WALMART', date: '2026-12-10', amount_cents: 686,
+    card_suffix: '1636', source: 'plaid', state: 'verified',
+    created_at: '2026-12-11T05:49:04Z',
+  });
+  assert.equal(n, 0);
+  assert.equal(inserted.length, 0);
+});
+
+test('pass 4: a single far-amount provisional does NOT flag', async () => {
+  const inserted = [];
+  const db = fakeDb({ txRows: [provisional('w-6170', 'WALMART', 6170)], inserted });
+  const n = await flagLookalikes(db, HH, {
+    id: 'w-686', merchant: 'WALMART', date: '2026-12-10', amount_cents: 686,
+    card_suffix: '1636', source: 'plaid', state: 'verified',
+  });
+  assert.equal(n, 0);
+  assert.equal(inserted.length, 0);
+});
+
+test('pass 4: MacKenzie-Childs single plausible predecessor still flags', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [provisional('mc-pending', 'MACKENZIE-CHILDS', 23369, '2026-12-04')],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'mc-posted', merchant: 'MC KENZIE', date: '2026-12-06', amount_cents: 18250,
+    card_suffix: '1636', source: 'plaid', state: 'verified',
+  });
+  assert.equal(n, 1);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].row.reason, 'pending-posted-amount-changed');
+  assert.equal(inserted[0].row.canonical_transaction_id, 'mc-posted');
+  assert.equal(inserted[0].row.duplicate_transaction_id, 'mc-pending');
+});
+
+test('pass 4: two plausible predecessors flag NOTHING (ambiguous run of purchases)', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [
+      provisional('mc-a', 'MACKENZIE-CHILDS', 23369, '2026-12-04'),
+      provisional('mc-b', 'MACKENZIE-CHILDS', 19999, '2026-12-05'),
+    ],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'mc-posted', merchant: 'MC KENZIE', date: '2026-12-06', amount_cents: 18250,
+    card_suffix: '1636', source: 'plaid', state: 'verified',
+  });
+  assert.equal(n, 0);
+  assert.equal(inserted.length, 0);
 });
