@@ -71,6 +71,13 @@
 // {
 //   week_start: "YYYY-MM-DD" (Sunday; a supplied week_start must
 //     already be a Sunday, else 400 — P2-B13; omitted → current week),
+//   base_cents: B — the week's EFFECTIVE base allowance (owner,
+//     Dec 14, 2026, seven-row Weekly Allowance sheet): the stored
+//     close snapshot when one exists, else a weekly override when
+//     one drives the week, else the household's set base. The sheet
+//     leads with this figure so its rows reconcile from the
+//     allowance the user set. Coordinated with the app agent
+//     building the seven-row sheet, which decodes it optionally.
 //   base_available_cents: base capacity left after incoming debt,
 //   temp_cents: active temporary increment for the week,
 //   carried_debt_cents: incoming debt D carried INTO the week
@@ -874,6 +881,9 @@ Deno.serve(async (req) => {
     // is visible instead of silent.
     return json({
       week_start: weekStart,
+      // Effective base B (owner, Dec 14, 2026): snapshot/override-
+      // aware, the seven-row sheet's first line.
+      base_cents: B,
       base_available_cents: result.baseAvailable - totalAllowanceDeductionCents,
       temp_cents: result.T,
       // Dec 6, 2026: money returned from the Extra Spending fund
