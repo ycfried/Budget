@@ -714,7 +714,7 @@ final class MerchantEditorViewModel: ObservableObject {
     /// `og:image` and `msapplication-TileImage` meta content.
     /// Relative hrefs resolve against the page URL, so a
     /// redirect to www keeps working.
-    static func declaredIconURLs(inHTML html: String, pageURL: URL) -> [URL] {
+    nonisolated static func declaredIconURLs(inHTML html: String, pageURL: URL) -> [URL] {
         func attribute(_ name: String, in tag: String) -> String? {
             let lower = tag.lowercased()
             guard let range = lower.range(of: "\(name)=") else { return nil }
