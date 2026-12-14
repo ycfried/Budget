@@ -394,6 +394,13 @@ public struct FundsView: View {
     }
 
     public var body: some View {
+        // Type-erased (Dec 14, 2026): the modifier chain below
+        // outgrew the compiler's type-check budget when merged
+        // with the Dec 14 branches.
+        AnyView(fundsPage)
+    }
+
+    private var fundsPage: some View {
         // Build 74 (tour): the ScrollViewReader lets the tour
         // scroll its current target into view on step change
         // (see scrollTourAnchorIntoView).
