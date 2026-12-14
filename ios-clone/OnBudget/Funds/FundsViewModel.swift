@@ -442,15 +442,26 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     @Published public var eventFundsError: String?
 
     /// The funds that are live right now (active + not past their
-    /// end date). Ended funds and date-expired funds do not show
-    /// as cards — their tagged purchases stay as they were, out of
-    /// weekly spending, but the card itself is gone. The Savings
+    /// end date). Ended funds and date-expired funds leave this list for
+    /// `previousEventFunds` (owner, Dec 14, 2026) — their tagged
+    /// purchases stay as they were, out of weekly spending. The Savings
     /// fund is NOT here: it is not an event fund and never renders
     /// in the event-fund lists — it has its own card, and the
     /// picker offers it first.
     public var activeEventFunds: [EventFund] {
-        let today = TransactionFormatting.nyTodayString()
-        return eventFunds.filter { !$0.isSavings && $0.isActive(asOf: today) }
+        EventFund.partition(eventFunds, asOf: TransactionFormatting.nyTodayString()).current
+    }
+
+    /// Funds whose time slot is over (owner, Dec 14, 2026):
+    /// status 'ended' or end date passed. They leave the
+    /// automatic list and sit behind the collapsed "Previous
+    /// Funds" button at the bottom of Funds, most recently
+    /// ended first (a fund ended by status with no end date
+    /// sorts last). Final figures and actions stay available
+    /// there; Home never shows them.
+    public var previousEventFunds: [EventFund] {
+        EventFund.partition(eventFunds, asOf: TransactionFormatting.nyTodayString()).previous
+            .sorted { ($0.endsOn ?? "") > ($1.endsOn ?? "") }
     }
 
     /// The permanent ledger-backed Savings fund (owner, Dec 1,

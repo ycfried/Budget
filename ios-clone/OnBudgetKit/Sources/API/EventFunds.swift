@@ -116,6 +116,39 @@ public struct EventFund: Equatable, Codable, Identifiable, Sendable {
         return ends >= today
     }
 
+    /// True when this fund's time slot is over (owner, Dec 14,
+    /// 2026): status 'ended', or its end date has passed. A fund
+    /// ending today is still current that day (`ends_on >= today`
+    /// is active); it becomes previous from the next day. The
+    /// Savings fund is never previous — it is permanent and has
+    /// its own card. Previous funds leave the automatic Home /
+    /// Funds lists and sit behind the Funds page's collapsed
+    /// "Previous Funds" button, final figures intact. Pure so
+    /// the rule is unit-testable.
+    public func isPrevious(asOf today: String) -> Bool {
+        !isSavings && !isActive(asOf: today)
+    }
+
+    /// Split a household's funds into the current list and the
+    /// previous (ended / date-expired) list, preserving input
+    /// order in both. The Savings fund lands in neither — it
+    /// renders as its own card, never in the event-fund lists.
+    /// Pure so the partition is unit-testable.
+    public static func partition(
+        _ funds: [EventFund], asOf today: String
+    ) -> (current: [EventFund], previous: [EventFund]) {
+        var current: [EventFund] = []
+        var previous: [EventFund] = []
+        for fund in funds where !fund.isSavings {
+            if fund.isActive(asOf: today) {
+                current.append(fund)
+            } else {
+                previous.append(fund)
+            }
+        }
+        return (current, previous)
+    }
+
     /// The plain-English duration for the card: "Lifetime",
     /// "10 days", "1 week", "1 month", or "Nov 8 – Nov 14".
     public var durationLabel: String {

@@ -286,6 +286,10 @@ public struct FundsView: View {
     /// and the End / Delete confirms. Nil means no form open.
     @State private var eventFundForm: EventFundFormTarget?
     @State private var expandedEventFundId: UUID?
+    /// Owner, Dec 14, 2026 — ended / date-expired funds leave
+    /// the automatic list and sit behind this collapsed
+    /// "Previous Funds" button at the bottom of Funds.
+    @State private var showPreviousFunds = false
     @State private var endingEventFund: EventFund?
     @State private var deletingEventFund: EventFund?
     /// The merged Adjust This Week's Budget sheet (build 68,
@@ -980,7 +984,7 @@ public struct FundsView: View {
                 FundsTertiaryButton("Try Again") {
                     Task { await viewModel.refreshEventFunds() }
                 }
-            } else if viewModel.activeEventFunds.isEmpty {
+            } else if viewModel.activeEventFunds.isEmpty && viewModel.previousEventFunds.isEmpty {
                 // Owner, Nov 30, 2026 (item 7): no paragraph here
                 // any more — the explainer lives behind the ⓘ by
                 // the top-right + button (see rearrangeRow) — and
@@ -993,6 +997,69 @@ public struct FundsView: View {
                     ForEach(viewModel.activeEventFunds) { fund in
                         eventFundContainer(fund)
                     }
+                    // Owner, Dec 14, 2026: once a fund's time
+                    // slot is closed it leaves the automatic
+                    // list; previous funds sit behind this
+                    // collapsed button at the bottom instead.
+                    // No previous funds, no button. The loading
+                    // skeleton above deliberately has no button
+                    // either — the count is unknown until load,
+                    // and a guessed button would jump the page.
+                    if !viewModel.previousEventFunds.isEmpty {
+                        previousFundsSection
+                    }
+                }
+            }
+        }
+    }
+
+    /// The collapsed "Previous Funds" group (owner, Dec 14,
+    /// 2026): one full-width button naming the count, chevron
+    /// showing state, expanding to the ended funds' cards with
+    /// their final figures and existing actions. Same header
+    /// treatment as the funds' Activity rows (inset fill,
+    /// hairline border, brand-blue glyph + chevron). Previous
+    /// cards do not reorder and carry no Show-on-Home toggle —
+    /// Home never shows a previous fund, so the toggle would
+    /// promise something that cannot happen; the stored
+    /// hide/show map itself is untouched.
+    private var previousFundsSection: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            Button {
+                showPreviousFunds.toggle()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                    Text("Previous Funds (\(viewModel.previousEventFunds.count))")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                        .rotationEffect(.degrees(showPreviousFunds ? 180 : 0))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
+                .background(DesignTokens.inset)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(DesignTokens.border, lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(DimOnPressButtonStyle())
+            .accessibilityIdentifier("funds.previousFunds")
+            .accessibilityLabel("Previous Funds, \(viewModel.previousEventFunds.count) funds")
+            .accessibilityValue(showPreviousFunds ? "Expanded" : "Collapsed")
+            if showPreviousFunds {
+                ForEach(viewModel.previousEventFunds) { fund in
+                    eventFundCard(fund, isPrevious: true)
                 }
             }
         }
@@ -1056,7 +1123,7 @@ public struct FundsView: View {
     /// is the primary blue, End the ink outline, Delete the
     /// standard destructive red text (no fill) — three buttons,
     /// three different treatments (standing button rule).
-    private func eventFundCard(_ fund: EventFund) -> some View {
+    private func eventFundCard(_ fund: EventFund, isPrevious: Bool = false) -> some View {
         let spent = viewModel.eventFundSpentCents(fund)
         let left = fund.leftCents(spent: spent)
         let headline = fund.cardHeadline(spent: spent)
@@ -1078,7 +1145,7 @@ public struct FundsView: View {
             // hides and the drag grip shows (FundsExpandableCard
             // renders the grip when isReorderMode is true). The
             // info icon + description still work in normal mode.
-            isReorderMode: isRearranging,
+            isReorderMode: isRearranging && !isPrevious,
             accessibilityLabel: "\(fund.name), \(headline.amountText) \(headline.suffix)",
             onToggle: {
                 expandedEventFundId = expandedEventFundId == fund.id ? nil : fund.id
@@ -1089,7 +1156,7 @@ public struct FundsView: View {
             // fixed cards have (admin-only, like Edit / End /
             // Delete). Stored as "event:<fund-uuid>" in the same
             // fund_hidden map; default VISIBLE.
-            showHomeVisibility: isAdmin,
+            showHomeVisibility: isAdmin && !isPrevious,
             isHiddenFromHome: FundHomeVisibility.isEventFundHidden(fundId: fund.id, hiddenMap: appState.fundHidden),
             onSetHiddenFromHome: { hidden in
                 Task {
