@@ -28,7 +28,9 @@ final class ExcludedRowsInListTests: XCTestCase {
         kind: String = "charge",
         state: String = "verified",
         excluded: Bool = false,
-        p2pMethod: String? = nil
+        p2pMethod: String? = nil,
+        source: String = "plaid",
+        excludeReason: String? = nil
     ) throws -> OnBudgetKit.Transaction {
         var json: [String: Any] = [
             "id": UUID().uuidString,
@@ -37,12 +39,12 @@ final class ExcludedRowsInListTests: XCTestCase {
             "merchant": merchant,
             "amount_cents": amount,
             "card_suffix": "1636",
-            "source": "plaid",
+            "source": source,
             "state": state,
             "kind": kind,
             "fund_allocation_cents": 0,
             "excluded": excluded,
-            "exclude_reason": excluded ? "not spending" : "",
+            "exclude_reason": excludeReason ?? (excluded ? "not spending" : ""),
             "late": false,
             "external_id": NSNull(),
             "dedupe_hash": "h-\(merchant)-\(amount)-\(excluded)",
@@ -152,5 +154,75 @@ final class ExcludedRowsInListTests: XCTestCase {
         filters.search = "grocer"
         let rows = filters.apply(to: [live, trashed])
         XCTAssertEqual(rows.map(\.id), [trashed.id])
+    }
+
+    // MARK: - Auto-merged shells are backend only (owner, Dec 14, 2026)
+
+    private func shell(merchant: String = "GUNTRY CLUB OF MARYLAND", amount: Int = 2700) throws -> OnBudgetKit.Transaction {
+        try txn(
+            merchant: merchant, amount: amount, state: "excluded", excluded: true,
+            source: "amex_alert",
+            excludeReason: "Auto-merged into bank row 9f75424b (GUNTRY MARYLAND); same purchase, email alert kept as evidence, not deleted."
+        )
+    }
+
+    func testAutoMergedShellHiddenEverywhere() throws {
+        // All, search, the Excluded filter, and P2P: the shell
+        // never shows. The bank row and a user-excluded row do.
+        let bank = try txn(merchant: "GUNTRY MARYLAND", amount: 2700)
+        let merged = try shell()
+        let userExcluded = try txn(merchant: "OLD GROCER", amount: 10000, state: "excluded", excluded: true)
+        XCTAssertTrue(merged.isAutoMergedShell)
+        XCTAssertFalse(userExcluded.isAutoMergedShell)
+
+        let all = TransactionFilters().apply(to: [bank, merged, userExcluded])
+        XCTAssertEqual(Set(all.map(\.id)), [bank.id, userExcluded.id])
+
+        var search = TransactionFilters()
+        search.search = "guntry"
+        XCTAssertEqual(search.apply(to: [bank, merged]).map(\.id), [bank.id])
+
+        var excludedFilter = TransactionFilters()
+        excludedFilter.status = .excluded
+        XCTAssertEqual(excludedFilter.apply(to: [bank, merged, userExcluded]).map(\.id), [userExcluded.id])
+
+        var p2p = TransactionFilters()
+        p2p.p2pOnly = true
+        let p2pShell = try txn(
+            merchant: "CHAYA GREENBERG", amount: 1800, kind: "payment",
+            state: "excluded", excluded: true, p2pMethod: "zelle", source: "amex_alert",
+            excludeReason: "Auto-merged into bank row abc; same purchase, email alert kept as evidence, not deleted."
+        )
+        XCTAssertTrue(p2p.apply(to: [p2pShell]).isEmpty)
+    }
+
+    func testAutoMergedShellExcludedFromCountAndTotal() throws {
+        let bank = try txn(merchant: "GUNTRY MARYLAND", amount: 2700)
+        let merged = try shell()
+        let shown = TransactionFilters().apply(to: [bank, merged])
+        XCTAssertEqual(shown.count, 1)
+        XCTAssertEqual(TransactionFilters.shownTotal(for: shown, status: .all), 2700)
+        // Even handed in directly, the total never counts it.
+        XCTAssertEqual(
+            TransactionFilters.shownTotal(for: [bank, merged], status: .excluded), 0)
+    }
+
+    func testAutoMergedShellLabeledMergedNotExcluded() throws {
+        let merged = try shell()
+        XCTAssertEqual(TransactionFormatting.stateWord(for: merged), "Merged")
+        let userExcluded = try txn(merchant: "OLD GROCER", amount: 10000, state: "excluded", excluded: true)
+        XCTAssertEqual(TransactionFormatting.stateWord(for: userExcluded), "Excluded")
+    }
+
+    func testEmptyReasonEmailRowStaysUserExcluded() throws {
+        // Older email rows with no reason: nothing proves a
+        // merge, so they stay visible as user-excluded.
+        let old = try txn(
+            merchant: "SOME SHUL", amount: 700, state: "excluded", excluded: true,
+            source: "amex_alert", excludeReason: ""
+        )
+        XCTAssertFalse(old.isAutoMergedShell)
+        XCTAssertEqual(TransactionFilters().apply(to: [old]).map(\.id), [old.id])
+        XCTAssertEqual(TransactionFormatting.stateWord(for: old), "Excluded")
     }
 }

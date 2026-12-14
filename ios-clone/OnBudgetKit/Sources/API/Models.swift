@@ -260,6 +260,21 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
     }
 
     public var isInTrash: Bool { excluded || state == .excluded }
+
+    /// An auto-merged email shell (owner, Dec 14, 2026): the
+    /// email copy of a purchase the server folded into the bank
+    /// row, kept as evidence with exclude_reason "Auto-merged
+    /// into bank row …". The money counts once via the bank
+    /// row; the shell is backend only — it never shows in
+    /// Transactions (any filter, search included), Trash, or
+    /// Home, and Restore is never offered on it (restoring
+    /// would double-count). Older email rows with an empty
+    /// exclude_reason are NOT shells by this test — nothing on
+    /// the row proves a merge, so they stay user-excluded:
+    /// visible, labeled Excluded, Restore offered.
+    public var isAutoMergedShell: Bool {
+        isInTrash && excludeReason.hasPrefix("Auto-merged into bank row")
+    }
     /// A pending (provisional) refund restores nothing and is excluded
     /// from week math (compute-week contract).
     public var isPendingRefund: Bool { kind == .refund && state == .provisional }

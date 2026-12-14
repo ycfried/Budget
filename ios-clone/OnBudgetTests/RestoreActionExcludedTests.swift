@@ -30,6 +30,17 @@ final class RestoreActionExcludedTests: XCTestCase {
         )
     }
 
+    func testAutoMergedShellOffersNeitherRestoreNorExclude() throws {
+        // Owner, Dec 14, 2026: a merged shell is backend only —
+        // Restore would double-count, Exclude is already done.
+        let shell = try makeTransaction(
+            excluded: true, state: "excluded", snapshot: "verified",
+            excludeReason: "Auto-merged into bank row abc; same purchase, email alert kept as evidence, not deleted."
+        )
+        XCTAssertTrue(shell.isAutoMergedShell)
+        XCTAssertNil(TransactionActionsSheet.removeActionId(for: shell))
+    }
+
     func testLiveRowOffersExcludeNotRestore() throws {
         let live = try makeTransaction(excluded: false, state: "verified", snapshot: nil)
         XCTAssertEqual(
@@ -129,7 +140,8 @@ final class RestoreActionExcludedTests: XCTestCase {
     }
 
     private func makeTransaction(
-        excluded: Bool, state: String, snapshot: String?
+        excluded: Bool, state: String, snapshot: String?,
+        excludeReason: String = ""
     ) throws -> Transaction {
         // Same JSON shape the app decodes from Supabase; dated
         // today so the closed-week pre-check short-circuits.
@@ -145,7 +157,7 @@ final class RestoreActionExcludedTests: XCTestCase {
             "kind": "charge",
             "fund_allocation_cents": 0,
             "excluded": excluded,
-            "exclude_reason": "",
+            "exclude_reason": excludeReason,
             "late": false,
             "external_id": NSNull(),
             "dedupe_hash": "h",

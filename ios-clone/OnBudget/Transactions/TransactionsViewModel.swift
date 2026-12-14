@@ -707,7 +707,11 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// loaded-page subset, so the sheet shows something immediately
     /// instead of an empty list while the fetch runs.
     public var trashTransactions: [Transaction] {
-        trashedRows ?? loadedPage.filter(\.isInTrash)
+        // Auto-merged email shells are backend only (owner,
+        // Dec 14, 2026): never in Trash, so Restore is never
+        // offered on one — restoring would double-count.
+        (trashedRows ?? loadedPage.filter(\.isInTrash))
+            .filter { !$0.isAutoMergedShell }
     }
 
     /// The whole trash history, once loaded (Dec 3, 2026 — T-11).
@@ -2434,6 +2438,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// only stale data (a snapshot present at load, gone by the
     /// time the server looks).
     public func restore(_ transaction: Transaction, confirmClosedWeek: Bool = false) async -> Bool {
+        // Auto-merged shell (owner, Dec 14, 2026): never
+        // restorable — the bank row already counts the purchase.
+        guard !transaction.isAutoMergedShell else { return false }
         guard isAdmin else {
             showAlert(title: "Admin Only", message: "Only the admin can restore transactions.")
             return false
@@ -2480,6 +2487,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// verified with source='restored'. The normal `restore(_:)`
     /// path is untouched — rows WITH a snapshot never reach here.
     public func forceRestore(_ transaction: Transaction) async -> Bool {
+        guard !transaction.isAutoMergedShell else { return false }
         guard isAdmin else {
             showAlert(title: "Admin Only", message: "Only the admin can restore transactions.")
             return false
