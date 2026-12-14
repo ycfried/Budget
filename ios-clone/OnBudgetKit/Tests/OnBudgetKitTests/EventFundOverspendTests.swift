@@ -79,16 +79,68 @@ final class EventFundOverspendTests: XCTestCase {
 
     // MARK: - Over-cap banner wording
 
-    func testOverCapBannerTitleNamesFundAndOverage() {
+    func testOverCapBannerTitleIsPlainNegativeAmount() {
+        // Owner, Dec 14, 2026: no "over by" wording — just the
+        // fund name and the negative amount in red.
         XCTAssertEqual(
             fund().overCapBannerTitle(spent: 60408),
-            "Chanuka is $104.08 over its $500.00 cap")
+            "Chanuka -$104.08")
     }
 
-    func testOverCapBannerDetailShowsSpentAndDuration() {
+    func testOverCapBannerDetailShowsSpentCapAndDuration() {
         XCTAssertEqual(
             fund().overCapBannerDetail(spent: 60408),
-            "Spent $604.08 · 14 days")
+            "Spent $604.08 of $500.00 cap · 14 days")
+    }
+
+    // MARK: - Banner window after the fund ends (owner, Dec 14, 2026)
+    // The card leaves Home the day after the end date; the
+    // popup may stay for a week. Chanuka ends Dec 13, 2026:
+    // eligible through Dec 20 inclusive, gone Dec 21.
+
+    func testBannerEligibleWhileActiveAndOnEndDate() {
+        XCTAssertTrue(fund().isOverCapBannerEligible(asOf: "2026-12-10"))
+        XCTAssertTrue(fund().isOverCapBannerEligible(asOf: "2026-12-13"))
+    }
+
+    func testBannerEligibleOneDayAfterEnd() {
+        XCTAssertTrue(fund().isOverCapBannerEligible(asOf: "2026-12-14"))
+    }
+
+    func testBannerEligibleOnSeventhDayAfterEnd() {
+        XCTAssertTrue(fund().isOverCapBannerEligible(asOf: "2026-12-20"))
+    }
+
+    func testBannerGoneOnEighthDayAfterEnd() {
+        XCTAssertFalse(fund().isOverCapBannerEligible(asOf: "2026-12-21"))
+        XCTAssertFalse(fund().isOverCapBannerEligible(asOf: "2027-01-13"))
+    }
+
+    func testDismissedBannerStaysHiddenInsideWindowUntilFurtherOver() {
+        // Dismissal is respected inside the post-end window;
+        // only going further over brings the popup back.
+        XCTAssertTrue(fund().isOverCapBannerEligible(asOf: "2026-12-14"))
+        XCTAssertFalse(EventFund.shouldShowOverCapBanner(overspendCents: 10408, dismissedOverspendCents: 10408))
+        XCTAssertTrue(EventFund.shouldShowOverCapBanner(overspendCents: 12000, dismissedOverspendCents: 10408))
+    }
+
+    func testManuallyEndedFundWithNoPastEndDateGetsNoLingeringBanner() {
+        // Ended by status, lifetime (no end date): no week to
+        // count from, so no popup after the card leaves.
+        let lifetime = fund(durationType: "lifetime", durationDays: nil, endsOn: nil, status: "ended")
+        XCTAssertFalse(lifetime.isOverCapBannerEligible(asOf: "2026-12-14"))
+        // Ended early, end date still in the future: same.
+        let early = fund(status: "ended")
+        XCTAssertFalse(early.isOverCapBannerEligible(asOf: "2026-12-10"))
+    }
+
+    func testSavingsFundNeverBannerEligible() {
+        let savings = EventFund(id: fundId, householdId: householdId, name: "Savings",
+                                amountCents: 50000, durationType: "lifetime",
+                                startsOn: "2026-11-29", endsOn: "2026-12-13",
+                                status: "active", kind: "savings")
+        XCTAssertFalse(savings.isOverCapBannerEligible(asOf: "2026-12-13"))
+        XCTAssertFalse(savings.isOverCapBannerEligible(asOf: "2026-12-14"))
     }
 
     // MARK: - EventFund.shouldShowOverCapBanner

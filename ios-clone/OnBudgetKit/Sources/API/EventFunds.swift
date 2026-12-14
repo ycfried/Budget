@@ -116,6 +116,39 @@ public struct EventFund: Equatable, Codable, Identifiable, Sendable {
         return ends >= today
     }
 
+    /// True when this fund's time slot is over (owner, Dec 14,
+    /// 2026): status 'ended', or its end date has passed. A fund
+    /// ending today is still current that day (`ends_on >= today`
+    /// is active); it becomes previous from the next day. The
+    /// Savings fund is never previous — it is permanent and has
+    /// its own card. Previous funds leave the automatic Home /
+    /// Funds lists and sit behind the Funds page's collapsed
+    /// "Previous Funds" button, final figures intact. Pure so
+    /// the rule is unit-testable.
+    public func isPrevious(asOf today: String) -> Bool {
+        !isSavings && !isActive(asOf: today)
+    }
+
+    /// Split a household's funds into the current list and the
+    /// previous (ended / date-expired) list, preserving input
+    /// order in both. The Savings fund lands in neither — it
+    /// renders as its own card, never in the event-fund lists.
+    /// Pure so the partition is unit-testable.
+    public static func partition(
+        _ funds: [EventFund], asOf today: String
+    ) -> (current: [EventFund], previous: [EventFund]) {
+        var current: [EventFund] = []
+        var previous: [EventFund] = []
+        for fund in funds where !fund.isSavings {
+            if fund.isActive(asOf: today) {
+                current.append(fund)
+            } else {
+                previous.append(fund)
+            }
+        }
+        return (current, previous)
+    }
+
     /// The plain-English duration for the card: "Lifetime",
     /// "10 days", "1 week", "1 month", or "Nov 8 – Nov 14".
     public var durationLabel: String {
@@ -192,15 +225,60 @@ public struct EventFund: Equatable, Codable, Identifiable, Sendable {
     }
 
     /// Home banner title when the fund is over its cap (owner,
-    /// Dec 9, 2026): names the fund and the overage.
+    /// Dec 9 + Dec 14, 2026): the fund name and the plain
+    /// negative amount in red — no "over by" wording, everyone
+    /// understands what a red negative means.
     public func overCapBannerTitle(spent: Int) -> String {
-        "\(name) is \(MoneyFormat.formatCents(overspendCents(spent: spent))) over its \(MoneyFormat.formatCents(amountCents)) cap"
+        "\(name) \(MoneyFormat.formatCents(-overspendCents(spent: spent)))"
     }
 
     /// Home banner detail when the fund is over its cap: what
-    /// was spent and how long the fund runs.
+    /// was spent, the cap it was spent against, and how long
+    /// the fund runs.
     public func overCapBannerDetail(spent: Int) -> String {
-        "Spent \(MoneyFormat.formatCents(spent)) · \(durationLabel)"
+        "Spent \(MoneyFormat.formatCents(spent)) of \(MoneyFormat.formatCents(amountCents)) cap · \(durationLabel)"
+    }
+
+    /// Whether this fund may carry the Home over-cap banner on
+    /// `today` (owner, Dec 14, 2026): while the fund is active,
+    /// and for one week after its time is up — the card leaves
+    /// Home the day after the end date, but the popup may stay
+    /// for a week. Boundary, inclusive: eligible through
+    /// `endsOn + 7 days` (a fund ending Dec 13 banners through
+    /// Dec 20 and is gone Dec 21). A fund ended by status with
+    /// no end date in the past gets no lingering banner — there
+    /// is no end date to count the week from, and ending it by
+    /// hand is the user closing it themselves. The Savings fund
+    /// never banners. Pure so the window is unit-testable.
+    public func isOverCapBannerEligible(asOf today: String) -> Bool {
+        if isSavings { return false }
+        if isActive(asOf: today) { return true }
+        guard let endsOn, let days = Self.daysBetween(endsOn, today) else { return false }
+        return days >= 0 && days <= 7
+    }
+
+    /// Whole days from one `YYYY-MM-DD` date to another
+    /// (negative when `to` is earlier). Civil-date arithmetic,
+    /// no time zones — both inputs are plain calendar dates.
+    /// Nil when either string is not a valid date.
+    static func daysBetween(_ from: String, _ to: String) -> Int? {
+        guard let a = dayNumber(from), let b = dayNumber(to) else { return nil }
+        return b - a
+    }
+
+    private static func dayNumber(_ iso: String) -> Int? {
+        let parts = iso.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+              (1...12).contains(month), (1...31).contains(day) else { return nil }
+        // Days-from-civil (Howard Hinnant's algorithm).
+        let y = month <= 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let mp = (month + 9) % 12
+        let doy = (153 * mp + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097 + doe
     }
 
     /// Whether the over-cap banner shows for this fund. The

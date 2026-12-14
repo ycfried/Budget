@@ -113,6 +113,45 @@ final class EventFundTests: XCTestCase {
         XCTAssertFalse(fund(status: "ended").isActive(asOf: "2026-11-08"))
     }
 
+    // MARK: - Previous funds partition (owner, Dec 14, 2026)
+
+    private func namedFund(
+        _ name: String, endsOn: String? = nil,
+        status: String = "active", kind: String = "event"
+    ) -> EventFund {
+        EventFund(id: UUID(), householdId: householdId, name: name,
+                  amountCents: 50000, durationType: endsOn == nil ? "lifetime" : "dates",
+                  startsOn: "2026-11-29", endsOn: endsOn, status: status, kind: kind)
+    }
+
+    func testFundEndingTodayIsStillCurrent() {
+        let chanuka = namedFund("Chanuka", endsOn: "2026-12-13")
+        XCTAssertFalse(chanuka.isPrevious(asOf: "2026-12-13"))
+        XCTAssertTrue(chanuka.isPrevious(asOf: "2026-12-14"))
+    }
+
+    func testPartitionSplitsCurrentAndPrevious() {
+        let today = "2026-12-14"
+        let current = namedFund("Current", endsOn: "2026-12-20")
+        let endsToday = namedFund("EndsToday", endsOn: today)
+        let lifetime = namedFund("Lifetime")
+        let expired = namedFund("Expired", endsOn: "2026-12-13")
+        let ended = namedFund("Ended", status: "ended")
+        let savings = namedFund("Savings", kind: "savings")
+        let parts = EventFund.partition(
+            [expired, current, savings, endsToday, ended, lifetime], asOf: today)
+        XCTAssertEqual(parts.current.map(\.name), ["Current", "EndsToday", "Lifetime"])
+        XCTAssertEqual(parts.previous.map(\.name), ["Expired", "Ended"])
+    }
+
+    func testSavingsFundIsNeverPrevious() {
+        let savings = namedFund("Savings", endsOn: "2026-01-01", status: "ended", kind: "savings")
+        XCTAssertFalse(savings.isPrevious(asOf: "2026-12-14"))
+        let parts = EventFund.partition([savings], asOf: "2026-12-14")
+        XCTAssertTrue(parts.current.isEmpty)
+        XCTAssertTrue(parts.previous.isEmpty)
+    }
+
     // MARK: - EventFund.durationLabel
 
     func testDurationLabels() {
