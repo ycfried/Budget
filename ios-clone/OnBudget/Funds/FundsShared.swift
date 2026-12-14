@@ -747,10 +747,13 @@ public struct FundsDetailSkeleton: View {
     public init() {}
 
     public var body: some View {
+        // Fractional widths (owner, Dec 14, 2026): the rows
+        // scale with the expanded card instead of sitting as
+        // fixed 260/230/250pt stubs on a wide screen.
         VStack(alignment: .leading, spacing: 12) {
-            SkeletonBlock(width: 260, height: 24)
-            SkeletonBlock(width: 230, height: 24)
-            SkeletonBlock(width: 250, height: 24)
+            SkeletonTextBar(fraction: 0.86, height: 24)
+            SkeletonTextBar(fraction: 0.74, height: 24)
+            SkeletonTextBar(fraction: 0.82, height: 24)
             SkeletonBlock(width: nil, height: 56, cornerRadius: 10)
         }
     }

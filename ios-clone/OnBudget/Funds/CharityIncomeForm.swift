@@ -128,7 +128,7 @@ public struct CharityIncomeForm: View {
                     // no settings row still reads the fallback
                     // after the load, never a skeleton forever.
                     if viewModel.charitySettings == nil, !viewModel.cardsReady {
-                        SkeletonBlock(width: 220, height: 20)
+                        SkeletonTextBar(fraction: 0.68, height: 20)
                     } else {
                         Text("Current default rate: \(MoneyFormat.formatRateBp(defaultRateBp))%.")
                             .font(.system(size: 15))
@@ -202,7 +202,7 @@ public struct CharityIncomeForm: View {
                 // With no amount typed the line is static text and
                 // needs no skeleton.
                 if let cents = amountCents, cents > 0, viewModel.charitySettings == nil, !viewModel.cardsReady {
-                    SkeletonBlock(width: 260, height: 18)
+                    SkeletonTextBar(fraction: 0.8, height: 18)
                 } else {
                     Text(previewText)
                         .font(.system(size: 14))
@@ -544,7 +544,7 @@ public struct TzedakaActionSheet: View {
                 // button all jumped down a row when the balance
                 // landed. A failed load shows nothing here (the
                 // over-available check is skipped then, as before).
-                SkeletonBlock(width: 220, height: 20)
+                SkeletonTextBar(fraction: 0.68, height: 20)
             }
             DollarTextField(text: $amountText, maxWidth: .infinity, minHeight: 52, focus: $keyboardFocused)
             // Build 78 (owner, Nov 25, 2026): the Note field

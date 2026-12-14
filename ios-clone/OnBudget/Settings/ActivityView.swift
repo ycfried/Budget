@@ -397,11 +397,16 @@ struct ActivityView: View {
                         HStack(alignment: .top, spacing: 10) {
                             SkeletonBlock(width: 10, height: 10, cornerRadius: 5)
                                 .padding(.top, 6)
+                            // Fractional widths (owner, Dec 14,
+                            // 2026): the title/detail/time lines
+                            // scale with the page instead of
+                            // fixed 220/160/100pt stubs.
                             VStack(alignment: .leading, spacing: 2) {
-                                SkeletonBlock(width: 220, height: 18)
-                                SkeletonBlock(width: 160, height: 18)
-                                SkeletonBlock(width: 100, height: 18)
+                                SkeletonTextBar(fraction: 0.92, height: 18)
+                                SkeletonTextBar(fraction: 0.68, height: 18)
+                                SkeletonTextBar(fraction: 0.42, height: 18)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }

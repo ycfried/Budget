@@ -321,14 +321,14 @@ struct NotificationsSettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 SkeletonBlock(width: 16, height: 16, cornerRadius: 8)
-                SkeletonBlock(width: 130, height: 16)
+                SkeletonTextBar(fraction: 0.48, height: 18)
                 Spacer()
             }
             Divider()
             SkeletonBlock(width: nil, height: 48)
             ForEach(0..<5, id: \.self) { index in
                 VStack(alignment: .leading, spacing: 12) {
-                    SkeletonBlock(width: 140, height: 20)
+                    SkeletonTextBar(fraction: 0.56, height: 20)
                     if index < 4 {
                         Divider()
                     }

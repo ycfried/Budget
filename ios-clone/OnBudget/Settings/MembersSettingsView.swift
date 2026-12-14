@@ -747,23 +747,23 @@ struct MembersSettingsView: View {
     private var membersLoadingSkeleton: some View {
         VStack(alignment: .leading, spacing: 12) {
             if viewModel.isOwner {
-                SkeletonBlock(width: 230, height: 14)
-                SkeletonBlock(width: 200, height: 14)
+                SkeletonTextBar(fraction: 0.84, height: 16)
+                SkeletonTextBar(fraction: 0.7, height: 16)
                 HStack(spacing: 8) {
                     SkeletonBlock(width: 120, height: 44, cornerRadius: 10)
                     SkeletonBlock(width: 64, height: 44, cornerRadius: 10)
                     SkeletonBlock(width: 64, height: 44, cornerRadius: 10)
                 }
             }
-            SkeletonBlock(width: 180, height: 16)
-            SkeletonBlock(width: 90, height: 20)
+            SkeletonTextBar(fraction: 0.56, height: 18)
+            SkeletonTextBar(fraction: 0.34, height: 20)
             ForEach(0..<skeletonMemberRowCount, id: \.self) { _ in
                 memberRowSkeleton
             }
-            SkeletonBlock(width: 130, height: 20)
+            SkeletonTextBar(fraction: 0.44, height: 20)
             HStack {
                 Spacer()
-                SkeletonBlock(width: 160, height: 44, cornerRadius: 14)
+                SkeletonBlock(width: 190, height: 48, cornerRadius: 14)
                 Spacer()
             }
         }
@@ -773,10 +773,10 @@ struct MembersSettingsView: View {
     /// action button, matching the loaded row's shape.
     private var memberRowSkeleton: some View {
         HStack(spacing: 8) {
-            SkeletonBlock(width: 120, height: 16)
-            SkeletonBlock(width: 48, height: 14)
+            SkeletonTextBar(fraction: 0.44, height: 18)
+            SkeletonBlock(width: 56, height: 16)
             Spacer()
-            SkeletonBlock(width: 80, height: 32, cornerRadius: 10)
+            SkeletonBlock(width: 88, height: 36, cornerRadius: 10)
         }
     }
 

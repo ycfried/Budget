@@ -383,23 +383,23 @@ public struct ExpensesListView: View {
     /// with the divider); the rows start ~230pt down the sheet
     /// (sheet header + summary card).
     private var expensesSkeletonRowCount: Int {
-        SkeletonFill.rows(rowHeight: 37, above: 230)
+        SkeletonFill.rows(rowHeight: 39, above: 230)
     }
 
     private var expensesListSkeleton: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(spacing: 0) {
                 HStack {
-                    SkeletonBlock(width: 110, height: 16)
+                    SkeletonTextBar(fraction: 0.5, height: 18)
                     Spacer()
-                    SkeletonBlock(width: 80, height: 16)
+                    SkeletonBlock(width: 96, height: 18)
                 }
                 .padding(.vertical, 10)
                 SheetActionDivider()
                 HStack {
-                    SkeletonBlock(width: 110, height: 16)
+                    SkeletonTextBar(fraction: 0.5, height: 18)
                     Spacer()
-                    SkeletonBlock(width: 80, height: 16)
+                    SkeletonBlock(width: 96, height: 18)
                 }
                 .padding(.vertical, 10)
             }
@@ -416,10 +416,10 @@ public struct ExpensesListView: View {
                 ForEach(0..<expensesSkeletonRowCount, id: \.self) { index in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
-                            SkeletonBlock(width: 140, height: 16)
+                            SkeletonTextBar(fraction: 0.6, height: 18)
                         }
                         Spacer()
-                        SkeletonBlock(width: 90, height: 16)
+                        SkeletonBlock(width: 96, height: 18)
                     }
                     .padding(.vertical, 10)
                     if index < expensesSkeletonRowCount - 1 {
@@ -1115,11 +1115,14 @@ public struct ExpenseTagPickerSheet: View {
     private var skeletonRow: some View {
         HStack(spacing: 10) {
             SkeletonBlock(width: 40, height: 40)
+            // Fractional widths (owner, Dec 14, 2026): the
+            // text lines scale with the row, like
+            // TransactionRowSkeleton.
             VStack(alignment: .leading, spacing: 6) {
-                SkeletonBlock(width: 140, height: 14)
-                SkeletonBlock(width: 90, height: 12)
+                SkeletonTextBar(fraction: 0.62, height: 14)
+                SkeletonTextBar(fraction: 0.42, height: 12)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             SkeletonBlock(width: 44, height: 12)
             SkeletonBlock(width: 56, height: 14)
         }

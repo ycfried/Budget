@@ -1821,7 +1821,7 @@ public struct TransactionActionsSheet: View {
                 Text("From the Bank")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
-                SkeletonBlock(width: 180, height: 15)
+                SkeletonTextBar(fraction: 0.62, height: 18)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Show as")
@@ -1929,8 +1929,8 @@ public struct TransactionActionsSheet: View {
                     ForEach(0..<3, id: \.self) { index in
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                SkeletonBlock(width: 160, height: 16)
-                                SkeletonBlock(width: 120, height: 14)
+                                SkeletonTextBar(fraction: 0.66, height: 18)
+                                SkeletonTextBar(fraction: 0.5, height: 16)
                             }
                             Spacer()
                             SkeletonBlock(width: 12, height: 16)
@@ -1959,8 +1959,8 @@ public struct TransactionActionsSheet: View {
         if !linkedSummaryLoaded {
             VStack(alignment: .leading, spacing: 16) {
                 summaryHeader
-                SkeletonBlock(width: 260, height: 15)
-                SkeletonBlock(width: 200, height: 15)
+                SkeletonTextBar(fraction: 0.86, height: 18)
+                SkeletonTextBar(fraction: 0.68, height: 18)
             }
             .accessibilityLabel("Loading linked purchase")
         } else {

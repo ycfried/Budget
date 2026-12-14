@@ -52,7 +52,10 @@ public struct ReviewPageView: View {
                 if reviewReady {
                     ReviewView(viewModel: viewModel, tab: reviewTab)
                 } else {
-                    ReviewPageSkeleton()
+                    // Previous pending count (still in memory on a
+                    // reload) so the skeleton never shrinks below
+                    // the list it is about to replace.
+                    ReviewPageSkeleton(previousItemCount: viewModel.reviewCount)
                 }
                 FundsMuted("Nothing here deletes a transaction.")
             }
@@ -112,52 +115,173 @@ public struct ReviewPageView: View {
 }
 
 /// Build 99 (loading audit): skeleton of the Review page while
-/// `refreshReview` runs — four section cards shaped like the
-/// loaded sections (white card, icon + title header, content
-/// lines; the first card carries the duplicate comparison box
-/// with its two buttons), so the page never first paints the
-/// "All clear" card and then swaps in the real sections once
-/// the fetch lands.
-private struct ReviewPageSkeleton: View {
+/// `refreshReview` runs — section cards shaped like the loaded
+/// sections, so the page never first paints the "All clear"
+/// card and then swaps in the real sections once the fetch
+/// lands.
+///
+/// Owner, Dec 14, 2026: the old skeleton read "small and thin"
+/// — fixed 150–240pt bars clustered at the left of full-width
+/// cards (a quarter of an iPad card), button blocks a fraction
+/// of the real equal-width buttons, and four short cards ending
+/// mid-screen with a large empty gap below. Now every text bar
+/// is a fraction of the card width (`SkeletonTextBar`), bars
+/// are as thick as the loaded text lines, the first card
+/// mirrors the tall two-column duplicate comparison card
+/// (match line, Keep / Possible Duplicate columns with their
+/// five detail rows, equal-width button row), the rest mirror
+/// a section card with full-width rows and a button row, and
+/// the card count fills the visible page on iPhone and iPad.
+struct ReviewPageSkeleton: View {
+    /// Pending items still in memory from the previous load
+    /// (0 on first load) — the skeleton never shows fewer
+    /// cards than the list it is about to replace, capped at
+    /// the seven Pending sections the loaded page can show.
+    let previousItemCount: Int
+
+    init(previousItemCount: Int = 0) {
+        self.previousItemCount = previousItemCount
+    }
+
+    /// Height of the first (duplicate comparison) skeleton
+    /// card: 14 padding + 20 header + 12 spacing + 240 inner
+    /// comparison box + 14 padding.
+    static let firstCardHeight: CGFloat = 300
+    /// Height of each following skeleton card: 14 padding +
+    /// 20 header + 12 spacing + 154 inner box + 14 padding.
+    static let cardHeight: CGFloat = 214
+    /// Card-to-card spacing, matching the loaded page stack.
+    static let cardSpacing: CGFloat = 20
+    /// Page chrome above and below the cards: pinned header,
+    /// title, tab picker, footer line, tab bar, paddings.
+    static let chromeHeight: CGFloat = 300
+
+    /// Pure card-count rule, unit-tested in
+    /// `ReviewSkeletonTests`: enough cards to fill the visible
+    /// page (the last card fits whole — never half-cut at the
+    /// fold, never a large empty gap), or the previous pending
+    /// count capped at the seven Pending sections, whichever
+    /// is larger.
+    static func cardCount(screenHeight: CGFloat, previousItemCount: Int) -> Int {
+        let visible = screenHeight - chromeHeight
+        let fill: Int
+        if visible < firstCardHeight {
+            fill = 1
+        } else {
+            fill = 1 + Int((visible - firstCardHeight) / (cardHeight + cardSpacing))
+        }
+        return max(fill, min(max(previousItemCount, 0), 7))
+    }
+
+    private var cardCount: Int {
+        Self.cardCount(
+            screenHeight: UIScreen.main.bounds.height,
+            previousItemCount: previousItemCount)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            ForEach(0..<4, id: \.self) { index in
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        SkeletonBlock(width: 16, height: 16, cornerRadius: 8)
-                        SkeletonBlock(width: 150, height: 17)
-                        Spacer()
-                        SkeletonBlock(width: 24, height: 14)
-                    }
-                    if index == 0 {
-                        // The duplicate comparison card: a grey
-                        // inner box with two text lines and two
-                        // button-sized blocks.
-                        VStack(alignment: .leading, spacing: 8) {
-                            SkeletonBlock(width: 220, height: 14)
-                            SkeletonBlock(width: 180, height: 14)
-                            HStack(spacing: 12) {
-                                SkeletonBlock(width: 110, height: 32, cornerRadius: 8)
-                                SkeletonBlock(width: 90, height: 32, cornerRadius: 8)
-                            }
-                        }
-                        .padding(12)
-                        .background(DesignTokens.inset)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                    } else {
-                        SkeletonBlock(width: 240, height: 14)
-                        SkeletonBlock(width: 190, height: 14)
-                    }
-                }
-                .padding(14)
-                .background(DesignTokens.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(DesignTokens.border, lineWidth: 1)
-                )
+        VStack(alignment: .leading, spacing: Self.cardSpacing) {
+            ForEach(0..<cardCount, id: \.self) { index in
+                sectionCard(index: index)
             }
         }
         .accessibilityLabel("Loading review")
+    }
+
+    /// One section-card skeleton: icon + title header with the
+    /// count at the trailing end, then the inner content box —
+    /// the duplicate comparison on the first card, full-width
+    /// rows on the rest.
+    private func sectionCard(index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                SkeletonBlock(width: 20, height: 20, cornerRadius: 6)
+                // Title bar scales with the card (the loaded
+                // section titles run a third to half the card
+                // width), never a fixed stub.
+                SkeletonTextBar(fraction: 0.42, height: 20)
+                SkeletonBlock(width: 28, height: 18, cornerRadius: 6)
+            }
+            if index == 0 {
+                duplicateComparisonBox
+            } else {
+                rowsBox
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignTokens.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
+    }
+
+    /// The duplicate comparison card's mirror: match line, the
+    /// two side-by-side columns (label, merchant, five detail
+    /// rows each — Amount / Date / Card / Source / Counts),
+    /// and the equal-width two-button row at full card width.
+    private var duplicateComparisonBox: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SkeletonTextBar(fraction: 0.55, height: 18)
+            HStack(alignment: .top, spacing: 16) {
+                duplicateColumn
+                duplicateColumn
+            }
+            buttonRow
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignTokens.inset)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// One comparison column: label line, merchant line, and
+    /// the five label/value detail rows, every bar a fraction
+    /// of the column width so the column reads full on iPad
+    /// exactly as on iPhone.
+    private var duplicateColumn: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SkeletonTextBar(fraction: 0.45, height: 16)
+            SkeletonTextBar(fraction: 0.8, height: 18)
+            ForEach(0..<5, id: \.self) { _ in
+                HStack(spacing: 8) {
+                    SkeletonTextBar(fraction: 0.42, height: 16)
+                    SkeletonBlock(width: 52, height: 16, cornerRadius: 6)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A following section's mirror: three full-width content
+    /// rows and the button row, in the same inset box the
+    /// loaded review cards use.
+    private var rowsBox: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SkeletonTextBar(fraction: 0.92, height: 18)
+            SkeletonTextBar(fraction: 0.78, height: 18)
+            SkeletonTextBar(fraction: 0.64, height: 18)
+            buttonRow
+                .padding(.top, 2)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignTokens.inset)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// The loaded cards' two equal-width buttons (Same
+    /// Purchase / Separate and their kin): two blocks splitting
+    /// the full inner width at the real button height, never
+    /// fixed 110/90pt stubs.
+    private var buttonRow: some View {
+        HStack(spacing: 12) {
+            SkeletonBlock(width: nil, height: 44, cornerRadius: 10)
+                .frame(maxWidth: .infinity)
+            SkeletonBlock(width: nil, height: 44, cornerRadius: 10)
+                .frame(maxWidth: .infinity)
+        }
     }
 }

@@ -880,7 +880,7 @@ public struct TransactionsView: View {
         // stays empty, as before — the error box below already
         // says it (one failure message, not two stacked).
         if !isListReady, !isLoadFailed {
-            SkeletonBlock(width: 200, height: 13)
+            SkeletonTextBar(fraction: 0.62, height: 16)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .accessibilityLabel("Loading transactions")
         } else {

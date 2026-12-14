@@ -126,7 +126,10 @@ jobs:
       # logic, no network, no UI.
       # RestoreActionExcludedTests (Dec 9 — a trash row offers
       # Restore instead of Exclude again) rides it too.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, SetAsideSwitchTests, RowInfoPopupTests, InfoIconPlacementTests, ExcludedRowsInListTests, SpendingStyleHoldbackTests, SurplusDestinationAppTests and RestoreActionExcludedTests
+      # ReviewSkeletonTests (owner, Dec 14, 2026 — Review
+      # skeletons fill the page at full card size, never small
+      # and thin) rides it too — pure logic, no network, no UI.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, SetAsideSwitchTests, RowInfoPopupTests, ExcludedRowsInListTests, SpendingStyleHoldbackTests, SurplusDestinationAppTests, InfoIconPlacementTests, RestoreActionExcludedTests and ReviewSkeletonTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -155,4 +158,5 @@ jobs:
             -only-testing:OnBudgetTests/SpendingStyleHoldbackTests \
             -only-testing:OnBudgetTests/SurplusDestinationAppTests \
             -only-testing:OnBudgetTests/RestoreActionExcludedTests \
+            -only-testing:OnBudgetTests/ReviewSkeletonTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building

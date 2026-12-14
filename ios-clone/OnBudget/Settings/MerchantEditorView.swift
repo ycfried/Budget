@@ -2236,57 +2236,45 @@ struct MerchantEditorView: View {
             .foregroundStyle(DesignTokens.ink)
     }
 
-    /// Skeleton mirroring the new layout exactly (the standing
-    /// rule: skeletons mirror the loaded page), in the app's
-    /// shared shimmer language (`SkeletonBlock` — the same blocks
-    /// the Transactions list shimmers with). Slot heights are
-    /// estimates of the loaded rows, not device measurements.
+    /// Skeleton mirroring the loaded editor (standing rule:
+    /// skeletons mirror the loaded page), in the shared shimmer
+    /// language. Owner, Dec 14, 2026: the old bars were "small
+    /// and thin" — fixed 70-230pt widths clustered left in the
+    /// 560pt iPad sheet with large empty areas. Every text line
+    /// is now a `SkeletonTextBar` fraction of the sheet width at
+    /// the loaded line's thickness (labels 18, body 16-18), and
+    /// fields/buttons stand at their real heights, so the
+    /// skeleton fills the sheet on iPhone and iPad alike.
     private var editorSkeleton: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Header: 64 icon + name + "From the bank:" label +
-            // bank name (three lines, mirroring the loaded
-            // header — owner, Dec 1, 2026, one-line rule).
-            HStack(spacing: 12) {
+            // Header: 64 icon + name + "From the bank:" + bank
+            // name, mirroring the loaded header.
+            HStack(alignment: .top, spacing: 12) {
                 SkeletonBlock(width: 64, height: 64, cornerRadius: 12)
-                VStack(alignment: .leading, spacing: 8) {
-                    SkeletonBlock(width: 170, height: 20)
-                    SkeletonBlock(width: 90, height: 14)
-                    SkeletonBlock(width: 210, height: 14)
+                VStack(alignment: .leading, spacing: 6) {
+                    SkeletonTextBar(fraction: 0.74, height: 22)
+                    SkeletonTextBar(fraction: 0.36, height: 16)
+                    SkeletonTextBar(fraction: 0.88, height: 16)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            // Show as: label + field.
+            // Show as: label + info glyph + field.
             VStack(alignment: .leading, spacing: 8) {
-                SkeletonBlock(width: 70, height: 15)
-                SkeletonBlock(width: nil, height: 36, cornerRadius: 8)
-            }
-            // Matches: label + question + one card (two radio
-            // rows). The applies-to picker used to live in this
-            // card — it moved to its own section at the bottom
-            // (owner, Dec 1, 2026).
-            VStack(alignment: .leading, spacing: 8) {
-                SkeletonBlock(width: 70, height: 15)
-                SkeletonBlock(width: 230, height: 14)
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        SkeletonBlock(width: 20, height: 20, cornerRadius: 10)
-                        VStack(alignment: .leading, spacing: 4) {
-                            SkeletonBlock(width: 150, height: 15)
-                            SkeletonBlock(width: 200, height: 13)
-                        }
-                    }
-                    HStack(spacing: 10) {
-                        SkeletonBlock(width: 20, height: 20, cornerRadius: 10)
-                        VStack(alignment: .leading, spacing: 4) {
-                            SkeletonBlock(width: 190, height: 15)
-                            SkeletonBlock(width: 200, height: 13)
-                        }
-                    }
+                HStack(spacing: 6) {
+                    SkeletonBlock(width: 72, height: 18)
+                    SkeletonBlock(width: 18, height: 18, cornerRadius: 9)
                 }
-                // Full width, like the loaded Matches card (its
-                // radio rows end in a Spacer). Without this the
-                // card hugs its content (~254pt) and renders as
-                // a tiny slab next to the full-width blocks
-                // (owner, Dec 7, 2026 — skeleton looked tiny).
+                SkeletonBlock(width: nil, height: 44, cornerRadius: 8)
+            }
+            // Matches: label + question + card of two radio rows.
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonBlock(width: 82, height: 18)
+                SkeletonTextBar(fraction: 0.78, height: 16)
+                VStack(alignment: .leading, spacing: 14) {
+                    editorSkeletonRadioRow(titleFraction: 0.58, exampleFraction: 0.86)
+                    Divider().padding(.leading, 42)
+                    editorSkeletonRadioRow(titleFraction: 0.68, exampleFraction: 0.92)
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .background(DesignTokens.surface)
@@ -2298,50 +2286,78 @@ struct MerchantEditorView: View {
             }
             // Counts as: label + picker row.
             VStack(alignment: .leading, spacing: 8) {
-                SkeletonBlock(width: 80, height: 15)
-                SkeletonBlock(width: 110, height: 24)
+                SkeletonBlock(width: 92, height: 18)
+                HStack(spacing: 8) {
+                    SkeletonTextBar(fraction: 0.46, height: 22)
+                    SkeletonBlock(width: 16, height: 16, cornerRadius: 4)
+                    Spacer()
+                }
             }
-            // Icon: label + icon row + buttons row.
+            // Icon: label + icon row + buttons + follows line +
+            // Website label/field/helper, mirroring the loaded
+            // section (the Website block was missing entirely).
             VStack(alignment: .leading, spacing: 12) {
-                SkeletonBlock(width: 40, height: 15)
+                SkeletonBlock(width: 48, height: 18)
                 HStack(spacing: 12) {
                     SkeletonBlock(width: 44, height: 44, cornerRadius: 10)
-                    VStack(alignment: .leading, spacing: 4) {
-                        SkeletonBlock(width: 120, height: 15)
-                        SkeletonBlock(width: 200, height: 13)
+                    VStack(alignment: .leading, spacing: 5) {
+                        SkeletonTextBar(fraction: 0.52, height: 18)
+                        SkeletonTextBar(fraction: 0.84, height: 16)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 HStack(spacing: 12) {
-                    SkeletonBlock(width: nil, height: 44, cornerRadius: 10)
-                    SkeletonBlock(width: nil, height: 44, cornerRadius: 10)
+                    SkeletonBlock(width: nil, height: 48, cornerRadius: 10)
+                    SkeletonBlock(width: nil, height: 48, cornerRadius: 10)
+                }
+                SkeletonTextBar(fraction: 0.72, height: 16)
+                VStack(alignment: .leading, spacing: 6) {
+                    SkeletonBlock(width: 72, height: 16)
+                    SkeletonBlock(width: nil, height: 44, cornerRadius: 8)
+                    SkeletonTextBar(fraction: 0.68, height: 16)
                 }
             }
-            // Payment method: label + row.
+            // Payment Method: label + row.
             VStack(alignment: .leading, spacing: 8) {
-                SkeletonBlock(width: 120, height: 15)
-                SkeletonBlock(width: nil, height: 48, cornerRadius: 10)
+                SkeletonBlock(width: 140, height: 18)
+                SkeletonBlock(width: nil, height: 52, cornerRadius: 10)
             }
-            // Applies to: label + card (two pick rows + helper
-            // line) — its own section at the bottom, mirroring
-            // the loaded page (owner, Dec 1, 2026).
+            // Included Spellings: label + helper + card rows.
             VStack(alignment: .leading, spacing: 8) {
-                SkeletonBlock(width: 80, height: 15)
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        SkeletonBlock(width: 20, height: 20, cornerRadius: 10)
-                        SkeletonBlock(width: 100, height: 15)
+                SkeletonBlock(width: 150, height: 18)
+                SkeletonTextBar(fraction: 0.76, height: 16)
+                VStack(spacing: 0) {
+                    ForEach(0..<2, id: \.self) { index in
+                        HStack(spacing: 12) {
+                            SkeletonTextBar(fraction: index == 0 ? 0.72 : 0.58, height: 18)
+                            SkeletonBlock(width: 18, height: 18, cornerRadius: 4)
+                        }
+                        .padding(.vertical, 13)
+                        if index == 0 { Divider() }
                     }
-                    HStack(spacing: 10) {
-                        SkeletonBlock(width: 20, height: 20, cornerRadius: 10)
-                        SkeletonBlock(width: 80, height: 15)
-                    }
-                    SkeletonBlock(width: 230, height: 13)
                 }
-                // Full width, like the loaded Applies-to card.
-                // Without this the card hugs its content (~254pt)
-                // and renders as a tiny slab next to the
-                // full-width blocks (owner, Dec 7, 2026 — same
-                // defect as the Matches skeleton card).
+                .padding(.horizontal, 12)
+                .background(DesignTokens.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(DesignTokens.border, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            // Applies to: label + card (two pick rows + helper).
+            VStack(alignment: .leading, spacing: 8) {
+                SkeletonBlock(width: 92, height: 18)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        SkeletonBlock(width: 22, height: 22, cornerRadius: 11)
+                        SkeletonTextBar(fraction: 0.42, height: 18)
+                    }
+                    HStack(spacing: 10) {
+                        SkeletonBlock(width: 22, height: 22, cornerRadius: 6)
+                        SkeletonTextBar(fraction: 0.3, height: 18)
+                    }
+                    SkeletonTextBar(fraction: 0.82, height: 16)
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .background(DesignTokens.surface)
@@ -2351,17 +2367,31 @@ struct MerchantEditorView: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
-            // Save bar: Save + Remove Rule, mirroring the pinned
-            // save bar at the bottom of the loaded editor — both
-            // ~52pt, like the real buttons (owner, Dec 2, 2026 —
-            // the skeleton must match the new larger detent, same
-            // shape/size as the loaded editor; the sheet now opens
-            // large from the first frame, so this skeleton fills
-            // the large sheet instead of the old medium one).
+            // Effect line, centred like the loaded one.
+            HStack {
+                Spacer()
+                SkeletonBlock(width: 240, height: 16)
+                Spacer()
+            }
+            // Save bar mirror: Save + Remove Rule at real height.
             SkeletonBlock(width: nil, height: 52, cornerRadius: 10)
             SkeletonBlock(width: nil, height: 52, cornerRadius: 10)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .disabled(true)
+    }
+
+    /// One Matches radio row in the editor skeleton: radio glyph
+    /// + title/example bars spanning the card.
+    private func editorSkeletonRadioRow(titleFraction: CGFloat, exampleFraction: CGFloat) -> some View {
+        HStack(spacing: 10) {
+            SkeletonBlock(width: 22, height: 22, cornerRadius: 11)
+            VStack(alignment: .leading, spacing: 5) {
+                SkeletonTextBar(fraction: titleFraction, height: 18)
+                SkeletonTextBar(fraction: exampleFraction, height: 16)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

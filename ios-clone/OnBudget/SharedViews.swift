@@ -2496,6 +2496,43 @@ public enum SkeletonFill {
     }
 }
 
+/// One skeleton text bar sized as a FRACTION of its container's
+/// width (owner, Dec 14, 2026 — Review skeletons looked "small
+/// and thin", clustered at the left with the right side empty:
+/// the bars were fixed 150–240pt widths, which fill an iPhone
+/// card but only a quarter of an iPad one). A bar standing in
+/// for a line of loaded text that spans its card must scale
+/// with the card, so its width is a fraction of the available
+/// width, never a fixed point width. Use inside a VStack (or a
+/// column that itself takes the available width); the bar takes
+/// the full proposed width and draws `fraction` of it, leading
+/// aligned. Fixed-width `SkeletonBlock` stays right for blocks
+/// that mirror a fixed-size loaded element (icon, amount,
+/// button, count).
+public struct SkeletonTextBar: View {
+    public let fraction: CGFloat
+    public let height: CGFloat
+    public let cornerRadius: CGFloat
+
+    public init(fraction: CGFloat, height: CGFloat, cornerRadius: CGFloat = 6) {
+        self.fraction = fraction
+        self.height = height
+        self.cornerRadius = cornerRadius
+    }
+
+    public var body: some View {
+        GeometryReader { geometry in
+            SkeletonBlock(
+                width: geometry.size.width * min(max(fraction, 0), 1),
+                height: height,
+                cornerRadius: cornerRadius
+            )
+        }
+        .frame(height: height)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Shimmer skeleton of one transaction row (40pt icon + two text
 /// lines + amount), matching the loaded Home Recent row shape:
 /// 40pt icon + 2pt top/bottom padding = 44pt tall, so a skeleton
@@ -2512,11 +2549,14 @@ public struct TransactionRowSkeleton: View {
     public var body: some View {
         HStack(spacing: 12) {
             SkeletonBlock(width: 40, height: 40, cornerRadius: 20)
+            // Fractional widths (owner, Dec 14, 2026): the two
+            // text lines scale with the row's width instead of
+            // sitting as fixed 150/100pt stubs on a wide screen.
             VStack(alignment: .leading, spacing: 6) {
-                SkeletonBlock(width: 150, height: 14)
-                SkeletonBlock(width: 100, height: 12)
+                SkeletonTextBar(fraction: 0.62, height: 14)
+                SkeletonTextBar(fraction: 0.42, height: 12)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             SkeletonBlock(width: 64, height: 16)
         }
         .padding(.vertical, 2)
