@@ -77,6 +77,63 @@ public enum HomeSectionState<Value> {
     }
 }
 
+/// Home load resilience (owner, Dec 14, 2026 — one slow load
+/// painted three red boxes on Home): the pure decisions behind
+/// the single banner, the one automatic retry, and keeping
+/// last-known figures. Kept separate from the view model so the
+/// rules are unit-testable without a network.
+public enum HomeLoadResilience {
+    /// Transient failures worth one automatic retry: a timeout,
+    /// a transport hiccup, or a server 5xx. Offline is NOT
+    /// retried (airplane mode will not heal in a second) and a
+    /// refusal (admin-only, validation, decode) will not change
+    /// on a second try either.
+    public static func isRetryable(_ error: OnBudgetError) -> Bool {
+        switch error {
+        case .timedOut, .networkError:
+            return true
+        case .serverError(let status, _):
+            return status >= 500
+        default:
+            return false
+        }
+    }
+
+    /// The ONE banner line for a Home load that still failed
+    /// after the retry, or nil when everything loaded. Plain and
+    /// short; a timeout never blames the user's connection.
+    /// `showingLastKnown` — some figures on screen are from the
+    /// previous load, and the banner says so instead of letting
+    /// stale numbers pass as fresh.
+    public static func bannerMessage(errors: [OnBudgetError], showingLastKnown: Bool) -> String? {
+        guard !errors.isEmpty else { return nil }
+        if errors.allSatisfy({ $0 == .networkOffline }) {
+            return showingLastKnown
+                ? "You're offline — showing your last numbers."
+                : "You're offline."
+        }
+        return showingLastKnown
+            ? "Couldn't refresh — showing your last numbers."
+            : "Couldn't load Home right now."
+    }
+}
+
+/// The last successfully loaded Home figures, persisted per
+/// household (Dec 14, 2026): reopening the app shows them at
+/// once while fresh data loads behind them
+/// (stale-while-revalidate). Only a first-ever load with no
+/// cache shows skeletons. A failed refresh keeps these on
+/// screen under the one banner instead of blanking the cards.
+private struct HomeCache: Codable {
+    var week: WeekResult?
+    var charity: CharitySummary?
+    var fund: FundSummary?
+    var recent: [Transaction]?
+    var allowanceSet: Bool?
+    var allowanceCents: Int?
+    var purchasesThisWeek: Int?
+}
+
 // MARK: - View model
 
 @MainActor
@@ -193,12 +250,24 @@ public final class HomeViewModel: ObservableObject {
     /// recent rows' "· Split" labels resolve through this map.
     /// Best-effort — a failed fetch leaves the previous map.
     @Published public var splitParts: [UUID: [SplitAllocation]] = [:]
+    /// The ONE Home load banner (Dec 14, 2026): set when a load
+    /// still failed after the automatic retry; nil when the last
+    /// load succeeded or the user dismissed it. Replaces the
+    /// per-card red boxes — a partial failure is one slim banner
+    /// at the top, and the cards keep their last-known figures.
+    @Published public var loadIssue: String?
 
     /// The in-flight refresh, if any — so a second caller (Home
     /// appearing while the boot preload is still running) awaits
     /// the same load instead of starting a second one. Cleared
     /// when the load finishes.
     private var refreshTask: Task<Void, Never>?
+
+    /// True once a load has completed this session (Dec 14,
+    /// 2026): cached figures make `isLoaded` true on reopen, but
+    /// they are stale until the first refresh lands behind them
+    /// — `refreshIfNeeded` keys off this, not `isLoaded` alone.
+    private var hasCompletedLoad = false
 
     /// The refresh generation (Dec 3, 2026 — H-N3): bumped at the
     /// start of every performRefresh. The detached week-close task
@@ -218,6 +287,51 @@ public final class HomeViewModel: ObservableObject {
         self.client = client
         self.appState = appState
         self.householdId = householdId
+        // Stale-while-revalidate (Dec 14, 2026): last loaded
+        // figures show immediately on reopen; the boot preload
+        // refreshes behind them. No cache = first-ever load =
+        // skeletons, as before.
+        if let cache = Self.readCache(householdId: householdId) {
+            if let week = cache.week { self.week = .loaded(week) }
+            if let charity = cache.charity { self.charity = .loaded(charity) }
+            if let fund = cache.fund { self.fund = .loaded(fund) }
+            if let recent = cache.recent { self.recent = .loaded(recent) }
+            self.allowanceSet = cache.allowanceSet
+            self.allowanceCents = cache.allowanceCents
+            self.purchasesThisWeek = cache.purchasesThisWeek
+        }
+    }
+
+    private static func cacheKey(householdId: UUID) -> String {
+        "hb-home-cache-\(householdId.uuidString)"
+    }
+
+    private static func readCache(householdId: UUID) -> HomeCache? {
+        guard let data = UserDefaults.standard.data(forKey: cacheKey(householdId: householdId)) else { return nil }
+        return try? JSONDecoder().decode(HomeCache.self, from: data)
+    }
+
+    /// Persist the figures now on screen, merging with the
+    /// previous cache so a section that failed this load keeps
+    /// its older cached value instead of being erased.
+    private func writeCache() {
+        var cache = Self.readCache(householdId: householdId) ?? HomeCache()
+        if case .loaded(let value) = week { cache.week = value }
+        if case .loaded(let value) = charity { cache.charity = value }
+        if case .loaded(let value) = fund { cache.fund = value }
+        if case .loaded(let rows) = recent { cache.recent = Array(rows.prefix(30)) }
+        if allowanceSet != nil { cache.allowanceSet = allowanceSet }
+        if allowanceCents != nil { cache.allowanceCents = allowanceCents }
+        if purchasesThisWeek != nil { cache.purchasesThisWeek = purchasesThisWeek }
+        if let data = try? JSONEncoder().encode(cache) {
+            UserDefaults.standard.set(data, forKey: Self.cacheKey(householdId: householdId))
+        }
+    }
+
+    /// Dismiss the load banner. It returns only if a later load
+    /// fails again.
+    public func dismissLoadIssue() {
+        loadIssue = nil
     }
 
     /// The last-known active Spending-fund count, per household —
@@ -384,7 +498,17 @@ public final class HomeViewModel: ObservableObject {
         }
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.performRefresh()
+            // One automatic retry on a transient failure
+            // (Dec 14, 2026): the first attempt reveals nothing
+            // on failure — last-known figures (or skeletons)
+            // stay up — and only a second failure shows the
+            // banner. A single slow request no longer paints
+            // Home red.
+            let retryableFailure = await self.performRefresh(revealFailures: false)
+            if retryableFailure {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                _ = await self.performRefresh(revealFailures: true)
+            }
         }
         refreshTask = task
         await task.value
@@ -401,7 +525,7 @@ public final class HomeViewModel: ObservableObject {
             await refresh()
             return
         }
-        guard !isLoaded else { writeWidgetSnapshotIfLoaded(); return }
+        guard !isLoaded || !hasCompletedLoad else { writeWidgetSnapshotIfLoaded(); return }
         await refresh()
     }
 
@@ -469,7 +593,11 @@ public final class HomeViewModel: ObservableObject {
     /// independently with its own error state. The redundant
     /// `plaidItems` fetch is gone — its result was never used (the
     /// icon map only needs institutions + masks).
-    private func performRefresh() async {
+    /// Returns true when a core section failed with a retryable
+    /// (transient) error and failures were not revealed — the
+    /// caller retries once, then reveals.
+    @discardableResult
+    private func performRefresh(revealFailures: Bool) async -> Bool {
         // Build 140 (Home slow load): the reveal stamps below are
         // timed against this start — see logReady.
         let loadStart = Date()
@@ -808,7 +936,7 @@ public final class HomeViewModel: ObservableObject {
         do {
             weekResult = try await weekTask.value
         } catch let error as OnBudgetError {
-            if error == .sessionExpired { appState.showSessionExpired(); return }
+            if error == .sessionExpired { appState.showSessionExpired(); return false }
             weekError = error
         } catch {
             weekError = .unknown("Could not load this week's numbers.")
@@ -826,7 +954,7 @@ public final class HomeViewModel: ObservableObject {
         do {
             allowanceValue = try await allowanceTask.value
         } catch let error as OnBudgetError {
-            if error == .sessionExpired { appState.showSessionExpired(); return }
+            if error == .sessionExpired { appState.showSessionExpired(); return false }
             allowanceErrorValue = error
         } catch {
             allowanceErrorValue = .unknown("Could not load your allowance setting.")
@@ -849,7 +977,7 @@ public final class HomeViewModel: ObservableObject {
             let (rows, _) = try await txTask.value
             txRows = rows.filter { !$0.isInTrash }
         } catch let error as OnBudgetError {
-            if error == .sessionExpired { appState.showSessionExpired(); return }
+            if error == .sessionExpired { appState.showSessionExpired(); return false }
             txError = error
         } catch {
             txError = .unknown("Could not load recent transactions.")
@@ -868,8 +996,13 @@ public final class HomeViewModel: ObservableObject {
         // at each row's own rate.
         var charitySummary: CharitySummary?
         var charityError: OnBudgetError?
-        if txError == nil {
-            do {
+        // Dec 14, 2026: charity no longer waits on (or fails
+        // with) the transactions page — its figures come from
+        // their own whole-history queries. Gating it on txError
+        // was the cascade in the owner's screenshot: one timed-
+        // out transactions fetch failed Tzedaka too, even though
+        // every charity fetch may have succeeded.
+        do {
                 let income = try await charityIncomeTask.value
                 let settings = try await charitySettingsTask.value
                 let givenAmounts = try await charityGivenTask.value
@@ -893,13 +1026,10 @@ public final class HomeViewModel: ObservableObject {
                     refundCreditCents: splitCharity.refundCredit,
                     surplusCreditCents: splitCharity.surplusCredit)
             } catch let error as OnBudgetError {
-                if error == .sessionExpired { appState.showSessionExpired(); return }
+                if error == .sessionExpired { appState.showSessionExpired(); return false }
                 charityError = error
-            } catch {
-                charityError = .unknown("Could not load charity.")
-            }
-        } else {
-            charityError = txError
+        } catch {
+            charityError = .unknown("Could not load charity.")
         }
         Self.logReady("charity", loadStart: loadStart)
 
@@ -912,7 +1042,7 @@ public final class HomeViewModel: ObservableObject {
                 releases: try await fundReleasesTask.value,
                 shortfallCents: try await fundShortfallTask.value)
         } catch let error as OnBudgetError {
-            if error == .sessionExpired { appState.showSessionExpired(); return }
+            if error == .sessionExpired { appState.showSessionExpired(); return false }
             fundError = error
         } catch {
             // Build 43 (owner, Nov 17, 2026 — item 16): the fund's
@@ -939,9 +1069,32 @@ public final class HomeViewModel: ObservableObject {
 
         // ---- Reveal together: every section assignment happens
         // here, in one step, after all fetches have resolved. ----
+        // Dec 14, 2026 (load resilience): a failed section NEVER
+        // overwrites last-known figures — the old reveal replaced
+        // a loaded card with .failed, so one slow refresh blanked
+        // numbers that were already on screen. And when failures
+        // are not being revealed yet (first attempt, retry
+        // pending), failed sections keep whatever they had —
+        // loaded figures or skeletons — with no error shown.
+        let coreErrors = [weekError, allowanceErrorValue, txError, charityError, fundError].compactMap { $0 }
+        if !revealFailures, coreErrors.contains(where: HomeLoadResilience.isRetryable) {
+            // Still apply the sections that DID load, so the
+            // retry only has to heal the rest.
+            if let weekResult { week = .loaded(weekResult) }
+            if let allowanceValue {
+                allowanceSet = allowanceValue.allowanceExplicitlySet
+                allowanceCents = allowanceValue.baseAllowanceCents
+                allowanceError = nil
+            }
+            if txError == nil { recent = .loaded(txRows) }
+            if let charitySummary { charity = .loaded(charitySummary) }
+            if let fundSummary { fund = .loaded(fundSummary) }
+            writeCache()
+            return true
+        }
         if let weekResult {
             week = .loaded(weekResult)
-        } else if let weekError {
+        } else if let weekError, !week.isLoaded {
             week = .failed(weekError)
         }
         if let allowanceValue {
@@ -949,8 +1102,8 @@ public final class HomeViewModel: ObservableObject {
             allowanceCents = allowanceValue.baseAllowanceCents
             allowanceError = nil
         } else {
-            allowanceSet = nil
-            allowanceCents = nil
+            // Keep the last-known allowance; the banner carries
+            // the failure now, not a red box inside the card.
             allowanceError = allowanceErrorValue
         }
         if txError == nil {
@@ -970,20 +1123,27 @@ public final class HomeViewModel: ObservableObject {
             } else {
                 purchasesThisWeek = nil
             }
-        } else if let txError {
+        } else if let txError, !recent.isLoaded {
             recent = .failed(txError)
             purchasesThisWeek = nil
         }
         if let charitySummary {
             charity = .loaded(charitySummary)
-        } else if let charityError {
+        } else if let charityError, !charity.isLoaded {
             charity = .failed(charityError)
         }
         if let fundSummary {
             fund = .loaded(fundSummary)
-        } else if let fundError {
+        } else if let fundError, !fund.isLoaded {
             fund = .failed(fundError)
         }
+        // The ONE banner (Dec 14, 2026): any core failure after
+        // the retry is a single slim line at the top — never a
+        // red box per card. Cleared by a clean load.
+        let showingLastKnown = week.isLoaded || charity.isLoaded || fund.isLoaded || recent.isLoaded
+        loadIssue = HomeLoadResilience.bannerMessage(errors: coreErrors, showingLastKnown: showingLastKnown)
+        hasCompletedLoad = true
+        writeCache()
         // Pending top-ups (build 43): best-effort — a failed fetch
         // leaves 0 and never fails the fund card (the ledger-based
         // figures above are unaffected).
@@ -1086,6 +1246,7 @@ public final class HomeViewModel: ObservableObject {
         // refreshes Home too, so a sync updates the widget as well.
         writeWidgetSnapshotIfLoaded()
         Self.logReady("revealed", loadStart: loadStart)
+        return false
     }
 
     // MARK: - Late-charge notices
@@ -2144,22 +2305,26 @@ private struct HomeCardSkeletonBody: View {
     let amountSkeletonWidth: CGFloat
     let amountSkeletonHeight: CGFloat
     let donutSize: CGFloat
+    /// False in the failed state (Dec 14, 2026): the same slots
+    /// as loading/loaded, but still — a calm placeholder, not a
+    /// shimmer that promises data is coming.
+    var animated: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SkeletonTextBar(fraction: 0.46, height: 16, cornerRadius: 6)
+            SkeletonTextBar(fraction: 0.46, height: 16, cornerRadius: 6, animated: animated)
             HStack(spacing: 16) {
-                SkeletonBlock(width: amountSkeletonWidth, height: amountSkeletonHeight, cornerRadius: 6)
+                SkeletonBlock(width: amountSkeletonWidth, height: amountSkeletonHeight, cornerRadius: 6, animated: animated)
                 Spacer()
-                SkeletonBlock(width: donutSize, height: donutSize, cornerRadius: donutSize / 2)
+                SkeletonBlock(width: donutSize, height: donutSize, cornerRadius: donutSize / 2, animated: animated)
             }
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    SkeletonTextBar(fraction: 0.78, height: 16, cornerRadius: 6)
-                    SkeletonTextBar(fraction: 0.88, height: 16, cornerRadius: 6)
+                    SkeletonTextBar(fraction: 0.78, height: 16, cornerRadius: 6, animated: animated)
+                    SkeletonTextBar(fraction: 0.88, height: 16, cornerRadius: 6, animated: animated)
                 }
                 Spacer()
-                SkeletonBlock(width: 13, height: 13, cornerRadius: 3)
+                SkeletonBlock(width: 13, height: 13, cornerRadius: 3, animated: animated)
             }
         }
     }
@@ -2269,17 +2434,15 @@ private struct HomeCardSkeletonBody: View {
                     }
                     SkeletonTextBar(fraction: 0.78, height: 16, cornerRadius: 6)
                 }
-            case .failed(let error):
-                // One failure message only: the ErrorBox. The grey
-                // "Could not load…" line above it said the same
-                // thing twice (audit H-P2-4). Build 71: the 6pt
-                // spacing matches the Tzedaka card's failed body,
-                // so the error states look the same too.
-                VStack(alignment: .leading, spacing: 6) {
-                    ErrorBox(weekErrorText(error))
-                    Button("Try Again") { Task { await viewModel.refresh() } }
-                        .buttonStyle(TertiaryButtonStyle())
-                }
+            case .failed:
+                // Dec 14, 2026 (owner — the failed Tzedaka card's
+                // contents collapsed to the top, asymmetrical to
+                // Spending): the failed body occupies the SAME
+                // slots as loaded/loading — label, figure + ring,
+                // two bottom lines, chevron — as a still
+                // placeholder. The failure itself is the one
+                // banner at the top of Home, not a red box here.
+                HomeCardSkeletonBody(amountSkeletonWidth: heroAmountSkeletonWidth, amountSkeletonHeight: heroAmountSkeletonHeight, donutSize: heroDonutSize, animated: false)
             case .loaded(let result):
                 if simple {
                     // Build 71: the simple hero's extra lines
@@ -2391,14 +2554,6 @@ private struct HomeCardSkeletonBody: View {
         .padding(.vertical, 14)
     }
 
-    private func weekErrorText(_ error: OnBudgetError) -> String {
-        switch error {
-        case .networkOffline, .timedOut, .networkError:
-            return "Couldn't update this week's numbers — check your connection and try again."
-        default:
-            return "Couldn't update this week's numbers — tap Try Again to reload."
-        }
-    }
 
     /// The hero content in the WHITE body below the amount + donut
     /// (debt math, allowance states): the amount lives in the white
@@ -2431,11 +2586,10 @@ private struct HomeCardSkeletonBody: View {
         // line + retry, not a blank. The "Set Your Weekly Allowance"
         // button below stays gated on an explicit never-set, so a
         // mere read failure never hides it.
-        if let allowanceError = viewModel.allowanceError {
-            ErrorBox("Couldn't load your allowance setting — \(allowanceError.displayMessage)")
-            Button("Try Again") { Task { await viewModel.refresh() } }
-                .buttonStyle(TertiaryButtonStyle())
-        }
+        // Dec 14, 2026: an allowance-read failure no longer puts
+        // a red box inside this card — the numbers above are
+        // compute-week's (or last-known), and the one Home banner
+        // carries the failure with its Try Again.
 
         // Set Your Weekly Allowance: admin only, never-set state.
         // Lands on the Funds page's Spending fund (build 30 — the
@@ -2957,9 +3111,26 @@ private struct HomeCardSkeletonBody: View {
                         }
                     }
                 } else if simpleCardFailed(for: section) {
-                    ErrorBox("Could not load \(name).")
-                    Button("Try Again") { Task { await viewModel.refresh() } }
-                        .buttonStyle(TertiaryButtonStyle())
+                    // Dec 14, 2026 (owner — failed contents sat at
+                    // the top with a void below, asymmetrical to
+                    // the Spending card): same slots as
+                    // loaded/loading, still placeholder, no red
+                    // box. The one Home banner carries the
+                    // failure. Tzedaka mirrors Spending exactly;
+                    // other cards mirror their own loaded shape.
+                    if section == .charity {
+                        HomeCardSkeletonBody(amountSkeletonWidth: heroAmountSkeletonWidth, amountSkeletonHeight: heroAmountSkeletonHeight, donutSize: heroDonutSize, animated: false)
+                    } else {
+                        SkeletonBlock(width: 110, height: 14, cornerRadius: 6, animated: false)
+                        SkeletonBlock(width: 180, height: amountSize + 8, cornerRadius: 6, animated: false)
+                        SkeletonBlock(width: 180, height: 14, cornerRadius: 6, animated: false)
+                        if !hero {
+                            HStack {
+                                Spacer()
+                                SkeletonBlock(width: 13, height: 13, cornerRadius: 3, animated: false)
+                            }
+                        }
+                    }
                 } else {
                     // Build 71: the Tzedaka card shares the ONE
                     // skeleton (HomeCardSkeletonBody) — the same
@@ -3365,9 +3536,9 @@ private struct HomeCardSkeletonBody: View {
                     .lineLimit(1)
                 Spacer()
                 if failed {
-                    Text("Couldn't load")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DesignTokens.errorText)
+                    Text("—")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
                 } else if let amount {
                     Text(amount)
                         .font(.system(size: 15, weight: .semibold))
@@ -3479,9 +3650,9 @@ private struct HomeCardSkeletonBody: View {
     private var charityRows: some View {
         Group {
             if case .failed = viewModel.charity {
-                ErrorBox("Could not load charity.")
-                Button("Try Again") { Task { await viewModel.refresh() } }
-                    .buttonStyle(TertiaryButtonStyle())
+                Text("Couldn't load.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(DesignTokens.muted)
             } else if case .loaded(let summary) = viewModel.charity {
                 statRow(label: "Available", value: MoneyFormat.signedString(cents: summary.remainingCents))
                 statRow(label: "Given", value: MoneyFormat.string(cents: summary.givenCents))
@@ -3523,9 +3694,9 @@ private struct HomeCardSkeletonBody: View {
     private var fundRows: some View {
         Group {
             if case .failed = viewModel.fund {
-                ErrorBox("Could not load \(FundSectionID.fund.displayName(customNames: appState.fundNames)) balances.")
-                Button("Try Again") { Task { await viewModel.refresh() } }
-                    .buttonStyle(TertiaryButtonStyle())
+                Text("Couldn't load.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(DesignTokens.muted)
             } else if case .loaded(let summary) = viewModel.fund {
                 // Home expansions show rows only, no action buttons.
                 // Row labels are Title Case (owner rule, Nov 4, 2026).
@@ -3975,6 +4146,43 @@ private struct HomeCardSkeletonBody: View {
             // carries the Reconnect button. The banner only ever
             // appears on a real error connection, never on a load
             // failure, and it sits above both Home layouts.
+            // Dec 14, 2026 (owner — three red boxes looked
+            // awful): the ONE load banner. Slim, at the top,
+            // plain words, one Try Again, dismissable. The
+            // cards below keep last-known figures or calm
+            // placeholders in their usual slots.
+            if let loadIssue = viewModel.loadIssue {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(loadIssue)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.errorText)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Try Again") { Task { await viewModel.refresh() } }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                        .frame(minWidth: 28, minHeight: 28)
+                    Button {
+                        viewModel.dismissLoadIssue()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss this notice.")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(DesignTokens.errorBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(DesignTokens.errorBorder, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .accessibilityIdentifier("home.loadIssueBanner")
+            }
             // Dec 6, 2026 (the McKenzie charge): when a charge
             // arrived after its week closed and moved the past
             // overspend and this week's allowance, Home says so
@@ -4284,9 +4492,13 @@ private struct HomeCardSkeletonBody: View {
                 Button("Sign In Again") { appState.showSessionExpired() }
                     .buttonStyle(PrimaryButtonStyle())
             } else {
-                ErrorBox("Could not load recent transactions.")
-                Button("Try Again") { Task { await viewModel.refresh() } }
-                    .buttonStyle(TertiaryButtonStyle())
+                // Dec 14, 2026: one quiet line — the Home banner
+                // carries the failure and the Try Again. Cached
+                // rows never reach here (a failed refresh keeps
+                // them on screen).
+                Text("Couldn't load recent transactions.")
+                    .font(.system(size: 15))
+                    .foregroundStyle(DesignTokens.muted)
             }
         case .loaded(let rows):
             if rows.isEmpty {

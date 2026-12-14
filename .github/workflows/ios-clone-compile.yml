@@ -157,6 +157,7 @@ jobs:
             -only-testing:OnBudgetTests/ExcludedRowsInListTests \
             -only-testing:OnBudgetTests/SpendingStyleHoldbackTests \
             -only-testing:OnBudgetTests/SurplusDestinationAppTests \
+            -only-testing:OnBudgetTests/HomeLoadResilienceTests \
             -only-testing:OnBudgetTests/RestoreActionExcludedTests \
             -only-testing:OnBudgetTests/ReviewSkeletonTests \
             -only-testing:OnBudgetTests/TransactionSearchTests \

@@ -2513,11 +2513,13 @@ public struct SkeletonTextBar: View {
     public let fraction: CGFloat
     public let height: CGFloat
     public let cornerRadius: CGFloat
+    public let animated: Bool
 
-    public init(fraction: CGFloat, height: CGFloat, cornerRadius: CGFloat = 6) {
+    public init(fraction: CGFloat, height: CGFloat, cornerRadius: CGFloat = 6, animated: Bool = true) {
         self.fraction = fraction
         self.height = height
         self.cornerRadius = cornerRadius
+        self.animated = animated
     }
 
     public var body: some View {
@@ -2525,7 +2527,8 @@ public struct SkeletonTextBar: View {
             SkeletonBlock(
                 width: geometry.size.width * min(max(fraction, 0), 1),
                 height: height,
-                cornerRadius: cornerRadius
+                cornerRadius: cornerRadius,
+                animated: animated
             )
         }
         .frame(height: height)
