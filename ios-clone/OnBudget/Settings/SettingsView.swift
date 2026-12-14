@@ -24,7 +24,7 @@
 //
 // Subpage map (build 74):
 // - Profile — ProfileSettingsView (name, email, password,
-//   Face ID / Touch ID unlock, Sign Out).
+//   Face ID / Touch ID unlock, Sign Out, Delete Account).
 // - Household & Members — MembersSettingsView (household name,
 //   invite code, members, roles, Delete Account).
 // - Connections — ConnectedAccountsView (Bank Connection via
@@ -82,7 +82,10 @@ enum SettingsSubpage: Hashable, CaseIterable {
     /// One plain line saying what lives behind the row.
     var subtitle: String {
         switch self {
-        case .profile: "Name, email, password, sign out"
+        // Build 163 (Apple 5.1.1(v) rejection): the subtitle names
+        // Delete Account, so the hub itself tells the reviewer
+        // where account deletion lives.
+        case .profile: "Name, email, password, delete account"
         case .household: "Household name, invite code, members"
         case .connections: "Bank and Gmail"
         case .notifications: "Which alerts you get"

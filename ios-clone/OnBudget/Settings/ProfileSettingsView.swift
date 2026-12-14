@@ -1,9 +1,13 @@
 // STAGE — Settings: Profile card (live web v66, §10.1).
 //
 // Display name + email; Save Name + Save Email BOTH primary blue;
-// Change Password grey tertiary. Sign-out. Delete Account lives in
-// the Account & Household card (MembersSettingsView) per the web,
-// where it sits under the members list.
+// Change Password grey tertiary. Sign Out, then Delete Account
+// directly under it (build 163, Dec 14, 2026 — Apple rejected
+// 1.0 build 134 under Guideline 5.1.1(v): the reviewer never
+// found Delete Account at the bottom of Household & Members,
+// so it now sits unmissable in Profile too; the Household &
+// Members copy stays, both running the one shared handler in
+// SettingsShared.swift).
 //
 // Wiring (exact API calls):
 // - Save Name: `SupabaseClient.updateDisplayName(_:)` — auth metadata
@@ -13,9 +17,10 @@
 // - Change Password: `SupabaseClient.changePassword(_:)` (min 8 chars,
 //   checked before the call).
 // - Sign Out: `SupabaseClient.signOut()` then `context.onSignOut()`.
-// - Delete Account: see MembersSettingsView (two-step confirm,
+// - Delete Account: the shared two-step confirm +
+//   `AccountDeletion.perform` (SettingsShared.swift) —
 //   `EdgeFunctionsClient.deleteAccount()`, push-token unregister
-//   best-effort, then sign-out + "Your account was deleted.").
+//   best-effort, then sign-out + "Your account was deleted.".
 
 import SwiftUI
 import OnBudgetKit
@@ -42,6 +47,11 @@ final class ProfileSettingsViewModel: ObservableObject {
     @Published var isSavingName = false
     @Published var isSavingEmail = false
     @Published var isSigningOut = false
+    /// Delete Account (build 163): the shared two-step state
+    /// machine — nil shows no dialog. Same steps, same handler
+    /// as Household & Members (`AccountDeletion`).
+    @Published var deleteStep: DeleteAccountStep?
+    @Published var isDeletingAccount = false
     /// Change Password, inline (owner, Nov 29, 2026 — the old
     /// "Password" label + grey button + full-screen sheet "looks
     /// off"): the row shows masked dots like a field, and tapping
@@ -308,6 +318,27 @@ final class ProfileSettingsViewModel: ObservableObject {
         isSigningOut = false
         context.onSignOut()
     }
+
+    // MARK: - Delete Account (two-step, shared handler)
+
+    func startDelete() {
+        deleteStep = .confirmDelete
+    }
+
+    func confirmDeleteStepOne() {
+        deleteStep = .confirmEverything
+    }
+
+    func confirmDeleteStepTwo() async {
+        guard !isDeletingAccount else { return }
+        deleteStep = nil
+        isDeletingAccount = true
+        let deleted = await AccountDeletion.perform(context: context)
+        isDeletingAccount = false
+        if !deleted {
+            deleteStep = .failed
+        }
+    }
 }
 
 struct ProfileSettingsView: View {
@@ -473,6 +504,41 @@ struct ProfileSettingsView: View {
             }
             .accessibilityIdentifier("settings.signOut")
             .padding(.top, 4)
+
+            // Delete Account (build 163, Dec 14, 2026 — Apple
+            // Guideline 5.1.1(v) rejection): directly under Sign
+            // Out, full width, solid red with white text so it
+            // cannot be missed and reads differently from the
+            // soft-red Sign Out above it. Same two-confirm flow
+            // and handler as Household & Members.
+            Button {
+                viewModel.startDelete()
+            } label: {
+                Text(viewModel.isDeletingAccount ? "Deleting…" : "Delete Account")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .padding(.horizontal, 18)
+                    // Fixed #dc2626 fill in both modes (the
+                    // primaryFill pattern): errorText lightens to
+                    // #fca5a5 in Dark Mode, where white text on it
+                    // would fail contrast.
+                    .background(Color(hex: DesignTokens.errorTextHex))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isDeletingAccount)
+            .opacity(viewModel.isDeletingAccount ? 0.6 : 1)
+            .accessibilityIdentifier("settings.deleteAccount")
+        }
+        // The shared two-step Delete Account dialog.
+        .appConfirmDialog(item: $viewModel.deleteStep) { step in
+            AccountDeletion.dialogConfig(
+                step: step,
+                onStepOne: { viewModel.confirmDeleteStepOne() },
+                onStepTwo: { Task { await viewModel.confirmDeleteStepTwo() } }
+            )
         }
         // Email change confirmation (build 48, owner Nov 19, 2026):
         // the typed address is read back before anything is sent —

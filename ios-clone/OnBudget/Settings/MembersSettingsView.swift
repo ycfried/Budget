@@ -171,8 +171,7 @@ final class MembersSettingsViewModel: ObservableObject {
         case removeFailed
         case changeRole(RoleChangeRequest)
         case roleChangeFailed
-        case delete(DeleteStep)
-        case deleteFailed
+        case delete(DeleteAccountStep)
 
         var id: String {
             switch self {
@@ -181,7 +180,6 @@ final class MembersSettingsViewModel: ObservableObject {
             case .changeRole(let request): return "role-\(request.id)"
             case .roleChangeFailed: return "roleChangeFailed"
             case .delete(let step): return "delete-\(step.id)"
-            case .deleteFailed: return "deleteFailed"
             }
         }
     }
@@ -191,18 +189,6 @@ final class MembersSettingsViewModel: ObservableObject {
         let member: MemberListRow
         let toRole: HouseholdRole
         var id: String { "\(member.userId.uuidString)-\(toRole.rawValue)" }
-    }
-
-    enum DeleteStep: Identifiable {
-        case confirmDelete
-        case confirmEverything
-
-        var id: String {
-            switch self {
-            case .confirmDelete: return "confirmDelete"
-            case .confirmEverything: return "confirmEverything"
-            }
-        }
     }
 
     private let context: SettingsContext
@@ -475,25 +461,13 @@ final class MembersSettingsViewModel: ObservableObject {
 
     func confirmDeleteStepTwo() async {
         alert = nil
-        do {
-            let result = try await context.client.functions.deleteAccount()
-            guard result.deleted else {
-                alert = .deleteFailed
-                return
-            }
-            // Push-token unregister, best-effort: never blocks the
-            // sign-out, and a missing token store is not a failure.
-            if let unregister = context.unregisterPushToken {
-                await unregister()
-            }
-            await context.client.signOut()
-            context.onAccountDeleted("Your account was deleted.")
-        } catch {
-            // The server restores the membership first on failure —
-            // nothing was deleted. The user stays signed in. The
-            // failure is reported in plain language only — never
-            // the server's step or error text (audit S-P1-3).
-            alert = .deleteFailed
+        // The one shared handler (SettingsShared.swift) — Profile
+        // runs the exact same code (build 163). On failure the
+        // server restores the membership first; nothing was
+        // deleted and the user stays signed in.
+        let deleted = await AccountDeletion.perform(context: context)
+        if !deleted {
+            alert = .delete(.failed)
         }
     }
 }
@@ -695,31 +669,12 @@ struct MembersSettingsView: View {
                     onPrimary: {}
                 )
             case .delete(let step):
-                switch step {
-                case .confirmDelete:
-                    return AppConfirmDialog.Config(
-                        title: "Delete Account",
-                        message: "Delete your account and remove yourself from this household? If you are the last member, the household is deleted too. This cannot be undone.",
-                        primaryTitle: "Delete Account",
-                        tone: .destructive,
-                        onPrimary: { viewModel.confirmDeleteStepOne() }
-                    )
-                case .confirmEverything:
-                    return AppConfirmDialog.Config(
-                        title: "Delete Everything?",
-                        message: "This permanently deletes your account and, if you are the last member, the whole household. Are you sure?",
-                        primaryTitle: "Yes, Delete Everything",
-                        tone: .destructive,
-                        onPrimary: { Task { await viewModel.confirmDeleteStepTwo() } }
-                    )
-                }
-            case .deleteFailed:
-                return AppConfirmDialog.Config(
-                    title: "Could Not Delete Account",
-                    message: "Could not delete your account. Nothing was deleted — try again.",
-                    primaryTitle: "Close",
-                    secondaryTitle: nil,
-                    onPrimary: {}
+                // The shared two-step dialog (SettingsShared.swift)
+                // — identical wording from Profile and here.
+                return AccountDeletion.dialogConfig(
+                    step: step,
+                    onStepOne: { viewModel.confirmDeleteStepOne() },
+                    onStepTwo: { Task { await viewModel.confirmDeleteStepTwo() } }
                 )
             }
         }

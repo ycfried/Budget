@@ -85,6 +85,97 @@ struct SettingsContext {
     }
 }
 
+// MARK: - Delete Account (shared two-step flow)
+
+/// The Delete Account state machine, shared by Profile (build
+/// 163, Dec 14, 2026 — Apple rejected 1.0 build 134 under
+/// Guideline 5.1.1(v) saying no account-deletion option exists;
+/// it lived only at the bottom of Household & Members, where the
+/// reviewer never found it) and Household & Members (kept, so
+/// both obvious homes work). One enum + one handler, so the two
+/// entries can never drift apart.
+enum DeleteAccountStep: Identifiable, Equatable {
+    case confirmDelete
+    case confirmEverything
+    case failed
+
+    var id: String {
+        switch self {
+        case .confirmDelete: return "confirmDelete"
+        case .confirmEverything: return "confirmEverything"
+        case .failed: return "deleteFailed"
+        }
+    }
+}
+
+/// The one Delete Account handler: two confirms (the dialog
+/// configs below), then `EdgeFunctionsClient.deleteAccount()`
+/// (no household id — the function derives it from the caller).
+/// On failure the server restores the membership first; the
+/// alert says so in plain language and never names the server
+/// step (audit S-P1-3). On success: push-token unregister
+/// best-effort, then `SupabaseClient.signOut()` (clears the
+/// session), then `context.onAccountDeleted`.
+enum AccountDeletion {
+    /// The dialog for each step. `onStepOne` advances confirm →
+    /// confirm-everything; `onStepTwo` runs the deletion.
+    static func dialogConfig(
+        step: DeleteAccountStep,
+        onStepOne: @escaping () -> Void,
+        onStepTwo: @escaping () -> Void
+    ) -> AppConfirmDialog.Config {
+        switch step {
+        case .confirmDelete:
+            return AppConfirmDialog.Config(
+                title: "Delete Account",
+                message: "Delete your account and remove yourself from this household? If you are the last member, the household is deleted too. This cannot be undone.",
+                primaryTitle: "Delete Account",
+                tone: .destructive,
+                onPrimary: onStepOne
+            )
+        case .confirmEverything:
+            return AppConfirmDialog.Config(
+                title: "Delete Everything?",
+                message: "This permanently deletes your account and, if you are the last member, the whole household. Are you sure?",
+                primaryTitle: "Yes, Delete Everything",
+                tone: .destructive,
+                onPrimary: onStepTwo
+            )
+        case .failed:
+            return AppConfirmDialog.Config(
+                title: "Could Not Delete Account",
+                message: "Could not delete your account. Nothing was deleted — try again.",
+                primaryTitle: "Close",
+                secondaryTitle: nil,
+                onPrimary: {}
+            )
+        }
+    }
+
+    /// Run the deletion. Returns true only when the account is
+    /// deleted and the signed-out handoff has fired; false leaves
+    /// the user signed in with nothing deleted.
+    @MainActor
+    static func perform(context: SettingsContext) async -> Bool {
+        do {
+            let result = try await context.client.functions.deleteAccount()
+            guard result.deleted else { return false }
+            // Push-token unregister, best-effort: never blocks the
+            // sign-out, and a missing token store is not a failure.
+            if let unregister = context.unregisterPushToken {
+                await unregister()
+            }
+            await context.client.signOut()
+            context.onAccountDeleted("Your account was deleted.")
+            return true
+        } catch {
+            // The server restores the membership first on failure —
+            // nothing was deleted. The user stays signed in.
+            return false
+        }
+    }
+}
+
 // MARK: - Errors
 
 /// The exact text a Settings screen should show for a backend failure.
