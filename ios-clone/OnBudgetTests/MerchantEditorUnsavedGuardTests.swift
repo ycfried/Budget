@@ -159,4 +159,60 @@ final class MerchantEditorUnsavedGuardTests: XCTestCase {
         viewModel.iconDomain = "kahanakosher.com"
         XCTAssertFalse(viewModel.isDirty)
     }
+
+    /// Scope picker accounts (owner, Dec 14, 2026): every
+    /// connected account is offered — including cards this
+    /// merchant has never appeared on — disconnected accounts
+    /// are not, and a scoped suffix with no connected account
+    /// still shows so it can be un-picked.
+    func testScopeAccountsListEveryConnectedCard() throws {
+        func decode<T: Decodable>(_ json: [String: Any], as type: T.Type) throws -> T {
+            try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let item = try decode([
+            "id": UUID().uuidString, "household_id": UUID().uuidString,
+            "plaid_item_id": "item-1", "institution_name": "American Express",
+            "status": "active", "created_at": "2026-11-01T00:00:00Z",
+        ], as: PlaidItemPublic.self)
+        func account(mask: String, name: String, disconnected: Bool = false) throws -> PlaidAccount {
+            var json: [String: Any] = [
+                "id": UUID().uuidString, "household_id": UUID().uuidString,
+                "plaid_item_id": "item-1", "plaid_account_id": "acct-\(mask)",
+                "name": name, "mask": mask, "type": "credit",
+            ]
+            if disconnected { json["disconnected_at"] = "2026-12-01T00:00:00Z" }
+            return try decode(json, as: PlaidAccount.self)
+        }
+        let built = MerchantScopeAccount.build(
+            items: [item],
+            accounts: [
+                try account(mask: "1636", name: "Rewards Checking"),
+                try account(mask: "1005", name: "Gold Card"),
+                try account(mask: "9999", name: "Old Card", disconnected: true),
+            ],
+            nicknames: [],
+            extraSuffixes: ["1636", "7777"]
+        )
+        XCTAssertEqual(Set(built.map(\.suffix)), ["1636", "1005", "7777"])
+        XCTAssertEqual(built.first { $0.suffix == "1005" }?.label, "Gold Card")
+        XCTAssertEqual(built.first { $0.suffix == "1005" }?.institutionName, "American Express")
+        XCTAssertEqual(built.first { $0.suffix == "7777" }?.label, "Card")
+    }
+
+    /// Picking a card scopes the save payload to that suffix;
+    /// unpicking the last card returns to all accounts (nil),
+    /// never an empty scope that would match nothing.
+    func testToggleScopePayload() throws {
+        let viewModel = try loadedViewModel(rules: [try rule(scope: nil)])
+        XCTAssertNil(viewModel.scopeSuffixes, "all accounts is nil scope")
+        viewModel.toggleScope("1636")
+        XCTAssertEqual(viewModel.scopeSuffixes, ["1636"])
+        XCTAssertTrue(viewModel.isDirty, "scoping to one card is a saveable change")
+        viewModel.toggleScope("1005")
+        XCTAssertEqual(viewModel.scopeSuffixes, ["1005", "1636"], "multi-select, sorted")
+        viewModel.toggleScope("1636")
+        viewModel.toggleScope("1005")
+        XCTAssertNil(viewModel.scopeSuffixes, "unpicking the last card is all accounts again")
+        XCTAssertFalse(viewModel.isDirty)
+    }
 }

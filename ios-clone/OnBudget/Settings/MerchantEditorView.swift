@@ -69,6 +69,69 @@ import OnBudgetKit
 // URLs stay on that household's rule only — never promoted
 // into the global curated list.
 
+/// One account/card the "Applies to" picker can scope a rule
+/// to. Scope itself is stored by card suffix
+/// (`merchant_rules.scope_suffixes`), so accounts sharing a
+/// suffix collapse into one row.
+struct MerchantScopeAccount: Identifiable, Equatable {
+    let suffix: String
+    let label: String
+    let institutionName: String?
+    var id: String { suffix }
+
+    /// Every connected account (owner, Dec 14, 2026 — the
+    /// picker used to list only accounts already carrying this
+    /// merchant, and hid entirely when that was one account, so
+    /// a rule could not be scoped to a specific card at all).
+    /// Merchant/scoped/transaction suffixes with no connected
+    /// account still appear, so an existing scope can always be
+    /// seen and un-picked.
+    static func build(
+        items: [PlaidItemPublic],
+        accounts: [PlaidAccount],
+        nicknames: [AccountNickname],
+        extraSuffixes: [String]
+    ) -> [MerchantScopeAccount] {
+        let institutionByItem = Dictionary(
+            items.map { ($0.plaidItemId, $0.institutionName) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let nicknameByAccount = Dictionary(
+            nicknames.compactMap { row -> (String, String)? in
+                guard let nickname = row.nickname?.trimmingCharacters(in: .whitespaces),
+                      !nickname.isEmpty else { return nil }
+                return (row.plaidAccountId, nickname)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var bySuffix: [String: MerchantScopeAccount] = [:]
+        for account in accounts where !account.isDisconnected {
+            guard let mask = account.mask?.trimmingCharacters(in: .whitespaces),
+                  !mask.isEmpty else { continue }
+            let institution = institutionByItem[account.plaidItemId] ?? nil
+            let label = nicknameByAccount[account.plaidAccountId]
+                ?? account.name?.trimmingCharacters(in: .whitespaces)
+                ?? institution
+                ?? "Card"
+            if bySuffix[mask] == nil {
+                bySuffix[mask] = MerchantScopeAccount(
+                    suffix: mask,
+                    label: label.isEmpty ? "Card" : label,
+                    institutionName: institution
+                )
+            }
+        }
+        for suffix in extraSuffixes {
+            let clean = suffix.trimmingCharacters(in: .whitespaces)
+            guard !clean.isEmpty, bySuffix[clean] == nil else { continue }
+            bySuffix[clean] = MerchantScopeAccount(suffix: clean, label: "Card", institutionName: nil)
+        }
+        return bySuffix.values.sorted {
+            ($0.label.lowercased(), $0.suffix) < ($1.label.lowercased(), $1.suffix)
+        }
+    }
+}
+
 @MainActor
 final class MerchantEditorViewModel: ObservableObject {
     @Published var isLoading = true
@@ -123,11 +186,13 @@ final class MerchantEditorViewModel: ObservableObject {
     /// fills it with its domain; an upload clears it (a Storage
     /// slug is not a website). Empty when no icon is set.
     @Published var website = ""
-    /// The accounts that actually carry this charge (card
-    /// suffixes from the household's rows) — what the "Applies
-    /// to" picker offers. Best-effort: a failed read hides the
-    /// picker, never the editor.
-    @Published var availableSuffixes: [String] = []
+    /// Every connected account/card — what the "Applies to"
+    /// picker offers (owner, Dec 14, 2026: scoping to a
+    /// specific card must always be possible, even when this
+    /// merchant has only ever appeared on one card).
+    /// Best-effort: a failed read falls back to the merchant's
+    /// own suffixes, never blocks the editor.
+    @Published var availableAccounts: [MerchantScopeAccount] = []
     @Published var formError: String?
     @Published var isSaving = false
     /// Toasts that must be seen while the editor is open render
@@ -450,17 +515,30 @@ final class MerchantEditorViewModel: ObservableObject {
                 aliases: []
             )
             resetFormFromEntry()
-            // The scope picker lists the accounts that actually
-            // carry this charge (best-effort — a failed read hides
-            // the picker, never the editor). The entry's own scope
-            // is always offered, so a scoped rule's accounts show
-            // even when the suffix read fails.
+            // The scope picker lists every connected account
+            // (owner, Dec 14, 2026 — listing only accounts that
+            // already carry this charge, and hiding the picker
+            // for a single-account merchant, made scoping to a
+            // specific card impossible). Best-effort reads: any
+            // failure falls back to the merchant's own suffixes,
+            // and the entry's scope is always offered so a
+            // scoped rule can be un-scoped.
             let names = [bankName, entry?.displayName ?? bankName]
-            var suffixes = (try? await client.postgrest.cardSuffixesForMerchant(householdId: householdId, merchantNames: names)) ?? []
-            if let scoped = entry?.scopeSuffixes {
-                suffixes = Array(Set(suffixes + scoped)).sorted()
-            }
-            availableSuffixes = suffixes
+            async let merchantSuffixesLoad = client.postgrest.cardSuffixesForMerchant(householdId: householdId, merchantNames: names)
+            async let itemsLoad = client.postgrest.plaidItems(householdId: householdId)
+            async let nicknamesLoad = client.postgrest.accountNicknames(householdId: householdId)
+            let merchantSuffixes = (try? await merchantSuffixesLoad) ?? []
+            let items = (try? await itemsLoad) ?? []
+            let nicknames = (try? await nicknamesLoad) ?? []
+            let accounts = (try? await client.postgrest.plaidAccounts(itemIds: items.map(\.plaidItemId))) ?? []
+            var extras = merchantSuffixes + (entry?.scopeSuffixes ?? [])
+            if let transactionCardSuffix { extras.append(transactionCardSuffix) }
+            availableAccounts = MerchantScopeAccount.build(
+                items: items,
+                accounts: accounts,
+                nicknames: nicknames,
+                extraSuffixes: extras
+            )
             loadError = nil
         } catch {
             loadError = OnBudgetError.displayMessage(for: error)
@@ -1874,17 +1952,15 @@ struct MerchantEditorView: View {
     /// "Applies to": its own section at the bottom of the
     /// sheet (owner, Dec 1, 2026 — it usually won't be used,
     /// so it shouldn't sit in the middle of the page). All
-    /// accounts stays the default; scoped picks work exactly
-    /// as before; the picker still lists only the accounts
-    /// that actually carry this charge. Hidden entirely when
-    /// the merchant has only one account and no scope is set —
-    /// a scoped rule always shows it, so it can be un-scoped
-    /// again (audit, Dec 1, 2026: the old
-    /// `!availableSuffixes.isEmpty` gate showed the picker for
-    /// a single-account merchant too).
+    /// accounts stays the default. Every connected account is
+    /// offered and the section always shows when an account
+    /// exists (owner, Dec 14, 2026 — it used to list only
+    /// accounts already carrying this charge and hid entirely
+    /// for a single-account merchant, so a rule could not be
+    /// set for a specific card anymore).
     private var scopeSection: some View {
         Group {
-            if viewModel.availableSuffixes.count > 1 || viewModel.scopeSuffixes != nil {
+            if !viewModel.availableAccounts.isEmpty || viewModel.scopeSuffixes != nil {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionLabel("Applies to")
                     VStack(alignment: .leading, spacing: 10) {
@@ -1899,23 +1975,32 @@ struct MerchantEditorView: View {
                                     .font(.system(size: 15))
                                     .foregroundStyle(DesignTokens.ink)
                                     .lineLimit(1)
+                                Spacer()
                             }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        ForEach(viewModel.availableSuffixes, id: \.self) { suffix in
-                            let picked = viewModel.scopeSuffixes?.contains(suffix) == true
+                        ForEach(viewModel.availableAccounts) { account in
+                            let picked = viewModel.scopeSuffixes?.contains(account.suffix) == true
                             Button {
-                                viewModel.toggleScope(suffix)
+                                viewModel.toggleScope(account.suffix)
                             } label: {
                                 HStack(spacing: 10) {
                                     Image(systemName: picked ? "checkmark.square.fill" : "square")
                                         .font(.system(size: 20))
                                         .foregroundStyle(picked ? DesignTokens.primary : DesignTokens.muted)
-                                    Text("··\(suffix)")
+                                    BankLogoView(institutionName: account.institutionName, size: 28)
+                                    Text(account.label)
                                         .font(.system(size: 15))
                                         .foregroundStyle(DesignTokens.ink)
                                         .lineLimit(1)
+                                    Spacer()
+                                    Text("··\(account.suffix)")
+                                        .font(.system(size: 15))
+                                        .foregroundStyle(DesignTokens.muted)
+                                        .lineLimit(1)
                                 }
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
