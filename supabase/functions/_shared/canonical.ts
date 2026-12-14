@@ -1001,6 +1001,23 @@ export function merchantsAmountChangedPendingPostedMatch(a: string, b: string): 
   return longestCommonSubstringLength(sa, sb) >= 6;
 }
 
+// Amount plausibility for the pending→posted amount-changed flag
+// (owner, Dec 14, 2026 — the WALMART spray). A charge whose amount
+// genuinely changed between authorization and capture (tip added,
+// partial capture, MacKenzie-Childs $233.69 → $182.50) stays within
+// roughly 2x of the pending amount. A posted $6.86 against pending
+// $1.00 / $21.32 / $22.14 / $33.79 / $61.70 rows is not one charge
+// changing amount — those are clearly different purchases, and the
+// owner ruled they must not be flagged as duplicates. Same sign is
+// required too: a charge never "changes amount" into a credit.
+export function amountChangedPlausible(postedCents: number, pendingCents: number): boolean {
+  if (!postedCents || !pendingCents) return false;
+  if (Math.sign(postedCents) !== Math.sign(pendingCents)) return false;
+  const hi = Math.max(Math.abs(postedCents), Math.abs(pendingCents));
+  const lo = Math.min(Math.abs(postedCents), Math.abs(pendingCents));
+  return lo * 2 >= hi;
+}
+
 // --- Pending→posted date preservation (build 65, Nov 23, 2026) ---
 // The Nordstrom $158.97 purchase was made Nov 19 as pending and
 // counted in that week; when it posted Nov 22, plaid-sync
@@ -1405,9 +1422,26 @@ export async function flagLookalikes(
     // posted row). pickCanonicalPair would orient it the wrong way
     // (earlier-created provisional row as canonical), so a merge
     // would keep the $233.69 pending and exclude the $182.50 posted.
+    // NARROWED (owner, Dec 14, 2026 — the WALMART spray): as first
+    // built, this pass flagged a posted WALMART $6.86 against EVERY
+    // provisional WALMART row in the window ($1.00, $21.32, $22.14,
+    // $33.79, $61.70 — five candidates, all clearly different
+    // purchases; the owner had to tap Separate five times). Two
+    // guards now apply, and BOTH must hold:
+    //   1. Amount plausibility (amountChangedPlausible): the pending
+    //      amount must be within 2x of the posted amount, same sign.
+    //      Different-amount bank rows far apart are different
+    //      charges, never duplicate candidates.
+    //   2. Unambiguity: exactly ONE plausible provisional
+    //      predecessor may exist. If several same-merchant pending
+    //      rows could be the predecessor, they are a run of real
+    //      purchases at that merchant — flagging all of them is the
+    //      spray the owner rejected, and guessing one is worse.
+    //      Flag none; each pending row still posts/claims on its
+    //      own path.
     if (flagged < 5 && newRow.source === 'plaid' && newRow.state === 'verified' && newRow.card_suffix !== '0000') {
       const { data: pendingRows } = await supabaseAdmin.from('transactions')
-        .select('id, merchant, source, created_at, excluded, state, card_suffix')
+        .select('id, merchant, source, created_at, excluded, state, card_suffix, amount_cents')
         .eq('household_id', householdId)
         .eq('source', 'plaid').eq('state', 'provisional').eq('excluded', false)
         .eq('card_suffix', newRow.card_suffix)
@@ -1416,13 +1450,16 @@ export async function flagLookalikes(
         .lte('date', newRow.date)
         .order('created_at', { ascending: true })
         .limit(20);
-      for (const r of pendingRows ?? []) {
-        if (flagged >= 5) break;
-        if (r.excluded === true || r.state === 'excluded') continue;
-        if (isToiremorgMerchant(r.merchant)) continue;
-        if (!merchantsAmountChangedPendingPostedMatch(newRow.merchant, r.merchant)) continue;
-        if (await alreadyHasCandidate(newRow.id, r.id)) continue;
-        if (await insertCandidate(newRow, { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at }, 'pending-posted-amount-changed')) flagged += 1;
+      const plausible = (pendingRows ?? []).filter((r) =>
+        r.excluded !== true && r.state !== 'excluded' &&
+        !isToiremorgMerchant(r.merchant) &&
+        merchantsAmountChangedPendingPostedMatch(newRow.merchant, r.merchant) &&
+        amountChangedPlausible(newRow.amount_cents, r.amount_cents));
+      if (plausible.length === 1) {
+        const r = plausible[0];
+        if (!(await alreadyHasCandidate(newRow.id, r.id))) {
+          if (await insertCandidate(newRow, { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at }, 'pending-posted-amount-changed')) flagged += 1;
+        }
       }
     }
     return flagged;
