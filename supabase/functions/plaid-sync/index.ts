@@ -311,6 +311,20 @@ Deno.serve(async (req) => {
     const householdId = String(body.household_id ?? '');
     if (!householdId) return json({ error: 'household_id required' }, 400);
     const isServerCall = token !== '' && serviceKey !== '' && timingSafeEqual(token, serviceKey);
+    // Dec 14, 2026 (owner: Zelle visible at bank for over an hour,
+    // manual refresh brought nothing): /transactions/sync only
+    // re-reads what Plaid has already extracted from the bank, so
+    // pressing Sync could never beat Plaid's extraction lag. An
+    // explicit manual Sync (member call with force_refresh) first
+    // asks Plaid to pull fresh data via /transactions/refresh;
+    // the SYNC_UPDATES_AVAILABLE webhook then re-runs this sync
+    // when extraction lands, even if the immediate sync below is
+    // too early. Cron/webhook/auto calls never force a refresh
+    // (Plaid rate-limits refresh; a refusal is ignored and the
+    // normal sync still runs).
+    const forceRefresh = body.force_refresh === true && !isServerCall;
+    let refreshRequested = 0;
+    const refreshErrors: string[] = [];
     if (!isServerCall) {
       if (!token) return json({ error: 'missing authorization' }, 401);
       const supabase = createClient(
@@ -623,6 +637,27 @@ Deno.serve(async (req) => {
             }
           }
         } catch { /* best-effort; sync still proceeds */ }
+      }
+
+      // --- Forced refresh (manual Sync only, see forceRefresh) ---
+      if (forceRefresh) {
+        try {
+          const { ok: refreshOk, data: refreshData } = await plaidPost(
+            base, '/transactions/refresh', clientId, secret,
+            { access_token: accessToken },
+          );
+          if (refreshOk) {
+            refreshRequested += 1;
+            // Give extraction a brief head start so the sync below
+            // often catches it in the same tap; the webhook sync
+            // is the backstop when it takes longer.
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+          } else {
+            refreshErrors.push(String(refreshData?.error_code ?? 'refresh-failed'));
+          }
+        } catch {
+          refreshErrors.push('refresh-threw');
+        }
       }
 
       // --- /transactions/sync with a LOADED cursor ---
@@ -1048,6 +1083,8 @@ Deno.serve(async (req) => {
       connected_items: activeItems.length,
       skipped_disconnected: skippedDisconnected,
       truncated,
+      refresh_requested: refreshRequested,
+      ...(refreshErrors.length ? { refresh_errors: refreshErrors } : {}),
       ...(allItems.length === 0 ? { no_bank_connected: true } : {}),
     });
   } catch (e) {
