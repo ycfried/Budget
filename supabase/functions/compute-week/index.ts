@@ -113,6 +113,7 @@ import {
   chargeContribution, hasSplit,
   linkedRefundSpendingPortionCents, restorationDebtCutsAfterClose,
   debtRulePayment, debtPaymentsAfterClose, debtAdjustmentsAfterClose,
+  lockedLateChargesTotal,
 } from './engine.mjs';
 
 const corsHeaders = {
@@ -279,7 +280,7 @@ Deno.serve(async (req) => {
     let closes: any[] = [];
     const closesRes = await supabase
       .from('week_closes')
-      .select('week_start, surplus_cents, outgoing_debt_cents, late_adjustment_cents, base_allowance_cents, temp_increase_cents, debt_payment_cents, set_aside_cents, created_at')
+      .select('week_start, surplus_cents, outgoing_debt_cents, late_adjustment_cents, base_allowance_cents, temp_increase_cents, debt_payment_cents, set_aside_cents, created_at, updated_at')
       .eq('household_id', householdId);
     if (closesRes.error) {
       const retry = await supabase
@@ -790,16 +791,12 @@ Deno.serve(async (req) => {
     // (late charges belong to the current week until they freeze).
     let latePart = 0;
     if (weekStart === currentWeekStart) {
-      const lockedTotal = txns
-        .filter((t: any) => {
-          const w = weekStartOf(t.date);
-          return isWeekLocked(w, currentWeekStart) && closeByWeek.has(w)
-            && (t.kind === 'charge' || t.kind === 'fund_charge')
-            && t.excluded !== true && t.state !== 'reversed' && !t.event_fund_id;
-        })
-        // Split-aware (Dec 1, 2026): chargeContribution counts only
-        // the Spending parts of a split purchase.
-        .reduce((s: number, t: any) => s + chargeContribution(t), 0);
+      // Dec 14, 2026 fake-debt fix: only charges that arrived
+      // after their locked week's close was last recomputed are
+      // late (engine lockedLateChargesTotal, identical to
+      // week-close). The old sum of every charge dated in a
+      // locked closed week re-added the whole week on lock day.
+      const lockedTotal = lockedLateChargesTotal(txns, closes, currentWeekStart);
       const alreadyPosted = closes.reduce((s: number, c: any) => s + (c.late_adjustment_cents ?? 0), 0);
       latePart = Math.max(0, lockedTotal - alreadyPosted);
       chargesNet += latePart;

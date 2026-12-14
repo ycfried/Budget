@@ -616,10 +616,60 @@ export function reduceFundForLateCharge(fundAvailableCents, surplusReductionCent
 // weekStart + 7 days). A charge dated in a week whose end is more than 28
 // days before the current week start is LOCKED: it keeps its true date but
 // posts as an adjustment in the current week and locked history never changes.
+export function weekLockDate(weekStart) {
+  return addDays(addDays(weekStart, 7), 28);
+}
+
 export function isWeekLocked(weekStart, currentWeekStart) {
-  const weekEnd = addDays(weekStart, 7);
-  const lockDate = addDays(weekEnd, 28);
-  return currentWeekStart > lockDate;
+  return currentWeekStart > weekLockDate(weekStart);
+}
+
+// Late charges for locked weeks (Dec 14, 2026 — fake-debt fix).
+// A charge is "late" only when it ARRIVED too late to be in its
+// week's stored close: dated in a locked week that already has a
+// close row, and created after that close's last recompute
+// (week_closes.updated_at, stamped on every recompute upsert;
+// created_at fallback for rows written before the column). The
+// old rule summed EVERY charge dated in a locked closed week, so
+// the day the Nov 1 week locked (Dec 13, 2026) its whole charge
+// total ($4,321.13, none of it late) was re-added as a late
+// adjustment and live debt inflated $360.92 -> $4,682.05. Charges
+// that existed at the last recompute are already inside the
+// stored close and must never post again; a backdated charge
+// created after the lock (hence after the last recompute, since
+// locked weeks are never recomputed) posts exactly once via the
+// callers' total-minus-stored rule. When the close carries no
+// usable timestamp, fall back to the lock date itself. Known
+// limit: transactions have no updated_at, so an amount correction
+// or reclassification of a pre-lock charge after the lock is not
+// captured here (created_at does not move).
+export function lockedLateChargesTotal(txns, closes, currentWeekStart) {
+  const closeByWeek = new Map((closes ?? []).map((c) => [c.week_start, c]));
+  return (txns ?? [])
+    .filter((t) => {
+      if (!t?.date) return false;
+      const w = weekStartOf(t.date);
+      const close = closeByWeek.get(w);
+      if (!close || !isWeekLocked(w, currentWeekStart)) return false;
+      if (!(t.kind === 'charge' || t.kind === 'fund_charge')) return false;
+      if (t.excluded === true || t.state === 'reversed' || t.event_fund_id) return false;
+      const created = Date.parse(t.created_at ?? '');
+      if (!Number.isFinite(created)) return false;
+      const cutoff = Date.parse(close.updated_at ?? close.created_at ?? '');
+      if (Number.isFinite(cutoff)) return created > cutoff;
+      return created > Date.parse(`${weekLockDate(w)}T00:00:00Z`);
+    })
+    .reduce((s, t) => s + chargeContribution(t), 0);
+}
+
+// Surplus notice noise guard (Dec 14, 2026): a release of $0 that
+// also covered $0 of shortfall moved no money and must not write
+// a surplus_notices row (live banner: "Your $0.00 surplus ...
+// covered the Extra Spending shortfall."). Any nonzero surplus
+// still writes its notice, including one that fully covered a
+// shortfall and reached no destination.
+export function shouldWriteSurplusNotice(surplusCents, shortfallAppliedCents) {
+  return (surplusCents ?? 0) > 0 || (shortfallAppliedCents ?? 0) > 0;
 }
 
 export function formatCents(cents) {
