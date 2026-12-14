@@ -188,8 +188,25 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// page, several times per frame. The cache is dropped by
     /// the `didSet` on `filters` / `loadedPage` below — the only
     /// two inputs — so it can never go stale.
-    public private(set) var loadedPage: [Transaction] = [] { didSet { shownCache = nil } }
+    public private(set) var loadedPage: [Transaction] = [] {
+        didSet {
+            invalidateShownCaches()
+            // A row leaving the loaded page (delete / trash
+            // purge) must not linger in the search corpus and
+            // resurrect in search results.
+            if loadedPage.count < oldValue.count { searchCorpus = nil }
+        }
+    }
     private var shownCache: [Transaction]? = nil
+    private var allMatchesCache: [Transaction]? = nil
+    /// Drop both list caches together — they share inputs
+    /// (filters, loaded page, corpus, rules), so clearing
+    /// one without the other could show rows the count
+    /// disagrees with.
+    private func invalidateShownCaches() {
+        shownCache = nil
+        allMatchesCache = nil
+    }
     public private(set) var loadState: LoadState<[Transaction]> = .idle
     /// Per-page fetch size: 50 (was 25 — raised Nov 25, 2026, so
     /// going back 2 weeks is ~1 tap instead of 3–4; was 100 before
@@ -212,7 +229,92 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// page (`hasMore` true, `shownTransactions` empty).
     public var showsLoadMore: Bool {
         guard case .loaded = loadState else { return false }
-        return hasMore && !shownTransactions.isEmpty
+        guard !shownTransactions.isEmpty else { return false }
+        if isSearchOrFilterMatching {
+            // Matches still arriving from the whole history:
+            // show the button in its Loading state rather than
+            // offering a tap that does nothing new.
+            if isSearchingAllHistory { return true }
+            // Corpus in hand: Load More only when more matches
+            // exist beyond the visible page maximum.
+            if searchCorpus != nil { return allMatches.count > shownTransactions.count }
+            // Corpus fetch failed (or not started yet):
+            // fall back to raw paging.
+            return hasMore
+        }
+        return hasMore
+    }
+
+    /// Search/filter matching over the whole history applies
+    /// (owner, Dec 14, 2026): a search or filter is active
+    /// and the list is not in week/tzedaka mode (those lists
+    /// are already whole).
+    private var isSearchOrFilterMatching: Bool {
+        filters.isSearchOrFilterActive && !isWeekMode && !isTzedakaMode
+    }
+
+    /// Every match for the active search/filter, over the
+    /// whole-history corpus when it is in hand (merged with
+    /// the loaded page, whose fresher copies win), else over
+    /// the loaded page alone. Deduped by hash like the shown
+    /// list, so count/total and rows can never disagree.
+    public var allMatches: [Transaction] {
+        if let cached = allMatchesCache { return cached }
+        let source: [Transaction]
+        if isSearchOrFilterMatching, let searchCorpus {
+            var byId: [UUID: Transaction] = [:]
+            for tx in searchCorpus { byId[tx.id] = tx }
+            for tx in loadedPage { byId[tx.id] = tx }
+            source = Array(byId.values)
+        } else {
+            source = loadedPage
+        }
+        let result = TransactionDedupe.byHash(filters.apply(
+            to: source,
+            displayNames: displayNameMap(for: source),
+            fundNames: fundNameMap(for: source)))
+        allMatchesCache = result
+        return result
+    }
+
+    /// Fetch the whole history once for search/filter
+    /// matching. No-op when no search/filter is active, in
+    /// week/tzedaka mode, or the corpus is already in hand /
+    /// on its way. A failed fetch leaves the loaded-page
+    /// fallback (and raw Load More) in place and retries on
+    /// the next search/filter change.
+    private func ensureSearchCorpus() {
+        guard isSearchOrFilterMatching, searchCorpus == nil, searchCorpusTask == nil else { return }
+        isSearchingAllHistory = true
+        searchCorpusTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let all = try await self.client.postgrest.allTransactions(householdId: self.householdId)
+                guard !Task.isCancelled else { return }
+                self.adoptSearchCorpus(all)
+            } catch {
+                guard !Task.isCancelled else { return }
+                // Fallback stays: loaded page + raw Load More.
+            }
+            self.isSearchingAllHistory = false
+            self.searchCorpusTask = nil
+        }
+    }
+
+    /// Install whole-history rows as the search corpus
+    /// (internal so tests can drive the pagination rules
+    /// without a network stub).
+    func adoptSearchCorpus(_ rows: [Transaction]) {
+        searchCorpus = rows
+        invalidateShownCaches()
+    }
+
+    /// Test seam: put the list in its loaded state with the
+    /// given page, as a finished load() would.
+    func adoptLoadedPageForTesting(_ rows: [Transaction], hasMore: Bool) {
+        loadedPage = rows
+        self.hasMore = hasMore
+        loadState = .loaded(rows)
     }
     /// The server filters the currently loaded rows were fetched
     /// with. A filter change that moves this value must refetch —
@@ -410,6 +512,30 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// appending so a double-tap cannot fire two appends. The
     /// existing rows stay visible — Load More never blanks the list.
     public private(set) var isLoadingMore: Bool = false
+    /// Whole-history rows for search/filter matching (owner,
+    /// Dec 14, 2026 — a perfect "avraham" match sat behind
+    /// Load More even though only ~4 matches existed, because
+    /// search filtered only the loaded page). While a search
+    /// or filter is active, matching runs over this corpus —
+    /// fetched once via `allTransactions` (1000-row pages, no
+    /// cap short of the whole history) and cached until the
+    /// search clears or a row is deleted. Nil until fetched;
+    /// the loaded page is the fallback while it loads or if
+    /// the fetch fails. Week/tzedaka modes never use it —
+    /// their lists are already whole.
+    private var searchCorpus: [Transaction]?
+    private var searchCorpusTask: Task<Void, Never>?
+    /// True while the whole-history fetch is out — the Load
+    /// More button reads "Loading…" and disables, so the
+    /// user never taps for matches that are already coming.
+    public private(set) var isSearchingAllHistory: Bool = false
+    /// How many matches are visible while a search/filter is
+    /// active: one page (50) at first, +50 per Load More tap.
+    /// Load More therefore appears only when the visible
+    /// matches have reached the page maximum and more remain
+    /// (owner, Dec 14, 2026). The count/total always cover
+    /// ALL matches, visible or not.
+    private var matchLimit: Int = 50
     /// Whether the $375 schema-default allowance was ever explicitly
     /// set — the sync button is primary blue only when it was set.
     /// Build 53 (owner, Nov 21, 2026 — the refresh-button flash):
@@ -434,10 +560,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// merchant, as before. Either list changing clears the shown
     /// cache — a search can match a row only through its resolved
     /// display name, so the match set must be recomputed.
-    public private(set) var merchantRules: [MerchantRule] = [] { didSet { shownCache = nil } }
-    public private(set) var merchantAliases: [MerchantAlias] = [] { didSet { shownCache = nil } }
+    public private(set) var merchantRules: [MerchantRule] = [] { didSet { invalidateShownCaches() } }
+    public private(set) var merchantAliases: [MerchantAlias] = [] { didSet { invalidateShownCaches() } }
 
-    public var filters = TransactionFilters() { didSet { shownCache = nil } }
+    public var filters = TransactionFilters() { didSet { invalidateShownCaches() } }
     /// Bumped whenever the search box must clear with the filters
     /// (T-P1-1): the box is local @State in TransactionsView, so the
     /// view watches this and clears it — the box and the list can
@@ -696,7 +822,16 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// rows, so a duplicate cannot double-count on screen either.
     public var shownTransactions: [Transaction] {
         if let cached = shownCache { return cached }
-        let result = TransactionDedupe.byHash(filters.apply(to: loadedPage, displayNames: displayNameMap(for: loadedPage), fundNames: fundNameMap(for: loadedPage)))
+        let result: [Transaction]
+        if isSearchOrFilterMatching {
+            // Owner, Dec 14, 2026: every match up to the page
+            // maximum shows immediately — matches are no
+            // longer stranded behind Load More just because
+            // they sit beyond the first loaded raw page.
+            result = Array(allMatches.prefix(matchLimit))
+        } else {
+            result = TransactionDedupe.byHash(filters.apply(to: loadedPage, displayNames: displayNameMap(for: loadedPage), fundNames: fundNameMap(for: loadedPage)))
+        }
         shownCache = result
         return result
     }
@@ -762,6 +897,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         guard !cardsInHistoryLoaded else { return }
         do {
             let all = try await client.postgrest.allTransactions(householdId: householdId)
+            // The same whole-history read doubles as the
+            // search corpus, so the first search usually
+            // needs no fetch of its own.
+            if searchCorpus == nil { adoptSearchCorpus(all) }
             cardsInHistory = TransactionFilters.cards(in: all)
             cardsInHistoryLoaded = true
         } catch {
@@ -783,7 +922,12 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         if filters.amountRangeInvalid {
             return "Minimum amount is above the maximum amount — change one of them to see transactions."
         }
-        let shown = shownTransactions
+        // Owner, Dec 14, 2026: while a search/filter is
+        // active the count and total cover ALL matches in
+        // the whole history — never just the visible page
+        // (the screenshot read "4 transactions" while more
+        // matches sat behind Load More).
+        let shown = isSearchOrFilterMatching ? allMatches : shownTransactions
         if shown.isEmpty, filters.isSearchOrFilterActive {
             // Dec 5, 2026 — audit P1: the count line and the empty
             // state say the same thing for the same state (the
@@ -1156,6 +1300,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                 // NOT here any more (Dec 3, 2026 — T-12): it starts
                 // with the page fetch above and lands with the rows,
                 // because the badges and the count-line total read it.
+                // A persisted search/filter needs the whole
+                // history for matching (owner, Dec 14, 2026).
+                self.ensureSearchCorpus()
                 Task { [weak self] in
                     guard let self else { return }
                     await self.loadAllowanceState()
@@ -1192,6 +1339,15 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// failed append keeps the rows and the button, so the user
     /// can retry. A double-tap while appending is ignored.
     public func loadMore() async {
+        // Search/filter mode with the corpus in hand: Load
+        // More reveals the next page of matches already
+        // fetched — no network, no raw-page paging.
+        if isSearchOrFilterMatching, searchCorpus != nil {
+            guard allMatches.count > shownTransactions.count else { return }
+            matchLimit += pageSize
+            invalidateShownCaches()
+            return
+        }
         guard !isLoadingMore, hasMore else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
@@ -1329,15 +1485,30 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         return (rows, hasMore)
     }
 
-    /// Search is debounced 250ms. Searches loaded transactions
-    /// only — filtering is client-side over the rows already
-    /// loaded, so a new search needs no refetch and no page reset.
+    /// Search is debounced 250ms. Owner, Dec 14, 2026:
+    /// matching runs over the WHOLE history (see
+    /// `searchCorpus`), not just the loaded page — the first
+    /// search fetches it once, later keystrokes reuse it.
+    /// Each new query resets the visible matches to one page.
     public func applySearch(_ text: String) {
         searchTask?.cancel()
         searchTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let self else { return }
             self.filters.search = text
+            self.matchLimit = self.pageSize
+            self.invalidateShownCaches()
+            if self.isSearchOrFilterMatching {
+                self.ensureSearchCorpus()
+            } else {
+                // Search cleared and no filter active: drop
+                // the corpus so the next search reads fresh
+                // history, and stop any fetch still out.
+                self.searchCorpus = nil
+                self.searchCorpusTask?.cancel()
+                self.searchCorpusTask = nil
+                self.isSearchingAllHistory = false
+            }
         }
     }
 
@@ -1359,6 +1530,11 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // old query — the box was cleared but the list filtered
         // by it again. Cancel it here, so a clear is final.
         searchTask?.cancel()
+        searchCorpus = nil
+        searchCorpusTask?.cancel()
+        searchCorpusTask = nil
+        isSearchingAllHistory = false
+        matchLimit = pageSize
         let wasWeekMode = isWeekMode
         let wasTzedakaMode = isTzedakaMode
         isWeekMode = false
@@ -1584,7 +1760,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             refetchAfterModeExit()
         }
         persistFilters()
+        matchLimit = pageSize
+        invalidateShownCaches()
         refetchIfServerFilterChanged()
+        ensureSearchCorpus()
     }
 
     /// The week/tzedaka exit half of `filterChanged()`: clears the

@@ -10,6 +10,123 @@ import OnBudgetKit
 /// 2026-11-01 — no row dated before it is ever shown or accepted.
 /// The amount-colour helper returns a SwiftUI Color, so this file
 /// imports SwiftUI; the money text itself stays pure (MoneyFormat).
+/// The ONE search matcher every in-app search uses (owner,
+/// Dec 14, 2026 — searching "avraham" must never flag CHABAD
+/// GIRLS HIGH SCHOOL, and a single letter must never light up
+/// as a "match"). Rules, deliberately plain:
+/// - The query splits into words; EVERY word must match
+///   somewhere in the searched fields (AND), so word order
+///   does not matter ("friedman avraham" finds AVRAHAM
+///   FRIEDMAN) and one stray word kills the match.
+/// - A word matches a field only as a case-insensitive
+///   SUBSTRING of it ("avra" finds AVRAHAM; "avraham" does
+///   not find CHABAD). No fuzzy, subsequence, or
+///   any-letter matching, ever.
+/// - The one allowance: a word may START WITH a whole
+///   fund/type label of 3+ letters ("chanukah" finds the
+///   Chanuka fund, "refunds" finds Refund rows) — see
+///   `matchesLabel`. A 1–2 letter label can never match
+///   this way, so a short label cannot swallow a long query.
+/// - Highlight ranges come from this same matcher, so what
+///   lights up is always the actual matched substring.
+public enum SearchMatch {
+
+    /// The query's words, lowercased, empties dropped.
+    public static func tokens(_ query: String) -> [String] {
+        query.lowercased()
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+    }
+
+    /// True when every query word is a case-insensitive
+    /// substring of at least one of `fields`. An empty query
+    /// matches everything (no search typed = no filtering).
+    public static func matches(query: String, fields: [String]) -> Bool {
+        let words = tokens(query)
+        guard !words.isEmpty else { return true }
+        let lowered = fields.map { $0.lowercased() }
+        return words.allSatisfy { word in
+            lowered.contains { $0.contains(word) }
+        }
+    }
+
+    /// True when `word` matches a fund/type label: substring
+    /// either way the plain rule allows, plus the word may
+    /// start with the whole label ("chanukah" ⊃ "Chanuka",
+    /// "refunds" ⊃ "refund") when the label is at least 3
+    /// letters — the guard that stops a 1-letter label from
+    /// matching any long query that starts with it.
+    public static func matchesLabel(word: String, label: String) -> Bool {
+        let label = label.lowercased()
+        guard !label.isEmpty else { return false }
+        if label.contains(word) { return true }
+        return label.count >= 3 && word.hasPrefix(label)
+    }
+
+    /// Every range in `text` a query word actually matched:
+    /// each occurrence of each word as a case-insensitive
+    /// substring; a whole-label match (above) lights the
+    /// whole text; a bare-number word lights the number run
+    /// whose digits contain it ("7000" in "$7,000.00", where
+    /// the comma breaks a literal match). Nothing else ever
+    /// highlights — in particular no isolated letters from a
+    /// longer word.
+    public static func highlightRanges(in text: String, query: String) -> [Range<String.Index>] {
+        let words = tokens(query)
+        guard !words.isEmpty, !text.isEmpty else { return [] }
+        var ranges: [Range<String.Index>] = []
+        for word in words {
+            var searchFrom = text.startIndex
+            var foundSubstring = false
+            while searchFrom < text.endIndex,
+                  let range = text.range(of: word, options: .caseInsensitive, range: searchFrom..<text.endIndex) {
+                ranges.append(range)
+                foundSubstring = true
+                searchFrom = range.upperBound > range.lowerBound
+                    ? range.upperBound
+                    : text.index(after: range.lowerBound)
+            }
+            if foundSubstring { continue }
+            if matchesLabel(word: word, label: text), word != text.lowercased() {
+                ranges.append(text.startIndex..<text.endIndex)
+                continue
+            }
+            // Bare-number word against a formatted number run.
+            guard word.allSatisfy({ $0.isNumber }) else { continue }
+            var index = text.startIndex
+            while index < text.endIndex {
+                let ch = text[index]
+                if ch.isNumber || ch == "," || ch == "." {
+                    var end = index
+                    while end < text.endIndex && (text[end].isNumber || text[end] == "," || text[end] == ".") {
+                        end = text.index(after: end)
+                    }
+                    if String(text[index..<end]).filter({ $0.isNumber }).contains(word) {
+                        ranges.append(index..<end)
+                    }
+                    index = end
+                } else {
+                    index = text.index(after: index)
+                }
+            }
+        }
+        // Merge overlaps so the attributed string never gets
+        // the same span twice.
+        let sorted = ranges.sorted { $0.lowerBound < $1.lowerBound }
+        var merged: [Range<String.Index>] = []
+        for range in sorted {
+            if let last = merged.last, range.lowerBound < last.upperBound {
+                if range.upperBound > last.upperBound {
+                    merged[merged.count - 1] = last.lowerBound..<range.upperBound
+                }
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
+    }
+}
+
 public enum TransactionFormatting {
 
     /// The app's data floor (live.js:231, 756).
@@ -381,84 +498,49 @@ public enum TransactionFormatting {
         TransactionTitles.otherAccountLast4(for: transaction)
     }
 
-    /// Search-match highlight background. Light Mode keeps the
-    /// soft yellow #fef08a (dark ink / deep-blue amount text reads
-    /// on it). In Dark Mode the same pale yellow is unreadable —
-    /// the row text there is white ink and lightened blue
-    /// (#7aa5ff primary / #60a5fa deep), both ~1.5:1 on yellow —
-    /// so the highlight resolves to a dark amber (amber-950
-    /// #451a03) instead: white reads ~15:1 on it and the
-    /// lightened blues ~6:1, and it still shows as a warm patch
-    /// against the dark card. One shared value so the two match
-    /// paths below can never drift apart.
+    /// Search-match highlight colours (owner, Dec 14, 2026 —
+    /// the old dark-amber patch was hard to see in Dark Mode).
+    /// Classic find-in-page treatment, the SAME in both modes:
+    /// bright amber #facc15 behind dark ink #111827 text
+    /// (~10:1 contrast). The matched span carries its own
+    /// foreground, so white Dark-Mode row text never sits on
+    /// the yellow, and the patch reads clearly against both
+    /// the white Light-Mode card and the dark Dark-Mode card.
+    /// One shared pair so every highlight in the app matches.
+    public static let searchHighlightBackgroundHex = "#facc15"
+    public static let searchHighlightForegroundHex = "#111827"
     private static var searchHighlightBackground: Color {
-        Color(lightHex: "#fef08a", darkHex: "#451a03")
+        Color(hex: searchHighlightBackgroundHex)
+    }
+    private static var searchHighlightForeground: Color {
+        Color(hex: searchHighlightForegroundHex)
     }
 
-    /// Search-match highlight (build 41, owner Nov 17, 2026): the
-    /// matched part of a row's text gets a soft yellow background
-    /// so the user can see WHY the row matched. Three ways to match,
-    /// mirroring `TransactionFilters.apply`: (1) the query as a
-    /// case-insensitive substring ("tenyad" in "Tenyad Kallah
-    /// Gemach"); (2) the query's digits inside a number in the text
-    /// ("7000" inside the "7,000" run of "$7,000.00" — the comma
-    /// breaks a literal match, so the run's digits are compared);
-    /// (3) Dec 5, 2026 (search by fund / type): the query can
-    /// START with the displayed text — "chanukah" starts with the
-    /// fund name "Chanuka", "refunds" starts with the type word
-    /// "refund" — so a literal substring finds nothing and the row
-    /// would match with no visible highlight (the T-14 gap). When
-    /// the query starts with the whole text, the whole text
-    /// highlights. The reverse is a prefix, not a bare containment,
-    /// for the same reason as `apply`: "extra spending" must not
-    /// highlight the plain Spending label.
-    /// Only the FIRST match is highlighted. An empty query, or a
-    /// query that matches no way, returns the text unchanged.
-    /// Built as one AttributedString (a `.background` on a Text
-    /// segment returns `some View`, which cannot join with `+` —
-    /// run 4's compile error) — the row's own font and colour
-    /// (bold ink merchant, kind-coloured amount) still apply to
-    /// the whole Text, since the attributed string sets no font or
-    /// foreground of its own.
+    /// Search-match highlight (build 41, owner Nov 17, 2026;
+    /// reworked Dec 14, 2026): the matched part of a row's
+    /// text lights up so the user can see WHY the row matched.
+    /// Ranges come from `SearchMatch.highlightRanges` — the
+    /// same matcher that decided the row matched — so only
+    /// actual matched substrings ever light up, never
+    /// isolated letters from a longer query word. Built as
+    /// one AttributedString (a `.background` on a Text
+    /// segment returns `some View`, which cannot join with
+    /// `+`); the row's font still applies to the whole Text,
+    /// and the matched span carries the bright-amber /
+    /// dark-ink pair above. The highlight is text styling
+    /// only — no overlay view — so it can never intercept
+    /// the row's tap.
     public static func highlightedSearchText(_ text: String, query: String) -> Text {
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return Text(text) }
+        let ranges = SearchMatch.highlightRanges(in: text, query: query)
+        guard !ranges.isEmpty else { return Text(text) }
         var attributed = AttributedString(text)
-        if let range = text.range(of: trimmed, options: .caseInsensitive),
-           let lower = AttributedString.Index(range.lowerBound, within: attributed),
-           let upper = AttributedString.Index(range.upperBound, within: attributed) {
+        for range in ranges {
+            guard let lower = AttributedString.Index(range.lowerBound, within: attributed),
+                  let upper = AttributedString.Index(range.upperBound, within: attributed) else { continue }
             attributed[lower..<upper].backgroundColor = searchHighlightBackground
-            return Text(attributed)
+            attributed[lower..<upper].foregroundColor = searchHighlightForeground
         }
-        if !text.isEmpty, trimmed.lowercased().hasPrefix(text.lowercased()),
-           let lower = AttributedString.Index(text.startIndex, within: attributed),
-           let upper = AttributedString.Index(text.endIndex, within: attributed) {
-            attributed[lower..<upper].backgroundColor = searchHighlightBackground
-            return Text(attributed)
-        }
-        let queryDigits = trimmed.filter { $0.isNumber }
-        guard !queryDigits.isEmpty else { return Text(text) }
-        var index = text.startIndex
-        while index < text.endIndex {
-            let ch = text[index]
-            if ch.isNumber || ch == "," || ch == "." {
-                var end = index
-                while end < text.endIndex && (text[end].isNumber || text[end] == "," || text[end] == ".") {
-                    end = text.index(after: end)
-                }
-                let run = String(text[index..<end])
-                if run.filter({ $0.isNumber }).contains(queryDigits),
-                   let lower = AttributedString.Index(index, within: attributed),
-                   let upper = AttributedString.Index(end, within: attributed) {
-                    attributed[lower..<upper].backgroundColor = searchHighlightBackground
-                    return Text(attributed)
-                }
-                index = end
-            } else {
-                index = text.index(after: index)
-            }
-        }
-        return Text(text)
+        return Text(attributed)
     }
 
     /// `stateWord` (live.js:205): Posted / Pending / Reversed / Excluded.
@@ -1065,46 +1147,45 @@ public struct TransactionFilters: Equatable {
             if let minCents, tx.amountCents < minCents { return false }
             if let maxCents, tx.amountCents > maxCents { return false }
             if !query.isEmpty {
-                let merchantMatch = tx.merchant.lowercased().contains(query)
-                    || (displayNames[tx.id]?.lowercased().contains(query) ?? false)
-                let dateMatch = tx.date.contains(query)
-                let amountMatch = TransactionFormatting.formatCents(tx.amountCents).lowercased().contains(query)
-                // Build 41 (owner, Nov 17, 2026): a bare number
-                // must match amounts — "7000" finds the $7,000.00
-                // check deposit. The formatted match above compares
-                // against "$7,000.00", whose comma breaks the
-                // substring, so "7000" matched nothing. Digits
-                // only, both sides: the amount in cents ("700000")
-                // contains "7000", and a number inside a merchant
-                // name ("CHECK 7000") matches the same way. The
-                // display name's digits match too (a row that
-                // reads "7-ELEVEN" is found by "7").
-                let queryDigits = query.filter { $0.isNumber }
-                let amountDigitsMatch = !queryDigits.isEmpty && String(abs(tx.amountCents)).contains(queryDigits)
-                let merchantDigitsMatch = !queryDigits.isEmpty && (tx.merchant.filter { $0.isNumber }.contains(queryDigits)
-                    || (displayNames[tx.id]?.filter { $0.isNumber }.contains(queryDigits) ?? false))
-                // Dec 5, 2026 (owner — search by fund / type): the
-                // query also matches the fund the row belongs to
-                // and the row's type — "chanukah" finds the Chanuka
-                // rows, "refund" the refunds — even though neither
-                // word is in the merchant name. Either direction
-                // counts, but the reverse is a PREFIX, not a bare
-                // containment: "chanukah" starts with the fund name
-                // "Chanuka" (the live fund is spelled without the
-                // h) and "refunds" starts with "refund" — while
-                // "extra spending" must NOT match the plain Spending
-                // fund just because the query contains "spending".
-                // A plural or a longer spelling still finds its
-                // rows; the match stays a plain substring, never
-                // fuzzy.
-                let fundText = fundNames[tx.id]?.lowercased() ?? ""
-                let fundMatch = !fundText.isEmpty && (fundText.contains(query) || query.hasPrefix(fundText))
-                let kindMatch = TransactionFormatting.kindSearchWords(for: tx)
-                    .contains { word in
-                        let lower = word.lowercased()
-                        return lower.contains(query) || query.hasPrefix(lower)
-                    }
-                guard merchantMatch || dateMatch || amountMatch || amountDigitsMatch || merchantDigitsMatch || fundMatch || kindMatch else { return false }
+                // Owner, Dec 14, 2026 — search rules (see
+                // SearchMatch): every query WORD must match
+                // somewhere (AND, any order), and a word
+                // matches only as a case-insensitive substring
+                // of a searched field. "avraham" can therefore
+                // never flag CHABAD GIRLS HIGH SCHOOL, while
+                // "avra" and "friedman avraham" still find
+                // AVRAHAM FRIEDMAN. Searched fields: stored
+                // merchant, resolved display name, ISO date
+                // (2026-12-14 — the rendered "Today" / "Dec 4"
+                // label is NEVER searched or highlighted),
+                // formatted amount, amount digits ("7000"
+                // finds $7,000.00), merchant/display digits,
+                // card suffix, fund name, and type words.
+                // Fund/type labels also match when the word
+                // starts with the whole label of 3+ letters
+                // ("chanukah" → Chanuka, "refunds" → Refund);
+                // "extra spending" still cannot match the
+                // plain Spending fund, because the word
+                // "extra" matches nothing on that row.
+                let displayName = displayNames[tx.id] ?? ""
+                let fundText = fundNames[tx.id] ?? ""
+                let kindWords = TransactionFormatting.kindSearchWords(for: tx)
+                let plainFields = [
+                    tx.merchant,
+                    displayName,
+                    tx.date,
+                    TransactionFormatting.formatCents(tx.amountCents),
+                    String(abs(tx.amountCents)),
+                    tx.merchant.filter { $0.isNumber },
+                    displayName.filter { $0.isNumber },
+                    tx.cardSuffix,
+                ]
+                let everyWordMatches = SearchMatch.tokens(query).allSatisfy { word in
+                    SearchMatch.matches(query: word, fields: plainFields)
+                        || SearchMatch.matchesLabel(word: word, label: fundText)
+                        || kindWords.contains { SearchMatch.matchesLabel(word: word, label: $0) }
+                }
+                guard everyWordMatches else { return false }
             }
             return true
         }

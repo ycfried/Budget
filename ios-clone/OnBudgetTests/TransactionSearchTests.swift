@@ -42,7 +42,7 @@ final class TransactionSearchTests: XCTestCase {
             "exclude_reason": "",
             "late": false,
             "external_id": NSNull(),
-            "dedupe_hash": "h",
+            "dedupe_hash": UUID().uuidString,
             "original_purchase_id": NSNull(),
             "pre_exclusion_state": NSNull(),
             "plaid_pending_transaction_id": NSNull(),
@@ -284,5 +284,128 @@ final class TransactionSearchTests: XCTestCase {
         ]
         XCTAssertEqual(TransactionFilters.shownTotal(for: rows, status: .all, eventFundId: fundId), 15000)
         XCTAssertEqual(TransactionFilters.shownTotal(for: rows, status: .all), 0)
+    }
+
+    // MARK: - Owner, Dec 14, 2026: "avraham" must not flag CHABAD
+
+    func testAvrahamDoesNotMatchChabad() throws {
+        // The owner's screenshot: search "avraham" returned
+        // CHABAD GIRLS HIGH SCHOOL with a single "A" lit up.
+        var filters = TransactionFilters()
+        filters.search = "avraham"
+        let chabad = try txn(date: TransactionFormatting.nyTodayString(),
+                             merchant: "CHABAD GIRLS HIGH SCHOOL", amount: 500, kind: "charity")
+        let avraham = try txn(merchant: "AVRAHAM FRIEDMAN", amount: 100000, kind: "transfer")
+        XCTAssertEqual(filters.apply(to: [chabad, avraham]).map(\.merchant), ["AVRAHAM FRIEDMAN"])
+        // No highlight ranges anywhere on the CHABAD row —
+        // not the merchant, not the "Today" date label.
+        XCTAssertTrue(SearchMatch.highlightRanges(in: "CHABAD GIRLS HIGH SCHOOL", query: "avraham").isEmpty)
+        XCTAssertTrue(SearchMatch.highlightRanges(in: "Today", query: "avraham").isEmpty)
+        XCTAssertTrue(SearchMatch.highlightRanges(in: "Dec 4", query: "avraham").isEmpty)
+    }
+
+    func testDateLabelIsNeverASearchMatch() throws {
+        // "today" / "dec" must not match a row through its
+        // rendered date label.
+        var filters = TransactionFilters()
+        let chabad = try txn(date: TransactionFormatting.nyTodayString(),
+                             merchant: "CHABAD GIRLS HIGH SCHOOL", amount: 500, kind: "charity")
+        filters.search = "today"
+        XCTAssertEqual(filters.apply(to: [chabad]).count, 0)
+        filters.search = "dec"
+        XCTAssertEqual(filters.apply(to: [chabad]).count, 0)
+    }
+
+    func testPartialAndReorderedWordsMatch() throws {
+        var filters = TransactionFilters()
+        let avraham = try txn(merchant: "AVRAHAM FRIEDMAN", kind: "transfer")
+        filters.search = "avra"
+        XCTAssertEqual(filters.apply(to: [avraham]).count, 1)
+        filters.search = "friedman avraham"
+        XCTAssertEqual(filters.apply(to: [avraham]).count, 1)
+        // Every word must match: one stray word kills it.
+        filters.search = "avraham zebra"
+        XCTAssertEqual(filters.apply(to: [avraham]).count, 0)
+    }
+
+    func testCardSuffixSearchStillWorks() throws {
+        var filters = TransactionFilters()
+        filters.search = "1636"
+        let row = try txn(merchant: "TARGET", kind: "charge")
+        XCTAssertEqual(filters.apply(to: [row]).count, 1)
+    }
+
+    func testHighlightRangesAreActualSubstrings() {
+        let text = "AVRAHAM FRIEDMAN"
+        let partial = SearchMatch.highlightRanges(in: text, query: "avra")
+        XCTAssertEqual(partial.map { String(text[$0]) }, ["AVRA"])
+        let both = SearchMatch.highlightRanges(in: text, query: "friedman avraham")
+        XCTAssertEqual(both.map { String(text[$0]) }, ["AVRAHAM", "FRIEDMAN"])
+        // Whole-label allowance: "chanukah" lights "Chanuka".
+        let fund = SearchMatch.highlightRanges(in: "Chanuka", query: "chanukah")
+        XCTAssertEqual(fund.map { String("Chanuka"[$0]) }, ["Chanuka"])
+        // Bare number lights the formatted number run.
+        let amount = SearchMatch.highlightRanges(in: "$7,000.00", query: "7000")
+        XCTAssertEqual(amount.map { String("$7,000.00"[$0]) }, ["7,000.00"])
+    }
+
+    func testHighlightColoursAreBrightInBothModes() {
+        // Owner, Dec 14, 2026: bright amber + dark ink, same
+        // in Light and Dark Mode (no dark patch).
+        XCTAssertEqual(TransactionFormatting.searchHighlightBackgroundHex, "#facc15")
+        XCTAssertEqual(TransactionFormatting.searchHighlightForegroundHex, "#111827")
+    }
+
+    // MARK: - Owner, Dec 14, 2026: matches behind Load More
+
+    @MainActor
+    private func makeViewModel() -> TransactionsViewModel {
+        let client = SupabaseClient(store: InMemorySessionStore(), transport: SearchStubTransport())
+        return TransactionsViewModel(client: client, householdId: UUID(), isAdmin: true)
+    }
+
+    @MainActor
+    func testFewMatchesAcrossHistoryAllShowWithoutLoadMore() throws {
+        // 4 matches spread across history, only 1 on the
+        // loaded page: all 4 show, no Load More, and the
+        // count/total cover all 4.
+        let matches = try (0..<4).map { i in
+            try txn(date: "2026-11-2\(i)", merchant: "AVRAHAM FRIEDMAN", amount: 1000, kind: "charge")
+        }
+        let chabad = try txn(merchant: "CHABAD GIRLS HIGH SCHOOL", amount: 500, kind: "charity")
+        let viewModel = makeViewModel()
+        viewModel.adoptLoadedPageForTesting([matches[0], chabad], hasMore: true)
+        viewModel.adoptSearchCorpus(matches + [chabad])
+        viewModel.filters.search = "avraham"
+        XCTAssertEqual(viewModel.shownTransactions.count, 4)
+        XCTAssertFalse(viewModel.showsLoadMore)
+        XCTAssertEqual(viewModel.countLine, "4 transactions · Total $40.00")
+    }
+
+    @MainActor
+    func testMatchesBeyondPageMaximumShowLoadMore() async throws {
+        // 60 matches: first page of 50 shows, Load More
+        // appears, count/total already cover all 60, and one
+        // tap reveals the rest.
+        let matches = try (0..<60).map { _ in
+            try txn(merchant: "AVRAHAM FRIEDMAN", amount: 1000, kind: "charge")
+        }
+        let viewModel = makeViewModel()
+        viewModel.adoptLoadedPageForTesting(Array(matches.prefix(50)), hasMore: true)
+        viewModel.adoptSearchCorpus(matches)
+        viewModel.filters.search = "avraham"
+        XCTAssertEqual(viewModel.shownTransactions.count, 50)
+        XCTAssertTrue(viewModel.showsLoadMore)
+        XCTAssertEqual(viewModel.countLine, "60 transactions · Total $600.00")
+        await viewModel.loadMore()
+        XCTAssertEqual(viewModel.shownTransactions.count, 60)
+        XCTAssertFalse(viewModel.showsLoadMore)
+    }
+}
+
+private final class SearchStubTransport: HTTPTransport, @unchecked Sendable {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        return (Data("[]".utf8), response)
     }
 }
