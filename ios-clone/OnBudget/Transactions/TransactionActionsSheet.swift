@@ -245,11 +245,12 @@ public struct TransactionActionsSheet: View {
     /// sheet, pre-filled for this row.
     @State private var merchantEditorViewModel: MerchantEditorViewModel?
     @State private var showMerchantEditor = false
-    /// Split editor (owner, Dec 1, 2026): the amount the user
-    /// types, and which destination it goes to — the other part
-    /// is always the remainder, so the parts can never over-split.
-    @State private var splitAmount: String = ""
-    @State private var splitDestination: SplitDestination = .tzedaka
+    /// Split editor (owner, Dec 1, 2026; Exclude added Dec 14):
+    /// the Tzedaka and Exclude amounts the user types — Spending
+    /// is always the remainder, so the parts can never over-split
+    /// and always sum exactly to the charge.
+    @State private var splitTzedakaAmount: String = ""
+    @State private var splitExcludeAmount: String = ""
     @State private var splitError: String?
 
     public init(
@@ -308,11 +309,10 @@ public struct TransactionActionsSheet: View {
         let parts = viewModel.splitParts(for: transaction)
         let subline: String
         if parts.isEmpty {
-            subline = "Part purchase, part Tzedaka"
+            subline = "Part Spending, Tzedaka or Exclude"
         } else {
-            let tzedaka = parts.filter { $0.destination == .tzedaka }.reduce(0) { $0 + $1.amountCents }
-            let spending = parts.filter { $0.destination == .spending }.reduce(0) { $0 + $1.amountCents }
-            subline = "\(MoneyFormat.formatCents(tzedaka)) Tzedaka · \(MoneyFormat.formatCents(spending)) Spending"
+            subline = parts.map { "\(MoneyFormat.formatCents($0.amountCents)) \($0.destination.label)" }
+                .joined(separator: " · ")
         }
         return SheetAction(id: .split, label: "Split", subline: subline, colorHex: DesignTokens.inkHex, icon: "square.split.2x1")
     }
@@ -1539,20 +1539,15 @@ public struct TransactionActionsSheet: View {
             }
         case .split:
             // Pre-fill from the existing split when there is one
-            // (the Tzedaka part is the entered amount, Spending
-            // the remainder); otherwise start empty with Tzedaka
-            // as the entered destination.
+            // (Tzedaka and Exclude are the entered amounts,
+            // Spending the remainder); otherwise start empty.
             let parts = viewModel.splitParts(for: transaction)
-            if let tzedaka = parts.first(where: { $0.destination == .tzedaka }) {
-                splitDestination = .tzedaka
-                splitAmount = String(format: "%.2f", Double(tzedaka.amountCents) / 100.0)
-            } else if let first = parts.first {
-                splitDestination = first.destination
-                splitAmount = String(format: "%.2f", Double(first.amountCents) / 100.0)
-            } else {
-                splitDestination = .tzedaka
-                splitAmount = ""
+            func amountText(_ destination: SplitDestination) -> String {
+                guard let part = parts.first(where: { $0.destination == destination }) else { return "" }
+                return String(format: "%.2f", Double(part.amountCents) / 100.0)
             }
+            splitTzedakaAmount = amountText(.tzedaka)
+            splitExcludeAmount = amountText(.excluded)
             splitError = nil
             flow = .split
         case .exclude:
@@ -1668,12 +1663,11 @@ public struct TransactionActionsSheet: View {
 
     // MARK: - Split purchase (owner, Dec 1, 2026)
 
-    /// The split editor: one amount field + which destination it
-    /// goes to; the other part is ALWAYS the remainder, shown
-    /// read-only — there is no free total field, so the parts can
-    /// never over-split and always sum exactly to the charge.
-    /// Only Spending and Tzedaka (owner scope — no Savings, event
-    /// fund, or Excluded destinations in this version). The row
+    /// The split editor (Exclude added Dec 14, 2026): Tzedaka and
+    /// Exclude amount fields; Spending is ALWAYS the remainder,
+    /// shown read-only — there is no free total field, so the
+    /// parts can never over-split and always sum exactly to the
+    /// charge. The row
     /// stays ONE row: the parts are allocations, not new
     /// transactions. Save dismisses at once (the optimistic
     /// pattern — the toast fires on the main page, the RPC +
@@ -1681,94 +1675,67 @@ public struct TransactionActionsSheet: View {
     /// and the parts revert.
     private var splitContent: some View {
         let total = transaction.amountCents
-        let entered = TransactionFormatting.parseDollarsStrict(splitAmount) ?? 0
-        let remainder = total - entered
-        let otherDestination: SplitDestination = splitDestination == .tzedaka ? .spending : .tzedaka
+        let tzedakaEntered = TransactionFormatting.parseDollarsStrict(splitTzedakaAmount) ?? 0
+        let excludeEntered = TransactionFormatting.parseDollarsStrict(splitExcludeAmount) ?? 0
+        let spendingRemainder = total - tzedakaEntered - excludeEntered
         return VStack(alignment: .leading, spacing: 16) {
             summaryHeader
-            Text("Split \(TransactionFormatting.amountDisplay(for: transaction).text) between Tzedaka and Spending. The Tzedaka part counts as a gift; the Spending part counts against the weekly allowance.")
+            Text("Split \(TransactionFormatting.amountDisplay(for: transaction).text) three ways. Tzedaka counts as a gift, Exclude counts nowhere, and the rest is Spending against the weekly allowance.")
                 .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.ink)
-            VStack(alignment: .leading, spacing: 6) {
-                FieldLabel("This Amount Goes To", required: true)
-                HStack(spacing: 8) {
-                    ForEach([SplitDestination.tzedaka, SplitDestination.spending], id: \.self) { destination in
-                        Button {
-                            splitDestination = destination
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: destination == .tzedaka ? "heart" : "bag")
-                                    .font(.system(size: 14, weight: .semibold))
-                                Text(destination.label)
-                                    .font(.system(size: 15, weight: .semibold))
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(DesignTokens.surface)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .stroke(splitDestination == destination ? DesignTokens.primary : DesignTokens.border, lineWidth: splitDestination == destination ? 1.5 : 1)
-                            )
-                            .overlay(alignment: .topTrailing) {
-                                if splitDestination == destination {
-                                    // Owner, Dec 1, 2026 (build 140):
-                                    // the badge used to hang 6pt past
-                                    // the button's top-trailing corner
-                                    // (offset 6, -6), so on the
-                                    // right-hand button it clipped at
-                                    // the sheet's edge. It now sits
-                                    // 4pt inside the corner — fully
-                                    // inside the button, so it can
-                                    // never clip, on either button.
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(DesignTokens.primary)
-                                        .background(Circle().fill(DesignTokens.surface))
-                                        .offset(x: -4, y: -4)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(DesignTokens.ink)
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                FieldLabel("Amount for \(splitDestination.label)", required: true)
-                DollarTextField(text: $splitAmount, minHeight: 48)
-                // The remainder, auto-filled — never typed, so the
-                // two parts always add up to the charge exactly.
-                HStack {
-                    Text("The Rest Goes to \(otherDestination.label)")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DesignTokens.actionSlate)
-                    Spacer()
-                    Text(entered > 0 && entered < total ? MoneyFormat.formatCents(remainder) : MoneyFormat.formatCents(total))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DesignTokens.ink)
-                }
+            splitAmountRow(
+                label: "Amount for Tzedaka",
+                icon: "heart",
+                color: DesignTokens.primary,
+                text: $splitTzedakaAmount
+            )
+            splitAmountRow(
+                label: "Amount to Exclude",
+                icon: "eye.slash",
+                color: DesignTokens.actionSlate,
+                text: $splitExcludeAmount
+            )
+            // The remainder, auto-filled — never typed, so the
+            // parts always add up to the charge exactly.
+            HStack(spacing: 6) {
+                Image(systemName: "bag")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                Text("The Rest Is Spending")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DesignTokens.actionSlate)
+                Spacer()
+                Text(spendingRemainder >= 0 ? MoneyFormat.formatCents(spendingRemainder) : "Over by \(MoneyFormat.formatCents(-spendingRemainder))")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(spendingRemainder >= 0 ? DesignTokens.ink : DesignTokens.errorText)
             }
             if let splitError {
                 SoftErrorBox(splitError)
             }
-            // Build 70, item 5 (owner, Nov 24, 2026): no Cancel —
-            // the header back chevron + swipe-right return to the
-            // list, so Cancel duplicated them.
             Button("Save Split") {
                 Task {
                     guard !isWorking else { return }
-                    guard let cents = TransactionFormatting.parseDollarsStrict(splitAmount),
-                          cents > 0 else {
-                        splitError = "Enter an amount for \(splitDestination.label)."
+                    let tzedakaText = splitTzedakaAmount.trimmingCharacters(in: .whitespaces)
+                    let excludeText = splitExcludeAmount.trimmingCharacters(in: .whitespaces)
+                    let tzedaka = tzedakaText.isEmpty ? 0 : TransactionFormatting.parseDollarsStrict(tzedakaText)
+                    let excluded = excludeText.isEmpty ? 0 : TransactionFormatting.parseDollarsStrict(excludeText)
+                    guard let tzedaka, let excluded else {
+                        splitError = "Enter amounts using numbers only."
                         return
                     }
-                    guard cents < total else {
-                        splitError = "Enter less than the full \(TransactionFormatting.amountDisplay(for: transaction).text) — the rest goes to \(otherDestination.label)."
+                    guard tzedaka + excluded > 0 else {
+                        splitError = "Enter an amount for Tzedaka or Exclude."
+                        return
+                    }
+                    guard tzedaka + excluded <= total else {
+                        splitError = "That is more than the full \(TransactionFormatting.amountDisplay(for: transaction).text)."
+                        return
+                    }
+                    guard let parts = SplitMath.parts(totalCents: total, tzedakaCents: tzedaka, excludedCents: excluded) else {
+                        splitError = "A split needs at least two parts. To count the whole purchase one way, use that action instead."
                         return
                     }
                     isWorking = true
-                    let parts = SplitMath.twoParts(totalCents: total, firstAmountCents: cents, firstDestination: splitDestination)
                     let ok = await viewModel.setTransactionSplit(transaction, parts: parts)
                     isWorking = false
                     if ok { onDismiss() }
@@ -1795,6 +1762,20 @@ public struct TransactionActionsSheet: View {
                 .foregroundStyle(DesignTokens.errorText)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
+        }
+    }
+
+    /// One entered split amount (Tzedaka / Exclude): distinct
+    /// icon + colour per destination, same field height.
+    private func splitAmountRow(label: String, icon: String, color: Color, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(color)
+                FieldLabel(label)
+            }
+            DollarTextField(text: text, minHeight: 48)
         }
     }
 

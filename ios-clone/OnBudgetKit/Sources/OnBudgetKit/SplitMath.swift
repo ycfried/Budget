@@ -1,7 +1,7 @@
 // OnBudgetKit — SplitMath.swift
 //
-// Split transactions (owner, Dec 1, 2026 — Purchases & Tzedaka
-// only): a purchase can be split between Spending and Tzedaka.
+// Split transactions (owner, Dec 1, 2026; Exclude added Dec 14):
+// a purchase can be split between Spending, Tzedaka and Exclude.
 // The parent row stays ONE row with its full amount; the parts
 // are allocations, not transactions. Pure functions over the
 // loaded rows + the loaded parts — no network, no UI — so they
@@ -94,6 +94,38 @@ public enum SplitMath {
         return (given, pending)
     }
 
+    /// What one transaction contributes to Excluded: the excluded
+    /// part when split, else 0. It counts nowhere else — spending
+    /// reads only the Spending part, charity only the Tzedaka part.
+    public static func excludedCents(parts: [SplitAllocation]) -> Int {
+        parts.filter { $0.destination == .excluded }.reduce(0) { $0 + $1.amountCents }
+    }
+
+    /// The editor's three-way rule (Dec 14, 2026): the user enters
+    /// the Tzedaka and Exclude amounts (either may be 0); Spending
+    /// is the remainder, so the parts always sum exactly to the
+    /// total and every combination works — Spending+Tzedaka,
+    /// Spending+Exclude, Tzedaka+Exclude, or all three. Nil when
+    /// invalid: negative entry, entries over the total, nothing
+    /// entered (that is no split), or a single part covering the
+    /// whole purchase (that is a reclassify/exclude, not a split).
+    public static func parts(
+        totalCents: Int,
+        tzedakaCents: Int,
+        excludedCents: Int
+    ) -> [(destination: SplitDestination, amountCents: Int)]? {
+        guard totalCents > 1, tzedakaCents >= 0, excludedCents >= 0 else { return nil }
+        let entered = tzedakaCents + excludedCents
+        guard entered > 0, entered <= totalCents else { return nil }
+        let spending = totalCents - entered
+        var parts: [(destination: SplitDestination, amountCents: Int)] = []
+        if spending > 0 { parts.append((.spending, spending)) }
+        if tzedakaCents > 0 { parts.append((.tzedaka, tzedakaCents)) }
+        if excludedCents > 0 { parts.append((.excluded, excludedCents)) }
+        guard parts.count >= 2 else { return nil }
+        return parts
+    }
+
     /// The editor's remainder rule: the parts must always sum
     /// exactly to the transaction total, so the editor never has
     /// a free total field — the user enters one part and the other
@@ -111,7 +143,7 @@ public enum SplitMath {
     public static func twoParts(totalCents: Int, firstAmountCents: Int, firstDestination: SplitDestination) -> [(destination: SplitDestination, amountCents: Int)] {
         guard totalCents > 1 else { return [] }
         let first = clampedFirstPartCents(enteredCents: firstAmountCents, totalCents: totalCents)
-        let other: SplitDestination = firstDestination == .spending ? .tzedaka : .spending
+        let other: SplitDestination = firstDestination == .tzedaka ? .spending : .tzedaka
         return [(firstDestination, first), (other, totalCents - first)]
     }
 }

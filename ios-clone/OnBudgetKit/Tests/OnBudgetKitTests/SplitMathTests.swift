@@ -125,4 +125,49 @@ final class SplitMathTests: XCTestCase {
         XCTAssertEqual(decided.status, "decided")
         XCTAssertEqual(decided.decidedDestination, .tzedaka)
     }
+
+    // MARK: - Exclude third option (owner, Dec 14, 2026)
+
+    func testThreeWayPartsSumExactlyAndExcludedCountsNowhere() {
+        let parts = SplitMath.parts(totalCents: 10000, tzedakaCents: 3000, excludedCents: 2000)
+        XCTAssertEqual(parts?.map(\.amountCents).reduce(0, +), 10000)
+        XCTAssertEqual(parts?.first { $0.destination == .spending }?.amountCents, 5000)
+        let charge = txn(kind: .charge, amount: 10000, date: "2026-12-01")
+        let allocations = [part(.spending, 5000), part(.tzedaka, 3000), part(.excluded, 2000)]
+        XCTAssertEqual(SplitMath.spendingCents(for: charge, parts: allocations), 5000)
+        XCTAssertEqual(SplitMath.charityCents(for: charge, parts: allocations), 3000)
+        XCTAssertEqual(SplitMath.excludedCents(parts: allocations), 2000)
+    }
+
+    func testTwoWayCombinationsWithExclude() {
+        // Spending + Exclude.
+        let a = SplitMath.parts(totalCents: 8000, tzedakaCents: 0, excludedCents: 2000)
+        XCTAssertEqual(a?.count, 2)
+        XCTAssertEqual(a?.first { $0.destination == .spending }?.amountCents, 6000)
+        // Tzedaka + Exclude (no Spending remainder).
+        let b = SplitMath.parts(totalCents: 8000, tzedakaCents: 6000, excludedCents: 2000)
+        XCTAssertEqual(b?.count, 2)
+        XCTAssertNil(b?.first { $0.destination == .spending })
+        // Classic Spending + Tzedaka still works.
+        let c = SplitMath.parts(totalCents: 8000, tzedakaCents: 3000, excludedCents: 0)
+        XCTAssertEqual(c?.first { $0.destination == .spending }?.amountCents, 5000)
+    }
+
+    func testInvalidThreeWayEntriesAreRefused() {
+        XCTAssertNil(SplitMath.parts(totalCents: 8000, tzedakaCents: 0, excludedCents: 0))
+        XCTAssertNil(SplitMath.parts(totalCents: 8000, tzedakaCents: 5000, excludedCents: 4000))
+        XCTAssertNil(SplitMath.parts(totalCents: 8000, tzedakaCents: -1, excludedCents: 0))
+        // Whole purchase to one destination is not a split.
+        XCTAssertNil(SplitMath.parts(totalCents: 8000, tzedakaCents: 0, excludedCents: 8000))
+        XCTAssertNil(SplitMath.parts(totalCents: 8000, tzedakaCents: 8000, excludedCents: 0))
+    }
+
+    func testExcludedDestinationDecodesFromTheServerRow() throws {
+        let json = """
+        {"id": "\(UUID().uuidString)", "transaction_id": "\(UUID().uuidString)", "household_id": "\(UUID().uuidString)", "destination": "excluded", "amount_cents": 2000, "sort_order": 2, "created_at": "2026-12-14T00:00:00Z"}
+        """.data(using: .utf8)!
+        let row = try JSONDecoder().decode(SplitAllocation.self, from: json)
+        XCTAssertEqual(row.destination, .excluded)
+        XCTAssertEqual(row.destination.label, "Excluded")
+    }
 }

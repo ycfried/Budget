@@ -2206,7 +2206,8 @@ private struct P2PReviewCard: View {
 
 /// One flagged split refund (owner, Dec 1, 2026): the refund
 /// line, the split purchase it came from with its parts, and two
-/// destination chips — Spending or Tzedaka. One tap answers —
+/// destination chips — Spending, Tzedaka, and Exclude when
+/// the purchase has an excluded part. One tap answers —
 /// no confirm dialog: the answer is a small teaching choice, and
 /// the optimistic remove + toast confirm it at once (the same
 /// instant-answer pattern as the P2P review card). The two chips
@@ -2218,6 +2219,15 @@ private struct SplitRefundReviewCard: View {
     let purchase: Transaction?
     let parts: [SplitAllocation]
     let onResolve: (SplitDestination) -> Void
+
+    /// Spending and Tzedaka always; Exclude too when the purchase
+    /// has an excluded part (owner, Dec 14, 2026) — a refund off
+    /// the excluded part nets nowhere, like the part itself.
+    private var splitRefundDestinations: [SplitDestination] {
+        parts.contains { $0.destination == .excluded }
+            ? [.spending, .tzedaka, .excluded]
+            : [.spending, .tzedaka]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2237,9 +2247,9 @@ private struct SplitRefundReviewCard: View {
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
                     } else {
-                        let tzedaka = parts.filter { $0.destination == .tzedaka }.reduce(0) { $0 + $1.amountCents }
-                        let spending = parts.filter { $0.destination == .spending }.reduce(0) { $0 + $1.amountCents }
-                        Text("Refund on \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.fmtLong(purchase.date)) — split \(MoneyFormat.formatCents(tzedaka)) Tzedaka · \(MoneyFormat.formatCents(spending)) Spending")
+                        let partsLine = parts.map { "\(MoneyFormat.formatCents($0.amountCents)) \($0.destination.label)" }
+                            .joined(separator: " · ")
+                        Text("Refund on \(TransactionFormatting.displayMerchant(purchase.merchant)) · \(MoneyFormat.fmtLong(purchase.date)) — split \(partsLine)")
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
                     }
@@ -2248,12 +2258,12 @@ private struct SplitRefundReviewCard: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
                 HStack(spacing: 8) {
-                    ForEach([SplitDestination.spending, SplitDestination.tzedaka], id: \.self) { destination in
+                    ForEach(splitRefundDestinations, id: \.self) { destination in
                         Button {
                             onResolve(destination)
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: destination == .tzedaka ? "heart" : "bag")
+                                Image(systemName: destination == .tzedaka ? "heart" : destination == .excluded ? "eye.slash" : "bag")
                                     .font(.system(size: 14, weight: .semibold))
                                 Text(destination.label)
                                     .font(.system(size: 14, weight: .semibold))
