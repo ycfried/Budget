@@ -1,0 +1,169 @@
+import XCTest
+@testable import OnBudget
+import OnBudgetKit
+
+/// Home load resilience (owner, Dec 14, 2026): one slow load
+/// painted three red boxes — allowance inside Spending, Tzedaka
+/// failed by cascade from the transactions fetch, and Recent
+/// Transactions — and the failed Tzedaka contents collapsed to
+/// the top of its card. The fix: charity decoupled from
+/// transactions, one automatic retry on transient failure,
+/// last-known figures kept (in memory and across reopen), and
+/// ONE slim banner instead of per-card red boxes. The failed
+/// card bodies render the shared skeleton slots (still), so the
+/// two cards stay symmetrical in every state — that part is
+/// layout, pinned by the device check; the state rules are
+/// pinned here.
+@MainActor
+final class HomeLoadResilienceTests: XCTestCase {
+
+    // MARK: - Pure rules
+
+    func testRetryableOnlyTransient() {
+        XCTAssertTrue(HomeLoadResilience.isRetryable(.timedOut))
+        XCTAssertTrue(HomeLoadResilience.isRetryable(.networkError("reset")))
+        XCTAssertTrue(HomeLoadResilience.isRetryable(.serverError(status: 503, message: "down")))
+        XCTAssertFalse(HomeLoadResilience.isRetryable(.networkOffline))
+        XCTAssertFalse(HomeLoadResilience.isRetryable(.serverError(status: 400, message: "bad")))
+        XCTAssertFalse(HomeLoadResilience.isRetryable(.adminOnly("admin only")))
+        XCTAssertFalse(HomeLoadResilience.isRetryable(.decodingError("nope")))
+        XCTAssertFalse(HomeLoadResilience.isRetryable(.sessionExpired))
+    }
+
+    func testBannerMessageSinglePlainLine() {
+        XCTAssertNil(HomeLoadResilience.bannerMessage(errors: [], showingLastKnown: false))
+        // Timeout never blames the user's connection.
+        XCTAssertEqual(
+            HomeLoadResilience.bannerMessage(errors: [.timedOut, .timedOut], showingLastKnown: true),
+            "Couldn't refresh — showing your last numbers.")
+        XCTAssertEqual(
+            HomeLoadResilience.bannerMessage(errors: [.timedOut], showingLastKnown: false),
+            "Couldn't load Home right now.")
+        XCTAssertEqual(
+            HomeLoadResilience.bannerMessage(errors: [.networkOffline], showingLastKnown: true),
+            "You're offline — showing your last numbers.")
+        XCTAssertEqual(
+            HomeLoadResilience.bannerMessage(errors: [.networkOffline], showingLastKnown: false),
+            "You're offline.")
+        // Mixed offline + timeout is not "you're offline".
+        XCTAssertEqual(
+            HomeLoadResilience.bannerMessage(errors: [.networkOffline, .timedOut], showingLastKnown: false),
+            "Couldn't load Home right now.")
+    }
+
+    // MARK: - View model against a failing transport
+
+    private func makeViewModel(
+        transport: HomeFailingTransport,
+        householdId: UUID = UUID()
+    ) -> HomeViewModel {
+        let client = SupabaseClient(store: InMemorySessionStore(), transport: transport)
+        client.restoreSession(AuthSession(
+            accessToken: "test-access", refreshToken: "test-refresh",
+            tokenType: "bearer", expiresAt: Date().addingTimeInterval(3600),
+            user: AuthUser(id: UUID(), email: "test@example.com")))
+        return HomeViewModel(client: client, appState: AppViewModel(client: client), householdId: householdId)
+    }
+
+    private func sampleWeek() throws -> WeekResult {
+        let json = """
+        {"weekStart":"2026-12-13","baseAvailableCents":40000,"tempCents":0,
+         "fundReturnsCents":0,"overrideCents":null,"carriedDebtCents":0,
+         "debtPaymentCents":0,"chargesCents":4741,"availableCents":27759,
+         "weeklySetAsideCents":7500,"allowanceOutCents":0,
+         "allowanceToFundCents":null,"setAsideRemainingCents":null,
+         "setAsideCreditedCents":null,"weekLocked":false,
+         "pendingRefundExcludedCents":0,"unlinkedExcessCents":0}
+        """
+        return try JSONDecoder().decode(WeekResult.self, from: Data(json.utf8))
+    }
+
+    /// Offline: no automatic retry (it cannot heal in a second),
+    /// sections fail calmly, ONE banner.
+    func testOfflineFailsOnceWithSingleBanner() async {
+        let transport = HomeFailingTransport(error: .networkOffline)
+        let viewModel = makeViewModel(transport: transport)
+        await viewModel.refresh()
+        XCTAssertEqual(viewModel.loadIssue, "You're offline.")
+        XCTAssertTrue(viewModel.week.isFailed)
+        XCTAssertTrue(viewModel.charity.isFailed)
+        XCTAssertTrue(viewModel.recent.isFailed)
+        let firstCount = transport.requestCount
+        XCTAssertGreaterThan(firstCount, 0)
+        // Dismiss works; the banner is the only error surface.
+        viewModel.dismissLoadIssue()
+        XCTAssertNil(viewModel.loadIssue)
+    }
+
+    /// Timeout: exactly one automatic retry — the second attempt
+    /// doubles the request count — then the banner.
+    func testTimeoutRetriesOnceThenBanner() async {
+        let transport = HomeFailingTransport(error: .timedOut)
+        let viewModel = makeViewModel(transport: transport)
+        await viewModel.refresh()
+        XCTAssertEqual(viewModel.loadIssue, "Couldn't load Home right now.")
+        // Two attempts: count is even and at least 2x a single
+        // core fetch. (Best-effort tail fetches ride along both
+        // attempts, so the total doubles exactly.)
+        XCTAssertEqual(transport.requestCount % 2, 0)
+        XCTAssertGreaterThanOrEqual(transport.requestCount, 10)
+    }
+
+    /// Last-known figures survive a failed refresh: the week
+    /// stays loaded, and the banner says the numbers are the
+    /// last ones — never a blanked card.
+    func testFailedRefreshKeepsLastKnownFigures() async throws {
+        let transport = HomeFailingTransport(error: .networkOffline)
+        let viewModel = makeViewModel(transport: transport)
+        viewModel.week = .loaded(try sampleWeek())
+        viewModel.charity = .loaded(CharitySummary(
+            committedCents: 78000, givenCents: 10000, pendingGiftCents: 0, defaultRateBp: 1000))
+        viewModel.recent = .loaded([])
+        await viewModel.refresh()
+        XCTAssertTrue(viewModel.week.isLoaded)
+        XCTAssertTrue(viewModel.charity.isLoaded)
+        XCTAssertTrue(viewModel.recent.isLoaded)
+        XCTAssertEqual(viewModel.loadIssue, "You're offline — showing your last numbers.")
+    }
+
+    /// Stale-while-revalidate across reopen: a view model that
+    /// loaded figures persists them; a fresh view model for the
+    /// same household shows them immediately, before any load.
+    func testCacheShowsOnReopen() async throws {
+        let householdId = UUID()
+        let transport = HomeFailingTransport(error: .networkOffline)
+        let first = makeViewModel(transport: transport, householdId: householdId)
+        first.week = .loaded(try sampleWeek())
+        first.charity = .loaded(CharitySummary(
+            committedCents: 78000, givenCents: 10000, pendingGiftCents: 0, defaultRateBp: 1000))
+        await first.refresh() // fails, but writes the cache
+        let reopened = makeViewModel(transport: transport, householdId: householdId)
+        XCTAssertTrue(reopened.week.isLoaded)
+        XCTAssertTrue(reopened.charity.isLoaded)
+        if case .loaded(let week) = reopened.week {
+            XCTAssertEqual(week.availableCents, 27759)
+        } else {
+            XCTFail("cached week missing")
+        }
+    }
+}
+
+/// Failing transport: every request throws the configured error.
+/// Counts requests so the retry tests can see the second attempt.
+private final class HomeFailingTransport: HTTPTransport, @unchecked Sendable {
+    let error: OnBudgetError
+    private let lock = NSLock()
+    private var _requestCount = 0
+
+    init(error: OnBudgetError) { self.error = error }
+
+    var requestCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return _requestCount
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        lock.lock(); _requestCount += 1; lock.unlock()
+        throw error
+    }
+}

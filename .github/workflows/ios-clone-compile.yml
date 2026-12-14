@@ -153,5 +153,6 @@ jobs:
             -only-testing:OnBudgetTests/ExcludedRowsInListTests \
             -only-testing:OnBudgetTests/SpendingStyleHoldbackTests \
             -only-testing:OnBudgetTests/SurplusDestinationAppTests \
+            -only-testing:OnBudgetTests/HomeLoadResilienceTests \
             -only-testing:OnBudgetTests/RestoreActionExcludedTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building

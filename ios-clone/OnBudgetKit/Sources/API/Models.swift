@@ -1517,7 +1517,7 @@ extension FundTopup: Identifiable {}
 /// exactly. It is sums, not week math: the server owns all figures
 /// behind it, and this struct only re-presents them.
 /// The expanded card shows only Available / Pending / Total.
-public struct FundSummary: Equatable {
+public struct FundSummary: Equatable, Codable {
     public let availableCents: Int
     public let pendingCents: Int
     public let releasedTotalCents: Int
@@ -1824,7 +1824,7 @@ public struct CharityGiftResult: Equatable, Codable {
 /// so Available + Given + Pending = Total. A pending gift that
 /// disappears drops out of Pending and Available recovers on its
 /// own (the figure derives from the current rows every load).
-public struct CharitySummary: Equatable {
+public struct CharitySummary: Equatable, Codable {
     public let committedCents: Int
     public let givenCents: Int
     public let pendingGiftCents: Int
