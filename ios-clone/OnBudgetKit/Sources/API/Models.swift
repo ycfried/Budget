@@ -2087,19 +2087,21 @@ public struct P2PReviewItem: Equatable, Codable, Identifiable {
 
 // MARK: - Split transactions (owner, Dec 1, 2026)
 
-/// Where one part of a split purchase counts: weekly spending or
-/// a Tzedaka gift. Purchases & Tzedaka only — no income splits,
-/// and no Savings / event-fund / Excluded destinations in this
-/// version (owner scope, Dec 1, 2026).
+/// Where one part of a split purchase counts: weekly spending, a
+/// Tzedaka gift, or excluded (counts nowhere — owner, Dec 14,
+/// 2026, third option). No income splits, and no Savings /
+/// event-fund destinations.
 public enum SplitDestination: String, Codable, CaseIterable, Sendable {
     case spending
     case tzedaka
+    case excluded
 
     /// The user-facing label (Title Case, owner standing rule).
     public var label: String {
         switch self {
         case .spending: return "Spending"
         case .tzedaka: return "Tzedaka"
+        case .excluded: return "Excluded"
         }
     }
 }
@@ -2146,7 +2148,7 @@ public struct SplitAllocation: Equatable, Codable, Identifiable, Sendable {
 /// on splits are NOT proportional and NOT automatic — the user
 /// decides which part the refund comes off. A pending (undecided)
 /// item affects NO totals yet. `decidedDestination` is
-/// 'spending' | 'tzedaka' once decided, nil while pending.
+/// 'spending' | 'tzedaka' | 'excluded' once decided, nil while pending.
 public struct SplitRefundReviewItem: Equatable, Codable, Identifiable, Sendable {
     public let id: UUID
     public let householdId: UUID
