@@ -3,13 +3,13 @@ import PDFKit
 import OnBudgetKit
 
 /// Transaction export (build 45, Nov 18, 2026): a full-screen popup
-/// on the Transactions page. ONE filter set + format (PDF / CSV) →
+/// on the Transactions page. ONE filter set + format (PDF / Excel / Word) →
 /// Generate. A PDF opens an in-app preview first (build 59,
 /// Nov 22, 2026 — the finished statement, rendered by PDFKit from
 /// the very file that gets shared, so preview and file can never
 /// differ); Share inside the preview opens the iOS share sheet, so
-/// the user can save, AirDrop, email, or print it. A CSV has no
-/// preview and goes straight to the share sheet. Nothing is
+/// the user can save, AirDrop, email, or print it. Excel and
+/// Word have no preview and go straight to the share sheet. Nothing is
 /// auto-emailed or auto-saved anywhere — the sheet is the choice.
 /// Read-only: it never changes transactions.
 ///
@@ -96,8 +96,8 @@ public struct TransactionExportView: View {
     /// The PDF to preview (build 59, Nov 22, 2026): the user
     /// sees the finished statement in-app and confirms before
     /// sharing — the preview IS the file, rendered by PDFKit,
-    /// so it can never differ from what gets shared. CSV has no
-    /// preview (a plain-text file) and goes straight to share.
+    /// so it can never differ from what gets shared. Excel and
+    /// Word have no preview and go straight to share.
     @State private var previewURL: URL? = nil
     @State private var resolvedHouseholdName: String? = nil
     /// Build 68 (item 14): the format explainer behind the ⓘ.
@@ -206,7 +206,7 @@ public struct TransactionExportView: View {
                     // the Cancel button is gone — the SheetHeader
                     // X + swipe-right dismiss without exporting,
                     // so Cancel was a third redundant way out.
-                    Button(format == .pdf ? "Preview PDF" : "Export as CSV") { generate() }
+                    Button(format == .pdf ? "Preview PDF" : "Share \(format.label)") { generate() }
                         .buttonStyle(PrimaryButtonStyle())
                         .accessibilityIdentifier("export.generate")
                         // Audit (Dec 1, 2026 — owner rule: no
@@ -485,14 +485,19 @@ public struct TransactionExportView: View {
             // not a segmented pill. Height is the shared
             // segmented-bar token (owner, Dec 14, 2026), like
             // every other segmented bar in the app.
-            SquarishPicker([(TransactionExportFormat.pdf, "PDF"), (TransactionExportFormat.csv, "CSV")], selection: $format)
+            // Owner, Dec 14, 2026: PDF / Excel / Word — CSV is
+            // swapped out of the UI (its generator stays in the
+            // kit, dormant). Same shared segmented-bar height.
+            SquarishPicker([(TransactionExportFormat.pdf, "PDF"), (TransactionExportFormat.excel, "Excel"), (TransactionExportFormat.word, "Word")], selection: $format)
                 .accessibilityIdentifier("export.format")
             // Build 68 (item 14): the format sentence lives behind
             // a blue info icon now, not as inline text — the short
             // line beside it is all that stays visible.
             InfoFirstLabel(action: { showingFormatInfo = true },
                            accessibilityLabel: "About This Format") {
-                Text(format == .pdf ? "Preview it before sharing." : "Opens in any spreadsheet.")
+                Text(format == .pdf ? "Preview it before sharing."
+                         : format == .excel ? "Formatted spreadsheet, opens in Excel or Sheets."
+                         : "Formatted document, opens in Word or Docs.")
                     .font(.system(size: 13))
                     .foregroundStyle(DesignTokens.muted)
             }
@@ -501,7 +506,9 @@ public struct TransactionExportView: View {
             } message: {
                 Text(format == .pdf
                      ? "A branded statement with charts — preview it before sharing."
-                     : "One row per transaction, opens in any spreadsheet.")
+                     : format == .excel
+                     ? "A formatted Excel spreadsheet — fitted columns, currency amounts, and a total."
+                     : "A formatted Word document — the statement as an editable table.")
             }
         }
     }
@@ -709,8 +716,8 @@ public struct TransactionExportView: View {
 
     /// Generate the file. A PDF opens the in-app preview
     /// first — the user confirms the finished statement, then
-    /// shares it from the preview. A CSV has no preview and
-    /// goes straight to the share sheet. Duplicate taps while
+    /// shares it from the preview. Excel and Word have no
+    /// preview and go straight to the share sheet. Duplicate taps while
     /// a file is being built are ignored (never a greyed-out
     /// button); a tap before the rows arrive, or with nothing
     /// matching, now says so (build 64, F-34) instead of
@@ -796,11 +803,23 @@ public struct TransactionExportView: View {
             .map(\.label)
         isGenerating = true
         Task.detached {
-            let fileName = chosenFormat.fileName()
+            let fileName = chosenFormat.fileName(transactions: scopeRows)
             let data: Data
             switch chosenFormat {
             case .csv:
+                // No longer offered in the UI (owner, Dec 14,
+                // 2026); kept so the format stays exhaustive.
                 data = Data(TransactionExport.csvString(transactions: scopeRows, fundNames: fundNames, rules: merchantRules, aliases: merchantAliases).utf8)
+            case .excel:
+                data = TransactionExport.xlsxData(transactions: scopeRows, fundNames: fundNames, rules: merchantRules, aliases: merchantAliases)
+            case .word:
+                data = TransactionExport.docxData(
+                    transactions: scopeRows,
+                    householdName: household,
+                    filterLine: filterChips.isEmpty ? nil : filterChips.joined(separator: " · "),
+                    rules: merchantRules,
+                    aliases: merchantAliases
+                )
             case .pdf:
                 // Build 74: the filter rides into the statement
                 // as its subtitle (the "when" chip is left out —

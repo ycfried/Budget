@@ -431,7 +431,7 @@ final class OnBudgetUITests: XCTestCase {
     /// is the proof it presented (the popup's own Cancel button
     /// shares the "Cancel" label, so that label cannot prove the
     /// sheet). The second half re-proves the other scope + format:
-    /// All + CSV.
+    /// All + Excel.
     func testExportTransactions() throws {
         signInAndJoinTestHousehold()
 
@@ -568,17 +568,17 @@ final class OnBudgetUITests: XCTestCase {
 
         // -- Export all + CSV ---------------------------------------
         app.segmentedControls["export.scope"].buttons["All"].tap()
-        app.segmentedControls["export.format"].buttons["CSV"].tap()
+        app.segmentedControls["export.format"].buttons["Excel"].tap()
         XCTAssertTrue(
             app.staticTexts["export.count"].waitForExistence(timeout: 30),
-            "Export popup lost its count after switching to All + CSV"
+            "Export popup lost its count after switching to All + Excel"
         )
         tapCoordinate(app.buttons["export.generate"])
         XCTAssertTrue(
             app.staticTexts["AirDrop"].waitForExistence(timeout: 30),
-            "Share sheet did not appear after Generate for All + CSV"
+            "Share sheet did not appear after Generate for All + Excel"
         )
-        attachScreenshot(named: "11-export-all-csv")
+        attachScreenshot(named: "11-export-all-excel")
         tapHittableCancel()
 
         // -- Close returns to the Transactions list ------------------
