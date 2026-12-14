@@ -48,6 +48,31 @@ final class LeanDesignTests: XCTestCase {
         XCTAssertEqual(AppTab.allCases.map(\.rawValue), ["Home", "Transactions", "Funds"])
     }
 
+    /// Owner, Dec 14, 2026: neighbouring segmented bars must
+    /// match in thickness — the Calculator's Expected Tzedaka
+    /// % bar and Set Aside On/Off bar rendered at different
+    /// heights because one sized to content and the other took
+    /// a per-caller minimum. One shared token set now drives
+    /// SquarishPicker and SegmentedPill; pin it so a change is
+    /// deliberate and both bars move together.
+    func testSegmentedBarMetricsAreShared() {
+        XCTAssertEqual(DesignTokens.segmentedBarHeight, 52)
+        XCTAssertEqual(DesignTokens.segmentedBarInset, 4)
+        XCTAssertEqual(DesignTokens.segmentedBarTrackRadius, 10)
+        XCTAssertEqual(DesignTokens.segmentedBarThumbRadius, 8)
+        // Segment = bar minus the track inset: a 44pt tap target.
+        XCTAssertEqual(DesignTokens.segmentedBarCellHeight, 44)
+        XCTAssertEqual(
+            DesignTokens.segmentedBarCellHeight + DesignTokens.segmentedBarInset * 2,
+            DesignTokens.segmentedBarHeight
+        )
+        // Thumb curve nests inside the track curve.
+        XCTAssertLessThan(
+            DesignTokens.segmentedBarThumbRadius,
+            DesignTokens.segmentedBarTrackRadius
+        )
+    }
+
     func testLeanDeepPrimaryIsDeepBlue() {
         // The one filled primary in a Lean action group is the
         // deep blue, not the brighter primary blue.

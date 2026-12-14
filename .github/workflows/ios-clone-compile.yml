@@ -126,7 +126,10 @@ jobs:
       # logic, no network, no UI.
       # RestoreActionExcludedTests (Dec 9 — a trash row offers
       # Restore instead of Exclude again) rides it too.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, SetAsideSwitchTests, RowInfoPopupTests, ExcludedRowsInListTests, SpendingStyleHoldbackTests, SurplusDestinationAppTests and RestoreActionExcludedTests
+      # LeanDesignTests (Dec 14, 2026 — shared segmented-bar
+      # height tokens, so neighbouring bars match in thickness)
+      # rides it too — pure token pins, no network, no UI.
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, SetAsideSwitchTests, RowInfoPopupTests, ExcludedRowsInListTests, SpendingStyleHoldbackTests, SurplusDestinationAppTests, RestoreActionExcludedTests and LeanDesignTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -154,4 +157,5 @@ jobs:
             -only-testing:OnBudgetTests/SpendingStyleHoldbackTests \
             -only-testing:OnBudgetTests/SurplusDestinationAppTests \
             -only-testing:OnBudgetTests/RestoreActionExcludedTests \
+            -only-testing:OnBudgetTests/LeanDesignTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building

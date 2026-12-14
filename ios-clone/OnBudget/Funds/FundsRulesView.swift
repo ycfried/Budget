@@ -488,8 +488,7 @@ public struct DebtRuleSection: View {
             // cell), no pill track.
             SquarishPicker(
                 [(DebtRule.Mode.percent, "%"), (DebtRule.Mode.fixed, "$"), (DebtRule.Mode.off, "Off"), (DebtRule.Mode.all, "All")],
-                selection: $selectedMode,
-                minHeight: 52
+                selection: $selectedMode
             )
             // The field row (build 56, owner Nov 22, 2026): the %
             // or $ editor, full width below the picker+Apply row
@@ -967,8 +966,7 @@ public struct SpendingAllowanceSection: View {
             // fields) and Apply saves amount + mode together.
             SquarishPicker(
                 [(true, "On"), (false, "Off")],
-                selection: $setAsideOnSelection,
-                minHeight: 52
+                selection: $setAsideOnSelection
             )
             HStack(spacing: 10) {
                 DollarTextField(text: $setAsideText, placeholder: "0.00", maxWidth: .infinity, minHeight: 52)

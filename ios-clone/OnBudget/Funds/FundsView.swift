@@ -1506,8 +1506,7 @@ public struct FundsView: View {
                 }
                 SquarishPicker(
                     [(true, "On"), (false, "Off")],
-                    selection: $setAsideOnSelection,
-                    minHeight: 52
+                    selection: $setAsideOnSelection
                 )
                 HStack(spacing: 10) {
                     DollarTextField(text: $setAsideText, placeholder: "0.00", maxWidth: .infinity, minHeight: 52)
@@ -5608,8 +5607,7 @@ public struct WeeklyBudgetCalculatorContent: View {
             // manual moves still work. Apply saves amount + mode.
             SquarishPicker(
                 [(true, "On"), (false, "Off")],
-                selection: $setAsideOnSelection,
-                minHeight: 48
+                selection: $setAsideOnSelection
             )
             HStack(spacing: 10) {
                 DollarTextField(text: $weeklySavingsText, placeholder: "0.00", maxWidth: .infinity, minHeight: 48)
@@ -5840,7 +5838,10 @@ public struct WeeklyBudgetCalculatorContent: View {
             // selected row a pale-blue fill with semibold ink
             // text, exactly as the picker's sliding thumb reads.
             // Each label is one line (lineLimit 1) at 16pt, so
-            // nothing wraps or clips on any screen size.
+            // nothing wraps or clips on any screen size. Row
+            // height + container radius read the shared
+            // segmented-bar tokens (owner, Dec 14, 2026), so this
+            // vertical selector matches the horizontal bars.
             VStack(spacing: 0) {
                 ForEach(LifestyleHoldback.allCases, id: \.self) { stop in
                     let isSelected = lifestyle == stop
@@ -5850,9 +5851,8 @@ public struct WeeklyBudgetCalculatorContent: View {
                             .foregroundStyle(isSelected ? DesignTokens.ink : DesignTokens.segmentInactive)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 12)
                             .padding(.horizontal, 12)
-                            .frame(minHeight: 52, alignment: .leading)
+                            .frame(minHeight: DesignTokens.segmentedBarHeight, alignment: .leading)
                             .background(isSelected ? DesignTokens.softFill : Color.clear)
                             .contentShape(Rectangle())
                     }
@@ -5864,9 +5864,9 @@ public struct WeeklyBudgetCalculatorContent: View {
                 }
             }
             .background(DesignTokens.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.segmentedBarTrackRadius))
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: DesignTokens.segmentedBarTrackRadius)
                     .stroke(DesignTokens.border, lineWidth: 1)
             )
             if lifestyle == .custom {
@@ -6069,12 +6069,14 @@ struct EventFundFormSheet: View {
                     FundsMoneyField("Amount", text: $amountText, focus: $keyboardFocused)
                     VStack(alignment: .leading, spacing: 4) {
                         FieldLabel("Duration", required: true)
-                        Picker("Duration", selection: $durationType) {
-                            ForEach(durationOptions, id: \.value) { option in
-                                Text(option.label).tag(option.value)
-                            }
-                        }
-                        .pickerStyle(.segmented)
+                        // Owner, Dec 14, 2026: the shared
+                        // SquarishPicker, not the system segmented
+                        // control — every segmented bar in the app
+                        // is the same height/treatment now.
+                        SquarishPicker(
+                            durationOptions.map { ($0.value, $0.label) },
+                            selection: $durationType
+                        )
                     }
                     if durationType == "days" {
                         Stepper("Number of days: \(durationDays)", value: $durationDays, in: 1...365)
