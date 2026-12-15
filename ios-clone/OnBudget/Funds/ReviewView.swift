@@ -1484,6 +1484,10 @@ private struct RefundLinkGroupCard: View {
             if !group.pickerCandidates.isEmpty {
                 pickerSection
             }
+            if group.candidates.isEmpty && group.pickerCandidates.isEmpty {
+                FundsMuted("No purchase matches this refund. Choose where the money goes.")
+                leaveUnlinkedButton
+            }
         }
         .padding(12)
         .background(DesignTokens.inset)

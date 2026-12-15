@@ -298,4 +298,16 @@ final class RefundSuggestionTests: XCTestCase {
         let groups = compute(refunds: [older, newer], purchases: purchases)
         XCTAssertEqual(groups.map { $0.refund.id }, [newer.id, older.id])
     }
+
+    func testUnlinkedRefundWithNoCandidateStillSurfaces() throws {
+        // Dec 15, 2026: $148.28 Amazon refund, no purchase big
+        // enough — it must still get a Review card (destination
+        // choice), never silence.
+        let refund = try txn(date: "2026-12-14", merchant: "AMAZON", amount: -14828, kind: "refund")
+        let small = try txn(date: "2026-12-10", merchant: "AMAZON", amount: 10599)
+        let groups = compute(refunds: [refund], purchases: [small])
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertTrue(groups[0].candidates.isEmpty)
+        XCTAssertTrue(groups[0].pickerCandidates.isEmpty)
+    }
 }
