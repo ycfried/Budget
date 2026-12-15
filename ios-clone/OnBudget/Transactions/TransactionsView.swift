@@ -1128,18 +1128,16 @@ public struct TransactionsView: View {
 
     /// One list row, with its walkthrough anchor (build 48): the
     /// first row — the tour points at it and expands it for the
-    /// "open a row" step — carries `.id(TourAnchor.firstRow)` so
-    /// the tour's `scrollTo` can find it. Dec 1, 2026 (scroll
-    /// glitch): the id is applied ONLY to the first row. The old
-    /// `.id(isFirst ? .firstRow : nil)` gave every other row the
-    /// same explicit identity (nil), and SwiftUI matched rows to
-    /// the wrong slots while scrolling with a row expanded —
-    /// headers drawn twice at the top, blank rows below, the
-    /// expanded detail stuck at the top. A row with no explicit
-    /// id keeps the ForEach's own (transaction) identity, which
-    /// is unique per row. The `.tourFrame` anchor still reports
-    /// the first row's frame for the tour; its scroll-time writes
-    /// are gated in `TourState.setFrame`.
+    /// "open a row" step — reports its frame via `.tourFrame`.
+    /// Dec 15, 2026 (owner — Seforim Nook in Tzedaka gifts, not
+    /// tappable): the first row must NOT carry a constant
+    /// `.id(TourAnchor.firstRow)`. That overrode the transaction
+    /// identity, so after a filter change SwiftUI could keep the
+    /// previous first row's rendered content (a $20.67 charge)
+    /// in the slot now holding the first charity gift, and taps
+    /// landed on a row that no longer matched what was drawn.
+    /// Every row keeps the ForEach's own (transaction) identity,
+    /// unique per row; the tour reads the frame anchor only.
     @ViewBuilder
     private func transactionRow(_ transaction: Transaction, isFirst: Bool) -> some View {
         let row = TransactionRowView(
@@ -1204,11 +1202,6 @@ public struct TransactionsView: View {
             isFirst ? .firstRow : nil,
             tour: appState.tour
         )
-        if isFirst {
-            row.id(TourAnchor.firstRow)
-        } else {
-            row
-        }
     }
 
     private var emptyState: some View {

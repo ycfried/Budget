@@ -295,6 +295,30 @@ final class ExcludedRowsInListTests: XCTestCase {
             [live.id, reversed.id])
     }
 
+    func testChargeNeverAppearsUnderCharityFilter() throws {
+        // Owner, Dec 15, 2026: THE SEFORIM NOOK $20.67 pending
+        // charge appeared under Tzedaka gifts. The row is a
+        // plain charge (no rule, no split) — the charity and
+        // tzedaka filters must never match it, while a real
+        // gift beside it still shows.
+        let charge = try txn(
+            date: "2026-12-15",
+            merchant: "THE SEFORIM NOOK JUDAICA SPOT JUDA",
+            amount: 2067, kind: "charge", state: "provisional",
+            source: "amex_alert"
+        )
+        let gift = try txn(
+            date: "2026-12-14", merchant: "KEHOT PUBLICATION SOCIETY",
+            amount: 50131, kind: "charity", state: "provisional"
+        )
+        var charity = TransactionFilters()
+        charity.status = .charity
+        XCTAssertEqual(charity.apply(to: [charge, gift]).map(\.id), [gift.id])
+        var tzedaka = TransactionFilters()
+        tzedaka.status = .tzedaka
+        XCTAssertEqual(tzedaka.apply(to: [charge, gift]).map(\.id), [gift.id])
+    }
+
     func testEmptyReasonEmailRowStaysUserExcluded() throws {
         // Older email rows with no reason: nothing proves a
         // merge, so they stay visible as user-excluded.
