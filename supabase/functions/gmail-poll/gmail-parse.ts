@@ -212,6 +212,38 @@ export type ParsedAlert = {
   kind?: 'refund' | 'purchase';
 };
 
+
+// Sender/issuer domains are NEVER merchants (Dec 15, 2026 — the
+// $148.28 Amazon refund stored as merchant "AMERICANEXPRESS.COM").
+// The credit body named the merchant as a domain-style cell
+// (AMAZON.COM); the old domain check rejected it, then the "at NAME"
+// fallback matched footer prose "at americanexpress.com" and the
+// issuer became the merchant, defeating bank+email merge. A
+// merchant's own domain cell is a real merchant; only known
+// sender/issuer domains are refused, in every strategy.
+const SENDER_DOMAIN_MERCHANTS = new Set([
+  'americanexpress.com', 'amex.com', 'chase.com', 'jpmorganchase.com',
+  'bankofamerica.com', 'bofa.com', 'wellsfargo.com', 'citi.com',
+  'citibank.com', 'capitalone.com', 'discover.com', 'usbank.com',
+  'pnc.com', 'td.com', 'tdbank.com',
+]);
+export function isSenderDomainMerchant(name: string): boolean {
+  const n = String(name ?? '').trim().toLowerCase().replace(/^www\./, '');
+  return SENDER_DOMAIN_MERCHANTS.has(n);
+}
+function cleanMerchantCandidate(raw: string | null | undefined): string | null {
+  const cell = String(raw ?? '').trim().replace(/\s+/g, ' ');
+  if (!cell || isSenderDomainMerchant(cell)) return null;
+  return cell;
+}
+function merchantFromAtPhrases(combined: string): string | null {
+  for (const m of combined.matchAll(/\bat\s+([A-Za-z0-9][A-Za-z0-9 .&'\-]{1,60})/gi)) {
+    const merchant = cleanMerchantCandidate(m[1]);
+    if (merchant) return merchant;
+  }
+  return null;
+}
+
 // Mirror of the Apps Script parser. `date` must already be YYYY-MM-DD
 // (from gmailDateToNY); anything else fails closed (null).
 //
@@ -275,17 +307,11 @@ export function parseAmexAlertText(input: {
   // (A run that looks like a domain is not a merchant; fall through.)
   const before = hay.slice(0, maxPos).trimEnd();
   const cellMatch = before.match(/([A-Z][A-Z0-9 .&'\-]{1,60})$/);
-  if (cellMatch) {
-    const cell = cellMatch[1].trim().replace(/\s+/g, ' ');
-    if (!/\.(com|net|org|edu|gov|io|co)\b/i.test(cell)) merchant = cell;
-  }
-  if (!merchant) {
-    const atMatch = combined.match(/\bat\s+([A-Za-z0-9][A-Za-z0-9 .&'\-]{1,60})/i);
-    if (atMatch) merchant = atMatch[1].trim().replace(/\s+/g, ' ');
-  }
+  if (cellMatch) merchant = cleanMerchantCandidate(cellMatch[1]);
+  if (!merchant) merchant = merchantFromAtPhrases(combined);
   if (!merchant) {
     const subjMatch = subject.match(/[:\-–—]\s*(.+)$/);
-    if (subjMatch) merchant = subjMatch[1].trim();
+    if (subjMatch) merchant = cleanMerchantCandidate(subjMatch[1]);
   }
   if (!merchant) return null;
   const suffixMatch = combined.match(/(?:ending(?: in)?\s*:?\s?|•|xx|\*)\s?(\d{4,6})/i);
@@ -335,14 +361,8 @@ function parseAmexCreditText(input: {
   let merchant: string | null = null;
   const before = text.slice(0, maxPos).trimEnd();
   const cellMatch = before.match(/([A-Z][A-Z0-9 .&'\-]{1,60})$/);
-  if (cellMatch) {
-    const cell = cellMatch[1].trim().replace(/\s+/g, ' ');
-    if (!/\.(com|net|org|edu|gov|io|co)\b/i.test(cell)) merchant = cell;
-  }
-  if (!merchant) {
-    const atMatch = combined.match(/\bat\s+([A-Za-z0-9][A-Za-z0-9 .&'\-]{1,60})/i);
-    if (atMatch) merchant = atMatch[1].trim().replace(/\s+/g, ' ');
-  }
+  if (cellMatch) merchant = cleanMerchantCandidate(cellMatch[1]);
+  if (!merchant) merchant = merchantFromAtPhrases(combined);
   if (!merchant) return null;
   const suffixMatch = combined.match(/(?:ending(?: in)?\s*:?\s?|•|xx|\*)\s?(\d{4,6})/i);
   const cardSuffix = suffixMatch ? suffixMatch[1].slice(-4) : '0000';
@@ -548,8 +568,9 @@ function cleanMerchant(raw: string): string | null {
   m = m.replace(/[*.,;:]+$/, '').trim();
   if (m.length < 2) return null;
   if (!/[A-Za-z]{2}/.test(m)) return null;
-  // A domain is not a merchant (footer prose "at americanexpress.com").
-  if (/\.(com|net|org|edu|gov|io|co)\b/i.test(m)) return null;
+  // Sender/issuer domains are never merchants; a merchant's own
+  // domain (AMAZON.COM) is a real merchant (Dec 15, 2026).
+  if (isSenderDomainMerchant(m)) return null;
   return m;
 }
 

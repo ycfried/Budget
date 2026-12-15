@@ -201,3 +201,28 @@ test('guard: a bank row 3 days away does not cover the alert', async () => {
   const db = fakeDb({ txRows: [bank({ date: '2026-11-10' })] });
   assert.equal(await findCoveringBankRow(db, HH, ALERT), null);
 });
+
+// --- refund names-differ safety net (Dec 15, 2026) ---------------------
+const REFUND_ALERT = { merchant: 'AMERICANEXPRESS.COM', date: '2026-12-14', amount_cents: -14828, card_suffix: '1005', kind: 'refund' };
+const refundBank = (over = {}) => bank({ merchant: 'AMAZON', date: '2026-12-14', amount_cents: -14828, kind: 'refund', state: 'verified', excluded: false, ...over });
+
+test('refund safety net: unique dissimilar bank refund covers email alert', async () => {
+  const db = fakeDb({ txRows: [refundBank()] });
+  const found = await findCoveringBankRow(db, HH, REFUND_ALERT);
+  assert.equal(found?.id, 'bank-1');
+});
+
+test('refund safety net: two dissimilar bank refunds are ambiguous, no cover', async () => {
+  const db = fakeDb({ txRows: [refundBank(), refundBank({ id: 'bank-2', merchant: 'WALMART' })] });
+  assert.equal(await findCoveringBankRow(db, HH, REFUND_ALERT), null);
+});
+
+test('refund safety net: charge kind never uses dissimilar cover', async () => {
+  const db = fakeDb({ txRows: [refundBank({ kind: 'charge', amount_cents: 14828 })] });
+  assert.equal(await findCoveringBankRow(db, HH, { ...REFUND_ALERT, kind: 'charge', amount_cents: 14828 }), null);
+});
+
+test('refund safety net: different card never covers', async () => {
+  const db = fakeDb({ txRows: [refundBank({ card_suffix: '2005' })] });
+  assert.equal(await findCoveringBankRow(db, HH, REFUND_ALERT), null);
+});
