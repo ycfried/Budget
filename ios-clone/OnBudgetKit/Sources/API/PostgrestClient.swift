@@ -865,30 +865,36 @@ public struct PostgrestClient {
         return (row.merchant, row.amountCents, row.date)
     }
 
-    /// Candidate purchases for linking a refund by hand (live.js:3890-3901):
-    /// same card, charges in the 90 days before the refund, not
-    /// excluded/reversed, newest first, max 20. The caller adds the
-    /// merchant-stem `ilike` when a stem exists, and falls back to the
-    /// unfiltered list when no name matches.
+    /// Candidate purchases for linking a refund by hand. Owner,
+    /// Dec 15, 2026: the picker is no longer a limited same-merchant
+    /// list — it pages the WHOLE history (no 90-day window, no
+    /// same-card restriction) with a Same merchant / All merchants
+    /// toggle, search, and exact-amount candidates pinned first.
+    /// Charges/fund_charges on or before the refund date, not
+    /// excluded/reversed, newest first. `merchantStem` nil means
+    /// all merchants; `amountCents` pins the exact-amount fetch;
+    /// `limit`/`offset` page (the caller probes with limit + 1).
     public func refundLinkCandidates(
         householdId: UUID,
-        cardSuffix: String,
         refundDate: String,
-        sinceDate: String,
-        merchantStem: String?
+        merchantStem: String?,
+        amountCents: Int? = nil,
+        limit: Int = 20,
+        offset: Int = 0
     ) async throws -> [Transaction] {
         var filters: [PostgrestFilter] = [
             .householdId(householdId),
             .in("kind", ["charge", "fund_charge"]),
-            .equal("card_suffix", cardSuffix),
             .lessThanOrEqual("date", refundDate),
-            .greaterThanOrEqual("date", sinceDate),
             .notEqual("excluded", "true"),
             .notEqual("state", "excluded"),
             .notEqual("state", "reversed"),
         ]
         if let stem = merchantStem, !stem.isEmpty {
             filters.append(.ilike("merchant", "%\(stem)%"))
+        }
+        if let amountCents {
+            filters.append(.equal("amount_cents", String(amountCents)))
         }
         return try await fetch(PostgrestQuery(
             table: "transactions",
@@ -899,7 +905,8 @@ public struct PostgrestClient {
             columns: "id,household_id,date,merchant,amount_cents,card_suffix,source,state,kind,fund_allocation_cents,excluded,exclude_reason,late,dedupe_hash,created_at",
             filters: filters,
             orders: [PostgrestOrder("date", ascending: false), PostgrestOrder("id", ascending: false)],
-            limit: 20
+            limit: limit,
+            offset: offset
         ))
     }
 

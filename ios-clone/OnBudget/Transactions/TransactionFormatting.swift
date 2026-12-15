@@ -1304,11 +1304,29 @@ public struct TransactionFilters: Equatable {
     }
 }
 
-/// Merchant stem for refund-link candidate search (live.js:3890-3901):
-/// the first word of the merchant, used as an `ilike %stem%` match,
-/// falling back to every same-card charge in the window when no name
-/// matches.
+/// Refund-link candidate picker rules (owner, Dec 15, 2026 —
+/// "the link to purchase only shows a limited amount of
+/// transaction from that merchant, you should be able to search
+/// other transactions or load more or filter"): the picker pages
+/// the whole history, toggles Same merchant / All merchants,
+/// searches merchant/amount/date, and pins exact-amount
+/// candidates first, labeled "Same amount". Pure logic here so
+/// the sheet, the view model, and the tests share one rule set.
 public enum RefundLinkCandidates {
+
+    /// Which merchants the picker shows. Same merchant is the
+    /// default (the refund's merchant stem); All merchants drops
+    /// the stem so a purchase under a different name is findable.
+    public enum Scope: String, CaseIterable, Hashable {
+        case sameMerchant
+        case allMerchants
+    }
+
+    /// Rows per Load More page.
+    public static let pageSize = 25
+
+    /// The merchant stem for the Same merchant scope: the first
+    /// word of the merchant, used as an `ilike %stem%` match.
     public static func merchantStem(for merchant: String) -> String? {
         let cleaned = merchant.trimmingCharacters(in: .whitespaces)
         guard !cleaned.isEmpty else { return nil }
@@ -1316,12 +1334,57 @@ public enum RefundLinkCandidates {
         return first.isEmpty ? nil : first
     }
 
-    /// 90 days before the refund date, as `YYYY-MM-DD`.
-    public static func windowStart(for refundDate: String) -> String {
-        guard let date = TransactionFormatting.dateFromString(refundDate),
-              let start = Calendar(identifier: .gregorian).date(byAdding: .day, value: -90, to: date) else {
-            return TransactionFormatting.dataFloorDate
+    /// True when the purchase amount exactly equals the refund
+    /// amount (refunds store negative cents, purchases positive,
+    /// so compare magnitudes).
+    public static func isExactAmount(_ purchase: Transaction, refundAmountCents: Int) -> Bool {
+        abs(purchase.amountCents) == abs(refundAmountCents)
+    }
+
+    /// Picker order: exact-amount candidates first, then newest
+    /// first (date, then createdAt, then id — a total order, so
+    /// paging never reshuffles rows already shown).
+    public static func sorted(_ candidates: [Transaction], refundAmountCents: Int) -> [Transaction] {
+        candidates.sorted { a, b in
+            let aExact = isExactAmount(a, refundAmountCents: refundAmountCents)
+            let bExact = isExactAmount(b, refundAmountCents: refundAmountCents)
+            if aExact != bExact { return aExact }
+            if a.date != b.date { return a.date > b.date }
+            if a.createdAt != b.createdAt { return a.createdAt > b.createdAt }
+            return a.id.uuidString > b.id.uuidString
         }
-        return TransactionFormatting.string(from: start)
+    }
+
+    /// Search match for one candidate: the shared SearchMatch
+    /// rules (every word a case-insensitive substring, AND) over
+    /// merchant, resolved display name, ISO date, formatted
+    /// amount, amount digits, and card suffix. The rendered
+    /// "Dec 4" label is never searched, same as Transactions.
+    public static func matches(_ purchase: Transaction, query: String, displayName: String) -> Bool {
+        SearchMatch.matches(query: query, fields: [
+            purchase.merchant,
+            displayName,
+            purchase.date,
+            TransactionFormatting.formatCents(purchase.amountCents),
+            String(abs(purchase.amountCents)),
+            purchase.cardSuffix,
+        ])
+    }
+
+    /// The rows the picker shows: deduped by id (the pinned
+    /// exact-amount fetch overlaps the paged fetch), search
+    /// filtered, exact-amount first then newest first.
+    public static func visible(
+        _ candidates: [Transaction],
+        query: String,
+        refundAmountCents: Int,
+        displayName: (Transaction) -> String
+    ) -> [Transaction] {
+        var seen: Set<UUID> = []
+        let unique = candidates.filter { seen.insert($0.id).inserted }
+        let filtered = unique.filter {
+            matches($0, query: query, displayName: displayName($0))
+        }
+        return sorted(filtered, refundAmountCents: refundAmountCents)
     }
 }

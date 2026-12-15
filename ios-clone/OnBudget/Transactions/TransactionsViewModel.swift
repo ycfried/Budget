@@ -2752,37 +2752,79 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
 
     // MARK: - Refund linking (live.js:3862-3921)
 
-    /// Candidate purchases for linking a refund by hand: same card,
-    /// charges/fund_charges in the 90 days before the refund, not
-    /// excluded/reversed; merchant-stem match first (`ilike %stem%`),
-    /// fallback to every same-card charge in the window when no name
-    /// matches. Reads via `PostgrestClient.refundLinkCandidates`
-    /// (fixed Nov 9, 2026 — it used to select 4 columns and decode
-    /// full Transaction rows, so this method queried with `*` here).
-    public func linkCandidates(for refund: Transaction) async -> [Transaction] {
-        let since = RefundLinkCandidates.windowStart(for: refund.date)
-        let stem = RefundLinkCandidates.merchantStem(for: refund.merchant)
+    /// One page of candidate purchases for linking a refund by
+    /// hand (owner, Dec 15, 2026): whole history, newest first,
+    /// Same merchant (merchant-stem `ilike`) or All merchants,
+    /// paged with Load More. The fetch probes `pageSize + 1` rows
+    /// so `hasMore` is exact — Load More shows only when another
+    /// page really exists.
+    public func linkCandidatePage(
+        for refund: Transaction,
+        scope: RefundLinkCandidates.Scope,
+        offset: Int
+    ) async -> (rows: [Transaction], hasMore: Bool) {
+        let stem = scope == .sameMerchant
+            ? RefundLinkCandidates.merchantStem(for: refund.merchant)
+            : nil
         do {
-            if let stem {
-                let stemmed = try await client.postgrest.refundLinkCandidates(
-                    householdId: householdId,
-                    cardSuffix: refund.cardSuffix,
-                    refundDate: refund.date,
-                    sinceDate: since,
-                    merchantStem: stem
-                )
-                if !stemmed.isEmpty { return stemmed }
-            }
+            let fetched = try await client.postgrest.refundLinkCandidates(
+                householdId: householdId,
+                refundDate: refund.date,
+                merchantStem: stem,
+                limit: RefundLinkCandidates.pageSize + 1,
+                offset: offset
+            )
+            return (
+                rows: Array(fetched.prefix(RefundLinkCandidates.pageSize)),
+                hasMore: fetched.count > RefundLinkCandidates.pageSize
+            )
+        } catch {
+            return (rows: [], hasMore: false)
+        }
+    }
+
+    /// Exact-amount candidates, fetched separately so they pin
+    /// first even when they sit beyond the first page (owner,
+    /// Dec 15, 2026 — labeled "Same amount" in the picker).
+    public func linkExactAmountCandidates(
+        for refund: Transaction,
+        scope: RefundLinkCandidates.Scope
+    ) async -> [Transaction] {
+        let stem = scope == .sameMerchant
+            ? RefundLinkCandidates.merchantStem(for: refund.merchant)
+            : nil
+        do {
             return try await client.postgrest.refundLinkCandidates(
                 householdId: householdId,
-                cardSuffix: refund.cardSuffix,
                 refundDate: refund.date,
-                sinceDate: since,
-                merchantStem: nil
+                merchantStem: stem,
+                amountCents: abs(refund.amountCents),
+                limit: 50,
+                offset: 0
             )
         } catch {
             return []
         }
+    }
+
+    /// Every candidate in the scope, for picker search (owner,
+    /// Dec 15, 2026 — search covers the whole history, not just
+    /// the pages already loaded, same as Transactions search).
+    /// Pages until the probe says no more; the page cap is a
+    /// runaway guard, far beyond a household's charge count.
+    public func linkAllCandidates(
+        for refund: Transaction,
+        scope: RefundLinkCandidates.Scope
+    ) async -> [Transaction] {
+        var all: [Transaction] = []
+        var offset = 0
+        for _ in 0..<40 {
+            let page = await linkCandidatePage(for: refund, scope: scope, offset: offset)
+            all += page.rows
+            guard page.hasMore else { break }
+            offset += RefundLinkCandidates.pageSize
+        }
+        return all
     }
 
     /// The linked purchase's summary for the unlink sheet (live.js:3867).
