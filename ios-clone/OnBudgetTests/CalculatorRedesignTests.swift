@@ -181,7 +181,7 @@ final class CalculatorRedesignTests: XCTestCase {
         let b = ownersBreakdown()
         XCTAssertEqual(b.incomeWeeklyCents, 180_000)
         XCTAssertEqual(b.charityWeeklyCents, 18_000)
-        XCTAssertEqual(b.chargesWeeklyCents, 84_453)
+        XCTAssertEqual(b.chargesWeeklyCents, 84_437)
         XCTAssertEqual(b.leftoverWeeklyCents, 77_563)
         XCTAssertEqual(CalculatorBreakdown.monthlyFromWeekly(b.suggestedWeeklyCents), 243_468)
         XCTAssertEqual(CalculatorBreakdown.weeklyFromMonthly(336_105), 77_563)
