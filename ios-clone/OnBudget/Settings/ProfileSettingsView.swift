@@ -364,6 +364,25 @@ struct ProfileSettingsView: View {
         _viewModel = StateObject(wrappedValue: ProfileSettingsViewModel(context: context, toast: toast))
     }
 
+    /// The inline row action (build 164): fixed 132pt wide,
+    /// 48pt tall like its field, one line, same size for
+    /// Name, Email and Password rows.
+    private func profileRowButton(title: String, isPrimary: Bool, isDisabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(isPrimary ? Color.white : DesignTokens.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(width: 132, height: 48)
+                .background(isPrimary ? DesignTokens.primaryFill : DesignTokens.tertiary)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.6 : 1)
+    }
+
     var body: some View {
         SettingsCard(title: hideCardTitle ? nil : "Profile") {
             // Persistent save failure (audit CF-1): unlike the
@@ -373,33 +392,35 @@ struct ProfileSettingsView: View {
                 ErrorBox(saveError)
                     .onTapGesture { viewModel.saveError = nil }
             }
-            LabeledField(label: "Name", text: $viewModel.name, placeholder: "Your name", autocapitalization: .words, focused: $nameFocused)
-            // Build 74 replan (owner, Nov 24, 2026 — "Does this
-            // need to be rethought?"): the two full-width primary
-            // slabs were heavy and repetitive. The saves stay
-            // primary blue (Nov 4 intent) but are compact buttons
-            // tucked right under their field — the action below
-            // the thing it acts on, not a slab per field.
-            HStack {
-                Spacer()
-                Button(viewModel.isSavingName ? "Saving…" : "Save Name") {
+            // Build 164 (owner, Dec 14, 2026): Save sits inline
+            // on the field's row — field flexible, Save fixed
+            // width, same 48pt height, one line — never a small
+            // button floating under the field.
+            HStack(alignment: .bottom, spacing: 10) {
+                LabeledField(label: "Name", text: $viewModel.name, placeholder: "Your name", autocapitalization: .words, focused: $nameFocused)
+                    .frame(maxWidth: .infinity)
+                profileRowButton(
+                    title: viewModel.isSavingName ? "Saving…" : "Save Name",
+                    isPrimary: true,
+                    isDisabled: viewModel.isSavingName
+                ) {
                     Task { await viewModel.saveName() }
                 }
-                .buttonStyle(SmallPrimaryButtonStyle())
-                .disabled(viewModel.isSavingName)
             }
 
-            LabeledField(label: "Email", text: $viewModel.email, placeholder: "you@example.com", keyboardType: .emailAddress, autocapitalization: .never, focused: $emailFocused)
-            HStack {
-                Spacer()
-                Button(viewModel.isSavingEmail ? "Saving…" : "Save Email") {
+            HStack(alignment: .bottom, spacing: 10) {
+                LabeledField(label: "Email", text: $viewModel.email, placeholder: "you@example.com", keyboardType: .emailAddress, autocapitalization: .never, focused: $emailFocused)
+                    .frame(maxWidth: .infinity)
+                profileRowButton(
+                    title: viewModel.isSavingEmail ? "Saving…" : "Save Email",
+                    isPrimary: true,
+                    isDisabled: viewModel.isSavingEmail
+                ) {
                     // Build 48: Save Email only ASKS (validates + shows
                     // the confirmation dialog); the send happens from
                     // the dialog's Send Confirmation button.
                     viewModel.requestSaveEmail()
                 }
-                .buttonStyle(SmallPrimaryButtonStyle())
-                .disabled(viewModel.isSavingEmail)
             }
             if let pending = viewModel.pendingEmailConfirmation {
                 Text("Confirmation pending — check your inbox to confirm \(pending). Your sign-in email stays as it is until then.")
@@ -414,7 +435,8 @@ struct ProfileSettingsView: View {
             // three fields INLINE inside the Profile popup (no
             // separate page, no nested popup); tapping again (or
             // Cancel) collapses them.
-            VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .bottom, spacing: 10) {
+              VStack(alignment: .leading, spacing: 4) {
                 Text("Password")
                     .font(.subheadline)
                     .fontWeight(.semibold)
@@ -431,16 +453,18 @@ struct ProfileSettingsView: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .accessibilityLabel("Password, hidden")
+              }
+              .frame(maxWidth: .infinity)
+              profileRowButton(
+                  title: viewModel.showChangePasswordFields ? "Cancel" : "Change Password",
+                  isPrimary: false,
+                  isDisabled: false
+              ) {
+                  viewModel.toggleChangePasswordFields()
+              }
+              .accessibilityIdentifier("settings.changePassword")
             }
             .padding(.top, 4)
-            HStack {
-                Spacer()
-                Button(viewModel.showChangePasswordFields ? "Cancel" : "Change Password") {
-                    viewModel.toggleChangePasswordFields()
-                }
-                .buttonStyle(SmallTertiaryButtonStyle())
-                .accessibilityIdentifier("settings.changePassword")
-            }
             if viewModel.showChangePasswordFields {
                 VStack(alignment: .leading, spacing: 12) {
                     if let passwordError = viewModel.passwordError {
