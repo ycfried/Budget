@@ -550,6 +550,28 @@ export function addDays(dateStr, days) {
   return utc.toISOString().slice(0, 10);
 }
 
+// Phantom-surplus prevention (Dec 15, 2026): a household created
+// mid-month must not earn allowance for weeks before it existed.
+// Weeks starting before the creation week are ineligible (no
+// surplus, no debt). The partial first week (creation after
+// Sunday) prorates the base by days remaining including the
+// creation day, and its unspent allowance is NOT released as
+// surplus — the household did not have a full week to spend it.
+// Overspend of the prorated base still carries as debt.
+export function householdWeekAllowance(householdStartDate, weekStart, baseCents) {
+  const firstWeek = weekStartOf(householdStartDate);
+  if (weekStart < firstWeek) return { eligible: false, partial: false, baseCents: 0, surplusAllowed: false };
+  if (weekStart === firstWeek && householdStartDate > weekStart) {
+    const daysRemaining = 7 - weekdayOf(householdStartDate);
+    return {
+      eligible: true, partial: true,
+      baseCents: Math.round(baseCents * daysRemaining / 7),
+      surplusAllowed: false,
+    };
+  }
+  return { eligible: true, partial: false, baseCents, surplusAllowed: true };
+}
+
 // All week starts from `fromWeekStart` through `toWeekStart`, inclusive.
 export function weekStartsBetween(fromWeekStart, toWeekStart) {
   const out = [];

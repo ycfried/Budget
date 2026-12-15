@@ -109,7 +109,7 @@ import {
   chargeContribution, hasSplit, linkedRefundSpendingPortionCents,
   restorationDebtCutsAfterClose,
   debtRulePayment, debtPaymentsAfterClose, debtAdjustmentsAfterClose,
-  lockedLateChargesTotal, shouldWriteSurplusNotice,
+  lockedLateChargesTotal, shouldWriteSurplusNotice, householdWeekAllowance,
 } from './engine.mjs';
 import {
   computeRestorationTotal, computeIncrementalRestoration,
@@ -206,6 +206,9 @@ Deno.serve(async (req) => {
     // stamp an old week or chain debt into the first week.
     const householdStartDate = String(household.created_at ?? '').slice(0, 10) || '2026-11-01';
     const weekMathFloor = householdStartDate >= '2026-11-01' ? householdStartDate : '2026-11-01';
+    // Phantom surplus (Dec 15, 2026): weeks before the creation
+    // week never enter the walk — no surplus, no debt chain.
+    const firstEligibleWeek = weekStartOf(weekMathFloor);
     // Coordinator integration: membership/admin already verified above via the
     // caller JWT. All DB access below uses the service-role key (server-side
     // only, never in the browser) because member JWTs lost direct table/RPC
@@ -592,6 +595,8 @@ Deno.serve(async (req) => {
       snapByWeek.set(currentWeekStart, { set_aside_cents: liveSetAsideCents, mode: liveSetAsideMode });
     }
 
+    closes = closes.filter((c: any) => c.week_start >= firstEligibleWeek);
+    releases = releases.filter((r: any) => r.week_start >= firstEligibleWeek);
     const closeByWeek = new Map(closes.map((c: any) => [c.week_start, c]));
     const releaseByWeek = new Map(releases.map((r: any) => [r.week_start, r]));
     const tempSum = (ws: string) => (temps ?? [])
@@ -738,6 +743,7 @@ Deno.serve(async (req) => {
       const snap = closeByWeek.get(ws);
       const snapB = snap?.base_allowance_cents;
       const snapT = snap?.temp_increase_cents;
+      const rawB = snapB != null && snapB !== 0 ? snapB : overrideByWeek.has(ws) ? overrideByWeek.get(ws)! : household.base_allowance_cents ?? 37500;
       return {
         // F-32 (build 64): a NULL household base means "unset" — the
         // $375 default applies until the admin sets a value.
@@ -745,7 +751,9 @@ Deno.serve(async (req) => {
         // temp increase", unlike base 0 which is never valid (see the
         // Dec 2 note above). A snapshot temp of 0 wins over a
         // later-added live temp; base keeps the !== 0 guard.
-        B: snapB != null && snapB !== 0 ? snapB : overrideByWeek.has(ws) ? overrideByWeek.get(ws)! : household.base_allowance_cents ?? 37500,
+        // Partial first week prorates (no snapshot yet); a stored
+        // snapshot wins unchanged for already-closed weeks.
+        B: snap ? rawB : householdWeekAllowance(weekMathFloor, ws, rawB).baseCents,
         T: snapT != null ? snapT : overrideByWeek.has(ws) ? 0 : tempSum(ws),
       };
     };
@@ -1194,7 +1202,11 @@ Deno.serve(async (req) => {
       // the netting changes nothing — the payment still stands
       // in the debt chain and the transfer still stands in the
       // fund ledger.
-      const earnedAfterAllowance = Math.max(0, earnedAfterSetAside - (allowanceOutByWeek.get(ws) ?? 0));
+      const partialFirstWeek = !existingClose
+        && !householdWeekAllowance(weekMathFloor, ws, B).surplusAllowed;
+      const earnedAfterAllowance = partialFirstWeek
+        ? 0
+        : Math.max(0, earnedAfterSetAside - (allowanceOutByWeek.get(ws) ?? 0));
 
       // Surplus pays the debt down FIRST (same shortfall-first
       // logic as the Extra Fund top-up rule, Nov 3, 2026): only the

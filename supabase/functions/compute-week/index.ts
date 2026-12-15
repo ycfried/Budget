@@ -120,7 +120,7 @@ import {
   chargeContribution, hasSplit,
   linkedRefundSpendingPortionCents, restorationDebtCutsAfterClose,
   debtRulePayment, debtPaymentsAfterClose, debtAdjustmentsAfterClose,
-  lockedLateChargesTotal,
+  lockedLateChargesTotal, householdWeekAllowance,
 } from './engine.mjs';
 
 const corsHeaders = {
@@ -259,6 +259,7 @@ Deno.serve(async (req) => {
     // that day).
     const householdStartDate = String(household.created_at ?? '').slice(0, 10) || '2026-11-01';
     const weekMathFloor = householdStartDate >= '2026-11-01' ? householdStartDate : '2026-11-01';
+    const firstEligibleWeek = weekStartOf(weekMathFloor);
 
     // Debt repayment rule (Carried Debt fund, build 29): one row per
     // household in debt_settings. A missing table (the SQL not
@@ -299,6 +300,7 @@ Deno.serve(async (req) => {
     } else {
       closes = closesRes.data ?? [];
     }
+    closes = closes.filter((c: any) => c.week_start >= firstEligibleWeek);
     const closeByWeek = new Map(closes.map((c: any) => [c.week_start, c]));
     const thisClose = closeByWeek.get(weekStart);
 
@@ -829,13 +831,17 @@ Deno.serve(async (req) => {
     // migration (PR #147) wrote for rows that never had a snapshot.
     // A 0 snapshot falls through exactly like NULL (same guard as
     // week-close weekPolicy); a genuine non-zero snapshot still wins.
-    const B = thisClose && thisClose.base_allowance_cents != null && thisClose.base_allowance_cents !== 0
+    const rawB = thisClose && thisClose.base_allowance_cents != null && thisClose.base_allowance_cents !== 0
       ? thisClose.base_allowance_cents
       : overrideCents != null
       ? overrideCents
       // F-32 (build 64): a NULL household base means "unset" — the
       // $375 default applies until the admin sets a value.
       : household.base_allowance_cents ?? 37500;
+    // Phantom surplus (Dec 15, 2026): pre-creation weeks have no
+    // allowance; the partial first week prorates. A stored close
+    // snapshot wins unchanged.
+    const B = thisClose ? rawB : householdWeekAllowance(weekMathFloor, weekStart, rawB).baseCents;
     // Dec 3, 2026 (E-F7): temp 0 IS genuine — a 0 temp means "no
     // temp increase", unlike base 0 which is never valid. A snapshot
     // temp of 0 must win over a later-added live temp, or the week
