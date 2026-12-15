@@ -525,16 +525,21 @@ public enum TransactionIconLookup {
             guard !removedIconDomains().contains(domain) else { return nil }
             return faviconURL(forDomain: domain)
         }
-        if let raw = rawMerchantDomain(for: merchant, cardSuffix: cardSuffix),
-           removedIconDomains().contains(raw) {
+        // Perf (Dec 14, 2026 — tab-switch freeze): resolve the
+        // raw domain ONCE and thread it through. The old shape
+        // re-ran the whole resolution (picked/rule/server/
+        // curated scans + UserDefaults reads) two to three
+        // times per call, and every row render calls this.
+        let raw = rawMerchantDomain(for: merchant, cardSuffix: cardSuffix)
+        if let raw, removedIconDomains().contains(raw) {
             return nil
         }
         if customIconDomains()[customIconKey(for: merchant)] != nil
             || pickedIconDomain(for: merchant) != nil {
-            return iconURL(for: merchant, cardSuffix: cardSuffix)
+            return iconURL(merchant: merchant, rawDomain: raw)
         }
         if let logoURL { return logoURL }
-        return iconURL(for: merchant, cardSuffix: cardSuffix)
+        return iconURL(merchant: merchant, rawDomain: raw)
     }
 
     /// The curated domain for a row, marker first: the Storage
@@ -594,15 +599,27 @@ public enum TransactionIconLookup {
     /// override URL) — the override check runs only after the
     /// removed-domain check.
     public static func iconURL(for merchant: String, cardSuffix: String? = nil) -> URL? {
-        if let raw = rawMerchantDomain(for: merchant, cardSuffix: cardSuffix),
-           removedIconDomains().contains(raw) {
+        let raw = rawMerchantDomain(for: merchant, cardSuffix: cardSuffix)
+        if let raw, removedIconDomains().contains(raw) {
             return nil
         }
+        return iconURL(merchant: merchant, rawDomain: raw)
+    }
+
+    /// The override-or-favicon tail of `iconURL`, given the
+    /// already-resolved raw domain (perf, Dec 14, 2026): the
+    /// old tail re-resolved the domain through
+    /// `resolvedDomain` — a second full scan — even though the
+    /// caller had just computed it for the removed check. A
+    /// removed raw domain never reaches here (both callers
+    /// return nil first), so the favicon domain is the raw
+    /// domain itself, exactly what `resolvedDomain` returned.
+    private static func iconURL(merchant: String, rawDomain: String?) -> URL? {
         if let override = MerchantKeywordMatch.bestMatch(in: merchant, from: merchantIconOverrides.map { (keyword: $0.keyword, value: $0.url) }) {
             return URL(string: override)
         }
-        guard let domain = resolvedDomain(for: merchant, cardSuffix: cardSuffix) else { return nil }
-        return faviconURL(forDomain: domain)
+        guard let rawDomain else { return nil }
+        return faviconURL(forDomain: rawDomain)
     }
 
     /// The monogram initial for a merchant name.

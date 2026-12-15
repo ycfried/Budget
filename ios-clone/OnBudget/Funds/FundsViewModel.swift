@@ -717,7 +717,43 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// failure (each sets its summary or its error, never throws),
     /// so `cardsReady` still flips when a card errors — a failed
     /// card shows its error box, never a skeleton forever.
+    /// The in-flight full refresh, if any (perf, Dec 14, 2026
+    /// — tab-switch freeze): `refresh()` had NO coalescing, so
+    /// a tab switch back during a load, a pull-to-refresh, a
+    /// week-recompute refresh and a post-action refresh could
+    /// stack several ~40-request loads at once, each assignment
+    /// re-rendering the page. Callers now share one load; a
+    /// caller that arrives mid-load asks for ONE rerun after it
+    /// (never just joins it — a post-mutation refresh joining a
+    /// pre-mutation load would show stale figures, the
+    /// Transactions Xfinity lesson), so a burst costs at most
+    /// two loads and every caller still sees its own change.
+    private var refreshTask: Task<Void, Never>?
+    private var refreshRerunRequested = false
+
     public func refresh() async {
+        if let task = refreshTask {
+            refreshRerunRequested = true
+            await task.value
+            return
+        }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                self.refreshRerunRequested = false
+                await self.performRefresh()
+            } while self.refreshRerunRequested
+            // Cleared inside the task, with no await between
+            // the loop check and here (MainActor), so a caller
+            // arriving after the loop starts a fresh load
+            // instead of asking a finished task for a rerun.
+            self.refreshTask = nil
+        }
+        refreshTask = task
+        await task.value
+    }
+
+    private func performRefresh() async {
         isLoading = true
         defer { isLoading = false }
         // Speed (Nov 30, 2026): the whole-history transactions
@@ -832,7 +868,36 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// rules, the review queues, the suggestions), so a resolve
     /// is never hidden by the guard — and a failed transactions
     /// load never arms it, so a re-entry retries.
+    /// The in-flight review refresh (perf, Dec 14, 2026): same
+    /// coalescing as `refresh()` above — the Transactions tab
+    /// boot, the Review page entry and a resolve's forced
+    /// refresh could stack whole-history loads. A non-forced
+    /// caller joins the in-flight load; a forced caller (a
+    /// resolve just landed) asks for one rerun after it, so it
+    /// never reads pre-resolve queues.
+    private var refreshReviewTask: Task<Void, Never>?
+    private var refreshReviewRerunRequested = false
+
     public func refreshReview(force: Bool = false) async {
+        if let task = refreshReviewTask {
+            if force { refreshReviewRerunRequested = true }
+            await task.value
+            return
+        }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.performRefreshReview(force: force)
+            while self.refreshReviewRerunRequested {
+                self.refreshReviewRerunRequested = false
+                await self.performRefreshReview(force: true)
+            }
+            self.refreshReviewTask = nil
+        }
+        refreshReviewTask = task
+        await task.value
+    }
+
+    private func performRefreshReview(force: Bool) async {
         isLoading = true
         defer { isLoading = false }
         if !force, reviewLoaded, let last = lastReviewRefreshAt, Date().timeIntervalSince(last) < 60 {
@@ -1107,6 +1172,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// pull-to-refresh or restart. The section shows its
     /// skeleton while the reload runs.
     public func refreshEventFunds() async {
+        // Perf (Dec 14, 2026): a full refresh already loads the
+        // event funds — the Funds tab's onAppear firing this
+        // alongside it was a duplicate fetch (and flipping
+        // `eventFundsReady` off flashed the section skeleton
+        // over cards the refresh was about to reveal).
+        guard refreshTask == nil else { return }
         eventFundsReady = false
         eventFundsError = nil
         await loadEventFunds()

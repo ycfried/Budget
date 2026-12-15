@@ -1320,14 +1320,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                 // A persisted search/filter needs the whole
                 // history for matching (owner, Dec 14, 2026).
                 self.ensureSearchCorpus()
-                Task { [weak self] in
-                    guard let self else { return }
-                    await self.loadAllowanceState()
-                    await self.loadInstitutionMap()
-                    await self.loadMerchantAliases()
-                    await self.refreshRuleIcons()
-                    await self.loadCardsInHistory()
-                }
+                self.loadExtras()
             } catch let error as OnBudgetError {
                 guard !Task.isCancelled else { return }
                 self.loadedPage = []
@@ -1991,6 +1984,14 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         isSyncing = true
         lastSyncAt = Date()
         defer { isSyncing = false }
+        // Email half starts NOW, in parallel with the bank half
+        // (perf, Dec 14, 2026 — mirrors Home's syncBank): the
+        // two edge calls are independent, and the old series
+        // shape made the reload wait for Plaid, then Gmail, in
+        // turn. If the bank half fails, the email check may
+        // still have imported alerts; they show on the next
+        // load, and the toast still names the bank failure.
+        async let emailPoll = client.functions.gmailPoll(householdId: householdId)
         // Bank half: the existing Plaid sync. A 403 here is the
         // pre-deploy server (auth relax not live yet) — plain
         // words, no reload, no technical text.
@@ -2012,12 +2013,12 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             if !quiet { confirmError(OnBudgetError.displayMessage(for: error)) }
             return
         }
-        // Email half: best-effort Gmail poll alongside the bank
-        // sync. A throw here never fails the sync — the toast just
-        // says the email check didn't run.
+        // Email half: the parallel poll started above. A throw
+        // here never fails the sync — the toast just says the
+        // email check didn't run.
         let emailText: String?
         do {
-            let poll = try await client.functions.gmailPoll(householdId: householdId)
+            let poll = try await emailPoll
             let (text, isError) = EmailCheckMessage.text(
                 topLevelError: nil,
                 firstConnectionError: poll.firstError?.error,
@@ -2067,6 +2068,52 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // postings, backfilled credits — so the stored closes
         // recompute, like any other week-math mutation.
         onWeekMathChanged?()
+    }
+
+    /// The detached display extras behind a load (allowance
+    /// flag, institution map, aliases, rule icons, filter
+    /// cards): run in PARALLEL and coalesced (perf, Dec 14,
+    /// 2026). The old shape awaited five fetches in series —
+    /// the filter-card history read landed last, seconds after
+    /// the list — and every load (tab switch, mutation, sync
+    /// reload) spawned another chain on top of the last. One
+    /// chain at a time now; a load landing mid-chain asks for
+    /// one rerun, so a rename's fresh rules/icons are never
+    /// skipped (owner, Dec 7, 2026 — icon/list sync).
+    private var extrasTask: Task<Void, Never>?
+    private var extrasRerunRequested = false
+
+    private func loadExtras() {
+        if extrasTask != nil {
+            extrasRerunRequested = true
+            return
+        }
+        extrasTask = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                self.extrasRerunRequested = false
+                async let allowance: Void = self.loadAllowanceState()
+                async let institutions: Void = self.loadInstitutionMap()
+                async let aliases: Void = self.loadMerchantAliases()
+                async let icons: Void = self.refreshRuleIcons()
+                async let cards: Void = self.loadCardsInHistory()
+                await allowance
+                await institutions
+                await aliases
+                await icons
+                await cards
+            } while self.extrasRerunRequested
+            self.extrasTask = nil
+        }
+    }
+
+    /// Wait for the in-flight list load, if any, without
+    /// starting one (perf, Dec 14, 2026): the tab's auto-sync
+    /// defers behind the first load instead of competing with
+    /// it (and with the Review load) in the first second on
+    /// the tab — skeletons a beat longer over a frozen switch.
+    public func awaitInFlightLoad() async {
+        await loadTask?.value
     }
 
     /// Auto-sync on open (build 69, owner Nov 24, 2026): the

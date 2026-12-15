@@ -43,6 +43,17 @@ final class FaviconImageLoader: ObservableObject {
 
     @Published private(set) var images: [URL: UIImage] = [:]
     private var inFlight: Set<URL> = []
+    /// Logos that landed but have not published yet (perf,
+    /// Dec 14, 2026 — tab-switch freeze): every row observes
+    /// this ONE loader, so publishing each logo as it arrives
+    /// re-rendered the whole visible list per logo — a page of
+    /// ~25 rows landing together paid ~25 full re-renders (each
+    /// re-resolving every row's icon) in the first second on
+    /// the tab. Arrivals now batch for a beat and publish
+    /// together; the monogram covers the wait, exactly as it
+    /// covers the fetch itself.
+    private var pendingImages: [URL: UIImage] = [:]
+    private var publishScheduled = false
     /// Domains confirmed present in Storage this session (downloaded
     /// from it, or uploaded successfully) — no further seed checks.
     private var storageSeededDomains: Set<String> = []
@@ -55,12 +66,34 @@ final class FaviconImageLoader: ObservableObject {
     /// merchant/bank domain (the Storage key); nil skips the Storage
     /// layer — the disk cache (keyed by the favicon URL) still works.
     func load(_ url: URL, domain: String? = nil) {
-        if images[url] != nil || inFlight.contains(url) { return }
+        if images[url] != nil || pendingImages[url] != nil || inFlight.contains(url) { return }
         inFlight.insert(url)
         Task {
             let image = await resolve(url: url, domain: domain)
             inFlight.remove(url)
-            if let image { images[url] = image }
+            if let image { stage(image, for: url) }
+        }
+    }
+
+    /// Hold a landed logo for the batched publish (see
+    /// `pendingImages`): the first arrival schedules one flush
+    /// ~100ms out; everything landing in that window publishes
+    /// in the same render pass.
+    private func stage(_ image: UIImage, for url: URL) {
+        pendingImages[url] = image
+        guard !publishScheduled else { return }
+        publishScheduled = true
+        Task {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            publishScheduled = false
+            guard !pendingImages.isEmpty else { return }
+            // ONE published assignment for the whole batch.
+            var merged = images
+            for (url, image) in pendingImages {
+                merged[url] = image
+            }
+            pendingImages = [:]
+            images = merged
         }
     }
 
@@ -251,6 +284,9 @@ final class FaviconImageLoader: ObservableObject {
     /// for the merchant, or the domain's Google favicon URL).
     public func evict(url: URL) {
         images.removeValue(forKey: url)
+        // A staged-but-unpublished copy must not resurrect the
+        // evicted logo on the next batched flush.
+        pendingImages.removeValue(forKey: url)
         Task.detached {
             guard let file = Self.diskURL(for: url) else { return }
             try? FileManager.default.removeItem(at: file)
@@ -405,8 +441,26 @@ public struct TransactionIconView: View {
     }
 
     public var body: some View {
-        ZStack {
-            if isBundledZelle {
+        // Perf (Dec 14, 2026 — tab-switch freeze): resolve the
+        // row's icon ONCE per render. The old body re-ran the
+        // resolution for every branch it touched — bundled
+        // checks, favicon URL, fitted size, monogram colours —
+        // each a scan of the ~200-entry keyword maps plus
+        // UserDefaults reads, per row, per render (and every
+        // logo arrival re-renders the visible rows).
+        let method = TransactionIconLookup.p2pMethod(for: merchant, marker: p2pMethod)
+        let removed = TransactionIconLookup.removedIconDomains()
+        let bundledZelle = method == "zelle" && !removed.contains("zellepay.com")
+        let bundledCashApp = method == "cash_app" && !removed.contains("cash.app")
+        let url = (bundledZelle || bundledCashApp) ? nil : faviconURL
+        let loadedImage = url.flatMap { faviconLoader.image(for: $0) }
+        let fitted = loadedImage.map { Self.fittedSize(imageSize: $0.size, tileSize: size) }
+            ?? CGSize(width: size, height: size)
+        // The brand colour is only read by the bundled tiles
+        // and the monogram — a loaded logo never pays for it.
+        let hex = loadedImage == nil ? brandHex : nil
+        return ZStack {
+            if bundledZelle {
                 // Real Zelle logo (owner, Nov 30, 2026 — "the real
                 // logo, just clear and optimized"): the bundled
                 // white Z from Zelle's own logo on the brand-purple
@@ -416,8 +470,8 @@ public struct TransactionIconView: View {
                 // redraw. PayPal / Venmo stay on their favicons
                 // (128px, crisp); Cash App has its own bundled
                 // tile below (owner, Dec 1, 2026).
-                zelleTile
-            } else if isBundledCashApp {
+                zelleTile(hex: hex)
+            } else if bundledCashApp {
                 // Real Cash App mark (owner, Dec 1, 2026): the
                 // bundled white $ from Cash App's own logo on the
                 // flat brand-green tile (#00d632 — the live
@@ -425,9 +479,9 @@ public struct TransactionIconView: View {
                 // so flat #00d632 is the judgment call). Same
                 // treatment as the Zelle tile above: the real mark,
                 // not a redraw.
-                cashAppTile
-            } else if let url = faviconURL {
-                if let uiImage = faviconLoader.image(for: url) {
+                cashAppTile(hex: hex)
+            } else if let url {
+                if let uiImage = loadedImage {
                     // Aspect fit (owner, Nov 22, 2026 — reverses
                     // the Nov 12 fill rule): the FULL logo is
                     // visible, never cropped — for this logo and
@@ -481,12 +535,12 @@ public struct TransactionIconView: View {
                     // triggers the (deduped, retried) load when
                     // the row appears; a cached image replaces
                     // this on the next render.
-                    monogram
+                    monogram(hex: hex)
                     Color.clear
-                        .task(id: url) { faviconLoader.load(url, domain: logoDomain) }
+                        .task(id: url) { faviconLoader.load(url, domain: logoDomain(for: url)) }
                 }
             } else {
-                monogram
+                monogram(hex: hex)
             }
         }
         .frame(width: size, height: size)
@@ -574,9 +628,8 @@ public struct TransactionIconView: View {
     /// A custom slug still returns its key: its URL IS the
     /// Google favicon URL for the slug (which 404s), so the
     /// Storage layer is exactly how the upload resolves.
-    private var logoDomain: String? {
-        if let url = TransactionIconLookup.iconURL(for: merchant, marker: p2pMethod, logoURL: plaidLogoURL, cardSuffix: cardSuffix),
-           let domain = TransactionIconLookup.resolvedDomain(for: merchant, marker: p2pMethod, cardSuffix: cardSuffix),
+    private func logoDomain(for url: URL) -> String? {
+        if let domain = TransactionIconLookup.resolvedDomain(for: merchant, marker: p2pMethod, cardSuffix: cardSuffix),
            url == TransactionIconLookup.faviconURL(forDomain: domain) {
             return domain
         }
@@ -584,18 +637,13 @@ public struct TransactionIconView: View {
         return TransactionIconLookup.bankDomain(for: institutionName)
     }
 
-    /// True when this row is a Zelle payment AND the owner has not
-    /// removed the Zelle icon (Merchant Rules → Remove Icon): the
-    /// marker path (clean-name rows like "CHONI MARASOW") and the
-    /// name path ("ZELLE TO ...") both count — `p2pMethod(for:marker:)`
-    /// is the single definition, so the bundled mark and the P2P
-    /// filter can never disagree. When false the row falls through
-    /// to the favicon / monogram path exactly as before.
-    private var isBundledZelle: Bool {
-        TransactionIconLookup.p2pMethod(for: merchant, marker: p2pMethod) == "zelle"
-            && !TransactionIconLookup.removedIconDomains().contains("zellepay.com")
-    }
-
+    /// The bundled Zelle tile shows when this row is a Zelle
+    /// payment AND the owner has not removed the Zelle icon
+    /// (Merchant Rules → Remove Icon) — decided once in `body`
+    /// from `p2pMethod(for:marker:)`, the single definition, so
+    /// the bundled mark and the P2P filter can never disagree.
+    /// Otherwise the row falls through to the favicon /
+    /// monogram path exactly as before.
     /// The real Zelle mark on the brand-purple tile: the bundled
     /// white Z (Zelle's own logo, `ZelleZ` imageset) centred on
     /// the same tile the monogram fallback uses — same size, same
@@ -604,9 +652,9 @@ public struct TransactionIconView: View {
     /// ~10px of transparent padding, so the visible glyph lands
     /// at ~60% with ~20% margins top and bottom — the approved
     /// preview (~/workspace/zelle-tile.png).
-    private var zelleTile: some View {
+    private func zelleTile(hex: String?) -> some View {
         ZStack {
-            Color(hex: brandHex ?? "#6d1ed4")
+            Color(hex: hex ?? "#6d1ed4")
             Image("ZelleZ")
                 .resizable()
                 .interpolation(.high)
@@ -615,27 +663,18 @@ public struct TransactionIconView: View {
         }
     }
 
-    /// True when this row is a Cash App payment AND the owner has
-    /// not removed the Cash App icon: the marker path (a clean-name
-    /// row with marker 'cash_app') and the name path ("CASH APP*...")
-    /// both count — `p2pMethod(for:marker:)` is the single
-    /// definition, so the bundled mark and the P2P filter can never
-    /// disagree. When false the row falls through to the favicon /
-    /// monogram path exactly as before. Mirrors `isBundledZelle`
+    /// The bundled Cash App tile shows when this row is a Cash
+    /// App payment AND the owner has not removed the Cash App
+    /// icon — decided once in `body`, mirroring the Zelle tile
     /// (owner, Dec 1, 2026).
-    private var isBundledCashApp: Bool {
-        TransactionIconLookup.p2pMethod(for: merchant, marker: p2pMethod) == "cash_app"
-            && !TransactionIconLookup.removedIconDomains().contains("cash.app")
-    }
-
     /// The real Cash App mark on the flat brand-green tile: the
     /// bundled white $ (Cash App's own logo, `CashApp` imageset)
     /// centred on the same tile the monogram fallback uses. The
     /// asset is 497×698, so the frame keeps its aspect at 62% of
     /// the tile height, exactly like the Zelle tile above.
-    private var cashAppTile: some View {
+    private func cashAppTile(hex: String?) -> some View {
         ZStack {
-            Color(hex: brandHex ?? "#00d632")
+            Color(hex: hex ?? "#00d632")
             Image("CashApp")
                 .resizable()
                 .interpolation(.high)
@@ -644,18 +683,10 @@ public struct TransactionIconView: View {
         }
     }
 
-    /// The aspect-fit size of the loaded logo inside this tile —
-    /// the full logo is visible, never cropped (owner, Nov 22,
-    /// 2026). Falls back to the whole tile when no image is
-    /// loaded (the monogram branch does not use it).
-    private var fitted: CGSize {
-        guard let url = faviconURL,
-              let uiImage = faviconLoader.image(for: url) else {
-            return CGSize(width: size, height: size)
-        }
-        return Self.fittedSize(imageSize: uiImage.size, tileSize: size)
-    }
-
+    /// The aspect-fit size of the loaded logo inside this tile
+    /// is computed once in `body` from the loaded image
+    /// (`fittedSize` below) — the full logo is visible, never
+    /// cropped (owner, Nov 22, 2026).
     /// Aspect-fit size for a source image inside a square tile —
     /// pure math, unit-tested in TransactionIconLookupTests.
     /// A wide source (168×107 in a 40pt tile) becomes 40×25.5;
@@ -672,22 +703,22 @@ public struct TransactionIconView: View {
         return CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
     }
 
-    private var monogram: some View {
+    private func monogram(hex: String?) -> some View {
         ZStack {
-            monogramBackground
+            monogramBackground(hex: hex)
             // The generic merchant icon: the merchant's initial as a
             // proper icon (rounded bold letter on the soft tile), not
             // a bare grey square (owner, Nov 11, 2026).
             Text(TransactionIconLookup.initial(for: merchant))
                 .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
-                .foregroundStyle(monogramForeground)
+                .foregroundStyle(monogramForeground(hex: hex))
         }
     }
 
     /// Real brand colour when the map knows one; otherwise the soft
     /// neutral fallback tile — never an invented brand colour.
-    private var monogramBackground: Color {
-        if let hex = brandHex {
+    private func monogramBackground(hex: String?) -> Color {
+        if let hex {
             return Color(hex: hex)
         }
         return Color(hex: TransactionIconLookup.fallbackTileHex)
@@ -695,8 +726,8 @@ public struct TransactionIconView: View {
 
     /// White initial on a brand colour; dark slate initial on the
     /// soft fallback tile so it stays readable.
-    private var monogramForeground: Color {
-        if brandHex != nil {
+    private func monogramForeground(hex: String?) -> Color {
+        if hex != nil {
             return .white
         }
         return Color(hex: TransactionIconLookup.fallbackBrandHex)
