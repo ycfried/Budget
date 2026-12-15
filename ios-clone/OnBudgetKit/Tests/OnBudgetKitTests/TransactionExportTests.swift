@@ -94,7 +94,7 @@ final class TransactionExportTests: XCTestCase {
             TransactionExport.kindName(for: txn(kind: .charge, excluded: true)),
             "Charge (Excluded)")
         XCTAssertEqual(
-            TransactionExport.kindName(for: txn(kind: .payment, state: .excluded)),
+            TransactionExport.kindName(for: txn(state: .excluded, kind: .payment)),
             "Payment (Excluded)")
         XCTAssertEqual(TransactionExport.kindName(for: txn(kind: .charge)), "Charge")
         // The CSV carries it too.
