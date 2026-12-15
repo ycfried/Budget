@@ -275,11 +275,11 @@ public struct HouseholdView: View {
                 .accessibilityIdentifier("household.inviteCode")
                 // Same 48pt field as the sign-in fields (build 68,
                 // item 7/13): exactly 48pt tall, 14pt leading
-                // padding — the trailing 36pt is permanently
+                // padding — the trailing padding is permanently
                 // reserved for the clear × (audit, Dec 1, 2026),
                 // so typed text never runs underneath it.
                 .padding(.leading, 14)
-                .padding(.trailing, 36)
+                .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
                 .frame(height: 48, alignment: .leading)
                 .background(DesignTokens.fieldBackground)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
@@ -459,11 +459,11 @@ public struct HouseholdNamePanel: View {
                 }
                 // Same 48pt field as the sign-in fields (build 74):
                 // exactly 48pt tall, 14pt leading padding — the
-                // trailing 36pt is permanently reserved for the
+                // trailing padding is permanently reserved for the
                 // clear × (audit, Dec 1, 2026), so typed text never
                 // runs underneath it.
                 .padding(.leading, 14)
-                .padding(.trailing, 36)
+                .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
                 .frame(height: 48, alignment: .leading)
                 .background(DesignTokens.fieldBackground)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))

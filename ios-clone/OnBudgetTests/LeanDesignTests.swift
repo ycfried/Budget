@@ -73,6 +73,22 @@ final class LeanDesignTests: XCTestCase {
         )
     }
 
+    /// Owner, Dec 14, 2026: the sign-in email clear × sat too
+    /// close to the field's end while the password eye below it
+    /// sat comfortably inside. One token set now drives both:
+    /// 14pt field padding, 44pt hit frame, 18pt glyph, so the
+    /// glyph inset matches and clear-× fields reserve exactly
+    /// padding + button of trailing text space.
+    func testFieldTrailingIconMetricsAreShared() {
+        XCTAssertEqual(DesignTokens.fieldHorizontalPadding, 14)
+        XCTAssertEqual(DesignTokens.fieldTrailingIconButtonSize, 44)
+        XCTAssertEqual(DesignTokens.fieldTrailingIconGlyphSize, 18)
+        XCTAssertEqual(DesignTokens.fieldClearTextTrailingPadding, 58)
+        XCTAssertEqual(DesignTokens.fieldTrailingIconGlyphInset, 27)
+        // Glyph sits well inside the edge, not on it (was ~9pt).
+        XCTAssertGreaterThan(DesignTokens.fieldTrailingIconGlyphInset, 14)
+    }
+
     func testLeanDeepPrimaryIsDeepBlue() {
         // The one filled primary in a Lean action group is the
         // deep blue, not the brighter primary blue.

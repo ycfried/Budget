@@ -630,7 +630,7 @@ struct HistoryDateFilterCard: View {
 /// grey circle at the trailing end INSIDE the field, visible only when
 /// the field is non-empty — one tap erases the whole field. It is an
 /// overlay, so it never takes layout space; callers reserve the
-/// trailing space permanently (36pt trailing padding instead of 14pt),
+/// trailing space permanently (fieldClearTextTrailingPadding),
 /// so typed text never runs underneath the ×. Password fields do NOT
 /// get one — the eye (show/hide) toggle already lives at the trailing
 /// end. Same behaviour as AuthViews' private ClearButtonModifier, but
@@ -647,12 +647,19 @@ struct FieldClearButtonModifier: ViewModifier {
                         text = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 18))
+                            .font(.system(size: DesignTokens.fieldTrailingIconGlyphSize))
                             .foregroundStyle(.secondary)
                     }
-                    .frame(width: 36, height: 44)
+                    .frame(
+                        width: DesignTokens.fieldTrailingIconButtonSize,
+                        height: DesignTokens.fieldTrailingIconButtonSize
+                    )
                     .contentShape(Rectangle())
                     .buttonStyle(.plain)
+                    // Same inset as the password eye (owner,
+                    // Dec 14, 2026): the glyph sits inside the
+                    // field padding, not on the field's edge.
+                    .padding(.trailing, DesignTokens.fieldHorizontalPadding)
                     .accessibilityLabel(label)
                 }
             }
@@ -716,13 +723,13 @@ struct LabeledField: View {
         // they always adapt as a pair.
         .foregroundColor(DesignTokens.ink)
         .font(.system(size: 17))
-        // Build 68 (item 7/13): 14pt leading padding, 36pt trailing
+        // Build 68 (item 7/13): 14pt leading padding, reserved trailing
         // padding (permanently reserved for the clear ×, audit Dec 1,
         // 2026 — typed text never runs underneath it and never shifts
         // when the × appears or disappears), 12pt radius, 48pt
         // minimum height — the shared field standard.
         .padding(.leading, 14)
-        .padding(.trailing, 36)
+        .padding(.trailing, isSecure ? DesignTokens.fieldHorizontalPadding : DesignTokens.fieldClearTextTrailingPadding)
         .frame(maxWidth: maxWidth, minHeight: 48, alignment: .leading)
         .background(DesignTokens.fieldBackground)
         .overlay(

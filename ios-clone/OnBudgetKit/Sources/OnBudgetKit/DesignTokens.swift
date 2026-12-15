@@ -289,6 +289,31 @@ public enum DesignTokens {
         segmentedBarHeight - segmentedBarInset * 2
     }
 
+    // MARK: - Text-field trailing icons (owner, Dec 14, 2026)
+    //
+    // The sign-in email clear × sat almost on the field's edge
+    // (its 36pt overlay frame put the 18pt glyph ~9pt from the
+    // edge) while the password eye below it sits comfortably
+    // inside (44pt button inside 14pt field padding). One token
+    // set for every trailing field icon — clear × and eye alike
+    // — so they always line up: 14pt field padding, a 44pt hit
+    // frame, an 18pt glyph. Clear-× callers reserve
+    // fieldClearTextTrailingPadding of trailing text padding so
+    // typed text never runs under the button.
+    public static let fieldHorizontalPadding: Double = 14
+    public static let fieldTrailingIconButtonSize: Double = 44
+    public static let fieldTrailingIconGlyphSize: Double = 18
+    /// Trailing text padding a clear-× field reserves: field
+    /// padding + the button's hit frame.
+    public static var fieldClearTextTrailingPadding: Double {
+        fieldHorizontalPadding + fieldTrailingIconButtonSize
+    }
+    /// Glyph edge inset from the field edge, same for × and eye.
+    public static var fieldTrailingIconGlyphInset: Double {
+        fieldHorizontalPadding
+            + (fieldTrailingIconButtonSize - fieldTrailingIconGlyphSize) / 2
+    }
+
     // MARK: - SwiftUI colours
 
     #if canImport(SwiftUI)

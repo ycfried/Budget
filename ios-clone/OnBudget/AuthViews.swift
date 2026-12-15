@@ -127,8 +127,8 @@ public struct AuthFooter: View {
 /// the user never has to hold backspace. It is an overlay, so it
 /// never takes layout space: the field's size and the text position
 /// never shift when it appears or disappears. Callers reserve the
-/// trailing space permanently (36pt trailing padding instead of
-/// 14pt), so typed text never runs underneath the ×. Password
+/// trailing space permanently (fieldClearTextTrailingPadding),
+/// so typed text never runs underneath the ×. Password
 /// fields do NOT get one — the eye (show/hide) toggle already lives
 /// at the trailing end and a second control would crowd it.
 private struct ClearButtonModifier: ViewModifier {
@@ -143,14 +143,21 @@ private struct ClearButtonModifier: ViewModifier {
                         text = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 18))
+                            .font(.system(size: DesignTokens.fieldTrailingIconGlyphSize))
                             .foregroundStyle(.secondary)
                     }
                     // 44pt hit area (audit A-P2-8): the 18pt glyph
                     // stays, the tappable frame is 44pt tall.
-                    .frame(width: 36, height: 44)
+                    .frame(
+                        width: DesignTokens.fieldTrailingIconButtonSize,
+                        height: DesignTokens.fieldTrailingIconButtonSize
+                    )
                     .contentShape(Rectangle())
                     .buttonStyle(.plain)
+                    // Same inset as the password eye (owner,
+                    // Dec 14, 2026): the glyph sits inside the
+                    // field padding, not on the field's edge.
+                    .padding(.trailing, DesignTokens.fieldHorizontalPadding)
                     .accessibilityLabel(label)
                 }
             }
@@ -356,12 +363,12 @@ public struct AuthView: View {
                 // Password field below (the Password row used to
                 // render taller, because its 44pt eye/biometric
                 // buttons stretched its padding). The trailing
-                // padding is 36pt, not 14pt: it permanently reserves
+                // padding reserves the clear-× space: it permanently reserves
                 // room for the clear × (owner, Dec 1, 2026), so
                 // typed text never runs underneath it and never
                 // shifts when the × appears or disappears.
                 .padding(.leading, 14)
-                .padding(.trailing, 36)
+                .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
                 .frame(height: 48, alignment: .leading)
                 .background(DesignTokens.fieldBackground)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
@@ -392,7 +399,7 @@ public struct AuthView: View {
                 // is 44pt.
                 Button { showPassword.toggle() } label: {
                     Image(systemName: showPassword ? "eye.slash" : "eye")
-                        .font(.system(size: 18))
+                        .font(.system(size: DesignTokens.fieldTrailingIconGlyphSize))
                         .foregroundStyle(DesignTokens.primary)
                 }
                 .frame(width: 44, height: 44)
@@ -458,7 +465,7 @@ public struct AuthView: View {
                         .textContentType(.newPassword)
                         Button { showConfirmPassword.toggle() } label: {
                             Image(systemName: showConfirmPassword ? "eye.slash" : "eye")
-                                .font(.system(size: 18))
+                                .font(.system(size: DesignTokens.fieldTrailingIconGlyphSize))
                                 .foregroundStyle(DesignTokens.primary)
                         }
                         .frame(width: 44, height: 44)
@@ -775,13 +782,13 @@ public struct NameStepView: View {
                     .textContentType(.givenName)
                     .textInputAutocapitalization(.words)
                     .accessibilityIdentifier("auth.firstName")
-                    // Trailing padding is 36pt, not 14pt: it
+                    // Trailing padding reserves the clear-× space: it
                     // permanently reserves room for the clear ×
                     // (owner, Dec 1, 2026), so typed text never
                     // runs underneath it and never shifts when the
                     // × appears or disappears.
                     .padding(.leading, 14)
-                    .padding(.trailing, 36)
+                    .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
                     .padding(.vertical, 14)
                     .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
@@ -799,13 +806,13 @@ public struct NameStepView: View {
                     .textContentType(.familyName)
                     .textInputAutocapitalization(.words)
                     .accessibilityIdentifier("auth.lastName")
-                    // Trailing padding is 36pt, not 14pt: it
+                    // Trailing padding reserves the clear-× space: it
                     // permanently reserves room for the clear ×
                     // (owner, Dec 1, 2026), so typed text never
                     // runs underneath it and never shifts when the
                     // × appears or disappears.
                     .padding(.leading, 14)
-                    .padding(.trailing, 36)
+                    .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
                     .padding(.vertical, 14)
                     .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
@@ -982,11 +989,11 @@ public struct ForgotPasswordSheet: View {
                     .accessibilityIdentifier("auth.forgotEmail")
                     .onChange(of: email) { message = nil }
                     // Audit, Dec 1, 2026: the clear ×, like the
-                    // sign-in email field — the trailing 36pt is
+                    // sign-in email field — the trailing padding is
                     // permanently reserved for it, so typed text
                     // never runs underneath it.
                     .padding(.leading, 14)
-                    .padding(.trailing, 36)
+                    .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
                     .padding(.vertical, 14)
                     .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
@@ -1299,7 +1306,7 @@ public struct ResetPasswordView: View {
                 // area (audit A-P2-8); the icon stays 18pt.
                 Button { showing.wrappedValue.toggle() } label: {
                     Image(systemName: showing.wrappedValue ? "eye.slash" : "eye")
-                        .font(.system(size: 18))
+                        .font(.system(size: DesignTokens.fieldTrailingIconGlyphSize))
                         .foregroundStyle(DesignTokens.primary)
                 }
                 .frame(width: 44, height: 44)

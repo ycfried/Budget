@@ -629,7 +629,7 @@ private struct ProfilePasswordField: View {
                 .textContentType(.password)
                 Button { showPassword.toggle() } label: {
                     Image(systemName: showPassword ? "eye.slash" : "eye")
-                        .font(.system(size: 18))
+                        .font(.system(size: DesignTokens.fieldTrailingIconGlyphSize))
                         .foregroundStyle(DesignTokens.primary)
                 }
                 .frame(width: 44, height: 44)
