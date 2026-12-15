@@ -360,6 +360,36 @@ public final class AppViewModel: ObservableObject {
     /// (`boot()` / `enterHousehold()`), cleared on sign-out.
     public var homeViewModel: HomeViewModel?
 
+    /// The shell-owned Transactions / Funds view models, weakly
+    /// (freshness, Dec 14, 2026): the shell registers them here
+    /// so foregrounding can refresh the CURRENT tab through
+    /// its own guarded entry point — before this, returning to
+    /// the app on Transactions or Funds showed pre-background
+    /// data until a tab switch, however long the app had been
+    /// away. Weak: the shell owns them; sign-out drops them
+    /// with the shell.
+    public weak var transactionsViewModel: TransactionsViewModel?
+    public weak var fundsViewModel: FundsViewModel?
+
+    /// Foreground freshness (Dec 14, 2026): refresh the tab
+    /// the user is looking at. Home rides the open-sync path
+    /// (`syncBankOnOpenIfDue`, which also refreshes stale
+    /// figures); Transactions auto-syncs (its 5-minute
+    /// throttle); Funds re-enters through its 60-second guard.
+    /// Every path is guarded, so a quick app-switch bounce
+    /// costs nothing.
+    public func refreshCurrentTabOnForeground() {
+        guard phase == .app else { return }
+        switch selectedTab {
+        case .home:
+            Task { await homeViewModel?.syncBankOnOpenIfDue() }
+        case .transactions:
+            Task { await transactionsViewModel?.autoSyncIfNeeded() }
+        case .funds:
+            Task { await fundsViewModel?.refreshIfNeeded() }
+        }
+    }
+
     /// Boot failure state (audit F-P1-1, Nov 11, 2026): when the
     /// membership read fails, the Household screen shows this
     /// persistently with a Retry — never a vanishing toast, and the
@@ -691,11 +721,19 @@ public final class AppViewModel: ObservableObject {
     public func enterHousehold(id: UUID, role: HouseholdRole) async {
         householdId = id
         self.role = role
-        householdName = try? await client.postgrest.householdName(householdId: id)
-        fundNames = (try? await client.postgrest.householdFundNames(householdId: id)) ?? [:]
-        fundIcons = (try? await client.postgrest.householdFundIcons(householdId: id)) ?? [:]
-        fundProminence = (try? await client.postgrest.householdFundProminence(householdId: id)) ?? [:]
-        fundHidden = (try? await client.postgrest.householdFundHidden(householdId: id)) ?? [:]
+        // The five household reads in parallel, like boot
+        // (perf, Dec 14, 2026) — they ran in series here, so
+        // entering a household waited on five round trips.
+        async let nameTask = client.postgrest.householdName(householdId: id)
+        async let namesTask = client.postgrest.householdFundNames(householdId: id)
+        async let iconsTask = client.postgrest.householdFundIcons(householdId: id)
+        async let prominenceTask = client.postgrest.householdFundProminence(householdId: id)
+        async let hiddenTask = client.postgrest.householdFundHidden(householdId: id)
+        householdName = try? await nameTask
+        fundNames = (try? await namesTask) ?? [:]
+        fundIcons = (try? await iconsTask) ?? [:]
+        fundProminence = (try? await prominenceTask) ?? [:]
+        fundHidden = (try? await hiddenTask) ?? [:]
         // A freshly created household is owned by its creator; a
         // freshly joined one learns its owner on the next boot.
         if role == .admin {

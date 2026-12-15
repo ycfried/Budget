@@ -805,6 +805,7 @@ public struct AppShellView: View {
         viewModel.onWeekMathChanged = { [weak appState] in appState?.requestWeekRecompute() }
         viewModel.fundNames = appState.fundNames
         transactionsViewModel = viewModel
+        appState.transactionsViewModel = viewModel
     }
 
     /// Build 30: the shell-owned FundsViewModel behind the
@@ -847,6 +848,7 @@ public struct AppShellView: View {
         funds.onWeekMathChanged = { [weak appState] in appState?.requestWeekRecompute() }
         funds.fundNames = appState.fundNames
         fundsViewModel = funds
+        appState.fundsViewModel = funds
         // After a background recompute ran, the Funds figures
         // refresh through the existing full reload (the debt card
         // reads the stored closes it just rewrote); Home's view

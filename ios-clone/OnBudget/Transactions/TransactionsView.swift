@@ -149,7 +149,17 @@ public struct TransactionsView: View {
             // `.onAppear` (not `boot`'s `.task`) so it also fires
             // on a tab switch back, not only the first open.
             .onAppear {
-                Task { await viewModel.autoSyncIfNeeded() }
+                // Perf (Dec 14, 2026 — tab-switch freeze): the
+                // auto-sync waits for the in-flight first load
+                // to settle instead of firing Plaid + Gmail +
+                // a reload on top of it (and the Review load)
+                // in the first second on the tab. The list
+                // reveals from its own load; the sync then
+                // updates it in place, as before.
+                Task {
+                    await viewModel.awaitInFlightLoad()
+                    await viewModel.autoSyncIfNeeded()
+                }
             }
             .onChange(of: appState.pendingWeekFilter) { _, _ in consumeHandoffs() }
             .onChange(of: appState.pendingTzedakaFilter) { _, _ in consumeHandoffs() }
@@ -345,6 +355,14 @@ public struct TransactionsView: View {
         if case .idle = viewModel.loadState, appState.pendingWeekFilter == nil, appState.pendingFundFilter == nil {
             await viewModel.load()
         }
+        // Perf (Dec 14, 2026): the auto-sync fires here, once
+        // the list load has settled — the onAppear trigger can
+        // win the race against this boot task and sync on top
+        // of the first load. Both triggers stay (onAppear
+        // covers popping back from a subpage, where boot does
+        // not re-run); the sync's own throttle + in-flight
+        // guard dedupe them.
+        Task { await viewModel.autoSyncIfNeeded() }
         await reviewTask.value
         consumeHandoffs()
     }

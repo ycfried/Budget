@@ -23,8 +23,18 @@ public enum MerchantKeywordMatch {
     /// does not match.
     public static func matches(_ keyword: String, in name: String) -> Bool {
         guard !keyword.isEmpty else { return false }
-        let lower = name.lowercased()
-        let key = keyword.lowercased()
+        return matches(lowercasedKeyword: keyword.lowercased(), inLowercasedName: name.lowercased())
+    }
+
+    /// `matches` with both sides already lowercased (perf,
+    /// Dec 14, 2026 — tab-switch freeze): `bestMatch` scans the
+    /// whole icon map (~200 entries) per row render, and the old
+    /// shape re-lowercased the merchant name for EVERY entry.
+    /// The name is lowercased once per scan now; semantics are
+    /// identical (the public entry above is this, plus the two
+    /// lowercases).
+    private static func matches(lowercasedKeyword key: String, inLowercasedName lower: String) -> Bool {
+        guard !key.isEmpty else { return false }
         var searchFrom = lower.startIndex
         while let range = lower.range(of: key, range: searchFrom..<lower.endIndex) {
             let beforeOK: Bool
@@ -52,10 +62,17 @@ public enum MerchantKeywordMatch {
     /// wins on a tie (the map never has two same-length keywords
     /// for one name that point at different domains).
     public static func bestMatch(in name: String, from entries: [(keyword: String, value: String)]) -> String? {
+        // Perf (Dec 14, 2026): lowercase the name ONCE for the
+        // whole scan, and skip entries that cannot beat the
+        // current best before paying for their match check. The
+        // longest-wins / first-on-tie rule is unchanged: a
+        // skipped entry is one the old loop would have matched
+        // and then discarded on length anyway.
+        let lower = name.lowercased()
         var best: (keyword: String, value: String)?
         for entry in entries {
-            guard matches(entry.keyword, in: name) else { continue }
             if let current = best, entry.keyword.count <= current.keyword.count { continue }
+            guard matches(lowercasedKeyword: entry.keyword.lowercased(), inLowercasedName: lower) else { continue }
             best = entry
         }
         return best?.value

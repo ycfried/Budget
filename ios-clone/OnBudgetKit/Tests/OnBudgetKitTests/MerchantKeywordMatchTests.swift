@@ -52,6 +52,27 @@ final class MerchantKeywordMatchTests: XCTestCase {
         XCTAssertEqual(MerchantKeywordMatch.bestMatch(in: "TRADER JOE'S #123", from: entries), "traderjoes.com")
     }
 
+    /// Perf (Dec 14, 2026): bestMatch skips entries that cannot
+    /// beat the current best before matching them — pin that the
+    /// longest-wins / first-on-tie outcome is unchanged whatever
+    /// order the map lists its entries in.
+    func testBestMatchOrderDoesNotChangeLongestOrTie() {
+        let forward: [(keyword: String, value: String)] = [
+            (keyword: "apple", value: "apple.com"),
+            (keyword: "applebee", value: "applebees.com"),
+            (keyword: "grill", value: "grill.example"),
+        ]
+        XCTAssertEqual(MerchantKeywordMatch.bestMatch(in: "APPLEBEE GRILL", from: forward), "applebees.com")
+        XCTAssertEqual(MerchantKeywordMatch.bestMatch(in: "APPLEBEE GRILL", from: Array(forward.reversed())), "applebees.com")
+        // Same-length tie: the first listed wins, in either scan.
+        let tie: [(keyword: String, value: String)] = [
+            (keyword: "grill", value: "first.example"),
+            (keyword: "apple", value: "second.example"),
+        ]
+        XCTAssertEqual(MerchantKeywordMatch.bestMatch(in: "APPLE GRILL", from: tie), "first.example")
+        XCTAssertEqual(MerchantKeywordMatch.bestMatch(in: "APPLE GRILL", from: Array(tie.reversed())), "second.example")
+    }
+
     func testNoMatchForUnmappedName() {
         XCTAssertNil(MerchantKeywordMatch.bestMatch(in: "AVRAHAM FRIEDMAN", from: entries))
         XCTAssertNil(MerchantKeywordMatch.bestMatch(in: "THE TIMEPIECE", from: entries))

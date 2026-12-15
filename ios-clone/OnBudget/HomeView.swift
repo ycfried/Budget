@@ -522,10 +522,32 @@ public final class HomeViewModel: ObservableObject {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 _ = await self.performRefresh(revealFailures: true)
             }
+            // Stamped inside the task so a caller that JOINED
+            // this refresh also sees it as completed
+            // (refreshIfStale below).
+            self.lastRefreshCompletedAt = Date()
         }
         refreshTask = task
         await task.value
         refreshTask = nil
+    }
+
+    /// When the last refresh finished (perf/freshness,
+    /// Dec 14, 2026): the foreground path refreshes Home when
+    /// the figures are older than a minute, instead of showing
+    /// whatever was loaded before the app was backgrounded
+    /// until the user switches tabs or pulls to refresh.
+    private var lastRefreshCompletedAt: Date?
+
+    /// Refresh only when the last completed load is older than
+    /// `maxAge` (or none has completed). Coalesces with an
+    /// in-flight refresh through `refresh()` itself.
+    public func refreshIfStale(maxAge: TimeInterval = 60) async {
+        if let last = lastRefreshCompletedAt,
+           Date().timeIntervalSince(last) < maxAge {
+            return
+        }
+        await refresh()
     }
 
     /// Load only if the dashboard is not already loaded (and not
@@ -1309,9 +1331,12 @@ public final class HomeViewModel: ObservableObject {
     /// a manual sync tap — Copilot's background sync picked up new
     /// transactions while STAGE's hourly/manual sync did not fetch
     /// them (Plaid per-Item freshness). So opening the app now
-    /// also triggers a Plaid sync. Throttled to once per 15
-    /// minutes per household (UserDefaults) so it never hammers
-    /// Plaid on every Home appear or foreground; best-effort
+    /// also triggers a Plaid sync. Throttled to once per 5
+    /// minutes per household (UserDefaults; 15 until Dec 14,
+    /// 2026 — the owner asked for new bank/email info as
+    /// quickly as possible, and 5 matches the Transactions
+    /// auto-sync) so it never hammers Plaid on every Home
+    /// appear or foreground; best-effort
     /// and SILENT — no toast on success or failure, the data just
     /// refreshes when it arrives. The hourly cron stays as the
     /// backstop, and the manual sync button stays the visible
@@ -1322,32 +1347,52 @@ public final class HomeViewModel: ObservableObject {
     /// the open sync too, now that the server auth relax lets
     /// them call the sync functions; before that deploy lands, a
     /// member's 403 is swallowed here silently by design, exactly
-    /// like any other background failure. Gmail is deliberately
-    /// NOT added here: this silent path exists for Plaid per-Item
-    /// freshness, a Plaid-specific problem, and the manual sync
-    /// button now covers Gmail explicitly — a second silent Gmail
-    /// check on every foreground would add edge-function calls
-    /// for no visible benefit.
+    /// like any other background failure. Gmail runs here too
+    /// (Dec 14, 2026 — reverses the old Plaid-only call above):
+    /// the owner asked for new bank AND email info grabbed as
+    /// quickly as possible, and an Amex alert sitting unpolled
+    /// until the hourly cron was exactly that gap. It runs in
+    /// PARALLEL with the Plaid sync under the same throttle,
+    /// best-effort and silent like the bank half. When the
+    /// throttle says no sync is due (or the sync fails), Home
+    /// still refreshes if its figures are over a minute old —
+    /// the cron/webhook may have landed rows since, and
+    /// foregrounding used to show pre-background numbers until
+    /// a tab switch or pull-to-refresh.
     public func syncBankOnOpenIfDue() async {
         guard !isSyncing else { return }
         let key = "plaid.openSyncAt.\(householdId.uuidString)"
         let last = UserDefaults.standard.double(forKey: key)
-        if last > 0, Date().timeIntervalSince1970 - last < 900 { return }
+        if last > 0, Date().timeIntervalSince1970 - last < 300 {
+            await refreshIfStale()
+            return
+        }
         isSyncing = true
         defer { isSyncing = false }
+        // Bank + email in parallel (Dec 14, 2026): the two edge
+        // calls are independent, and running them in series
+        // doubled the wait for whichever landed second.
+        let emailTask = Task {
+            _ = try? await client.functions.gmailPoll(householdId: householdId)
+        }
         do {
             _ = try await client.functions.plaidSyncAllowingPartialFailure(householdId: householdId)
-            // Dec 3, 2026 — H-H8: the 15-min window starts only
-            // once a sync actually ran. The old code stamped the
-            // time BEFORE the sync, so a failed open-sync consumed
-            // the whole window and the next open skipped the retry
-            // for 15 minutes.
+            // Dec 3, 2026 — H-H8: the throttle window starts
+            // only once a sync actually ran. The old code stamped
+            // the time BEFORE the sync, so a failed open-sync
+            // consumed the whole window and the next open skipped
+            // the retry.
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
+            await emailTask.value
             await refresh()
         } catch {
+            await emailTask.value
             // Silent: the hourly cron is the backstop, and the
             // manual sync button surfaces errors. A failed
-            // background refresh must never toast on open.
+            // background refresh must never toast on open. The
+            // figures still refresh if stale — the email half
+            // (or the cron) may have landed rows.
+            await refreshIfStale()
         }
     }
 
@@ -1373,6 +1418,16 @@ public final class HomeViewModel: ObservableObject {
         guard !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }
+        // Email half starts NOW, in parallel with the bank half
+        // (perf, Dec 14, 2026): the two edge calls are
+        // independent, and the old series shape made the toast
+        // (and the refresh behind it) wait for Plaid, then
+        // Gmail, in turn. Best-effort as before — a throw just
+        // becomes the toast's email line below. If the bank
+        // half fails, the email check may still have imported
+        // alerts; they show on the next refresh, and the toast
+        // still names the bank failure.
+        async let emailPoll = client.functions.gmailPoll(householdId: householdId)
         // Bank half: the existing Plaid sync. A 403 here is the
         // pre-deploy server (auth relax not live yet) — plain
         // words, no reload, no technical text.
@@ -1394,12 +1449,12 @@ public final class HomeViewModel: ObservableObject {
             appState.showToast("Sync failed: the server did not answer.", kind: .error)
             return
         }
-        // Email half: best-effort Gmail poll alongside the bank
-        // sync. A throw here never fails the sync — the toast just
-        // says the email check didn't run.
+        // Email half: the parallel poll started above. A throw
+        // here never fails the sync — the toast just says the
+        // email check didn't run.
         let emailText: String?
         do {
-            let poll = try await client.functions.gmailPoll(householdId: householdId)
+            let poll = try await emailPoll
             let (text, isError) = EmailCheckMessage.text(
                 topLevelError: nil,
                 firstConnectionError: poll.firstError?.error,

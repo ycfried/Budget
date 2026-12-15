@@ -147,6 +147,21 @@ final class HomeLoadResilienceTests: XCTestCase {
             XCTFail("cached week missing")
         }
     }
+    /// Foreground freshness (Dec 14, 2026): refreshIfStale is
+    /// a no-op right after a completed load (a quick
+    /// app-switch bounce costs no requests) and refreshes
+    /// once the figures are older than the limit.
+    func testRefreshIfStaleSkipsFreshAndRefreshesOld() async {
+        let transport = HomeFailingTransport(error: .networkOffline)
+        let viewModel = makeViewModel(transport: transport)
+        await viewModel.refresh()
+        let afterLoad = transport.requestCount
+        XCTAssertGreaterThan(afterLoad, 0)
+        await viewModel.refreshIfStale()
+        XCTAssertEqual(transport.requestCount, afterLoad)
+        await viewModel.refreshIfStale(maxAge: 0)
+        XCTAssertGreaterThan(transport.requestCount, afterLoad)
+    }
 }
 
 /// Failing transport: every request throws the configured error.

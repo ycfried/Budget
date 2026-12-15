@@ -130,14 +130,18 @@ struct OnBudgetApp: App {
                     if newPhase == .active {
                         appState.reloadWidgetTimelinesIfSnapshotChanged()
                         WidgetBackgroundRefreshTask.schedule()
-                        // Plaid refresh on open (build 50, owner
-                        // Nov 20, 2026): foregrounding the app also
-                        // pulls fresh bank transactions — throttled
-                        // to once per 15 minutes, silent,
-                        // best-effort (see HomeViewModel
-                        // syncBankOnOpenIfDue). The hourly cron
-                        // stays as the backstop.
-                        Task { await appState.homeViewModel?.syncBankOnOpenIfDue() }
+                        // Freshness on foreground (build 50, owner
+                        // Nov 20, 2026; widened Dec 14, 2026):
+                        // foregrounding pulls fresh bank + email
+                        // data and refreshes the CURRENT tab —
+                        // Home through the open sync (throttled,
+                        // silent, best-effort; see HomeViewModel
+                        // syncBankOnOpenIfDue), Transactions and
+                        // Funds through their own guarded entry
+                        // points, so returning to the app never
+                        // shows pre-background figures on any tab.
+                        // The hourly cron stays as the backstop.
+                        appState.refreshCurrentTabOnForeground()
                     }
                 }
                 .onOpenURL { url in
