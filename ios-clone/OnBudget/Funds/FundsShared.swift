@@ -190,12 +190,17 @@ public struct FundsSmallPrimaryButton: View {
     public let label: String
     public let systemImage: String?
     public let isBusy: Bool
+    /// Minimum button height (e.g. 48pt beside a 48pt field);
+    /// nil sizes the button to its content. The fill stretches
+    /// to the height, not just the tap frame.
+    public let minHeight: CGFloat?
     public let action: () -> Void
 
-    public init(_ label: String, systemImage: String? = nil, isBusy: Bool = false, action: @escaping () -> Void) {
+    public init(_ label: String, systemImage: String? = nil, isBusy: Bool = false, minHeight: CGFloat? = nil, action: @escaping () -> Void) {
         self.label = label
         self.systemImage = systemImage
         self.isBusy = isBusy
+        self.minHeight = minHeight
         self.action = action
     }
 
@@ -206,6 +211,7 @@ public struct FundsSmallPrimaryButton: View {
                     .font(.system(size: 14, weight: .semibold))
                     .padding(.vertical, 8)
                     .padding(.horizontal, 12)
+                    .frame(minHeight: minHeight)
                     .background(DesignTokens.primaryFill)
                     .foregroundStyle(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -214,6 +220,7 @@ public struct FundsSmallPrimaryButton: View {
                     .font(.system(size: 14, weight: .semibold))
                     .padding(.vertical, 8)
                     .padding(.horizontal, 12)
+                    .frame(minHeight: minHeight)
                     .background(DesignTokens.primaryFill)
                     .foregroundStyle(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 8))

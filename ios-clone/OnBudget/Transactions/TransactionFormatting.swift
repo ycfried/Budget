@@ -190,7 +190,8 @@ public enum TransactionFormatting {
     //   marks the row at a glance. A trashed / transfer / payment
     //   row stays grey even when tagged, and a fund-tagged refund
     //   keeps its money-in blue — gold is charges only.
-    // - Zero is "$0.00" in ink for every kind.
+    // - Zero is "$0.00" in ink for every kind (excluded grey
+    //   when trashed — A6, audit Dec 14, 2026).
     // This RETIRES the Nov 12 money-in green (`DesignTokens.success`)
     // and the Nov 15 transfer muted red (`DesignTokens.heroOverBudget`,
     // #991b1b) for transaction amounts: green and red never colour a
@@ -215,6 +216,14 @@ public enum TransactionFormatting {
     /// screen uses (Home Recent, Transactions list + detail,
     /// Trash, Review, action sheets, toasts that quote a row).
     public static func amountDisplay(for transaction: Transaction) -> (text: String, color: Color) {
+        // A6 (audit, Dec 14, 2026): trash before zero — a $0
+        // excluded row reads in the Excluded grey, not ink.
+        if transaction.isInTrash {
+            let text = transaction.kind == .transfer && transaction.amountCents != 0
+                ? (transaction.amountCents < 0 ? "+" : "-") + formatCents(abs(transaction.amountCents))
+                : formatCents(transaction.amountCents)
+            return (text, DesignTokens.muted)
+        }
         if transaction.amountCents == 0 { return (formatCents(0), DesignTokens.ink) }
         // Excluded (owner, Nov 17, 2026 — build 42): transfers,
         // payments, and trashed rows never affect the week math, so
@@ -224,7 +233,7 @@ public enum TransactionFormatting {
         // flipped — money in (stored negative) reads "+$X", money
         // out (stored positive) reads "-$X". Payments and trashed
         // rows keep their stored sign.
-        if transaction.isInTrash || transaction.kind == .transfer || transaction.kind == .payment {
+        if transaction.kind == .transfer || transaction.kind == .payment {
             let text: String
             if transaction.kind == .transfer {
                 text = (transaction.amountCents < 0 ? "+" : "-") + formatCents(abs(transaction.amountCents))
@@ -1085,10 +1094,14 @@ public struct TransactionFilters: Equatable {
             // 'zelle') matches the filter; a nil marker falls
             // back to the name match exactly as before.
             let isP2PRow = TransactionIconLookup.isP2P(merchant: tx.merchant, marker: tx.p2pMethod)
-            if p2pOnly {
-                guard isP2PRow else { return false }
-            } else if status == .excluded {
+            if status == .excluded {
+                // A1 (audit, Dec 14, 2026): the Excluded status
+                // requires trash regardless of the P2P toggle —
+                // Excluded + P2P used to leak live P2P rows in.
                 guard tx.isInTrash else { return false }
+                if p2pOnly { guard isP2PRow else { return false } }
+            } else if p2pOnly {
+                guard isP2PRow else { return false }
             } else if status == .all {
                 // Dec 9, 2026 (owner): excluded rows still show
                 // under All — no trash guard here. The row marks

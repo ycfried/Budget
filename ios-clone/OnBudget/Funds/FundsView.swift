@@ -4038,12 +4038,28 @@ struct CalculatorBreakdown: Equatable {
     }
 
     /// The charity amount as a percent of income, for the
-    /// breakdown label ("Tzedaka (10%)"). Nil with no income.
+    /// breakdown line's tap explanation (B1, audit Dec 14,
+    /// 2026 — the face label is the charity name only, no
+    /// "(10%)"). Nil with no income.
     var charityPercentText: String? {
         guard monthlyIncomeCents > 0 else { return nil }
         let pct = Double(charityCents) / Double(monthlyIncomeCents) * 100.0
         if pct == pct.rounded() { return "\(Int(pct))%" }
         return String(format: "%.1f%%", pct)
+    }
+
+    /// The charity breakdown line (B1, audit Dec 14, 2026):
+    /// the face label is the charity name only; the percent
+    /// lives in the tap explanation (and the editor).
+    func charityBreakdownDetail(name: String) -> CalculatorBreakdownDetail {
+        CalculatorBreakdownDetail(
+            label: name,
+            weeklyCents: -charityWeeklyCents,
+            monthlyCents: -charityCents,
+            explanation: charityPercentText.map {
+                "Expected \(name) — \($0) of income each month, split into weeks."
+            } ?? "Expected \(name) each month, split into weeks."
+        )
     }
 
     /// Monthly -> weekly (x12/52), the Calculator's one
@@ -4342,12 +4358,15 @@ enum CalculatorEditor: String, Identifiable {
 }
 
 /// Answer/Needed twin-card layout (owner, Dec 14, 2026):
-/// side by side same row where both fit one-line (iPad and
-/// wide landscape), stacked equal full-width on narrow
-/// iPhone portrait.
+/// side by side same row where both fit one-line, stacked
+/// equal full-width otherwise. B5 (audit, Dec 14, 2026):
+/// keyed on the ACTUAL content width only — no screen-width
+/// or regular-size-class override, which put the cards side
+/// by side in narrow split views / sheets where they did
+/// not fit one-line.
 enum CalculatorTwinCardsLayout {
-    static func usesSideBySide(width: CGFloat, isRegularWidth: Bool) -> Bool {
-        isRegularWidth || width >= 560
+    static func usesSideBySide(contentWidth: CGFloat) -> Bool {
+        contentWidth >= 560
     }
 }
 
@@ -4526,6 +4545,11 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// one thing in its own sheet.
     @State private var calculatorEditor: CalculatorEditor?
     @State private var breakdownDetail: CalculatorBreakdownDetail?
+    /// The Calculator content's actual laid-out width (B5,
+    /// audit Dec 14, 2026), measured with GeometryReader via
+    /// onGeometryChange — the twin cards and their skeleton
+    /// key side-by-side vs stacked on this, never the screen.
+    @State private var contentWidth: CGFloat = 0
     /// True once the stored inputs have loaded — saves are
     /// suppressed until then, so loading never overwrites the
     /// stored values with the empty defaults.
@@ -4901,6 +4925,9 @@ public struct WeeklyBudgetCalculatorContent: View {
             }
         }
         .accessibilityIdentifier("funds.weeklyBudgetCalculator")
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+            contentWidth = width
+        }
         .onAppear {
             load()
             Task { await viewModel.ensureCalculatorDataLoaded() }
@@ -4933,10 +4960,7 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// one-line, stacked equal full-width otherwise.
     @ViewBuilder
     private var twinCardsRow: some View {
-        if CalculatorTwinCardsLayout.usesSideBySide(
-            width: UIScreen.main.bounds.width,
-            isRegularWidth: horizontalSizeClass == .regular
-        ) {
+        if CalculatorTwinCardsLayout.usesSideBySide(contentWidth: contentWidth) {
             HStack(alignment: .top, spacing: 16) {
                 answerCard
                     .tourAnchor(.calcSuggestion, tour: tour)
@@ -5045,12 +5069,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                     monthlyCents: breakdown.monthlyIncomeCents,
                     explanation: "Your expected income each month, split into weeks."
                 ))
-                breakdownRow(CalculatorBreakdownDetail(
-                    label: breakdown.charityPercentText.map { "\(charityName) (\($0))" } ?? charityName,
-                    weeklyCents: -breakdown.charityWeeklyCents,
-                    monthlyCents: -breakdown.charityCents,
-                    explanation: "Expected \(charityName) each month, split into weeks."
-                ))
+                breakdownRow(breakdown.charityBreakdownDetail(name: charityName))
                 breakdownRow(CalculatorBreakdownDetail(
                     label: "Recurring bills",
                     weeklyCents: -breakdown.chargesWeeklyCents,
@@ -5351,9 +5370,9 @@ public struct WeeklyBudgetCalculatorContent: View {
     private func editorSection(_ editor: CalculatorEditor) -> some View {
         switch editor {
         case .income:
-            incomeSection
+            incomeSection(showHeader: false)
         case .expenses:
-            chargesSection
+            chargesSection(showHeader: false)
         case .charity:
             charitySection(showHeader: false)
         case .household:
@@ -5392,24 +5411,46 @@ public struct WeeklyBudgetCalculatorContent: View {
         .accessibilityLabel(label)
     }
 
+    private var answerSkeletonCard: some View {
+        SettingsCard(title: nil) {
+            VStack(alignment: .leading, spacing: 12) {
+                skeletonBar(0.35, height: 18)
+                skeletonBar(0.65, height: 44)
+                skeletonBar(0.5, height: 18)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private var neededSkeletonCard: some View {
+        SettingsCard(title: nil) {
+            VStack(alignment: .leading, spacing: 12) {
+                skeletonBar(0.4, height: 18)
+                skeletonBar(0.45, height: 36)
+                skeletonBar(0.7, height: 18)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
     /// The redesign skeleton: the same cards in the same
     /// order, thick bars spanning realistic fractions of the
     /// card, shimmering — never small thin stubs.
     private var redesignSkeleton: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SettingsCard(title: nil) {
-                VStack(alignment: .leading, spacing: 12) {
-                    skeletonBar(0.35, height: 18)
-                    skeletonBar(0.65, height: 44)
-                    skeletonBar(0.5, height: 18)
+            // Mirror the twin cards (audit, Dec 14, 2026):
+            // side by side at the same actual content width
+            // the loaded cards use, stacked below it — the
+            // skeleton never jumps shape when data lands.
+            if CalculatorTwinCardsLayout.usesSideBySide(contentWidth: contentWidth) {
+                HStack(alignment: .top, spacing: 16) {
+                    answerSkeletonCard
+                    neededSkeletonCard
                 }
-            }
-            SettingsCard(title: nil) {
-                VStack(alignment: .leading, spacing: 12) {
-                    skeletonBar(0.4, height: 18)
-                    skeletonBar(0.45, height: 36)
-                    skeletonBar(0.7, height: 18)
-                }
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                answerSkeletonCard
+                neededSkeletonCard
             }
             SettingsCard(title: nil) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -5438,7 +5479,7 @@ public struct WeeklyBudgetCalculatorContent: View {
         .frame(height: height)
     }
 
-    private var incomeSection: some View {
+    private func incomeSection(showHeader: Bool = true) -> some View {
         itemSection(
             title: "Expected Income",
             items: incomeItems,
@@ -5451,7 +5492,8 @@ public struct WeeklyBudgetCalculatorContent: View {
             onAdd: addIncomeItem,
             onRemove: removeIncomeItem,
             infoMessage: "Add each person's monthly income here. It's shared with your household.",
-            showInfo: $showIncomeInfo
+            showInfo: $showIncomeInfo,
+            showHeader: showHeader
         )
     }
 
@@ -5477,18 +5519,33 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// opens the editor for the new expense. The new expense is
     /// the SAME row the Recurring Expenses list and the
     /// Calculator read — never a second, disconnected store.
-    private var chargesSection: some View {
+    private func chargesSection(showHeader: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             // Build 68 (item 14): the "From your tagged
             // expenses…" line lives behind this ⓘ now, not
             // inline under the rows. ⓘ before the words
             // (owner, Dec 14, 2026).
-            InfoFirstLabel(glyphSize: 17,
-                           action: { showChargesInfo = true },
-                           accessibilityLabel: "About recurring expenses") {
-                Text("Recurring Expenses")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(DesignTokens.ink)
+            // B2 (audit, Dec 14, 2026): in the editor the sheet
+            // title already says Recurring Expenses — no second
+            // header; the info access stays as a muted line.
+            if showHeader {
+                InfoFirstLabel(glyphSize: 17,
+                               action: { showChargesInfo = true },
+                               accessibilityLabel: "About recurring expenses") {
+                    Text("Recurring Expenses")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                }
+            } else {
+                InfoFirstLabel(glyphSize: 17,
+                               action: { showChargesInfo = true },
+                               accessibilityLabel: "About recurring expenses") {
+                    Text("Your tagged recurring bills.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
             // Owner, Dec 2, 2026 — FIX 6: one-time expenses don't
             // show here — this is the Recurring Expenses card. They
@@ -5767,7 +5824,8 @@ public struct WeeklyBudgetCalculatorContent: View {
         onAdd: @escaping () -> Void,
         onRemove: @escaping (CalculatorItem) -> Void,
         infoMessage: String? = nil,
-        showInfo: Binding<Bool> = .constant(false)
+        showInfo: Binding<Bool> = .constant(false),
+        showHeader: Bool = true
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             // Owner, Nov 26, 2026: the ⓘ beside the header —
@@ -5775,7 +5833,23 @@ public struct WeeklyBudgetCalculatorContent: View {
             // when the caller passes an info message. ⓘ before
             // the words (owner, Dec 14, 2026); without an info
             // message the header is the bare title, unchanged.
-            if infoMessage != nil {
+            if !showHeader {
+                // B2 (audit, Dec 14, 2026): in the editor the
+                // sheet title already names the section — no
+                // duplicate header; the info access stays as a
+                // muted line (info icon before the words).
+                if let infoMessage {
+                    InfoFirstLabel(glyphSize: 17,
+                                   action: { showInfo.wrappedValue = true },
+                                   accessibilityLabel: "About \(title.lowercased())") {
+                        Text(infoMessage)
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                }
+            } else if infoMessage != nil {
                 InfoFirstLabel(glyphSize: 17,
                                action: { showInfo.wrappedValue = true },
                                accessibilityLabel: "About \(title.lowercased())") {
@@ -5856,7 +5930,10 @@ public struct WeeklyBudgetCalculatorContent: View {
                         }
                     }
                     .pickerStyle(.menu)
-                    FundsSmallPrimaryButton("Add") { onAdd() }
+                    // B6 (audit, Dec 14, 2026): field, picker,
+                    // and button all 48pt tall on this row.
+                    .frame(minHeight: 48)
+                    FundsSmallPrimaryButton("Add", minHeight: 48) { onAdd() }
                 }
                 if let error {
                     FundsErrorBox(error)
@@ -6306,7 +6383,18 @@ public struct WeeklyBudgetCalculatorContent: View {
                         .foregroundStyle(DesignTokens.ink)
                 }
             } else {
-                FundsMuted("Some money is kept back for surprises.")
+                // B3 (audit, Dec 14, 2026): the editor has no
+                // header, but the info icon stays reachable —
+                // before the muted line, like every label.
+                InfoFirstLabel(glyphSize: 17,
+                               action: { showLifestyleInfo = true },
+                               accessibilityLabel: "About spending style") {
+                    Text("Some money is kept back for surprises.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
             // Dec 9, 2026 (owner — "It should reflect what kind
             // of spender you are"): the stops are spender types
@@ -6411,8 +6499,12 @@ public struct WeeklyBudgetCalculatorContent: View {
 
     private var householdSizeSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Stepper("Household Size: \(householdSize)", value: $householdSize, in: 1...20)
+            // B4 (audit, Dec 14, 2026): the editor title
+            // already says Household Size — the stepper reads
+            // the count only ("3 people"), never the title again.
+            Stepper("\(householdSize) \(householdSize == 1 ? "person" : "people")", value: $householdSize, in: 1...20)
                 .font(.system(size: 17, weight: .bold))
+                .accessibilityLabel("Household size, \(householdSize) \(householdSize == 1 ? "person" : "people")")
             // Build 67 (owner, Nov 23, 2026 — "so many words"):
             // the "Shown per person…" line is gone — the
             // per-person figure sits right above in the suggestion.

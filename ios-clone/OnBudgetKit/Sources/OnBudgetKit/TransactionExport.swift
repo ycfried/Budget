@@ -252,7 +252,13 @@ public enum TransactionExport {
     /// kind reads Title-Cased from its raw value ("fund_charge"
     /// would read "Fund Charge" the same way).
     public static func kindName(for transaction: Transaction) -> String {
-        kindName(forKind: transaction.kind)
+        // A4 (audit, Dec 14, 2026): an excluded row says so in
+        // the Kind column of every export format — in Excel it
+        // also renders in the Excluded grey (see xlsx styles) —
+        // so it can never read as a live charge in the file.
+        transaction.isInTrash
+            ? "\(kindName(forKind: transaction.kind)) (Excluded)"
+            : kindName(forKind: transaction.kind)
     }
 
     /// The same human-readable name from the kind alone (the
@@ -449,12 +455,14 @@ public enum TransactionExport {
 
     /// Styles: 1 = header (bold white on brand blue #0288dd),
     /// 2 = date, 3 = currency, 4 = total label (bold),
-    /// 5 = total currency (bold). Currency shows the sign the
+    /// 5 = total currency (bold), 6 = excluded text (grey
+    /// #6b7280), 7 = excluded date, 8 = excluded currency
+    /// (grey, no red negatives). Currency shows the sign the
     /// list shows — money in positive, money out negative where
     /// the display rule signs it — with red negatives.
     private static let xlsxStylesXML = """
     <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-    <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/><numFmt numFmtId="165" formatCode="$#,##0.00;[Red]-$#,##0.00"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0288DD"/><bgColor rgb="FF0288DD"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="165" fontId="2" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>
+    <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="3"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/><numFmt numFmtId="165" formatCode="$#,##0.00;[Red]-$#,##0.00"/><numFmt numFmtId="166" formatCode="$#,##0.00;-$#,##0.00"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><sz val="11"/><color rgb="FF6B7280"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0288DD"/><bgColor rgb="FF0288DD"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="9"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="165" fontId="2" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="3" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/><xf numFmtId="166" fontId="3" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>
     """
 
     private static func xlsxSheetXML(headers: [String], rows: [[String]], transactions: [Transaction]) -> String {
@@ -462,7 +470,7 @@ public enum TransactionExport {
         // column (clamped), so nothing clips the way the CSV
         // did in Drive. Amounts get room for "$1,000.00".
         let minimums = [12, 18, 14, 10, 10, 10, 10]
-        let maximums = [12, 44, 16, 16, 12, 22, 10]
+        let maximums = [12, 44, 16, 24, 12, 22, 10]
         var widths = headers.indices.map { max(minimums[$0], headers[$0].count + 2) }
         for row in rows {
             for index in headers.indices where index != 2 {
@@ -485,19 +493,22 @@ public enum TransactionExport {
         sheetRows.append("<row r=\"1\">\(headerCells)</row>")
         for (offset, row) in rows.enumerated() {
             let rowNumber = offset + 2
+            // A4 (audit, Dec 14, 2026): an excluded row renders
+            // whole in the Excluded grey, like the list.
+            let excluded = transactions.indices.contains(offset) && transactions[offset].isInTrash
             var cells: [String] = []
             // Date: a real Excel date (serial), not text, so the
             // sheet can sort and filter by it.
             if let serial = excelDateSerial(row[0]) {
-                cells.append("<c r=\"A\(rowNumber)\" s=\"2\"><v>\(serial)</v></c>")
+                cells.append("<c r=\"A\(rowNumber)\" s=\"\(excluded ? 7 : 2)\"><v>\(serial)</v></c>")
             } else {
-                cells.append(textCell("A\(rowNumber)", row[0]))
+                cells.append(textCell("A\(rowNumber)", row[0], style: excluded ? 6 : nil))
             }
-            cells.append(textCell("B\(rowNumber)", row[1]))
+            cells.append(textCell("B\(rowNumber)", row[1], style: excluded ? 6 : nil))
             // Amount: a numeric currency cell, never text.
-            cells.append("<c r=\"C\(rowNumber)\" s=\"3\"><v>\(row[2])</v></c>")
+            cells.append("<c r=\"C\(rowNumber)\" s=\"\(excluded ? 8 : 3)\"><v>\(row[2])</v></c>")
             for index in 3..<headers.count {
-                cells.append(textCell("\(letters[index])\(rowNumber)", row[index]))
+                cells.append(textCell("\(letters[index])\(rowNumber)", row[index], style: excluded ? 6 : nil))
             }
             sheetRows.append("<row r=\"\(rowNumber)\">\(cells.joined())</row>")
         }

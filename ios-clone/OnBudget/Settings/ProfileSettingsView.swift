@@ -221,8 +221,11 @@ final class ProfileSettingsViewModel: ObservableObject {
     /// with the new email; the sign-in email does NOT change until
     /// the new address is confirmed). The pending note under the
     /// field then says so until the user confirms from their inbox.
-    func confirmSaveEmail() async {
-        guard let trimmed = emailConfirm else { return }
+    func confirmSaveEmail(_ address: String? = nil) async {
+        // The dialog captures the address synchronously on tap
+        // (B8): dismissal clears `emailConfirm`, so reading it
+        // here after an await could lose the confirmed address.
+        guard let trimmed = address ?? emailConfirm else { return }
         guard !isSavingEmail else { return }
         saveError = nil
         isSavingEmail = true
@@ -383,6 +386,20 @@ struct ProfileSettingsView: View {
         .opacity(isDisabled ? 0.6 : 1)
     }
 
+    /// The pending email-change confirmation as an
+    /// Identifiable item for `appConfirmDialog(item:)` (B8).
+    private struct EmailConfirmation: Identifiable {
+        let address: String
+        var id: String { address }
+    }
+
+    private var emailConfirmationBinding: Binding<EmailConfirmation?> {
+        Binding(
+            get: { viewModel.emailConfirm.map { EmailConfirmation(address: $0) } },
+            set: { if $0 == nil { viewModel.emailConfirm = nil } }
+        )
+    }
+
     var body: some View {
         SettingsCard(title: hideCardTitle ? nil : "Profile") {
             // Persistent save failure (audit CF-1): unlike the
@@ -494,12 +511,10 @@ struct ProfileSettingsView: View {
             // tests. Toggling on evaluates Face ID once, then stores
             // the session behind biometrics; toggling off deletes it.
             if viewModel.faceIDAvailable {
+                // B7 (audit, Dec 14, 2026): info icon BEFORE
+                // the label, like every other label + info
+                // pairing — it used to trail the toggle.
                 HStack(spacing: 6) {
-                    Toggle(viewModel.faceIDLabel, isOn: $viewModel.faceIDEnabled)
-                        .accessibilityIdentifier("settings.faceIDToggle")
-                        .onChange(of: viewModel.faceIDEnabled) { _, newValue in
-                            Task { await viewModel.setFaceID(newValue) }
-                        }
                     Button { showingFaceIDInfo = true } label: {
                         Image(systemName: "info.circle")
                             .font(.system(size: 16, weight: .semibold))
@@ -511,6 +526,19 @@ struct ProfileSettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("About \(viewModel.faceIDLabel)")
+                    Text(viewModel.faceIDLabel)
+                        .font(.system(size: 17))
+                        .foregroundStyle(DesignTokens.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: $viewModel.faceIDEnabled)
+                        .labelsHidden()
+                        .accessibilityLabel(viewModel.faceIDLabel)
+                        .accessibilityIdentifier("settings.faceIDToggle")
+                        .onChange(of: viewModel.faceIDEnabled) { _, newValue in
+                            Task { await viewModel.setFaceID(newValue) }
+                        }
                 }
                 .alert(viewModel.faceIDLabel, isPresented: $showingFaceIDInfo) {
                     Button("OK") {}
@@ -569,22 +597,22 @@ struct ProfileSettingsView: View {
         // "Send Confirmation" sends the Supabase confirmation to
         // that address; Cancel sends nothing. The sign-in email
         // stays as it is until the new address is confirmed.
-        .alert(
-            "Change Your Email?",
-            isPresented: Binding(
-                get: { viewModel.emailConfirm != nil },
-                set: { if !$0 { viewModel.emailConfirm = nil } }
-            ),
-            presenting: viewModel.emailConfirm
-        ) { _ in
-            Button("Send Confirmation") {
-                Task { await viewModel.confirmSaveEmail() }
-            }
-            Button("Cancel", role: .cancel) {
-                viewModel.emailConfirm = nil
-            }
-        } message: { address in
-            Text("We'll send a confirmation to \(address). Your sign-in email stays as it is until you confirm it.")
+        // B8 (audit, Dec 14, 2026): the app dialog, not a
+        // system alert — Send Confirmation solid blue, Cancel
+        // grey tertiary, two different colours, one line each.
+        // Item-driven, so the address is captured in the item
+        // and dismissal clearing `emailConfirm` can neither
+        // blank the message nor lose the confirmed address.
+        .appConfirmDialog(item: emailConfirmationBinding) { confirmation in
+            AppConfirmDialog.Config(
+                title: "Change Your Email?",
+                message: "We'll send a confirmation to \(confirmation.address). Your sign-in email stays as it is until you confirm it.",
+                primaryTitle: "Send Confirmation",
+                secondaryTitle: "Cancel",
+                onPrimary: {
+                    Task { await viewModel.confirmSaveEmail(confirmation.address) }
+                }
+            )
         }
         .toolbar {
             // Keyboard Done (owner, Nov 13, 2026): no other way

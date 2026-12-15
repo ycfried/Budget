@@ -161,6 +161,30 @@ final class ExcludedRowsInListTests: XCTestCase {
         XCTAssertEqual(Set(rows.map(\.id)), [trashedP2P.id, liveP2P.id])
     }
 
+    func testExcludedPlusP2PShowsOnlyExcludedP2P() throws {
+        // A1 (audit, Dec 14, 2026): Excluded status + P2P
+        // toggle — only excluded P2P rows show; the live P2P
+        // row and the excluded non-P2P charge stay out.
+        let trashedP2P = try txn(merchant: "CHAYA GREENBERG", amount: 1800, kind: "payment", state: "excluded", excluded: true, p2pMethod: "zelle")
+        let trashedCharge = try txn(merchant: "OLD GROCER", amount: 10000, state: "excluded", excluded: true)
+        let liveP2P = try txn(merchant: "ELLA SELLEI", amount: 2000, kind: "payment", p2pMethod: "zelle")
+        var filters = TransactionFilters()
+        filters.status = .excluded
+        filters.p2pOnly = true
+        let rows = filters.apply(to: [trashedP2P, trashedCharge, liveP2P])
+        XCTAssertEqual(rows.map(\.id), [trashedP2P.id])
+    }
+
+    func testZeroExcludedAmountReadsGreyNotInk() throws {
+        // A6 (audit, Dec 14, 2026): a $0 excluded row is
+        // Excluded grey; a $0 live row stays ink.
+        let trashedZero = try txn(merchant: "OLD GROCER", amount: 0, state: "excluded", excluded: true)
+        XCTAssertEqual(TransactionFormatting.amountDisplay(for: trashedZero).text, "$0.00")
+        XCTAssertEqual(hex(of: TransactionFormatting.amountDisplay(for: trashedZero).color), "#6b7280")
+        let liveZero = try txn(merchant: "SION'S BAKERY", amount: 0)
+        XCTAssertEqual(hex(of: TransactionFormatting.amountDisplay(for: liveZero).color), "#0f172a")
+    }
+
     func testSearchFindsExcludedRowUnderAll() throws {
         // The relaxed guard composes with search: a trashed row
         // is findable by name under All, like any live row.
@@ -250,6 +274,17 @@ final class ExcludedRowsInListTests: XCTestCase {
         // Marked exactly as on Transactions: Excluded + grey.
         XCTAssertEqual(TransactionFormatting.stateWord(for: excluded), "Excluded")
         XCTAssertEqual(hex(of: TransactionFormatting.amountDisplay(for: excluded).color), "#6b7280")
+    }
+
+    func testHomeRecentDedupesByHashLikeTransactions() throws {
+        // A5 (audit, Dec 14, 2026): two rows with one
+        // dedupe_hash (same fixture merchant + amount) show
+        // once on Home, exactly as on Transactions.
+        let first = try txn(merchant: "AMAZON", amount: 953)
+        let duplicate = try txn(merchant: "AMAZON", amount: 953)
+        XCTAssertEqual(first.dedupeHash, duplicate.dedupeHash)
+        let rows = HomeViewModel.recentRows(from: [first, duplicate])
+        XCTAssertEqual(rows.count, 1)
     }
 
     func testHomeRecentKeepsLiveRowsUntouched() throws {

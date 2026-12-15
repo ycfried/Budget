@@ -17,11 +17,13 @@ final class TransactionExportTests: XCTestCase {
         suffix: String = "1005",
         source: TransactionSource = .plaid,
         state: TransactionState = .verified,
-        kind: TransactionKind = .charge
+        kind: TransactionKind = .charge,
+        excluded: Bool = false
     ) -> Transaction {
         Transaction(id: UUID(), householdId: UUID(), date: date, merchant: merchant,
                     amountCents: amount, cardSuffix: suffix, source: source, state: state,
-                    kind: kind, fundAllocationCents: 0, excluded: false, excludeReason: "",
+                    kind: kind, fundAllocationCents: 0, excluded: excluded,
+                    excludeReason: excluded ? "not spending" : "",
                     late: false, externalId: nil, dedupeHash: "h", originalPurchaseId: nil,
                     preExclusionState: nil, plaidPendingTransactionId: nil,
                     plaidTransactionId: nil, createdAt: "2026-11-11T00:00:00Z")
@@ -82,6 +84,22 @@ final class TransactionExportTests: XCTestCase {
         XCTAssertEqual(TransactionExport.kindName(for: txn(kind: .payment)), "Payment")
         XCTAssertEqual(TransactionExport.kindName(for: txn(kind: .cashback)), "Cashback")
         XCTAssertEqual(TransactionExport.kindName(for: txn(kind: .other("mystery_kind"))), "Mystery Kind")
+    }
+
+    /// A4 (audit, Dec 14, 2026): an excluded row's Kind says
+    /// "(Excluded)" in every format, so the file can never
+    /// read as a live charge.
+    func testExcludedKindNameSaysExcluded() {
+        XCTAssertEqual(
+            TransactionExport.kindName(for: txn(kind: .charge, excluded: true)),
+            "Charge (Excluded)")
+        XCTAssertEqual(
+            TransactionExport.kindName(for: txn(kind: .payment, state: .excluded)),
+            "Payment (Excluded)")
+        XCTAssertEqual(TransactionExport.kindName(for: txn(kind: .charge)), "Charge")
+        // The CSV carries it too.
+        let csv = TransactionExport.csvString(transactions: [txn(excluded: true)])
+        XCTAssertTrue(csv.contains("Charge (Excluded)"), csv)
     }
 
     func testSourceNamesAreHumanReadable() {
@@ -472,6 +490,25 @@ final class TransactionExportTests: XCTestCase {
         XCTAssertTrue(text.contains("<col min=\"2\" max=\"2\" width=\"18\""), text)
         // Total row: live SUM formula, $5,100 cached.
         XCTAssertTrue(text.contains("<f>SUM(C2:C7)</f><v>5100.00</v>"), text)
+    }
+
+    /// A4 (audit, Dec 14, 2026): in Excel an excluded row is
+    /// whole-row Excluded grey (styles 6/7/8, font #6b7280)
+    /// and its Kind reads "Charge (Excluded)"; the live row
+    /// keeps the plain styles.
+    func testExcelExcludedRowIsGreyAndLabeled() {
+        let rows = [
+            txn(date: "2026-12-14", merchant: "SION'S BAKERY", amount: 2988),
+            txn(date: "2026-12-09", merchant: "OLD GROCER", amount: 10000, excluded: true),
+        ]
+        let text = String(decoding: TransactionExport.xlsxData(transactions: rows), as: UTF8.self)
+        XCTAssertTrue(text.contains("Charge (Excluded)"), text)
+        XCTAssertTrue(text.contains("FF6B7280"), text)
+        // Live row (row 2) plain, excluded row (row 3) grey.
+        XCTAssertTrue(text.contains("<c r=\"C2\" s=\"3\">"), text)
+        XCTAssertTrue(text.contains("<c r=\"A3\" s=\"7\">"), text)
+        XCTAssertTrue(text.contains("<c r=\"C3\" s=\"8\">"), text)
+        XCTAssertTrue(text.contains("s=\"6\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Charge (Excluded)"), text)
     }
 
     /// The Word file is a real .docx: zip of OOXML parts whose

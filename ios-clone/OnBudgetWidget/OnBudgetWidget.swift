@@ -1451,7 +1451,10 @@ struct WidgetView: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                        .foregroundStyle(WidgetPalette.primary)
+                        // A2 (audit, Dec 14, 2026): negative
+                        // Tzedaka reads red, like every other
+                        // surface — not blue.
+                        .foregroundStyle(snapshot.charityRemainingCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.primary)
                 }
             }
         }
@@ -1567,7 +1570,9 @@ struct WidgetView: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                        .foregroundStyle(WidgetPalette.primary)
+                        // A2 (audit, Dec 14, 2026): negative
+                        // Tzedaka reads red, matching its ring.
+                        .foregroundStyle(snapshot.charityRemainingCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.primary)
                 }
                 Text("TZEDAKA")
                     .font(.system(size: 8, weight: .semibold))

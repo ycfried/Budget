@@ -292,8 +292,12 @@ public final class HomeViewModel: ObservableObject {
     /// The old `!isInTrash` filter hid every excluded row,
     /// because Exclude and Delete both land in Trash
     /// (`excluded == true`).
-    static func recentRows(from rows: [Transaction]) -> [Transaction] {
-        rows.filter { !$0.isAutoMergedShell }
+    // nonisolated: a pure filter + dedupe, callable from tests
+    // off the main actor (audit, Dec 14, 2026). A5: deduped by
+    // hash like Transactions, so one purchase never shows twice
+    // on Home either.
+    nonisolated static func recentRows(from rows: [Transaction]) -> [Transaction] {
+        TransactionDedupe.byHash(rows.filter { !$0.isAutoMergedShell })
     }
 
     public init(client: SupabaseClient, appState: AppViewModel, householdId: UUID) {
@@ -2951,7 +2955,7 @@ private struct HomeCardSkeletonBody: View {
     /// `givenCents` is the Tzedaka given-to-date figure (cumulative
     /// since Nov 1, 2026, from the charity summary) — the Home
     /// card's line 1 ("$X given so far"); nil for every other fund.
-    private func simpleCardData(for section: FundSectionID) -> (label: String, amountText: String, subText: String?, givenCents: Int?)? {
+    private func simpleCardData(for section: FundSectionID) -> (label: String, amountText: String, subText: String?, givenCents: Int?, isNegative: Bool)? {
         switch section {
         case .spending:
             guard case .loaded(let result) = viewModel.week else { return nil }
@@ -2963,7 +2967,8 @@ private struct HomeCardSkeletonBody: View {
                 label: "Available",
                 amountText: MoneyFormat.amountText(cents: result.availableCents, isMoneyIn: false),
                 subText: "\(MoneyFormat.string(cents: result.chargesCents)) spent · \(leftPercentText(result: result))",
-                givenCents: nil
+                givenCents: nil,
+                isNegative: result.availableCents < 0
             )
         case .charity:
             guard case .loaded(let summary) = viewModel.charity else { return nil }
@@ -2977,7 +2982,8 @@ private struct HomeCardSkeletonBody: View {
                 label: "Available",
                 amountText: MoneyFormat.signedString(cents: summary.remainingCents),
                 subText: rate > 0 ? "Set aside for you — \(rate)% of income" : "Set aside for you",
-                givenCents: summary.givenCents
+                givenCents: summary.givenCents,
+                isNegative: summary.remainingCents < 0
             )
         case .fund:
             guard case .loaded(let summary) = viewModel.fund else { return nil }
@@ -2986,7 +2992,8 @@ private struct HomeCardSkeletonBody: View {
                 label: "Available",
                 amountText: MoneyFormat.signedString(cents: summary.availableCents),
                 subText: pending > 0 ? "\(MoneyFormat.string(cents: pending)) pending" : nil,
-                givenCents: nil
+                givenCents: nil,
+                isNegative: summary.availableCents < 0
             )
         case .debt:
             guard case .loaded(let result) = viewModel.week else { return nil }
@@ -2994,7 +3001,8 @@ private struct HomeCardSkeletonBody: View {
                 label: "Still Owed",
                 amountText: MoneyFormat.signedString(cents: result.carriedDebtCents),
                 subText: nil,
-                givenCents: nil
+                givenCents: nil,
+                isNegative: result.carriedDebtCents < 0
             )
         }
     }
@@ -3119,7 +3127,7 @@ private struct HomeCardSkeletonBody: View {
                             amountText: data.amountText,
                             // Owner, Dec 14, 2026: negative Available
                             // turns red, like Spending over budget.
-                            amountColor: charityOverGiven() ? DesignTokens.heroOverBudget : theme.number,
+                            amountColor: data.isNegative ? DesignTokens.heroOverBudget : theme.number,
                             amountWeight: .semibold,
                             amountSize: amountSize,
                             amountAccessibilityIdentifier: "home.tzedakaAmount",
@@ -3170,7 +3178,7 @@ private struct HomeCardSkeletonBody: View {
                         Text(data.label)
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
-                        simpleAmountText(data.amountText, amountSize: amountSize, section: section, theme: theme)
+                        simpleAmountText(data.amountText, amountSize: amountSize, section: section, theme: theme, isNegative: data.isNegative)
                         if let subText = data.subText {
                             Text(subText)
                                 .font(.system(size: 14))
@@ -3360,10 +3368,13 @@ private struct HomeCardSkeletonBody: View {
     /// layouts, so it lives once here). Build 64 (C-1): semibold,
     /// not heavy; the colour is the fund's own (theme.number) —
     /// the B2 rule that the amount matches the name.
-    private func simpleAmountText(_ text: String, amountSize: CGFloat, section: FundSectionID, theme: StatCardTheme) -> some View {
+    private func simpleAmountText(_ text: String, amountSize: CGFloat, section: FundSectionID, theme: StatCardTheme, isNegative: Bool = false) -> some View {
         Text(text)
             .font(.system(size: amountSize, weight: .semibold))
-            .foregroundStyle(theme.number)
+            // A3 (audit, Dec 14, 2026): card-tier Spending (and
+            // any fund) negative reads red, like the hero —
+            // not the fund's own blue.
+            .foregroundStyle(isNegative ? DesignTokens.heroOverBudget : theme.number)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .accessibilityIdentifier(section == .charity ? "home.tzedakaAmount" : "home.simpleAmount.\(section.rawValue)")
@@ -3387,6 +3398,27 @@ private struct HomeCardSkeletonBody: View {
         case .debt:
             guard case .loaded(let result) = viewModel.week else { return nil }
             return MoneyFormat.signedString(cents: result.carriedDebtCents)
+        }
+    }
+
+    /// The quiet row's headline cents (A3, audit Dec 14, 2026):
+    /// the sign behind `quietAmountText`, so a negative amount
+    /// reads red in the row instead of muted grey. Nil while
+    /// loading, like the text.
+    private func quietAmountCents(for section: FundSectionID) -> Int? {
+        switch section {
+        case .spending:
+            guard case .loaded(let result) = viewModel.week else { return nil }
+            return result.availableCents
+        case .charity:
+            guard case .loaded(let summary) = viewModel.charity else { return nil }
+            return summary.remainingCents
+        case .fund:
+            guard case .loaded(let summary) = viewModel.fund else { return nil }
+            return summary.availableCents
+        case .debt:
+            guard case .loaded(let result) = viewModel.week else { return nil }
+            return result.carriedDebtCents
         }
     }
 
@@ -3622,7 +3654,9 @@ private struct HomeCardSkeletonBody: View {
                 } else if let amount {
                     Text(amount)
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(DesignTokens.muted)
+                        // A3 (audit, Dec 14, 2026): negative
+                        // reads red, not muted grey.
+                        .foregroundStyle((quietAmountCents(for: section) ?? 0) < 0 ? DesignTokens.heroOverBudget : DesignTokens.muted)
                 } else {
                     // Loading: only the amount is a skeleton — the
                     // icon + name above already show the fund.

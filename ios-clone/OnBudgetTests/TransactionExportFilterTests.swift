@@ -76,6 +76,17 @@ final class TransactionExportFilterTests: XCTestCase {
         XCTAssertEqual(Set(result.map(\.merchant)), Set(rows.map(\.merchant)))
     }
 
+    /// A5 (audit, Dec 14, 2026): the export's rowsForScope
+    /// wraps the draft filter in TransactionDedupe.byHash,
+    /// like Transactions — same-hash rows export once. (The
+    /// fixture gives every row hash "h", so the whole set
+    /// collapses to the one best row.)
+    func testExportRowsDedupeByHashLikeTransactions() throws {
+        let rows = try oneOfEachKind()
+        let exported = TransactionDedupe.byHash(TransactionFilters().apply(to: rows))
+        XCTAssertEqual(exported.count, 1)
+    }
+
     // MARK: - Kind
 
     func testKindFilterKeepsOnlyThatKind() throws {

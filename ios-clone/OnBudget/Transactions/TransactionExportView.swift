@@ -163,7 +163,10 @@ public struct TransactionExportView: View {
     /// "xfinity").
     private var rowsForScope: [Transaction] {
         guard let allRows else { return [] }
-        return draftFilters.apply(to: allRows, displayNames: viewModel.displayNameMap(for: allRows), fundNames: viewModel.fundNameMap(for: allRows))
+        // A5 (audit, Dec 14, 2026): deduped by hash like the
+        // Transactions list, so the preview, count, and file
+        // never show one purchase twice.
+        return TransactionDedupe.byHash(draftFilters.apply(to: allRows, displayNames: viewModel.displayNameMap(for: allRows), fundNames: viewModel.fundNameMap(for: allRows)))
     }
 
     /// The filter summary under "Filter By": the DRAFT's active
@@ -668,7 +671,12 @@ public struct TransactionExportView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
-                Text("\(TransactionFormatting.displayDay(transaction.date)) · \(transaction.cardSuffix)")
+                // A4 (audit, Dec 14, 2026): an excluded row says
+                // so in words on the preview subline, not colour
+                // alone — the file's Kind reads "(Excluded)" too.
+                Text(transaction.isInTrash
+                    ? "\(TransactionFormatting.displayDay(transaction.date)) · \(transaction.cardSuffix) · Excluded"
+                    : "\(TransactionFormatting.displayDay(transaction.date)) · \(transaction.cardSuffix)")
                     .font(.system(size: 13))
                     .foregroundStyle(DesignTokens.muted)
                     .lineLimit(1)

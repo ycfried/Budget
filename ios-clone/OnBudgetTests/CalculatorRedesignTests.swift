@@ -166,13 +166,36 @@ final class CalculatorRedesignTests: XCTestCase {
         }
     }
 
-    /// Build 164: answer + Needed same row on iPad/wide,
-    /// stacked on narrow iPhone portrait.
+    /// B5 (audit, Dec 14, 2026): side by side keyed on the
+    /// ACTUAL content width only (>= 560) — no screen or
+    /// regular-size-class override, so a narrow split view /
+    /// sheet stacks even on a wide screen.
     func testTwinCardsLayoutSeam() {
-        XCTAssertTrue(CalculatorTwinCardsLayout.usesSideBySide(width: 820, isRegularWidth: true))
-        XCTAssertTrue(CalculatorTwinCardsLayout.usesSideBySide(width: 844, isRegularWidth: false))
-        XCTAssertFalse(CalculatorTwinCardsLayout.usesSideBySide(width: 393, isRegularWidth: false))
-        XCTAssertFalse(CalculatorTwinCardsLayout.usesSideBySide(width: 430, isRegularWidth: false))
+        XCTAssertTrue(CalculatorTwinCardsLayout.usesSideBySide(contentWidth: 820))
+        XCTAssertTrue(CalculatorTwinCardsLayout.usesSideBySide(contentWidth: 560))
+        XCTAssertFalse(CalculatorTwinCardsLayout.usesSideBySide(contentWidth: 559))
+        XCTAssertFalse(CalculatorTwinCardsLayout.usesSideBySide(contentWidth: 393))
+        XCTAssertFalse(CalculatorTwinCardsLayout.usesSideBySide(contentWidth: 0))
+    }
+
+    /// B1 (audit, Dec 14, 2026): the breakdown face label is
+    /// the charity name only — no "(10%)"; the percent lives
+    /// in the tap explanation.
+    func testCharityBreakdownLabelIsNameOnlyPercentInExplanation() {
+        let detail = ownersBreakdown().charityBreakdownDetail(name: "Tzedaka")
+        XCTAssertEqual(detail.label, "Tzedaka")
+        XCTAssertTrue(detail.explanation.contains("10%"), detail.explanation)
+        XCTAssertEqual(detail.weeklyCents, -18_000)
+        XCTAssertEqual(detail.monthlyCents, -78_000)
+        // No income: still the name only, no percent anywhere.
+        let noIncome = CalculatorBreakdown.make(
+            monthlyIncomeCents: 0, charityCents: 0,
+            monthlyChargesCents: 0, holdbackPercent: 0,
+            setAsideWeeklyCents: 0, savingsPlanWeeklyCents: 0,
+            householdSize: 1
+        ).charityBreakdownDetail(name: "Tzedaka")
+        XCTAssertEqual(noIncome.label, "Tzedaka")
+        XCTAssertFalse(noIncome.explanation.contains("%"), noIncome.explanation)
     }
 
     /// Build 164: breakdown face weekly only, monthly in
