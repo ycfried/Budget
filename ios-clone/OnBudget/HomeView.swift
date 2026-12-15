@@ -2686,7 +2686,7 @@ private struct HomeCardSkeletonBody: View {
                     ? "\(FundSectionID.spending.displayName(customNames: appState.fundNames)), over allowance by \(MoneyFormat.string(cents: -result.availableCents)), show breakdown"
                     : "\(FundSectionID.spending.displayName(customNames: appState.fundNames)), \(MoneyFormat.string(cents: result.availableCents)) left this week, show breakdown",
                 donut: {
-                    spendingDonut(fraction: fraction, overBudget: overBudget, size: heroDonutSize, showLeftLabel: true)
+                    spendingDonut(fraction: fraction, overBudget: overBudget, size: heroDonutSize, showLeftLabel: true, poolCents: result.availableCents + result.chargesCents)
                 },
                 bottomLine1: {
                     // Dec 1, 2026: line 1 of the fixed two-line
@@ -2815,7 +2815,7 @@ private struct HomeCardSkeletonBody: View {
     /// thick coloured band. In the simpler Home the centre also
     /// carries "left" under the percentage, like the mockup's ring
     /// (59% over "left").
-    private func spendingDonut(fraction: Double, overBudget: Bool, size: CGFloat, showLeftLabel: Bool = false) -> some View {
+    private func spendingDonut(fraction: Double, overBudget: Bool, size: CGFloat, showLeftLabel: Bool = false, poolCents: Int? = nil) -> some View {
         let lineWidth: CGFloat = 5
         let percent = Int((fraction * 100).rounded())
         return ZStack {
@@ -2835,7 +2835,7 @@ private struct HomeCardSkeletonBody: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundStyle(overBudget ? DesignTokens.heroOverBudget : DesignTokens.ink)
                     Text("left")
                         .font(.system(size: size * 0.125))
                         .foregroundStyle(DesignTokens.muted)
@@ -2846,12 +2846,12 @@ private struct HomeCardSkeletonBody: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundStyle(overBudget ? DesignTokens.heroOverBudget : DesignTokens.ink)
             }
         }
         .frame(width: size, height: size)
         .accessibilityIdentifier("home.heroDonut")
-        .accessibilityLabel("\(percent) percent of the weekly allowance left")
+        .accessibilityLabel(poolCents.map { "\(percent) percent of \(MoneyFormat.string(cents: $0)) available left" } ?? "\(percent) percent of the weekly allowance left")
     }
 
     private func leftPercentText(result: WeekResult) -> String {
@@ -3044,13 +3044,15 @@ private struct HomeCardSkeletonBody: View {
                         HomeCardLoadedBody(
                             label: data.label,
                             amountText: data.amountText,
-                            amountColor: theme.number,
+                            // Owner, Dec 14, 2026: negative Available
+                            // turns red, like Spending over budget.
+                            amountColor: charityOverGiven() ? DesignTokens.heroOverBudget : theme.number,
                             amountWeight: .semibold,
                             amountSize: amountSize,
                             amountAccessibilityIdentifier: "home.tzedakaAmount",
                             amountAccessibilityLabel: data.amountText,
                             donut: {
-                                charityDonut(fraction: charityGivenFraction(), size: heroDonutSize)
+                                charityDonut(fraction: charityGivenFraction(), overGiven: charityOverGiven(), size: heroDonutSize)
                             },
                             bottomLine1: {
                                 if let givenCents = data.givenCents {
@@ -3227,14 +3229,19 @@ private struct HomeCardSkeletonBody: View {
     }
 
     /// The Tzedaka ring fraction (build 47, owner Nov 19, 2026):
-    /// Given / Committed, ALL TIME (cumulative since Nov 1,
+    /// Given / (Given + Available), ALL TIME (cumulative since Nov 1,
     /// 2026 — the card's figures are cumulative, so the ring is
     /// too). 0 while loading or when Committed is $0 (no income
     /// yet) — the ring shows empty, never a crash (the fraction
     /// clamps 0...1 and returns 0 for a zero denominator).
     private func charityGivenFraction() -> Double {
         guard case .loaded(let summary) = viewModel.charity else { return 0 }
-        return SpendingProgress.fraction(chargesCents: summary.givenCents, capacityCents: summary.committedCents)
+        return SpendingProgress.charityGivenFraction(givenCents: summary.givenCents, availableCents: summary.remainingCents)
+    }
+
+    private func charityOverGiven() -> Bool {
+        guard case .loaded(let summary) = viewModel.charity else { return false }
+        return summary.remainingCents < 0
     }
 
     /// Progress circle for the Tzedaka card (build 47, owner Nov
@@ -3245,16 +3252,16 @@ private struct HomeCardSkeletonBody: View {
     /// Spending's ring), the given percentage in the centre with
     /// "given" under it, like Spending's "used". Build 64 (P-6):
     /// the ring is THIN now — 5pt (was 12/14pt).
-    private func charityDonut(fraction: Double, size: CGFloat) -> some View {
+    private func charityDonut(fraction: Double, overGiven: Bool, size: CGFloat) -> some View {
         let lineWidth: CGFloat = 5
         let percent = Int((fraction * 100).rounded())
         return ZStack {
             Circle()
                 .stroke(DesignTokens.paleBlue, lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: fraction)
+                .trim(from: 0, to: min(1, fraction))
                 .stroke(
-                    DesignTokens.primary,
+                    overGiven ? DesignTokens.heroOverBudget : DesignTokens.primary,
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: fraction >= 1 ? .butt : .round)
                 )
                 .rotationEffect(.degrees(-90))
@@ -3264,7 +3271,7 @@ private struct HomeCardSkeletonBody: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundStyle(overGiven ? DesignTokens.heroOverBudget : DesignTokens.ink)
                 Text("given")
                     .font(.system(size: size * 0.125))
                     .foregroundStyle(DesignTokens.muted)

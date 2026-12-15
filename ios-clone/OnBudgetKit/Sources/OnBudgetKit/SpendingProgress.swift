@@ -32,6 +32,21 @@ public enum SpendingProgress {
     /// ignored returns, so it overstated "used"). Over budget
     /// (available < 0) reads 0 — nothing left. A zero allowance
     /// reads 0 (no allowance set yet).
+    /// Tzedaka share given (owner, Dec 14, 2026): given / (given +
+    /// available) — the two figures the Home card shows, so the ring
+    /// reconciles on sight. NOT given/committed: committed also
+    /// contains pending gifts and credits the card does not show,
+    /// which read as 91% given beside a negative Available.
+    /// Uncapped: over-given (available < 0) exceeds 1 and the label
+    /// shows e.g. 133% given; callers clamp only the drawn arc.
+    /// Nothing owed and nothing given reads 0; given with no net
+    /// obligation left reads 1 (never divide by zero / negative).
+    public static func charityGivenFraction(givenCents: Int, availableCents: Int) -> Double {
+        let owed = givenCents + availableCents
+        guard owed > 0 else { return givenCents > 0 ? 1 : 0 }
+        return max(0, Double(givenCents) / Double(owed))
+    }
+
     public static func remainingFraction(availableCents: Int, chargesCents: Int) -> Double {
         if availableCents < 0 { return 0 }
         let allowance = availableCents + chargesCents

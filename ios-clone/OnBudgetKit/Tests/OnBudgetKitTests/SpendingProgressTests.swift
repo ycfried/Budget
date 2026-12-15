@@ -36,6 +36,31 @@ final class SpendingProgressTests: XCTestCase {
         XCTAssertTrue(SpendingProgress.isOverBudget(chargesCents: 1000, capacityCents: 0))
     }
 
+    // Owner, Dec 14, 2026: Tzedaka Available -$435.27, given
+    // $1,763.40, ring read 91% — given/committed, where committed
+    // hides pending gifts. Given/(given+available) = 133%.
+    func testCharityGivenFractionOwnerOverGiven() {
+        let f = SpendingProgress.charityGivenFraction(givenCents: 176340, availableCents: -43527)
+        XCTAssertEqual(f, 176340.0 / 132813.0, accuracy: 0.001)
+        XCTAssertEqual(Int((f * 100).rounded()), 133)
+    }
+
+    func testCharityGivenFractionNormalAndZeroCases() {
+        XCTAssertEqual(SpendingProgress.charityGivenFraction(givenCents: 3000, availableCents: 7000), 0.3, accuracy: 0.001)
+        XCTAssertEqual(SpendingProgress.charityGivenFraction(givenCents: 0, availableCents: 0), 0)
+        XCTAssertEqual(SpendingProgress.charityGivenFraction(givenCents: 0, availableCents: 5000), 0)
+        XCTAssertEqual(SpendingProgress.charityGivenFraction(givenCents: 5000, availableCents: -5000), 1)
+        XCTAssertEqual(SpendingProgress.charityGivenFraction(givenCents: 5000, availableCents: 0), 1)
+    }
+
+    // Owner, Dec 14, 2026: $315.46 left, $9.54 spent, pool
+    // $325.00 (base $400 - set aside $75) — 97% left.
+    func testRemainingFractionOwnerPool() {
+        let f = SpendingProgress.remainingFraction(availableCents: 31546, chargesCents: 954)
+        XCTAssertEqual(Int((f * 100).rounded()), 97)
+        XCTAssertEqual(SpendingProgress.remainingFraction(availableCents: -100, chargesCents: 954), 0)
+    }
+
     func testNegativeCapacityIsOverBudgetFullRing() {
         // A negative capacity means the week started over budget
         // (debt ate the whole base): the ring is full, never a

@@ -177,7 +177,7 @@ final class WidgetSnapshotTests: XCTestCase {
         WidgetSnapshot(
             weekStart: "2026-11-08",
             availableCents: 37000,
-            charityRemainingCents: 66300,
+            charityRemainingCents: (committed ?? 0) - (given ?? 0),
             spentCents: 3000,
             charityGivenCents: given,
             charityCommittedCents: committed,
@@ -185,7 +185,7 @@ final class WidgetSnapshotTests: XCTestCase {
         )
     }
 
-    func testCharityGivenFractionIsGivenOverCommitted() {
+    func testCharityGivenFractionIsGivenOverGivenPlusAvailable() {
         XCTAssertEqual(charitySnapshot(given: 3000, committed: 10000).charityGivenFraction, 0.3)
     }
 
@@ -197,8 +197,13 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertNil(charitySnapshot(given: 0, committed: 0).charityGivenFraction)
     }
 
-    func testCharityGivenFractionClampsAtFull() {
-        XCTAssertEqual(charitySnapshot(given: 12000, committed: 10000).charityGivenFraction, 1.0)
+    func testCharityGivenFractionExceedsFullWhenOverGiven() {
+        // Owner, Dec 14, 2026: given $1,763.40, available
+        // -$435.27 — 133%, uncapped (arc clamps at draw time).
+        let snap = WidgetSnapshot(weekStart: "2026-12-13", availableCents: 31546,
+                                  charityRemainingCents: -43527, charityGivenCents: 176340,
+                                  charityCommittedCents: 193780, computedAt: Date())
+        XCTAssertEqual(snap.charityGivenFraction ?? 0, 176340.0 / 132813.0, accuracy: 0.001)
     }
 
     func testSnapshotWithoutCharityFieldsStillDecodes() throws {

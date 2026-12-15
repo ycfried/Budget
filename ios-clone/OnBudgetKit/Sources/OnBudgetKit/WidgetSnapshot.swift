@@ -140,17 +140,17 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         return min(1.0, max(0.0, Double(spent) / Double(allowance)))
     }
 
-    /// Share of the charity obligation fulfilled (build 35): given /
-    /// committed, clamped 0...1; nil when the snapshot carries no
-    /// charity figures (pre-build-35 snapshots) or when nothing is
-    /// committed yet. The widget shows an EMPTY track in that case
-    /// (build 53: the old `?? 0.25` faked a quarter fill when $0
-    /// was committed) — no fill is ever faked.
+    /// Share given (build 35; formula owner, Dec 14, 2026):
+    /// given / (given + available), uncapped so over-given exceeds
+    /// 1 — same math as the Home ring (SpendingProgress), so card
+    /// and widget reconcile with the figures beside them. Nil when
+    /// the snapshot carries no given figure (pre-build-35) or
+    /// nothing is owed or given. The widget shows an EMPTY track
+    /// then — no fill is ever faked. Callers clamp the drawn arc.
     public var charityGivenFraction: Double? {
-        guard let given = charityGivenCents,
-              let committed = charityCommittedCents,
-              committed > 0 else { return nil }
-        return min(1.0, max(0.0, Double(given) / Double(committed)))
+        guard let given = charityGivenCents else { return nil }
+        if given == 0 && charityRemainingCents <= 0 { return nil }
+        return SpendingProgress.charityGivenFraction(givenCents: given, availableCents: charityRemainingCents)
     }
 }
 

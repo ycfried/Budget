@@ -1048,13 +1048,13 @@ struct WidgetView: View {
             .widgetURL(transactionsURL)
             VStack(alignment: .leading, spacing: 2) {
                 figureLabel(snapshot.charityLeftLabel)
-                figure(cents: snapshot.charityRemainingCents, color: WidgetPalette.primary, size: 22)
+                figure(cents: snapshot.charityRemainingCents, color: snapshot.charityRemainingCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.primary, size: 22)
                 if isPlaceholder {
                     skeletonBar(height: 8)
                 } else {
                     progressBar(
                         fraction: snapshot.charityGivenFraction ?? 0,
-                        fill: WidgetPalette.primary,
+                        fill: snapshot.charityRemainingCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.primary,
                         track: WidgetPalette.paleBlue)
                 }
             }
@@ -1123,13 +1123,13 @@ struct WidgetView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 1) {
                     figureLabel(snapshot.charityLeftLabel)
-                    figure(cents: snapshot.charityRemainingCents, color: WidgetPalette.primary, size: 28)
+                    figure(cents: snapshot.charityRemainingCents, color: snapshot.charityRemainingCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.primary, size: 28)
                     if isPlaceholder {
                         skeletonBar(height: 8)
                     } else {
                         progressBar(
                             fraction: snapshot.charityGivenFraction ?? 0,
-                            fill: WidgetPalette.primary,
+                            fill: snapshot.charityRemainingCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.primary,
                             track: WidgetPalette.paleBlue)
                     }
                 }
@@ -1228,7 +1228,7 @@ struct WidgetView: View {
             Divider()
             VStack(alignment: .leading, spacing: 2) {
                 figureLabel(snapshot.charityLeftLabel)
-                figure(cents: snapshot.charityRemainingCents, color: WidgetPalette.primary, size: 36)
+                figure(cents: snapshot.charityRemainingCents, color: snapshot.charityRemainingCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.primary, size: 36)
                 if let given = snapshot.charityGivenCents, !isPlaceholder {
                     figureSubline("Given \(MoneyFormat.formatCents(given))")
                 }
@@ -1243,7 +1243,7 @@ struct WidgetView: View {
                     // length by construction.
                     progressBar(
                         fraction: snapshot.charityGivenFraction ?? 0,
-                        fill: WidgetPalette.primary,
+                        fill: snapshot.charityRemainingCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.primary,
                         track: WidgetPalette.paleBlue)
                 }
             }
@@ -1336,7 +1336,7 @@ struct WidgetView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 2) {
                     figureLabel(snapshot.charityLeftLabel)
-                    figure(cents: snapshot.charityRemainingCents, color: WidgetPalette.primary, size: 44)
+                    figure(cents: snapshot.charityRemainingCents, color: snapshot.charityRemainingCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.primary, size: 44)
                     if let given = snapshot.charityGivenCents, !isPlaceholder {
                         figureSubline("Given \(MoneyFormat.formatCents(given))")
                     }
@@ -1352,7 +1352,7 @@ struct WidgetView: View {
                         // construction.
                         progressBar(
                             fraction: snapshot.charityGivenFraction ?? 0,
-                            fill: WidgetPalette.primary,
+                            fill: snapshot.charityRemainingCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.primary,
                             track: WidgetPalette.paleBlue)
                     }
                 }
@@ -1551,9 +1551,9 @@ struct WidgetView: View {
                 .stroke(WidgetPalette.paleBlue, lineWidth: 4)
             if !isPlaceholder {
                 Circle()
-                    .trim(from: 0, to: fraction)
+                    .trim(from: 0, to: min(1, fraction))
                     .stroke(
-                        WidgetPalette.primary,
+                        snapshot.charityRemainingCents < 0 ? WidgetPalette.heroOverBudget : WidgetPalette.primary,
                         style: StrokeStyle(lineWidth: 4, lineCap: fraction >= 1 ? .butt : .round)
                     )
                     .rotationEffect(.degrees(-90))
