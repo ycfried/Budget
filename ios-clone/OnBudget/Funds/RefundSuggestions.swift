@@ -287,8 +287,20 @@ public enum RefundSuggestions {
             // The picker only appears when there is no same-merchant
             // exact match — including after every exact was dismissed.
             // A refund with an exact match has nothing to pick from.
-            let pickerCandidates = exact.isEmpty ? picker.sorted(by: newestFirst) : []
-            guard !candidates.isEmpty || !pickerCandidates.isEmpty else { continue }
+            var pickerCandidates = exact.isEmpty ? picker.sorted(by: newestFirst) : []
+            // Dec 15, 2026 ($148.28 Amazon): no exact match and no
+            // same-merchant purchase big enough meant NO group at
+            // all — the refund was silent in Review. Fall back to
+            // same-card purchases big enough to hold it (manual
+            // link), and always surface the refund so the user can
+            // at least choose where the money goes.
+            if candidates.isEmpty && pickerCandidates.isEmpty {
+                pickerCandidates = purchases.filter {
+                    $0.amountCents >= refundAbs && $0.cardSuffix == refund.cardSuffix
+                        && !$0.cardSuffix.isEmpty && $0.date <= refund.date && $0.date >= since
+                        && remainingRefundRoom(purchaseAmountCents: $0.amountCents, linkedTotalCents: linkedTotals[$0.id] ?? 0) >= refundAbs
+                }.sorted(by: newestFirst)
+            }
             groups.append(RefundSuggestionGroup(refund: refund, candidates: candidates, pickerCandidates: pickerCandidates))
         }
         groups.sort {
