@@ -154,4 +154,24 @@ final class CalculatorRedesignTests: XCTestCase {
         XCTAssertEqual(b.neededMonthlyCents, 200_000)
         XCTAssertEqual(b.keptBackWeeklyCents, 0)
     }
+
+    /// Build 164 (owner, Dec 14, 2026): short editor popups
+    /// size to content; list editors scroll in detents.
+    func testEditorSizingSeam() {
+        for editor in [CalculatorEditor.charity, .household, .style, .extraSpending, .savings] {
+            XCTAssertTrue(editor.sizesToContent, "\(editor) should size to content")
+        }
+        for editor in [CalculatorEditor.income, .expenses] {
+            XCTAssertFalse(editor.sizesToContent, "\(editor) is a list editor")
+        }
+    }
+
+    /// Build 164: answer + Needed same row on iPad/wide,
+    /// stacked on narrow iPhone portrait.
+    func testTwinCardsLayoutSeam() {
+        XCTAssertTrue(CalculatorTwinCardsLayout.usesSideBySide(width: 820, isRegularWidth: true))
+        XCTAssertTrue(CalculatorTwinCardsLayout.usesSideBySide(width: 844, isRegularWidth: false))
+        XCTAssertFalse(CalculatorTwinCardsLayout.usesSideBySide(width: 393, isRegularWidth: false))
+        XCTAssertFalse(CalculatorTwinCardsLayout.usesSideBySide(width: 430, isRegularWidth: false))
+    }
 }

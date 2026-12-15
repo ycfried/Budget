@@ -148,7 +148,7 @@ public struct TemporaryAllowanceView: View {
         // buttons, and the full screen left a huge empty area.
         // (No effect when this form rides in the Funds page's
         // full-screen form flow — detents only apply to sheets.)
-        .presentationDetents([.fraction(0.45), .medium])
+        .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
         // Build 37 (owner, Nov 16, 2026): a CENTRED dialog, not a
         // confirmationDialog — on iPad a confirmationDialog is a

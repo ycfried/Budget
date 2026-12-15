@@ -185,7 +185,8 @@ public struct ReviewView: View {
                 // resolves says so in red instead of dead-tapping.
                 onNoWinner: { viewModel.toast = Toast(message: "The selected rule is gone — pick a rule to keep, or close the sheet.", kind: .error) }
             )
-            .presentationDetents([.medium])
+            // Build 164 audit: short pick-one sheet, fitted.
+            .presentationSizing(.fitted)
         }
     }
 
@@ -2006,9 +2007,10 @@ public struct MergeRuleConflictSheet: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(PrimaryButtonStyle())
-            Spacer()
         }
-        .padding()
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 20)
     }
 }
 

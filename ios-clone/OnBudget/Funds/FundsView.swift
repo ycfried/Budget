@@ -4301,6 +4301,41 @@ public struct WeeklyBudgetCalculatorSheet: View {
 enum CalculatorEditor: String, Identifiable {
     case income, expenses, charity, household, style, extraSpending, savings
     var id: String { rawValue }
+
+    /// Build 164 (owner, Dec 14, 2026 — editor popups were
+    /// huge tall sheets, mostly empty): short editors size
+    /// to their content (fitted); the two list editors
+    /// (income, expenses) keep medium/large detents and
+    /// scroll inside.
+    var sizesToContent: Bool {
+        switch self {
+        case .income, .expenses: return false
+        case .charity, .household, .style, .extraSpending, .savings: return true
+        }
+    }
+}
+
+/// Answer/Needed twin-card layout (owner, Dec 14, 2026):
+/// side by side same row where both fit one-line (iPad and
+/// wide landscape), stacked equal full-width on narrow
+/// iPhone portrait.
+enum CalculatorTwinCardsLayout {
+    static func usesSideBySide(width: CGFloat, isRegularWidth: Bool) -> Bool {
+        isRegularWidth || width >= 560
+    }
+}
+
+/// Fitted vs detent sizing for Calculator editors (build
+/// 164) — the two cannot both apply to one sheet.
+private struct CalculatorEditorSizing: ViewModifier {
+    let sizesToContent: Bool
+    func body(content: Content) -> some View {
+        if sizesToContent {
+            content.presentationSizing(.fitted)
+        } else {
+            content.presentationDetents([.medium, .large])
+        }
+    }
 }
 
 public struct WeeklyBudgetCalculatorContent: View {
@@ -4805,15 +4840,26 @@ public struct WeeklyBudgetCalculatorContent: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            answerCard
-                                .tourAnchor(.calcSuggestion, tour: tour)
-                                .id(TourAnchor.calcSuggestion)
+                            // Owner, Dec 14, 2026 (build 164): the
+                            // answer and Needed each month are
+                            // SAME SIZE, side by side on the same
+                            // row where width allows (iPad, wide
+                            // iPhone landscape); narrow iPhone
+                            // stacks them equal full-width.
                             if hasItems {
-                                neededCard
+                                twinCardsRow
                                 breakdownCard
+                            } else {
+                                answerCard
+                                    .tourAnchor(.calcSuggestion, tour: tour)
+                                    .id(TourAnchor.calcSuggestion)
                             }
                             yourNumbersCard
                         }
+                        // Build 164: breathing room so the top
+                        // card never clips under the title.
+                        .padding(.top, 4)
+                        .padding(.bottom, 4)
                     }
                     .scrollIndicators(.hidden)
                     .onChange(of: tour.stepIndex) { _, _ in
@@ -4852,6 +4898,32 @@ public struct WeeklyBudgetCalculatorContent: View {
 
     // MARK: - Redesign cards (Dec 14, 2026)
 
+    /// Answer + Needed each month, equal size (owner,
+    /// Dec 14, 2026): side by side where the width fits both
+    /// one-line, stacked equal full-width otherwise.
+    @ViewBuilder
+    private var twinCardsRow: some View {
+        if CalculatorTwinCardsLayout.usesSideBySide(
+            width: UIScreen.main.bounds.width,
+            isRegularWidth: horizontalSizeClass == .regular
+        ) {
+            HStack(alignment: .top, spacing: 16) {
+                answerCard
+                    .tourAnchor(.calcSuggestion, tour: tour)
+                    .id(TourAnchor.calcSuggestion)
+                neededCard
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: 16) {
+                answerCard
+                    .tourAnchor(.calcSuggestion, tour: tour)
+                    .id(TourAnchor.calcSuggestion)
+                neededCard
+            }
+        }
+    }
+
     /// The one answer: what the household can spend each week,
     /// whole dollars, with the per-person figure under it.
     private var answerCard: some View {
@@ -4868,7 +4940,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                 }
                 if hasItems {
                     Text("\(CalculatorBreakdown.wholeDollars(max(0, suggestedWeeklyCents))) a week")
-                        .font(.system(size: 40, weight: .bold))
+                        .font(.system(size: 36, weight: .bold))
                         .foregroundStyle(DesignTokens.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -4884,6 +4956,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                     FundsMuted("Add your expected income below — the suggestion appears here once income and expenses are in.")
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -4892,11 +4965,21 @@ public struct WeeklyBudgetCalculatorContent: View {
     private var neededCard: some View {
         SettingsCard(title: nil) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Needed each month")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DesignTokens.muted)
+                HStack(spacing: 6) {
+                    // Same label-row height as the answer card
+                    // (its ⓘ hit area), so insides line up.
+                    infoButton(label: "How the suggestion is worked out") {
+                        showFormulaInfo = true
+                    }
+                    Text("Needed each month")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                }
                 Text(CalculatorBreakdown.wholeDollars(neededMonthlyCents))
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: 36, weight: .bold))
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -4904,8 +4987,9 @@ public struct WeeklyBudgetCalculatorContent: View {
                     .font(.system(size: 15))
                     .foregroundStyle(DesignTokens.muted)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.6)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -5093,39 +5177,57 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// that one thing, sliding bars and all, in its own sheet
     /// with a back chevron to the list.
     private func editorSheet(_ editor: CalculatorEditor) -> some View {
+        // Build 164 (owner, Dec 14, 2026): short editors size
+        // to their content — no tall empty sheet. A ScrollView
+        // reports an unbounded ideal height, so fitted editors
+        // lay out in a plain VStack (keyboard avoidance lifts
+        // the fitted sheet, field and Apply stay visible);
+        // list editors keep scrolling in medium/large detents.
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(
                 title: TitleCase.apply(to: editorTitle(editor)),
                 onClose: { calculatorEditor = nil },
                 onBack: { calculatorEditor = nil }
             )
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    switch editor {
-                    case .income:
-                        incomeSection
-                    case .expenses:
-                        chargesSection
-                    case .charity:
-                        charitySection(showHeader: false)
-                    case .household:
-                        householdSizeSection
-                    case .style:
-                        lifestyleSection(showHeader: false)
-                    case .extraSpending:
-                        savingsSection(showHeader: false)
-                    case .savings:
-                        savingsPlanSection(showHeader: false)
+            if editor.sizesToContent {
+                editorSection(editor)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        editorSection(editor)
                     }
+                    .padding(.bottom, 4)
                 }
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
         }
-        .padding()
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 20)
         .frame(width: horizontalSizeClass == .regular ? 600 : nil)
-        .presentationDetents([.medium, .large])
+        .modifier(CalculatorEditorSizing(sizesToContent: editor.sizesToContent))
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)
+    }
+
+    @ViewBuilder
+    private func editorSection(_ editor: CalculatorEditor) -> some View {
+        switch editor {
+        case .income:
+            incomeSection
+        case .expenses:
+            chargesSection
+        case .charity:
+            charitySection(showHeader: false)
+        case .household:
+            householdSizeSection
+        case .style:
+            lifestyleSection(showHeader: false)
+        case .extraSpending:
+            savingsSection(showHeader: false)
+        case .savings:
+            savingsPlanSection(showHeader: false)
+        }
     }
 
     private func editorTitle(_ editor: CalculatorEditor) -> String {
@@ -5622,11 +5724,13 @@ public struct WeeklyBudgetCalculatorContent: View {
                 if let error {
                     FundsErrorBox(error)
                 }
-                Spacer()
             }
-            .padding()
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 20)
             .frame(width: horizontalSizeClass == .regular ? 600 : nil)
-            .presentationDetents([.medium, .large])
+            // Build 164 audit: short form sizes to content.
+            .presentationSizing(.fitted)
             .presentationDragIndicator(.visible)
             .presentationBackground(DesignTokens.surface)
         }

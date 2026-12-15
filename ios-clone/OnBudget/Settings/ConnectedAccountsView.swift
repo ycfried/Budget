@@ -726,7 +726,8 @@ struct ConnectedAccountsView: View {
         // without connecting.
         .sheet(isPresented: $viewModel.showingHistoryChoice) {
             historyChoiceSheet
-                .presentationDetents([.medium])
+                // Build 164 audit: four presets size to content.
+                .presentationSizing(.fitted)
         }
         .fullScreenCover(item: $viewModel.nicknameTarget) { row in
             nicknameSheet(for: row)
@@ -884,9 +885,11 @@ struct ConnectedAccountsView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("bank.history.\(preset.rawValue)")
             }
-            Spacer()
         }
-        .padding()
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 20)
+        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
     }
 
     private func nicknameSheet(for row: ConnectedAccountRow) -> some View {
