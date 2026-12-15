@@ -5229,9 +5229,10 @@ public struct WeeklyBudgetCalculatorContent: View {
                 Divider()
                 yourNumberRow(
                     title: "Expected \(charityName)",
-                    value: breakdown.charityPercentText.map {
-                        "\(MoneyFormat.formatCents(charityCents))/mo · \($0)"
-                    } ?? "\(MoneyFormat.formatCents(charityCents))/mo",
+                    // Build 164 (owner, Dec 14, 2026): amount
+                    // only on the row face; the percentage
+                    // lives in the editor popup's bar.
+                    value: "\(MoneyFormat.formatCents(charityCents))/mo",
                     editor: .charity
                 )
                 .tourAnchor(.calcCharity, tour: tour)
