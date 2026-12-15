@@ -76,6 +76,7 @@
 		A41C0DEC1416A00000000001 /* DeleteAccountProfileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A41C0DEC1416A00000000002 /* DeleteAccountProfileTests.swift */; };
 		8825CC78D0403E8A20F8C500 /* ExcludedRowsInListTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71A71D6C0A9F1DB3CC119ABE /* ExcludedRowsInListTests.swift */; };
 		CDEF35E118DE700E545EE956 /* SurplusDestinationAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BD415038B4319837CDBDE98 /* SurplusDestinationAppTests.swift */; };
+		C5C85529FCC84C58AC919F17 /* MoneyMoveNoticeAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72A7CAFE44F24A3BBEA2622A /* MoneyMoveNoticeAppTests.swift */; };
 		4E22100374C3BA67AAA196B4 /* HomeLoadResilienceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5670C88023C02DBA737E15E4 /* HomeLoadResilienceTests.swift */; };
 		9087B276C1754AD5BE514EA6 /* RestoreActionExcludedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A9BA7B557424B1695D6D43F /* RestoreActionExcludedTests.swift */; };
 		77F65B4FA0B84740915FC14E /* ReviewSkeletonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25D800E87C04FA0B81F17DE /* ReviewSkeletonTests.swift */; };
@@ -220,6 +221,7 @@
 		A41C0DEC1416A00000000002 /* DeleteAccountProfileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteAccountProfileTests.swift; sourceTree = "<group>"; };
 		71A71D6C0A9F1DB3CC119ABE /* ExcludedRowsInListTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExcludedRowsInListTests.swift; sourceTree = "<group>"; };
 		4BD415038B4319837CDBDE98 /* SurplusDestinationAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurplusDestinationAppTests.swift; sourceTree = "<group>"; };
+		72A7CAFE44F24A3BBEA2622A /* MoneyMoveNoticeAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoneyMoveNoticeAppTests.swift; sourceTree = "<group>"; };
 		5670C88023C02DBA737E15E4 /* HomeLoadResilienceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeLoadResilienceTests.swift; sourceTree = "<group>"; };
 		8A9BA7B557424B1695D6D43F /* RestoreActionExcludedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestoreActionExcludedTests.swift; sourceTree = "<group>"; };
 		E25D800E87C04FA0B81F17DE /* ReviewSkeletonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewSkeletonTests.swift; sourceTree = "<group>"; };
@@ -441,6 +443,7 @@
 				A41C0DEC1416A00000000002 /* DeleteAccountProfileTests.swift */,
 				71A71D6C0A9F1DB3CC119ABE /* ExcludedRowsInListTests.swift */,
 				4BD415038B4319837CDBDE98 /* SurplusDestinationAppTests.swift */,
+				72A7CAFE44F24A3BBEA2622A /* MoneyMoveNoticeAppTests.swift */,
 				5670C88023C02DBA737E15E4 /* HomeLoadResilienceTests.swift */, 
 				8A9BA7B557424B1695D6D43F /* RestoreActionExcludedTests.swift */,
 				E25D800E87C04FA0B81F17DE /* ReviewSkeletonTests.swift */,
@@ -747,6 +750,7 @@
 				A41C0DEC1416A00000000001 /* DeleteAccountProfileTests.swift in Sources */,
 				8825CC78D0403E8A20F8C500 /* ExcludedRowsInListTests.swift in Sources */,
 				CDEF35E118DE700E545EE956 /* SurplusDestinationAppTests.swift in Sources */,
+				C5C85529FCC84C58AC919F17 /* MoneyMoveNoticeAppTests.swift in Sources */,
 				4E22100374C3BA67AAA196B4 /* HomeLoadResilienceTests.swift in Sources */, 
 				9087B276C1754AD5BE514EA6 /* RestoreActionExcludedTests.swift in Sources */,
 				77F65B4FA0B84740915FC14E /* ReviewSkeletonTests.swift in Sources */,

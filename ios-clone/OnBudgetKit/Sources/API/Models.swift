@@ -2893,7 +2893,7 @@ public struct RefundLinkDismissal: Equatable, Codable {
 /// One late charge inside a `late_charge_notices` row's
 /// `late_charges` jsonb: a transaction that arrived after its
 /// week first closed.
-public struct LateChargeItem: Equatable, Codable {
+public struct LateChargeItem: Equatable, Codable, Sendable {
     public let id: UUID
     public let merchant: String
     public let amountCents: Int
@@ -3003,6 +3003,289 @@ public struct LateChargeNotice: Equatable, Codable {
             parts.append("Allowance \(MoneyFormat.formatCents(availableBefore(currentAvailableCents: current))) → \(MoneyFormat.formatCents(current))")
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Automatic money movement notices (owner, Dec 15, 2026)
+
+/// The automatic money events that must never happen silently
+/// (owner, Dec 15, 2026): surplus release/move, shortfall cover,
+/// weekly debt payment, weekly set-aside, fund return applied, and
+/// a late adjustment. Raw values match the server CHECK in
+/// `supabase/money-move-notices-dec15.sql` exactly.
+public enum MoneyMoveKind: String, Codable, CaseIterable, Sendable {
+    case surplus
+    case shortfallCover = "shortfall_cover"
+    case debtPayment = "debt_payment"
+    case setAside = "set_aside"
+    case fundReturn = "fund_return"
+    case lateAdjustment = "late_adjustment"
+
+    /// Plain title for the popup row.
+    public var title: String {
+        switch self {
+        case .surplus: return "Leftover moved"
+        case .shortfallCover: return "Shortfall covered"
+        case .debtPayment: return "Debt payment taken"
+        case .setAside: return "Set aside"
+        case .fundReturn: return "Returned to Spending"
+        case .lateAdjustment: return "Late charge posted"
+        }
+    }
+
+    /// Sort order inside a week's popup: the week-start moves
+    /// first, then the close/release moves, then late arrivals.
+    public var sortOrder: Int {
+        switch self {
+        case .setAside: return 0
+        case .debtPayment: return 1
+        case .fundReturn: return 2
+        case .shortfallCover: return 3
+        case .surplus: return 4
+        case .lateAdjustment: return 5
+        }
+    }
+}
+
+/// Where a popup action lands — the existing rule setting that
+/// controls future occurrences of that move, so "change / edit /
+/// stop future" is the real control, never a dead end.
+public enum MoneyMoveAction: String, Equatable, Sendable {
+    /// Debt card: the Debt Repayment Rule editor.
+    case debtRule
+    /// Debt card: "Leftover at week close" destination row.
+    case surplusDestination
+    /// Extra Spending card: the weekly set-aside editor (amount
+    /// and on/off — off stops future set-asides).
+    case setAside
+    /// Extra Spending card itself.
+    case extraSpending
+    /// The late charge's transaction.
+    case lateCharge
+
+    public var buttonTitle: String {
+        switch self {
+        case .debtRule: return "Debt Rule"
+        case .surplusDestination: return "Change Leftover"
+        case .setAside: return "Set-Aside Setting"
+        case .extraSpending: return "Extra Spending"
+        case .lateCharge: return "View Charge"
+        }
+    }
+}
+
+/// The `detail` jsonb on a money-move notice: only the fields the
+/// kind carries; everything optional so an older/newer server row
+/// still decodes.
+public struct MoneyMoveDetail: Equatable, Codable, Sendable {
+    public let destination: String?
+    public let destinationFundId: UUID?
+    public let surplusCents: Int?
+    public let shortfallCents: Int?
+    public let fellBack: Bool?
+    public let fallbackReason: String?
+    public let oldOutgoingDebtCents: Int?
+    public let newOutgoingDebtCents: Int?
+    public let lateCharges: [LateChargeItem]?
+
+    enum CodingKeys: String, CodingKey {
+        case destination
+        case destinationFundId = "destination_fund_id"
+        case surplusCents = "surplus_cents"
+        case shortfallCents = "shortfall_cents"
+        case fellBack = "fell_back"
+        case fallbackReason = "fallback_reason"
+        case oldOutgoingDebtCents = "old_outgoing_debt_cents"
+        case newOutgoingDebtCents = "new_outgoing_debt_cents"
+        case lateCharges = "late_charges"
+    }
+
+    public init(
+        destination: String? = nil, destinationFundId: UUID? = nil,
+        surplusCents: Int? = nil, shortfallCents: Int? = nil,
+        fellBack: Bool? = nil, fallbackReason: String? = nil,
+        oldOutgoingDebtCents: Int? = nil, newOutgoingDebtCents: Int? = nil,
+        lateCharges: [LateChargeItem]? = nil
+    ) {
+        self.destination = destination
+        self.destinationFundId = destinationFundId
+        self.surplusCents = surplusCents
+        self.shortfallCents = shortfallCents
+        self.fellBack = fellBack
+        self.fallbackReason = fallbackReason
+        self.oldOutgoingDebtCents = oldOutgoingDebtCents
+        self.newOutgoingDebtCents = newOutgoingDebtCents
+        self.lateCharges = lateCharges
+    }
+}
+
+/// One row of `money_move_notices` (owner, Dec 15, 2026 — no
+/// silent automatic money moves). Derived server-side from the
+/// authoritative source rows by `sync_money_move_notices`;
+/// idempotent on (household, event_key), $0 never recorded,
+/// dismissal persisted and never resurrecting. Visibility only —
+/// the accounting is unchanged.
+public struct MoneyMoveNotice: Equatable, Codable, Identifiable, Sendable {
+    public let id: UUID
+    public let householdId: UUID
+    public let eventKey: String
+    public let kind: MoneyMoveKind
+    public let weekStart: String
+    public let amountCents: Int
+    public let fromName: String
+    public let toName: String
+    public let detail: MoneyMoveDetail?
+    public let sourceId: UUID?
+    public let createdAt: String?
+    public let dismissedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case householdId = "household_id"
+        case eventKey = "event_key"
+        case kind
+        case weekStart = "week_start"
+        case amountCents = "amount_cents"
+        case fromName = "from_name"
+        case toName = "to_name"
+        case detail
+        case sourceId = "source_id"
+        case createdAt = "created_at"
+        case dismissedAt = "dismissed_at"
+    }
+
+    public init(
+        id: UUID, householdId: UUID, eventKey: String, kind: MoneyMoveKind,
+        weekStart: String, amountCents: Int, fromName: String, toName: String,
+        detail: MoneyMoveDetail? = nil, sourceId: UUID? = nil,
+        createdAt: String? = nil, dismissedAt: String? = nil
+    ) {
+        self.id = id
+        self.householdId = householdId
+        self.eventKey = eventKey
+        self.kind = kind
+        self.weekStart = weekStart
+        self.amountCents = amountCents
+        self.fromName = fromName
+        self.toName = toName
+        self.detail = detail
+        self.sourceId = sourceId
+        self.createdAt = createdAt
+        self.dismissedAt = dismissedAt
+    }
+
+    /// The popup sentence: what happened, the amount, from → to.
+    /// The week is the popup's heading, so it is not repeated per
+    /// row. A surplus fallback says why, like the old banner did.
+    public var sentence: String {
+        let amount = MoneyFormat.formatCents(amountCents)
+        switch kind {
+        case .surplus:
+            var text = "\(amount) leftover went to \(toName)."
+            if detail?.fellBack == true, detail?.fallbackReason == "no_debt" {
+                text += " There was no debt left to pay."
+            } else if detail?.fellBack == true, detail?.fallbackReason == "fund_gone" {
+                text += " That fund is gone, so it went to Extra Spending instead."
+            }
+            return text
+        case .shortfallCover:
+            return "\(amount) leftover covered the Extra Spending shortfall."
+        case .debtPayment:
+            return "\(amount) was taken from your weekly allowance to pay debt."
+        case .setAside:
+            return "\(amount) was set aside from your weekly allowance to Extra Spending."
+        case .fundReturn:
+            return "\(amount) came back from Extra Spending to Spending."
+        case .lateAdjustment:
+            if let charges = detail?.lateCharges, charges.count == 1, let charge = charges.first {
+                let name = charge.merchant.isEmpty ? "A charge" : charge.merchant.uppercased()
+                var text = "\(name) \(amount) arrived late and was posted to this week."
+                if let old = detail?.oldOutgoingDebtCents, let new = detail?.newOutgoingDebtCents, old != new {
+                    text += " Past overspend \(MoneyFormat.formatCents(old)) → \(MoneyFormat.formatCents(new))."
+                }
+                return text
+            }
+            return "\(amount) in late charges was posted to this week."
+        }
+    }
+
+    /// The rule setting that controls future occurrences, if any.
+    public var action: MoneyMoveAction {
+        switch kind {
+        case .surplus, .shortfallCover: return .surplusDestination
+        case .debtPayment: return .debtRule
+        case .setAside: return .setAside
+        case .fundReturn: return .extraSpending
+        case .lateAdjustment: return .lateCharge
+        }
+    }
+
+    /// The first late charge's transaction id (late kind only).
+    public var firstLateChargeId: UUID? { detail?.lateCharges?.first?.id }
+}
+
+/// One week's automatic moves, grouped (owner, Dec 15, 2026):
+/// routine weekly moves (set-aside, debt payment) happen every
+/// week, so Home shows ONE banner per week and the popup lists
+/// every move — whenever it happens, without spamming a banner
+/// per move. Newest week first; dismissing a group dismisses
+/// every notice in it, and the next week (if any) shows next.
+public struct MoneyMoveGroup: Equatable, Identifiable, Sendable {
+    public let weekStart: String
+    public let notices: [MoneyMoveNotice]
+
+    public var id: String { weekStart }
+
+    public init(weekStart: String, notices: [MoneyMoveNotice]) {
+        self.weekStart = weekStart
+        self.notices = notices
+    }
+
+    /// Group undismissed, non-$0 notices by week, newest week
+    /// first, moves in `MoneyMoveKind.sortOrder` inside a week.
+    /// Dismissed and $0 rows never group — dismissal is respected
+    /// and $0 moves are never noticed, even if a stray row exists.
+    public static func groups(from notices: [MoneyMoveNotice]) -> [MoneyMoveGroup] {
+        let visible = notices.filter { $0.dismissedAt == nil && $0.amountCents != 0 }
+        let byWeek = Dictionary(grouping: visible, by: \.weekStart)
+        return byWeek.keys.sorted(by: >).map { week in
+            MoneyMoveGroup(
+                weekStart: week,
+                notices: (byWeek[week] ?? []).sorted {
+                    ($0.kind.sortOrder, $0.eventKey) < ($1.kind.sortOrder, $1.eventKey)
+                })
+        }
+    }
+
+    /// Banner title: one move names itself; several say so.
+    public var bannerTitle: String {
+        if notices.count == 1, let only = notices.first {
+            return only.sentence
+        }
+        return "Money moved automatically"
+    }
+
+    /// Banner detail: the week, and how many moves (or the single
+    /// move's week).
+    public var bannerDetail: String {
+        let week = "Week of \(MoneyFormat.fmtLong(weekStart))"
+        if notices.count == 1 { return week }
+        return "\(notices.count) moves · \(week) · Tap to see them"
+    }
+
+    /// Popup heading.
+    public var popupTitle: String {
+        "Week of \(MoneyFormat.fmtLong(weekStart))"
+    }
+
+    /// The distinct rule actions for this group, in move order —
+    /// one button per setting, never duplicates.
+    public var actions: [MoneyMoveAction] {
+        var seen: [MoneyMoveAction] = []
+        for notice in notices where !seen.contains(notice.action) {
+            seen.append(notice.action)
+        }
+        return seen
     }
 }
 

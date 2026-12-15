@@ -132,7 +132,7 @@ jobs:
       # LeanDesignTests (Dec 14, 2026 — shared segmented-bar
       # height tokens, so neighbouring bars match in thickness)
       # rides it too — pure token pins, no network, no UI.
-      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, SetAsideSwitchTests, RowInfoPopupTests, ExcludedRowsInListTests, SpendingStyleHoldbackTests, SurplusDestinationAppTests, InfoIconPlacementTests, RestoreActionExcludedTests, TransactionSearchTests, LeanDesignTests and ReviewSkeletonTests
+      - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, SetAsideSwitchTests, RowInfoPopupTests, ExcludedRowsInListTests, SpendingStyleHoldbackTests, SurplusDestinationAppTests, MoneyMoveNoticeAppTests, InfoIconPlacementTests, RestoreActionExcludedTests, TransactionSearchTests, LeanDesignTests and ReviewSkeletonTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
@@ -162,6 +162,7 @@ jobs:
             -only-testing:OnBudgetTests/ExcludedRowsInListTests \
             -only-testing:OnBudgetTests/SpendingStyleHoldbackTests \
             -only-testing:OnBudgetTests/SurplusDestinationAppTests \
+            -only-testing:OnBudgetTests/MoneyMoveNoticeAppTests \
             -only-testing:OnBudgetTests/HomeLoadResilienceTests \
             -only-testing:OnBudgetTests/RestoreActionExcludedTests \
             -only-testing:OnBudgetTests/ReviewSkeletonTests \

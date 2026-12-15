@@ -1724,6 +1724,22 @@ public struct PostgrestClient {
         ))
     }
 
+    /// Undismissed automatic money-move notices, newest week
+    /// first, max 50 (owner, Dec 15, 2026 — no silent moves).
+    /// Home groups them by week into one banner/popup. Call
+    /// `syncMoneyMoveNotices` first so the rows are derived from
+    /// the latest source rows. Best-effort on Home.
+    public func moneyMoveNotices(householdId: UUID) async throws -> [MoneyMoveNotice] {
+        try await fetch(PostgrestQuery(
+            table: "money_move_notices",
+            columns: "id,household_id,event_key,kind,week_start,amount_cents,from_name,to_name,detail,source_id,created_at,dismissed_at",
+            filters: [.householdId(householdId), .isNull("dismissed_at", true)],
+            orders: [PostgrestOrder("week_start", ascending: false),
+                     PostgrestOrder("created_at", ascending: false)],
+            limit: 50
+        ))
+    }
+
     /// Restoration entries, newest first, max 100 (live.js:1817-1819).
     public func restorationEntries(householdId: UUID) async throws -> [RestorationEntry] {
         try await fetch(PostgrestQuery(
