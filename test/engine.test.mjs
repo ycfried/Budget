@@ -27,6 +27,7 @@ import {
   chargeContribution,
   lockedLateChargesTotal,
   shouldWriteSurplusNotice,
+  householdWeekAllowance,
 } from '../engine.mjs';
 import {
   simulateWeeks,
@@ -673,4 +674,28 @@ test('shouldWriteSurplusNotice: $0 surplus + $0 shortfall writes no notice; any 
   // still writes its notice.
   assert.equal(shouldWriteSurplusNotice(27500, 27500), true);
   assert.equal(shouldWriteSurplusNotice(10000, 10000), true);
+});
+
+test('householdWeekAllowance: no allowance before creation week (phantom surplus)', () => {
+  // Abi case: created Thu 2026-11-26, base $6,000.
+  for (const ws of ['2026-11-01', '2026-11-08', '2026-11-15']) {
+    const r = householdWeekAllowance('2026-11-26', ws, 600000);
+    assert.equal(r.eligible, false);
+    assert.equal(r.baseCents, 0);
+    assert.equal(r.surplusAllowed, false);
+  }
+  // Partial first week: Thu-Sat = 3/7 of base, no surplus release.
+  const partial = householdWeekAllowance('2026-11-26', '2026-11-22', 600000);
+  assert.equal(partial.partial, true);
+  assert.equal(partial.baseCents, 257143);
+  assert.equal(partial.surplusAllowed, false);
+  // First full week: full base, surplus allowed.
+  const full = householdWeekAllowance('2026-11-26', '2026-11-29', 600000);
+  assert.deepEqual(full, { eligible: true, partial: false, baseCents: 600000, surplusAllowed: true });
+  // Created on Sunday: that week is a full week.
+  const sunday = householdWeekAllowance('2026-11-29', '2026-11-29', 37500);
+  assert.equal(sunday.partial, false);
+  assert.equal(sunday.baseCents, 37500);
+  // Created Saturday: 1/7 prorated.
+  assert.equal(householdWeekAllowance('2026-11-28', '2026-11-22', 70000).baseCents, 10000);
 });
