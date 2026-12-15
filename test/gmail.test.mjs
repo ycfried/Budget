@@ -268,3 +268,29 @@ test('filterNewMessageIds: drops already-processed ids only', () => {
 test('buildAlertQuery: Amex Large Purchase + merchant credit/refund clauses; nine banks as sender clauses (Nov 26, 2026; single brace group Nov 29, 2026; credit clause Dec 2, 2026)', () => {
   assert.equal(buildAlertQuery(), '{(from:(americanexpress.com) subject:"Large Purchase") (from:(americanexpress.com) subject:"Merchant credit/refund") from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}');
 });
+
+test('parse: Amex credit merchant AMAZON.COM is kept, footer issuer domain never wins (Dec 15 $148.28)', () => {
+  const out = parseAmexAlertText({
+    subject: CREDIT_SUBJECT,
+    body: 'Account Ending: 01005 Your account has been credited AMAZON.COM -$148.28 Dec 14, 2026 Visit us at americanexpress.com',
+    date: '2026-12-15',
+  });
+  assert.deepEqual(out, { amountCents: -14828, merchant: 'AMAZON.COM', cardSuffix: '1005', date: '2026-12-14', kind: 'refund' });
+});
+
+test('parse: Amex credit with only footer issuer domain returns null, never americanexpress.com merchant', () => {
+  assert.equal(parseAmexAlertText({
+    subject: CREDIT_SUBJECT,
+    body: 'Account Ending: 01005 Your account has been credited -$148.28 Dec 14, 2026 Visit us at americanexpress.com',
+    date: '2026-12-15',
+  }), null);
+});
+
+test('parse: Amex purchase merchant AMAZON.COM kept over footer issuer domain', () => {
+  const out = parseAmexAlertText({
+    subject: 'Large Purchase Approved',
+    body: 'Account Ending: 01005 purchase was more than $1.00. AMAZON.COM $148.28* Dec 14, 2026 Visit us at americanexpress.com',
+    date: '2026-12-14',
+  });
+  assert.equal(out.merchant, 'AMAZON.COM');
+});

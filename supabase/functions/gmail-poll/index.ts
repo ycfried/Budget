@@ -497,11 +497,22 @@ Deno.serve(async (req) => {
             }).select('id, created_at').single();
             if (insertErr) continue; // transient: not marked processed, retried next poll
             if (inserted) {
+              // Bank+email auto-merge (Dec 15, 2026): an email row
+              // arriving after its bank twin merges server-side
+              // (bank kept, email shell hidden) — including the
+              // unique dissimilar-name refund case. Ambiguity
+              // flags Review inside the RPC. Best-effort.
+              let mergedAway = false;
+              try {
+                const { data: mergeResult } = await supabaseAdmin.rpc('try_auto_merge_email_row', { p_email_txn_id: inserted.id });
+                mergedAway = !!mergeResult && String(mergeResult).startsWith('merged');
+              } catch { /* best-effort */ }
+              if (!mergedAway) {
               // Lookalike review (Nov 3 Amazon case): flagged for admin
               // review, never auto-merged. Best-effort: never fails poll.
               await flagLookalikes(supabaseAdmin, householdId, {
                 id: inserted.id, merchant, date: parsed.date, amount_cents: parsed.amountCents,
-                card_suffix: parsed.cardSuffix, source, created_at: inserted.created_at,
+                card_suffix: parsed.cardSuffix, source, created_at: inserted.created_at, kind,
               });
               // P0-1 (Nov 8, 2026): link this row to its purchase/refund
               // so restoration can reach it (supabase/refund-linking.sql).
@@ -526,6 +537,7 @@ Deno.serve(async (req) => {
               // so the path is not forgotten when a multi-bank parser
               // can emit income alerts. Best-effort, never fails poll.
               await accrueCharityForIncomeTx(supabaseAdmin, householdId, inserted.id, kind, 'provisional');
+              } // !mergedAway
               // Expense rule (Dec 1, 2026): a row a rule stamped
               // kind='expense' also owns the single RecurringExpense
               // for the merchant (one per household + merchant name,

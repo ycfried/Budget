@@ -309,11 +309,17 @@ Deno.serve(async (req) => {
     }).select('id, created_at').single();
     if (error) return json({ error: 'insert failed' }, 500);
     if (inserted) {
+      let mergedAway = false;
+      try {
+        const { data: mergeResult } = await supabase.rpc('try_auto_merge_email_row', { p_email_txn_id: inserted.id });
+        mergedAway = !!mergeResult && String(mergeResult).startsWith('merged');
+      } catch { /* best-effort */ }
+      if (!mergedAway) {
       // Lookalike review (Nov 3 Amazon case): flagged for admin
       // review, never auto-merged. Best-effort: never fails ingest.
       await flagLookalikes(supabase, householdId, {
         id: inserted.id, merchant, date, amount_cents: amountCents,
-        card_suffix: cardSuffix, source: 'amex_alert', created_at: inserted.created_at,
+        card_suffix: cardSuffix, source: 'amex_alert', created_at: inserted.created_at, kind,
       });
       // P0-1 (Nov 8, 2026): link this row to its purchase/refund so
       // restoration can reach it (supabase/refund-linking.sql).
@@ -338,6 +344,7 @@ Deno.serve(async (req) => {
       // forgotten when a multi-bank parser can emit income alerts.
       // Best-effort, never fails ingest.
       await accrueCharityForIncomeTx(supabase, householdId, inserted.id, kind, 'provisional');
+      } // !mergedAway
       // Expense rule (Dec 1, 2026): a row a rule stamped
       // kind='expense' also owns the single RecurringExpense for the
       // merchant (one per household + merchant name, frequency from

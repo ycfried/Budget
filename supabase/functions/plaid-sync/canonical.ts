@@ -788,14 +788,32 @@ export async function findCoveringBankRow(
       .gte('date', addDaysToDate(alert.date, -2))
       .lte('date', addDaysToDate(alert.date, 2))
       .limit(20);
+    const emailLike: MergeRow = {
+      id: '', household_id: householdId, merchant: alert.merchant,
+      source: EMAIL_SOURCES[0], date: alert.date, amount_cents: alert.amount_cents,
+      card_suffix: alert.card_suffix, kind: alert.kind,
+    };
     for (const row of rows ?? []) {
       const bank = row as MergeRow;
-      const emailLike: MergeRow = {
-        id: '', household_id: householdId, merchant: alert.merchant,
-        source: EMAIL_SOURCES[0], date: alert.date, amount_cents: alert.amount_cents,
-        card_suffix: alert.card_suffix, kind: alert.kind,
-      };
       if (autoMergeEligible(bank, emailLike, opts).eligible) return bank;
+    }
+    // Refund safety net (Dec 15, 2026 — AMAZON bank refund vs
+    // AMERICANEXPRESS.COM email refund, same -$148.28/card/date):
+    // merchant names can be entirely dissimilar when an issuer
+    // alert names itself or a marketplace differently. A refund
+    // alert is covered ONLY when exactly one live bank refund
+    // matches exact amount + exact known card + kind refund +
+    // date within 2 days. Ambiguity returns null: the email row
+    // inserts and flagLookalikes pass 5 flags Review instead of
+    // guessing which bank refund it duplicates.
+    if (alert.kind === 'refund' && alert.amount_cents < 0 && alert.card_suffix !== '0000') {
+      const candidates = (rows ?? []).filter((row) => {
+        const bank = row as MergeRow;
+        return bank.kind === 'refund' && bank.card_suffix === alert.card_suffix &&
+          bank.excluded !== true && bank.state !== 'excluded' && bank.state !== 'reversed' &&
+          !isToiremorgMerchant(bank.merchant) && !isToiremorgMerchant(alert.merchant);
+      });
+      if (candidates.length === 1) return candidates[0] as MergeRow;
     }
     return null;
   } catch {
@@ -1216,7 +1234,7 @@ export function pickCanonicalPair(
 export async function flagLookalikes(
   supabaseAdmin: SupaAdmin,
   householdId: string,
-  newRow: LookalikeRow & { date: string; amount_cents: number; card_suffix: string; state?: string | null },
+  newRow: LookalikeRow & { date: string; amount_cents: number; card_suffix: string; state?: string | null; kind?: string | null },
 ): Promise<number> {
   try {
     if (isToiremorgMerchant(newRow.merchant)) return 0;
@@ -1460,6 +1478,41 @@ export async function flagLookalikes(
         if (!(await alreadyHasCandidate(newRow.id, r.id))) {
           if (await insertCandidate(newRow, { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at }, 'pending-posted-amount-changed')) flagged += 1;
         }
+      }
+    }
+    // Pass 5 — refund names-differ ambiguity (Dec 15, 2026).
+    // Exact amount + exact known card + kind refund + date within
+    // 2 days, one bank + one email, merchants dissimilar. The
+    // unique case merges via findCoveringBankRow / the SQL
+    // try_auto_merge_* refund branch and never reaches here as a
+    // live pair; what reaches here is ambiguity (or a path that
+    // inserted anyway), so flag Review, never auto-merge.
+    if (flagged < 5 && newRow.kind === 'refund' && newRow.amount_cents < 0 && newRow.card_suffix !== '0000') {
+      const { data: refundRows } = await supabaseAdmin.from('transactions')
+        .select('id, merchant, source, created_at, excluded, state, card_suffix, date, kind')
+        .eq('household_id', householdId)
+        .eq('amount_cents', newRow.amount_cents)
+        .eq('card_suffix', newRow.card_suffix)
+        .eq('kind', 'refund')
+        .gte('date', addDaysToDate(newRow.date, -2))
+        .lte('date', addDaysToDate(newRow.date, 2))
+        .neq('id', newRow.id)
+        .limit(20);
+      for (const r of refundRows ?? []) {
+        if (flagged >= 5) break;
+        if (r.excluded === true || r.state === 'excluded' || r.state === 'reversed') continue;
+        if (isToiremorgMerchant(r.merchant)) continue;
+        const bankEmail = (newRow.source === 'plaid' && isEmailSource(r.source)) ||
+          (r.source === 'plaid' && isEmailSource(newRow.source));
+        if (!bankEmail) continue;
+        if (merchantsRelated(newRow.merchant, r.merchant) ||
+            merchantRuleSquash(newRow.merchant) === merchantRuleSquash(r.merchant)) continue;
+        const [canonical, duplicate] = pickCanonicalPair(
+          { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at },
+          newRow,
+        );
+        if (await alreadyHasCandidate(canonical.id, duplicate.id)) continue;
+        if (await insertCandidate(canonical, duplicate, 'refund-names-differ')) flagged += 1;
       }
     }
     return flagged;
