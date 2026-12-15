@@ -53,12 +53,24 @@ final class SpendingProgressTests: XCTestCase {
         XCTAssertEqual(SpendingProgress.charityGivenFraction(givenCents: 5000, availableCents: 0), 1)
     }
 
-    // Owner, Dec 14, 2026: $315.46 left, $9.54 spent, pool
-    // $325.00 (base $400 - set aside $75) — 97% left.
-    func testRemainingFractionOwnerPool() {
-        let f = SpendingProgress.remainingFraction(availableCents: 31546, chargesCents: 954)
-        XCTAssertEqual(Int((f * 100).rounded()), 97)
-        XCTAssertEqual(SpendingProgress.remainingFraction(availableCents: -100, chargesCents: 954), 0)
+    // Owner, Dec 15, 2026: $315.46 available on the original
+    // $400 allowance — 79% left, NOT 97% of the $325 pool after
+    // the $75 set-aside. Added/set-aside/debt never move the
+    // denominator; a temp override is the base passed in.
+    func testRemainingFractionOwnerOriginalAllowance() {
+        let f = SpendingProgress.remainingFraction(availableCents: 31546, allowanceBaseCents: 40000)
+        XCTAssertEqual(f, 31546.0 / 40000.0, accuracy: 0.001)
+        XCTAssertEqual(Int((f * 100).rounded()), 79)
+    }
+
+    func testRemainingFractionUncappedAndZeroBase() {
+        // Money added back past the allowance reads over 100%;
+        // negative available reads a negative percent (red in UI,
+        // arc clamped at draw). No base reads 0, never a crash.
+        XCTAssertEqual(SpendingProgress.remainingFraction(availableCents: 45000, allowanceBaseCents: 40000), 1.125, accuracy: 0.001)
+        XCTAssertEqual(SpendingProgress.remainingFraction(availableCents: -4000, allowanceBaseCents: 40000), -0.1, accuracy: 0.001)
+        XCTAssertEqual(SpendingProgress.remainingFraction(availableCents: 31546, allowanceBaseCents: 0), 0)
+        XCTAssertEqual(SpendingProgress.remainingFraction(availableCents: -100, allowanceBaseCents: 0), 0)
     }
 
     func testNegativeCapacityIsOverBudgetFullRing() {

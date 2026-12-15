@@ -233,6 +233,7 @@ public enum WidgetSnapshotRefresher {
                 availableCents: week.availableCents,
                 charityRemainingCents: committed - givenTotal - pendingTotal,
                 spentCents: week.chargesCents,
+                allowanceBaseCents: week.effectiveBaseCents(baseAllowanceCents: nil),
                 charityGivenCents: givenTotal,
                 charityCommittedCents: committed,
                 fundNames: fundNames,

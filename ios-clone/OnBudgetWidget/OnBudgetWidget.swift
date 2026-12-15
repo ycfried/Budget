@@ -203,6 +203,7 @@ struct Provider: TimelineProvider {
             availableCents: 17307,
             charityRemainingCents: 4200,
             spentCents: 40349,
+            allowanceBaseCents: 57656,
             computedAt: Date()
         ), isRealData: stored != nil)
     }
@@ -781,7 +782,7 @@ struct WidgetView: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .foregroundStyle(WidgetPalette.ink)
+                        .foregroundStyle(overBudget ? WidgetPalette.heroOverBudget : WidgetPalette.ink)
                     Text("used")
                         .font(.system(size: actualSize * 0.125))
                         .foregroundStyle(WidgetPalette.muted)
@@ -1754,6 +1755,7 @@ private func previewSnapshot(availableCents: Int, spentCents: Int) -> WidgetSnap
         availableCents: availableCents,
         charityRemainingCents: 4200,
         spentCents: spentCents,
+        allowanceBaseCents: availableCents + spentCents,
         charityGivenCents: 3000,
         charityCommittedCents: 10000,
         computedAt: Date()

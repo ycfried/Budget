@@ -155,6 +155,25 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot(spent: 0, available: 0).spentFraction, 0.0)
     }
 
+    // Owner, Dec 15, 2026: widget percent divides by the ORIGINAL
+    // allowance like Home — $315.46 of $400 = 79% left, so the
+    // used donut/bar reads the 21% complement, not 3% of the pool.
+    func testWidgetPercentUsesOriginalAllowance() {
+        let snap = WidgetSnapshot(
+            weekStart: "2026-12-13", availableCents: 31546,
+            charityRemainingCents: -43527, spentCents: 954,
+            allowanceBaseCents: 40000, computedAt: Date())
+        XCTAssertEqual(Int(((snap.remainingFraction ?? 0) * 100).rounded()), 79)
+        XCTAssertEqual(Int(((snap.spentFraction ?? 0) * 100).rounded()), 21)
+        // Negative available: remaining goes negative, used clamps full.
+        let over = WidgetSnapshot(
+            weekStart: "2026-12-13", availableCents: -4000,
+            charityRemainingCents: 0, spentCents: 44000,
+            allowanceBaseCents: 40000, computedAt: Date())
+        XCTAssertEqual(over.remainingFraction, -0.1)
+        XCTAssertEqual(over.spentFraction, 1.0)
+    }
+
     func testPlaceholderSnapshotSpentFractionIsSeventyPercent() {
         // The placeholder entry the widget shows before any timeline
         // arrives (OnBudgetWidget.Provider.placeholder): available
@@ -587,6 +606,7 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(stored?.weekStart, "2026-12-06")
         XCTAssertEqual(stored?.availableCents, 32500)
         XCTAssertEqual(stored?.spentCents, 7500)
+        XCTAssertEqual(stored?.allowanceBaseCents, 40000)
         XCTAssertEqual(stored?.charityRemainingCents, 6000) // 10000 committed − 3000 given − 1000 pending
         XCTAssertEqual(stored?.charityGivenCents, 3000)
         XCTAssertEqual(stored?.charityCommittedCents, 10000)

@@ -2737,7 +2737,11 @@ private struct HomeCardSkeletonBody: View {
     @ViewBuilder
     private func heroBodyAmountDonut(_ result: WeekResult, simple: Bool = false) -> some View {
         let overBudget = result.availableCents < 0
-        let fraction = SpendingProgress.remainingFraction(availableCents: result.availableCents, chargesCents: result.chargesCents)
+        // Owner, Dec 15, 2026: percent left is of the ORIGINAL
+        // allowance (effective base; a temp override is that
+        // week's allowance), not the pool after set-aside.
+        let allowanceBaseCents = result.effectiveBaseCents(baseAllowanceCents: viewModel.allowanceCents)
+        let fraction = SpendingProgress.remainingFraction(availableCents: result.availableCents, allowanceBaseCents: allowanceBaseCents)
         if simple {
             // Build 71: the simple hero renders the ONE shared
             // Home card body (HomeCardLoadedBody) — the same view
@@ -2763,7 +2767,7 @@ private struct HomeCardSkeletonBody: View {
                     ? "\(FundSectionID.spending.displayName(customNames: appState.fundNames)), over allowance by \(MoneyFormat.string(cents: -result.availableCents)), show breakdown"
                     : "\(FundSectionID.spending.displayName(customNames: appState.fundNames)), \(MoneyFormat.string(cents: result.availableCents)) left this week, show breakdown",
                 donut: {
-                    spendingDonut(fraction: fraction, overBudget: overBudget, size: heroDonutSize, showLeftLabel: true, poolCents: result.availableCents + result.chargesCents)
+                    spendingDonut(fraction: fraction, overBudget: overBudget, size: heroDonutSize, showLeftLabel: true, allowanceCents: allowanceBaseCents)
                 },
                 bottomLine1: {
                     // Dec 1, 2026: line 1 of the fixed two-line
@@ -2879,7 +2883,7 @@ private struct HomeCardSkeletonBody: View {
 
     /// Progress circle, like the widget's donut (build 46, owner
     /// Nov 18, 2026): the remaining slice in Spending deep blue
-    /// #1d4ed8, over budget the ring is empty (0% left) and the
+    /// #1d4ed8, over budget the ring is empty (negative % left) and the
     /// amount reads red, the spent slice pale light blue #dbeafe,
     /// the remaining percentage in the centre. Same colours as
     /// OnBudgetWidget.donut, so the card and the widget can never
@@ -2892,14 +2896,14 @@ private struct HomeCardSkeletonBody: View {
     /// thick coloured band. In the simpler Home the centre also
     /// carries "left" under the percentage, like the mockup's ring
     /// (59% over "left").
-    private func spendingDonut(fraction: Double, overBudget: Bool, size: CGFloat, showLeftLabel: Bool = false, poolCents: Int? = nil) -> some View {
+    private func spendingDonut(fraction: Double, overBudget: Bool, size: CGFloat, showLeftLabel: Bool = false, allowanceCents: Int? = nil) -> some View {
         let lineWidth: CGFloat = 5
         let percent = Int((fraction * 100).rounded())
         return ZStack {
             Circle()
                 .stroke(DesignTokens.paleBlue, lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: fraction)
+                .trim(from: 0, to: min(1, max(0, fraction)))
                 .stroke(
                     overBudget ? DesignTokens.heroOverBudget : DesignTokens.deep,
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: fraction >= 1 ? .butt : .round)
@@ -2928,15 +2932,17 @@ private struct HomeCardSkeletonBody: View {
         }
         .frame(width: size, height: size)
         .accessibilityIdentifier("home.heroDonut")
-        .accessibilityLabel(poolCents.map { "\(percent) percent of \(MoneyFormat.string(cents: $0)) available left" } ?? "\(percent) percent of the weekly allowance left")
+        .accessibilityLabel(allowanceCents.map { "\(percent) percent of the \(MoneyFormat.string(cents: $0)) weekly allowance left" } ?? "\(percent) percent of the weekly allowance left")
     }
 
     private func leftPercentText(result: WeekResult) -> String {
-        if result.availableCents < 0 { return "Over allowance" }
-        let allowance = result.availableCents + result.chargesCents
-        guard allowance > 0 else { return "0% left" }
-        let percent = Int((Double(result.availableCents) / Double(allowance) * 100).rounded())
-        return "\(percent)% left"
+        // Same original-allowance denominator as the ring (owner,
+        // Dec 15, 2026); negative available reads a negative
+        // percent, uncapped like the Tzedaka percent.
+        let fraction = SpendingProgress.remainingFraction(
+            availableCents: result.availableCents,
+            allowanceBaseCents: result.effectiveBaseCents(baseAllowanceCents: viewModel.allowanceCents))
+        return "\(Int((fraction * 100).rounded()))% left"
     }
 
     // MARK: Simpler Home — fund card + quiet rows

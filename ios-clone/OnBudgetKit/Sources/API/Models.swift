@@ -828,6 +828,28 @@ public struct WeekResult: Equatable, Codable {
         self.unlinkedExcessCents = unlinkedExcessCents
     }
 
+    /// The week's ORIGINAL allowance: the effective base the
+    /// Weekly Allowance sheet leads with and the Home/widget
+    /// Spending percent divides by (owner, Dec 15, 2026). A
+    /// temporary override is that week's allowance; added
+    /// allowance, set-aside, and debt payment never move it.
+    /// Server `base_cents` wins (snapshot/override-aware), then an
+    /// override in the payload, then the stored household base,
+    /// then the identity available + charges = base + added −
+    /// set aside, so older servers still reconcile.
+    public func effectiveBaseCents(baseAllowanceCents: Int?) -> Int {
+        if let baseCents {
+            return baseCents
+        } else if let overrideCents, !weekLocked {
+            return overrideCents
+        } else if let baseAllowanceCents, debtPaymentCents != nil {
+            return baseAllowanceCents
+        } else {
+            return availableCents + chargesCents - (fundReturnsCents + tempCents) + setAsideTotalCents
+        }
+    }
+
+
     /// The Weekly Allowance sheet's rows — rebuilt again (owner,
     /// Dec 14, 2026): SEVEN rows that reconcile top-to-bottom from
     /// the allowance the user set. The Dec 9 six-row sheet led with
@@ -867,26 +889,7 @@ public struct WeekResult: Equatable, Codable {
         // Under an override the server reports temp 0 and the
         // override itself is the effective base below.
         let added = fundReturnsCents + tempCents
-        let effectiveBase: Int
-        if let baseCents {
-            // Server-authoritative, snapshot/override-aware.
-            effectiveBase = baseCents
-        } else if let overrideCents, !weekLocked {
-            // Older server, override in the payload: the override
-            // drives the week, so it is the Weekly Allowance row.
-            effectiveBase = overrideCents
-        } else if let baseAllowanceCents, debtPaymentCents != nil {
-            // Older server with a debt payment reported: the stored
-            // household base is the set allowance.
-            effectiveBase = baseAllowanceCents
-        } else {
-            // No authoritative base (oldest server, or the household
-            // read failed): derive it from the identity
-            // available + charges = base + added − set aside, so
-            // the rows reconcile exactly instead of showing a base
-            // the week's figures contradict.
-            effectiveBase = availableCents + chargesCents - added + setAsideTotalCents
-        }
+        let effectiveBase = effectiveBaseCents(baseAllowanceCents: baseAllowanceCents)
         var rows: [WeekSheetRow] = []
         // 1. Weekly Allowance — the set allowance for this week.
         rows.append(WeekSheetRow(label: "Weekly Allowance", cents: effectiveBase))
