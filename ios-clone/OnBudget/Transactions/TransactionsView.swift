@@ -1730,8 +1730,10 @@ public struct TransactionsFilterSheet: View {
     /// Amount — draft-held like the rest; the validation reads the
     /// draft text, not the live filter. Min / Max carry visible
     /// labels above the fields (T-P1-4), and the fields share the
-    /// sheet's white-bg + 1pt #e5e7eb border + cornerRadius 10
-    /// treatment (T-P2-4). The $ is a fixed prefix inside the field
+    /// sheet rows' fill (sheetRowFieldFill = surface, owner
+    /// Dec 14, 2026 — the lighter field fill blended into the
+    /// sheet) + 1pt border + cornerRadius 12, 48pt tall like
+    /// the rows above (T-P2-4). The $ is a fixed prefix inside the field
     /// (owner, Nov 13, 2026) — display only, never part of the typed
     /// text, so parsing is unchanged. No "Amount" header (owner,
     /// Nov 14, 2026): the Min / Max labels say what the fields are.
@@ -1753,7 +1755,7 @@ public struct TransactionsFilterSheet: View {
                     }
                         .padding(.horizontal, 14)
                         .frame(maxWidth: 140, minHeight: 48, alignment: .leading)
-                        .background(DesignTokens.fieldBackground)
+                        .background(DesignTokens.sheetRowFieldFill)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
                                 .stroke(DesignTokens.border, lineWidth: 1)
@@ -1775,7 +1777,7 @@ public struct TransactionsFilterSheet: View {
                     }
                         .padding(.horizontal, 14)
                         .frame(maxWidth: 140, minHeight: 48, alignment: .leading)
-                        .background(DesignTokens.fieldBackground)
+                        .background(DesignTokens.sheetRowFieldFill)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
                                 .stroke(DesignTokens.border, lineWidth: 1)

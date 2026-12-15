@@ -406,8 +406,10 @@ public struct TransactionExportView: View {
     /// Amount — draft-held like the rest; the validation reads
     /// the draft text, not the live filter. Min / Max carry
     /// visible labels above the fields, and the fields share the
-    /// sheet's white-bg + 1pt #e5e7eb border + cornerRadius 10
-    /// treatment. The $ is a fixed prefix inside the field
+    /// sheet rows' fill (sheetRowFieldFill = surface, owner
+    /// Dec 14, 2026 — same fix as the Filters sheet) + 1pt
+    /// border + cornerRadius 12, 48pt tall like the rows.
+    /// The $ is a fixed prefix inside the field
     /// (owner, Nov 13, 2026) — display only, never part of the
     /// typed text, so parsing is unchanged. Bounds compare to the
     /// SIGNED amount, same as the list's filter; either end alone
@@ -431,7 +433,7 @@ public struct TransactionExportView: View {
                     }
                     .padding(.horizontal, 14)
                     .frame(maxWidth: 140, minHeight: 48, alignment: .leading)
-                    .background(DesignTokens.fieldBackground)
+                    .background(DesignTokens.sheetRowFieldFill)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
                             .stroke(DesignTokens.border, lineWidth: 1)
@@ -454,7 +456,7 @@ public struct TransactionExportView: View {
                     }
                     .padding(.horizontal, 14)
                     .frame(maxWidth: 140, minHeight: 48, alignment: .leading)
-                    .background(DesignTokens.fieldBackground)
+                    .background(DesignTokens.sheetRowFieldFill)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
                             .stroke(DesignTokens.border, lineWidth: 1)

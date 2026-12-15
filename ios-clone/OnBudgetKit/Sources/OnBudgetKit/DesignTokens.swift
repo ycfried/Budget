@@ -347,6 +347,16 @@ public enum DesignTokens {
     /// Mode — a step above `surface`, so fields read as fields
     /// on dark cards and sheets too.
     public static var fieldBackground: Color { Color(lightHex: fieldBackgroundHex, darkHex: fieldBackgroundDarkHex) }
+    /// Fill for amount fields that sit among picker/toggle rows
+    /// in a sheet (Filters + Export Min/Max, owner Dec 14,
+    /// 2026): the SAME fill as those rows (`surface` — white in
+    /// Light Mode, near-black #1c1c1e in Dark Mode), not
+    /// `fieldBackground`. On the Filters sheet's translucent
+    /// material the lighter #2c2c2e field fill blended into the
+    /// sheet and the Min/Max boxes were hard to see beside the
+    /// solid dark rows; matching the row fill makes every
+    /// control in the sheet read as one family.
+    public static var sheetRowFieldFill: Color { surface }
     /// Hairline borders / dividers: #e5e7eb in Light Mode,
     /// #38383a in Dark Mode.
     public static var border: Color { Color(lightHex: borderHex, darkHex: borderDarkHex) }

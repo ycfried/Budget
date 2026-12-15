@@ -89,6 +89,18 @@ final class LeanDesignTests: XCTestCase {
         XCTAssertGreaterThan(DesignTokens.fieldTrailingIconGlyphInset, 14)
     }
 
+    /// Owner, Dec 14, 2026: the Filters Min/Max amount fields
+    /// were hard to see — their lighter field fill blended into
+    /// the sheet beside the solid dark picker rows. Amount
+    /// fields among sheet rows now take the rows' own fill
+    /// (surface: white light / near-black #1c1c1e dark), never
+    /// the lighter fieldBackground step.
+    func testSheetRowFieldFillMatchesRowSurface() {
+        XCTAssertEqual(hex(of: DesignTokens.sheetRowFieldFill), hex(of: DesignTokens.surface))
+        XCTAssertEqual(DesignTokens.surfaceDarkHex, "#1c1c1e")
+        XCTAssertNotEqual(DesignTokens.surfaceDarkHex, DesignTokens.fieldBackgroundDarkHex)
+    }
+
     func testLeanDeepPrimaryIsDeepBlue() {
         // The one filled primary in a Lean action group is the
         // deep blue, not the brighter primary blue.
