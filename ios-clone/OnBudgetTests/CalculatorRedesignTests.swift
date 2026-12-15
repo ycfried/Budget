@@ -174,4 +174,17 @@ final class CalculatorRedesignTests: XCTestCase {
         XCTAssertFalse(CalculatorTwinCardsLayout.usesSideBySide(width: 393, isRegularWidth: false))
         XCTAssertFalse(CalculatorTwinCardsLayout.usesSideBySide(width: 430, isRegularWidth: false))
     }
+
+    /// Build 164: breakdown face weekly only, monthly in
+    /// the tap popup — conversions pinned to owner figures.
+    func testBreakdownWeeklyMonthlyConversions() {
+        let b = ownersBreakdown()
+        XCTAssertEqual(b.incomeWeeklyCents, 180_000)
+        XCTAssertEqual(b.charityWeeklyCents, 18_000)
+        XCTAssertEqual(b.chargesWeeklyCents, 84_453)
+        XCTAssertEqual(b.leftoverWeeklyCents, 77_563)
+        XCTAssertEqual(CalculatorBreakdown.monthlyFromWeekly(b.suggestedWeeklyCents), 243_468)
+        XCTAssertEqual(CalculatorBreakdown.weeklyFromMonthly(336_105), 77_563)
+        XCTAssertEqual(CalculatorBreakdown.monthlyFromWeekly(7_500), 32_500)
+    }
 }

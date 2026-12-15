@@ -4046,6 +4046,21 @@ struct CalculatorBreakdown: Equatable {
         return String(format: "%.1f%%", pct)
     }
 
+    /// Monthly -> weekly (x12/52), the Calculator's one
+    /// conversion (build 164: breakdown face is weekly only).
+    static func weeklyFromMonthly(_ cents: Int) -> Int {
+        Int((Double(cents) * 12.0 / 52.0).rounded())
+    }
+
+    /// Weekly -> monthly (x52/12), for the tap popup.
+    static func monthlyFromWeekly(_ cents: Int) -> Int {
+        Int((Double(cents) * 52.0 / 12.0).rounded())
+    }
+
+    var incomeWeeklyCents: Int { Self.weeklyFromMonthly(monthlyIncomeCents) }
+    var charityWeeklyCents: Int { Self.weeklyFromMonthly(charityCents) }
+    var chargesWeeklyCents: Int { Self.weeklyFromMonthly(monthlyChargesCents) }
+
     /// Whole dollars, rounded, for the headline figures
     /// ("$562 a week", "$6,094") — the breakdown below carries
     /// the exact cents, so the headline can stay plain.
@@ -4054,6 +4069,17 @@ struct CalculatorBreakdown: Equatable {
         let formatted = MoneyFormat.formatCents(dollars * 100)
         return formatted.hasSuffix(".00") ? String(formatted.dropLast(3)) : formatted
     }
+}
+
+/// One breakdown line's tap detail (owner, Dec 14, 2026):
+/// weekly on the face, monthly + how it is worked out in a
+/// small fitted popup.
+struct CalculatorBreakdownDetail: Identifiable, Equatable {
+    let label: String
+    let weeklyCents: Int
+    let monthlyCents: Int
+    let explanation: String
+    var id: String { label }
 }
 
 /// The Spending breakdown's rows, as pure data (owner, Dec 9,
@@ -4499,6 +4525,7 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// redesign): each row opens the existing section for that
     /// one thing in its own sheet.
     @State private var calculatorEditor: CalculatorEditor?
+    @State private var breakdownDetail: CalculatorBreakdownDetail?
     /// True once the stored inputs have loaded — saves are
     /// suppressed until then, so loading never overwrites the
     /// stored values with the empty defaults.
@@ -4889,6 +4916,9 @@ public struct WeeklyBudgetCalculatorContent: View {
         .sheet(item: $calculatorEditor) { editor in
             editorSheet(editor)
         }
+        .sheet(item: $breakdownDetail) { detail in
+            breakdownDetailSheet(detail)
+        }
         .alert(TitleCase.apply(to: "Weekly Allowance Calculator"), isPresented: $showFormulaInfo) {
             Button("OK") {}
         } message: {
@@ -5007,49 +5037,155 @@ public struct WeeklyBudgetCalculatorContent: View {
                         .foregroundStyle(DesignTokens.ink)
                     Spacer(minLength: 0)
                 }
-                breakdownRow("Income", "\(MoneyFormat.formatCents(breakdown.monthlyIncomeCents))/mo")
-                breakdownRow(
-                    breakdown.charityPercentText.map { "\(charityName) (\($0))" } ?? charityName,
-                    "-\(MoneyFormat.formatCents(breakdown.charityCents))"
-                )
-                breakdownRow("Recurring bills", "-\(MoneyFormat.formatCents(breakdown.monthlyChargesCents))")
-                breakdownRow(
-                    "Left over",
-                    "\(MoneyFormat.formatCents(breakdown.monthlyRemainderCents))/mo = \(MoneyFormat.formatCents(breakdown.leftoverWeeklyCents))/wk"
-                )
-                breakdownRow("\(fundName) set aside", "-\(MoneyFormat.formatCents(breakdown.setAsideWeeklyCents))/wk")
-                breakdownRow("Savings plan", "-\(MoneyFormat.formatCents(breakdown.savingsPlanWeeklyCents))/wk")
-                breakdownRow("Kept back (\(styleShortLabel))", "-\(MoneyFormat.formatCents(breakdown.keptBackWeeklyCents))/wk")
+                // Build 164 (owner, Dec 14, 2026): weekly
+                // only on the face — monthly behind a tap.
+                breakdownRow(CalculatorBreakdownDetail(
+                    label: "Income",
+                    weeklyCents: breakdown.incomeWeeklyCents,
+                    monthlyCents: breakdown.monthlyIncomeCents,
+                    explanation: "Your expected income each month, split into weeks."
+                ))
+                breakdownRow(CalculatorBreakdownDetail(
+                    label: breakdown.charityPercentText.map { "\(charityName) (\($0))" } ?? charityName,
+                    weeklyCents: -breakdown.charityWeeklyCents,
+                    monthlyCents: -breakdown.charityCents,
+                    explanation: "Expected \(charityName) each month, split into weeks."
+                ))
+                breakdownRow(CalculatorBreakdownDetail(
+                    label: "Recurring bills",
+                    weeklyCents: -breakdown.chargesWeeklyCents,
+                    monthlyCents: -breakdown.monthlyChargesCents,
+                    explanation: "Your recurring bills each month, split into weeks."
+                ))
+                breakdownRow(CalculatorBreakdownDetail(
+                    label: "Left over",
+                    weeklyCents: breakdown.leftoverWeeklyCents,
+                    monthlyCents: breakdown.monthlyRemainderCents,
+                    explanation: "Income, minus \(charityName) and recurring bills, split into weeks."
+                ))
+                breakdownRow(CalculatorBreakdownDetail(
+                    label: "\(fundName) set aside",
+                    weeklyCents: -breakdown.setAsideWeeklyCents,
+                    monthlyCents: -CalculatorBreakdown.monthlyFromWeekly(breakdown.setAsideWeeklyCents),
+                    explanation: "Set aside for \(fundName) each week."
+                ))
+                breakdownRow(CalculatorBreakdownDetail(
+                    label: "Savings plan",
+                    weeklyCents: -breakdown.savingsPlanWeeklyCents,
+                    monthlyCents: -CalculatorBreakdown.monthlyFromWeekly(breakdown.savingsPlanWeeklyCents),
+                    explanation: "Your planned savings each week."
+                ))
+                breakdownRow(CalculatorBreakdownDetail(
+                    label: "Kept back (\(styleShortLabel))",
+                    weeklyCents: -breakdown.keptBackWeeklyCents,
+                    monthlyCents: -CalculatorBreakdown.monthlyFromWeekly(breakdown.keptBackWeeklyCents),
+                    explanation: "Kept back for surprises by your Spending Style."
+                ))
                 Divider()
-                HStack {
-                    Text("Suggested allowance")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(DesignTokens.ink)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text("\(MoneyFormat.formatCents(breakdown.suggestedWeeklyCents))/wk")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(breakdown.suggestedWeeklyCents < 0 ? DesignTokens.errorText : DesignTokens.primary)
-                        .lineLimit(1)
+                Button {
+                    breakdownDetail = CalculatorBreakdownDetail(
+                        label: "Suggested allowance",
+                        weeklyCents: breakdown.suggestedWeeklyCents,
+                        monthlyCents: CalculatorBreakdown.monthlyFromWeekly(breakdown.suggestedWeeklyCents),
+                        explanation: "What is left for the week after everything above. This only suggests an amount — your allowance does not change."
+                    )
+                } label: {
+                    HStack {
+                        Text("Suggested allowance")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(DesignTokens.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text("\(signedCents(breakdown.suggestedWeeklyCents))/wk")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(breakdown.suggestedWeeklyCents < 0 ? DesignTokens.errorText : DesignTokens.primary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Suggested allowance, \(signedCents(breakdown.suggestedWeeklyCents)) a week. Monthly detail")
             }
         }
     }
 
-    private func breakdownRow(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label)
-                .font(.system(size: 15))
-                .foregroundStyle(DesignTokens.muted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Spacer(minLength: 8)
-            Text(value)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(DesignTokens.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+    private func signedCents(_ cents: Int) -> String {
+        cents < 0 ? "-\(MoneyFormat.formatCents(-cents))" : MoneyFormat.formatCents(cents)
+    }
+
+    /// One weekly breakdown line; tap opens the monthly
+    /// detail popup.
+    private func breakdownRow(_ detail: CalculatorBreakdownDetail) -> some View {
+        Button {
+            breakdownDetail = detail
+        } label: {
+            HStack {
+                Text(detail.label)
+                    .font(.system(size: 15))
+                    .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 8)
+                Text("\(signedCents(detail.weeklyCents))/wk")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(detail.label), \(signedCents(detail.weeklyCents)) a week. Monthly detail")
+    }
+
+    /// The monthly detail behind a breakdown line — small
+    /// fitted popup, weekly and monthly side by side.
+    private func breakdownDetailSheet(_ detail: CalculatorBreakdownDetail) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(
+                title: TitleCase.apply(to: detail.label),
+                onClose: { breakdownDetail = nil },
+                onBack: { breakdownDetail = nil }
+            )
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Each Week")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                    Text(signedCents(detail.weeklyCents))
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(detail.weeklyCents < 0 ? DesignTokens.errorText : DesignTokens.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Each Month")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DesignTokens.muted)
+                    Text(signedCents(detail.monthlyCents))
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            FundsMuted(detail.explanation)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 20)
+        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .presentationSizing(.fitted)
+        .presentationDragIndicator(.visible)
+        .presentationBackground(DesignTokens.surface)
     }
 
     /// "Regular 5%" / "Custom 7%" for the kept-back line.
@@ -5063,7 +5199,7 @@ public struct WeeklyBudgetCalculatorContent: View {
         }
         let pct = holdbackPercent
         let pctText = pct == pct.rounded() ? "\(Int(pct))%" : String(format: "%.1f%%", pct)
-        return "\(name) \(pctText)"
+        return "\(name) · \(pctText)"
     }
 
     /// Your numbers: every input in one list, current value on
@@ -5111,7 +5247,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                 Divider()
                 yourNumberRow(
                     title: "Spending style",
-                    value: "\(styleShortLabel) · keeps back \(MoneyFormat.formatCents(holdbackKeptBackCents))/wk",
+                    value: styleShortLabel,
                     editor: .style
                 )
                 Divider()
