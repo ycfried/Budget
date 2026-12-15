@@ -39,7 +39,7 @@ final class DeleteAccountProfileTests: XCTestCase {
         XCTAssertEqual(first.primaryTitle, "Delete Account")
         let second = AccountDeletion.dialogConfig(step: .confirmEverything, onStepOne: {}, onStepTwo: {})
         XCTAssertEqual(second.title, "Delete Everything?")
-        XCTAssertEqual(second.primaryTitle, "Yes, Delete Everything")
+        XCTAssertEqual(second.primaryTitle, "Delete Everything")
     }
 
     /// Step two triggers the same handler Household & Members

@@ -137,7 +137,7 @@ enum AccountDeletion {
             return AppConfirmDialog.Config(
                 title: "Delete Everything?",
                 message: "This permanently deletes your account and, if you are the last member, the whole household. Are you sure?",
-                primaryTitle: "Yes, Delete Everything",
+                primaryTitle: "Delete Everything",
                 tone: .destructive,
                 onPrimary: onStepTwo
             )

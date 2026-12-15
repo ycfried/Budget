@@ -2158,20 +2158,32 @@ public struct AppConfirmDialog: View {
             if let extra = config.extra {
                 extra
             }
+            // Build 164 (owner, Dec 14, 2026): dialog buttons
+            // one line only, same size, distinct colours —
+            // labels scale down instead of wrapping.
             HStack(spacing: 12) {
-                Button(TitleCase.apply(to: config.primaryTitle)) {
+                Button {
                     config.onPrimary()
                     onDismiss()
+                } label: {
+                    Text(TitleCase.apply(to: config.primaryTitle))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
                 .buttonStyle(AppConfirmPrimaryButtonStyle(tone: config.tone))
                 if let secondaryTitle = config.secondaryTitle {
-                    Button(TitleCase.apply(to: secondaryTitle)) {
+                    Button {
                         config.onSecondary?()
                         onDismiss()
+                    } label: {
+                        Text(TitleCase.apply(to: secondaryTitle))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
                     .buttonStyle(TertiaryButtonStyle())
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
         .background(DesignTokens.surface)
