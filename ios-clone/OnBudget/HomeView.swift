@@ -283,6 +283,19 @@ public final class HomeViewModel: ObservableObject {
         !week.isLoading && !recent.isLoading && !fund.isLoading && !charity.isLoading
     }
 
+    /// The rows Home Recent Transactions shows (owner, Dec 14,
+    /// 2026): user-excluded rows DO show, marked Excluded in
+    /// grey exactly as on Transactions — only auto-merged
+    /// shells stay hidden (backend only; the bank row already
+    /// counts the purchase). Permanently deleted hand-written
+    /// rows are gone server-side, so nothing else is filtered.
+    /// The old `!isInTrash` filter hid every excluded row,
+    /// because Exclude and Delete both land in Trash
+    /// (`excluded == true`).
+    static func recentRows(from rows: [Transaction]) -> [Transaction] {
+        rows.filter { !$0.isAutoMergedShell }
+    }
+
     public init(client: SupabaseClient, appState: AppViewModel, householdId: UUID) {
         self.client = client
         self.appState = appState
@@ -975,7 +988,9 @@ public final class HomeViewModel: ObservableObject {
         var txError: OnBudgetError?
         do {
             let (rows, _) = try await txTask.value
-            txRows = rows.filter { !$0.isInTrash }
+            // Owner, Dec 14, 2026: excluded rows show on Home
+            // too (marked Excluded); only merged shells hide.
+            txRows = Self.recentRows(from: rows)
         } catch let error as OnBudgetError {
             if error == .sessionExpired { appState.showSessionExpired(); return false }
             txError = error
@@ -1111,7 +1126,10 @@ public final class HomeViewModel: ObservableObject {
             // fitted prefix (see fittedRowCount).
             recent = .loaded(txRows)
             if let weekStart {
-                let weekRows = txRows.filter { AppDates.isInWeek($0.date, weekStart: weekStart) }
+                // Purchases/empty-week math still excludes Trash
+                // rows — they only became VISIBLE above, they
+                // still count nowhere.
+                let weekRows = txRows.filter { !$0.isInTrash && AppDates.isInWeek($0.date, weekStart: weekStart) }
                 // Transfers never count as purchases (owner, Nov 14,
                 // 2026): countsAsPurchase is kind-based — only a
                 // charge that is not reversed. The hero's spent

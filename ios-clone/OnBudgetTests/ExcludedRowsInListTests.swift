@@ -231,6 +231,35 @@ final class ExcludedRowsInListTests: XCTestCase {
         XCTAssertEqual(TransactionFormatting.stateWord(for: userExcluded), "Excluded")
     }
 
+    // MARK: - Home Recent Transactions (owner, Dec 14, 2026)
+
+    func testHomeRecentShowsExcludedHidesMergedShell() throws {
+        // Owner: "The home page doesn't show excluded
+        // transactions.. it should.. the only transactions that
+        // shouldn't be visible are deleted or merged
+        // transactions." KEHOT case: $501.31 pending charity +
+        // $161.73 excluded, same day — both on Home, in order;
+        // the merged shell never appears.
+        let pending = try txn(merchant: "KEHOT PUBLICATION SOCIETY", amount: 50131, kind: "charity", state: "provisional")
+        let excluded = try txn(
+            merchant: "KEHOT PUBLICATION SOCIETY", amount: 16173,
+            state: "excluded", excluded: true, excludeReason: "Hey Teves")
+        let merged = try shell()
+        let rows = HomeViewModel.recentRows(from: [pending, excluded, merged])
+        XCTAssertEqual(rows.map(\.id), [pending.id, excluded.id])
+        // Marked exactly as on Transactions: Excluded + grey.
+        XCTAssertEqual(TransactionFormatting.stateWord(for: excluded), "Excluded")
+        XCTAssertEqual(hex(of: TransactionFormatting.amountDisplay(for: excluded).color), "#6b7280")
+    }
+
+    func testHomeRecentKeepsLiveRowsUntouched() throws {
+        let live = try txn(merchant: "SION'S BAKERY", amount: 2988)
+        let reversed = try txn(merchant: "OLD CHARGE", amount: 1000, state: "reversed")
+        XCTAssertEqual(
+            HomeViewModel.recentRows(from: [live, reversed]).map(\.id),
+            [live.id, reversed.id])
+    }
+
     func testEmptyReasonEmailRowStaysUserExcluded() throws {
         // Older email rows with no reason: nothing proves a
         // merge, so they stay visible as user-excluded.
