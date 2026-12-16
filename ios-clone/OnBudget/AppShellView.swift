@@ -174,17 +174,20 @@ public struct AppShellView: View {
             // VStack moved. The content takes the remaining
             // height above the bar, so no row hides under it.
             selectedTabContent
-            // Tab-switch glitch (owner, Nov 26, 2026 — build
-            // 100): PageSelectControl carries `.animation(
-            // .easeInOut, value: selectedTab)` for the indicator
-            // glide, and that animation reached this switch
-            // through the shared @Published change, cross-fading
-            // the old tab out and the new tab in so both rendered
-            // at once. The switch itself is INSTANT — no animation
-            // on the content — while the indicator keeps its own
-            // glide (PageSelectControl's own `.animation` still
-            // applies inside its subtree).
-            .animation(nil, value: appState.selectedTab)
+                // Tab-switch glitch (owner, Nov 26, 2026 — build
+                // 100; again Dec 15, 2026 — build 166 video: the
+                // previous page ghosted/overlapped the new one
+                // and the bottom slider sat between tabs): the
+                // switch is INSTANT and total. PageSelectControl
+                // no longer animates its indicator at all, this
+                // content carries no switch animation, and
+                // the per-tab identity below forces SwiftUI to
+                // tear the old tab's hierarchy down instead of
+                // diffing/reusing it into the new tab — one page
+                // on screen, the slider already on its tab, in
+                // the same frame.
+                .id(appState.selectedTab)
+                .animation(nil, value: appState.selectedTab)
             pageSelectRow
         }
         // The walkthrough's coordinate space (build 48): the three

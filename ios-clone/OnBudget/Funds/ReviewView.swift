@@ -117,10 +117,17 @@ public struct ReviewView: View {
     }
 
     public var body: some View {
-        // Lazy feed (owner, Dec 15, 2026 — load only what
-        // is necessary): off-screen sections/rows no longer
-        // instantiate on every render. Same spacing.
-        LazyVStack(alignment: .leading, spacing: 20) {
+        // Eager feed (owner, Dec 15, 2026 — build 166 overlap):
+        // the Dec 15 lazy feed nested lazy stacks (this stack
+        // inside ReviewPageView's VStack, each section another
+        // lazy stack inside it). A lazy stack nested in a plain
+        // stack, and sections whose height changes on expand,
+        // get positioned from cached/estimated heights — the
+        // same fault that drew Extra Spending's detail over
+        // the Tzedaka card on Funds. Sections are capped /
+        // collapsed by default, so eager layout is bounded;
+        // exact heights in one pass, no overlap. Same spacing.
+        VStack(alignment: .leading, spacing: 20) {
             switch tab {
             case .pending:
                 // Build 64 (F-39, owner Nov 23, 2026): when there
@@ -277,7 +284,7 @@ public struct ReviewView: View {
         }
 
         var body: some View {
-            LazyVStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: icon)
                         .font(.system(size: 16, weight: .semibold))
@@ -576,7 +583,7 @@ public struct ReviewView: View {
     /// decision can be fixed without leaving Review. Decided items
     /// never count toward the Review badge or the all-clear.
     private var decidedP2PSection: some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             Button {
                 decidedP2PExpanded.toggle()
             } label: {
@@ -704,7 +711,7 @@ public struct ReviewView: View {
     /// server contract). Decided items never count toward the
     /// Review badge or the all-clear.
     private var decidedSplitRefundSection: some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             Button {
                 decidedSplitRefundExpanded.toggle()
             } label: {
@@ -775,7 +782,7 @@ public struct ReviewView: View {
     /// (decisions are final). Decided items never count toward
     /// the Review badge or the all-clear.
     private var decidedRefundDestinationSection: some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             Button {
                 decidedRefundDestinationExpanded.toggle()
             } label: {
@@ -875,7 +882,7 @@ public struct ReviewView: View {
         // expand — INSTANT, no animation (standing rule). The
         // count reads "N resolved" so the header says what is
         // behind it without opening it.
-        LazyVStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             Button {
                 resolvedExpanded.toggle()
             } label: {
@@ -978,7 +985,7 @@ public struct ReviewView: View {
     /// read-only, the decision is already made. Decided items
     /// never count toward the Review badge or the all-clear.
     private var decidedRuleConflictsSection: some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             Button {
                 decidedRuleConflictsExpanded.toggle()
             } label: {
@@ -1107,7 +1114,7 @@ public struct ReviewView: View {
     /// expand, INSTANT, no animation. First 20 + Show More,
     /// newest refund first.
     private var linkedRefundsSection: some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             Button {
                 linkedRefundsExpanded.toggle()
             } label: {

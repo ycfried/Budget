@@ -1289,7 +1289,17 @@ public struct FundsExpandableCard<Expanded: View>: View {
     public let showHomeVisibility: Bool
     public let isHiddenFromHome: Bool
     public let onSetHiddenFromHome: ((Bool) -> Void)?
-    public let expanded: Expanded
+    /// The expanded detail, as a closure (owner, Dec 15, 2026 —
+    /// build 166: cards not tappable right away). This used to
+    /// store `expanded()` evaluated in `init`, so EVERY render
+    /// of the Funds page constructed every card's full detail —
+    /// breakdown rows, editors, Activity feeds — including the
+    /// collapsed and skeleton cards, on every @Published
+    /// assignment during the load. The detail is built only
+    /// when the card is actually expanded (see `body`); a
+    /// collapsed card costs its header + amount and nothing
+    /// else, so the reveal render and the first tap stay cheap.
+    private let expandedContent: () -> Expanded
     @State private var showingDescription = false
 
     public init(
@@ -1331,7 +1341,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
         self.showHomeVisibility = showHomeVisibility
         self.isHiddenFromHome = isHiddenFromHome
         self.onSetHiddenFromHome = onSetHiddenFromHome
-        self.expanded = expanded()
+        self.expandedContent = expanded
     }
 
     public var body: some View {
@@ -1408,7 +1418,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
                 // detail from the header, so the old 28pt top
                 // padding would leave a dead gap.
                 VStack(alignment: .leading, spacing: 0) {
-                    expanded
+                    expandedContent()
                     // Build 68 (item 26): Show on Home lives
                     // INSIDE the card, at the foot of the expanded
                     // detail — a blue eye icon, the label, and a

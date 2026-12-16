@@ -578,7 +578,14 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// matches have reached the page maximum and more remain
     /// (owner, Dec 14, 2026). The count/total always cover
     /// ALL matches, visible or not.
-    private var matchLimit: Int = 25
+    private var matchLimit: Int = 25 {
+        // The shown list is `allMatches.prefix(matchLimit)`
+        // behind a cache: changing the cap (tab re-entry
+        // `capVisibleRows`, Load More, a new search) must drop
+        // the cache or the list keeps rendering the old count
+        // (build 166 layout pass).
+        didSet { if matchLimit != oldValue { invalidateShownCaches() } }
+    }
     /// Whether the $375 schema-default allowance was ever explicitly
     /// set — the sync button is primary blue only when it was set.
     /// Build 53 (owner, Nov 21, 2026 — the refresh-button flash):
