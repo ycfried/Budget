@@ -900,6 +900,13 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// Transactions Xfinity lesson), so a burst costs at most
     /// two loads and every caller still sees its own change.
     private var refreshTask: Task<Void, Never>?
+    /// True while a stale re-entry has skeletoned the page
+    /// (`refreshIfNeeded`): a coalesced rerun must re-arm the
+    /// skeleton instead of storming over revealed cards
+    /// (build 166 first-tap fix — the first pass flipped
+    /// `cardsReady` and the rerun then reloaded behind real,
+    /// dead-feeling cards).
+    private var skeletonUntilReveal = false
     private var refreshRerunRequested = false
     private var refreshRerunAfterMutation = false
     private var refreshRerunForceHistory = false
@@ -937,7 +944,15 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 await self.performRefresh(afterMutation: nextAfterMutation, forceHistory: nextForceHistory)
                 nextAfterMutation = self.refreshRerunAfterMutation
                 nextForceHistory = self.refreshRerunForceHistory
+                if self.refreshRerunRequested, self.skeletonUntilReveal {
+                    // Same tick as the reveal above, before any
+                    // frame renders: back to skeletons for the
+                    // rerun, never visible-but-dead cards.
+                    self.cardsReady = false
+                    self.eventFundsReady = false
+                }
             } while self.refreshRerunRequested
+            self.skeletonUntilReveal = false
             // Cleared inside the task, with no await between
             // the loop check and here (MainActor), so a caller
             // arriving after the loop starts a fresh load
@@ -950,7 +965,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
 
     private func performRefresh(afterMutation: Bool, forceHistory: Bool) async {
         isLoading = true
-        defer { isLoading = false }
+        // No defer: `isLoading = false` is assigned explicitly
+        // BEFORE the reveal below. A defer ran after
+        // `cardsReady = true`, publishing one more whole-page
+        // re-render over the just-revealed cards (owner,
+        // Dec 15, 2026 — build 166: cards visible, first tap
+        // dead). The reveal must be the load's last publish.
         // Speed (Nov 30, 2026): the whole-history transactions
         // load used to go first and everything else waited for it —
         // but only the charity summary and the refund suggestions
@@ -1009,13 +1029,27 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         _ = await merchantRulesTask.value
         await expensesLoad
         await eventFundsLoad
-        cardsReady = true
+        // Review too, before the reveal (build 166 first-tap
+        // fix): this used to await AFTER `cardsReady = true`,
+        // with `calculatorDataReady` and the deferred
+        // `isLoading = false` publishing behind it — three
+        // whole-page re-renders over cards the owner was
+        // already tapping. On the Funds instance the review
+        // load is skipped outright; on the Review instance
+        // its page gates on its own flag, so waiting here
+        // delays nothing the user sees.
         await reviewLoad
         // The Calculator's three inputs (transactions first,
         // income in the gate above, expenses just now) are all
         // known — the Calculator and the tag picker can reveal
         // at once instead of filling in row by row.
         calculatorDataReady = true
+        isLoading = false
+        // The reveal is the LAST publish of the load: after
+        // this line nothing in the refresh re-renders the
+        // page, so the first tap on a revealed card expands
+        // it instead of queueing behind the load's tail.
+        cardsReady = true
         // Re-entry guard stamp (Dec 1, 2026 — Funds 15s): a good
         // transactions load arms `refreshIfNeeded()` below, so a
         // revisit within 60s shows the cached cards at once. A
@@ -1057,9 +1091,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // cards are ready to tap. (Pull-to-refresh and post-action
         // refreshes keep last-known cards: the user is already on
         // the page interacting.)
-        if Self.reentryShowsSkeleton(cardsReady: cardsReady, lastRefreshAt: lastFundsRefreshAt, now: Date()), cardsReady {
-            cardsReady = false
-            eventFundsReady = false
+        if Self.reentryShowsSkeleton(cardsReady: cardsReady, lastRefreshAt: lastFundsRefreshAt, now: Date()) {
+            skeletonUntilReveal = true
+            if cardsReady {
+                cardsReady = false
+                eventFundsReady = false
+            }
         }
         await refresh(forceHistory: false)
     }
@@ -1420,10 +1457,28 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// is now RECORDED (`eventFundsError`) so the section shows
     /// the error + a retry instead of the empty "Add New Fund"
     /// state — a failed fetch looks exactly like "no funds".
+    /// When the event funds last loaded successfully — the
+    /// on-appear guard in `refreshEventFunds()` below.
+    private var lastEventFundsLoadAt: Date?
+
+    /// On-appear freshness (owner, Dec 15, 2026 — build 166:
+    /// cards not tappable right away): a section that loaded
+    /// seconds ago is fresh; re-fetching it on every Funds
+    /// appearance flipped `eventFundsReady` off (section
+    /// skeleton + layout shift) and published a burst of
+    /// assignments over the just-revealed cards, so the first
+    /// tap queued behind it. Same 60s window as the page's
+    /// re-entry guard.
+    public nonisolated static func eventFundsAreFresh(ready: Bool, lastLoadAt: Date?, now: Date) -> Bool {
+        guard ready, let lastLoadAt else { return false }
+        return now.timeIntervalSince(lastLoadAt) < 60
+    }
+
     private func loadEventFunds() async {
         defer { eventFundsReady = true }
         do {
             eventFunds = try await context.client.postgrest.eventFunds(householdId: context.householdId)
+            lastEventFundsLoadAt = Date()
             applyStoredEventFundOrder()
             // Remember how many active funds there are, so the
             // section's loading skeleton can show one card skeleton
@@ -1587,13 +1642,22 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         for load in loads { await load.value }
     }
 
-    public func refreshEventFunds() async {
+    public func refreshEventFunds(force: Bool = false) async {
         // Perf (Dec 14, 2026): a full refresh already loads the
         // event funds — the Funds tab's onAppear firing this
         // alongside it was a duplicate fetch (and flipping
         // `eventFundsReady` off flashed the section skeleton
         // over cards the refresh was about to reveal).
         guard refreshTask == nil else { return }
+        // Build 166 first-tap fix: the on-appear call also ran
+        // on EVERY re-entry with fresh data — section skeleton,
+        // layout shift and a publish burst over revealed cards
+        // while the owner tapped. Fresh (<60s) data is left
+        // alone; the error retry passes `force: true`.
+        if !force, Self.eventFundsAreFresh(
+            ready: eventFundsReady, lastLoadAt: lastEventFundsLoadAt, now: Date()) {
+            return
+        }
         eventFundsReady = false
         eventFundsError = nil
         await loadEventFunds()

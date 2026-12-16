@@ -187,10 +187,16 @@ public struct SegmentedPill<Selection: Hashable>: View {
 /// white pill blended into the large light background.
 public struct PageSelectControl: View {
     @Binding var selectedTab: AppTab
-    /// Build 66: the namespace for the sliding indicator — the
-    /// selected pill glides between segments via
-    /// matchedGeometryEffect (see the background below).
-    @Namespace private var indicatorNamespace
+    // Owner, Dec 15, 2026 (build 166 video): the sliding
+    // indicator glided for 0.25s while the tab content had
+    // already switched — and while the new tab's first render
+    // was still running, the pill sat stranded between tabs,
+    // overlapping both labels. The indicator is INSTANT now:
+    // no matchedGeometryEffect, no .animation — the pill is
+    // drawn under the selected tab in the same frame the
+    // content switches, so it can never land on, or linger
+    // over, the wrong tab. (The in-page pickers keep their
+    // glide; this is the page switch, which is instant.)
     /// Owner, Nov 26, 2026: the regular size class is the iPad
     /// proxy — the control grows slightly there.
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -225,7 +231,6 @@ public struct PageSelectControl: View {
                                 if isSelected {
                                     RoundedRectangle(cornerRadius: 12)
                                         .fill(DesignTokens.track)
-                                        .matchedGeometryEffect(id: "pageSelectIndicator", in: indicatorNamespace)
                                 }
                             }
                         )
@@ -250,7 +255,8 @@ public struct PageSelectControl: View {
                         .stroke(DesignTokens.tertiary, lineWidth: 1)
                 )
         )
-        .animation(.easeInOut(duration: 0.25), value: selectedTab)
+        // No .animation on the tab switch (see the type note
+        // above): content and indicator change in one frame.
     }
 }
 

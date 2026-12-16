@@ -1131,14 +1131,21 @@ public struct TransactionsView: View {
                 // white card with a divider between rows — not a
                 // separate card per transaction. The divider insets to
                 // the text column (row padding 14 + icon 40 + gap 10).
-                // Lazy (speed, Dec 1, 2026 — the search-typing lag):
-                // a plain VStack instantiated EVERY row up front, so
-                // each keystroke (and each re-render) paid for the
-                // whole loaded page, including rows far off-screen.
-                // LazyVStack only builds the visible rows; the card
-                // background / dividers / shadow stay on the
-                // container, so the look is unchanged.
-                LazyVStack(spacing: 0) {
+                // Eager (owner, Dec 15, 2026 — build 166 video: the
+                // list collapsed to a thin bar with Load More above
+                // a black page, 108 transactions in the count line).
+                // This was a lazy stack nested inside the page's
+                // plain VStack: a lazy stack there is sized from
+                // estimated row heights, and when the Review banner
+                // inserted above it after first reveal (Dec 15: the
+                // banner no longer gates the reveal) the stack kept
+                // a stale, near-zero height and clipped every row.
+                // The Dec 15 render cap bounds this list to one
+                // page (25 rows, +25 per Load More), so eager layout
+                // is cheap and always exact — the card background /
+                // dividers / shadow stay on the container, so the
+                // look is unchanged.
+                VStack(spacing: 0) {
                     ForEach(shown) { transaction in
                         transactionRow(transaction, isFirst: shown.first?.id == transaction.id,
                                        duplicateIds: duplicateIds, refundedIds: refundedIds)

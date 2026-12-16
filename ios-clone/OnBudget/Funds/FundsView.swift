@@ -219,6 +219,16 @@ public enum FundSectionID: String, CaseIterable, Identifiable {
     }
 }
 
+/// Measured fund-card sizes for the reorder drag previews,
+/// in a plain reference box (owner, Dec 15, 2026 — build 166
+/// first-tap lag): geometry writes land here without
+/// publishing, so measuring a card never invalidates the
+/// Funds page. Read only when a drag preview is built.
+private final class FundCardSizeStore {
+    var fund: [FundSectionID: CGSize] = [:]
+    var eventFund: [UUID: CGSize] = [:]
+}
+
 public struct FundsView: View {
     /// Dec 1, 2026 — Funds 15s: the view model is owned by the
     /// shell (AppShellView.ensureFundsViewModel) so it survives
@@ -257,15 +267,20 @@ public struct FundsView: View {
     /// width, so the tile shrank mid-drag. Measuring each card
     /// and framing the preview to that exact size keeps the tile
     /// the same shape and size as the original.
-    @State private var fundCardSizes: [FundSectionID: CGSize] = [:]
+    @State private var cardSizeStore = FundCardSizeStore()
     /// The Spending fund currently being dragged in reorder mode
     /// (owner, Nov 29, 2026 — the Spending fund cards reorder
     /// among themselves in their own section, with the same grip
     /// and the same full-size drag preview as the regular funds).
     @State private var draggingEventFundId: UUID?
     /// The on-screen size of each Spending fund card — same
-    /// measured-preview fix as `fundCardSizes` above.
-    @State private var eventFundCardSizes: [UUID: CGSize] = [:]
+    /// measured-preview fix as the regular cards above. Both
+    /// live in `cardSizeStore`, a plain reference box: writing
+    /// a measured size must never invalidate the page (owner,
+    /// Dec 15, 2026 — build 166 first-tap lag: the @State
+    /// dictionary write on the expand tap re-rendered the
+    /// whole Funds page behind the tap). The drag preview
+    /// reads the box at drag start, so no publishing is needed.
     /// The Remove from Savings sheet (build 42, owner Nov 17,
     /// 2026): opened by the grey-tertiary "Remove from Savings"
     /// button on the Savings card, admin only.
@@ -357,25 +372,23 @@ public struct FundsView: View {
                 DebtManagementSheet(viewModel: viewModel, initialMode: mode, onClose: { openForm = nil })
             }
             }
-        } else if appState.tour.isActive {
-            // Tour anchors (Dec 15, 2026): while the walkthrough
-            // runs, the feed stays an eager VStack — a tour
-            // target below the fold (an expanded card's actions)
-            // must EXIST for its anchor frame and the scroll-to
-            // to find it; a LazyVStack only instantiates
-            // near-visible cards. The tour is a first-run path,
-            // so eager layout there costs nothing ongoing.
-            VStack(spacing: 24) {
-                fundsFeedContent
-            }
         } else {
-            // Lazy feed (owner, Dec 15, 2026 — load only what
-            // is necessary): off-screen fund cards (and their
-            // expanded Activity feeds) no longer instantiate
-            // and lay out on every page render. Same 24pt
-            // rhythm; scroll-to ids (previous funds) are direct
-            // children, which LazyVStack resolves.
-            LazyVStack(spacing: 24) {
+            // Eager feed (owner, Dec 15, 2026 — build 166 video:
+            // expanding Extra Spending drew its detail OVER the
+            // Tzedaka card below it). The Dec 15 lazy feed put
+            // these cards in a LazyVStack: a lazy stack positions
+            // each card from its CACHED height, and an expand
+            // changes one card's height by hundreds of points in
+            // a single tap — the next card kept its old position
+            // until a scroll forced a re-measure, so the detail
+            // overlapped it. There are four built-in cards plus
+            // the event funds: a handful of items, nothing to
+            // gain from laziness, and their heights are dynamic
+            // by design. A plain VStack always lays out exact
+            // heights in the same pass (the pre-166 layout), and
+            // a tour target below the fold exists for its anchor
+            // frame and scroll-to as well.
+            VStack(spacing: 24) {
                 fundsFeedContent
             }
         }
@@ -1021,7 +1034,7 @@ public struct FundsView: View {
                 // in the white card with its shadow), one per
                 // last-known active fund, so the page does not shift
                 // when the cards land.
-                LazyVStack(spacing: 24) {
+                VStack(spacing: 24) {
                     ForEach(0..<viewModel.lastKnownActiveEventFundCount, id: \.self) { _ in
                         FundsExpandableCard(
                             title: "Spending Fund",
@@ -1044,7 +1057,7 @@ public struct FundsView: View {
                 // The error says so out loud, with a retry.
                 FundsErrorBox(error)
                 FundsTertiaryButton("Try Again") {
-                    Task { await viewModel.refreshEventFunds() }
+                    Task { await viewModel.refreshEventFunds(force: true) }
                 }
             } else if viewModel.activeEventFunds.isEmpty && viewModel.previousEventFunds.isEmpty {
                 // Owner, Nov 30, 2026 (item 7): no paragraph here
@@ -1055,7 +1068,7 @@ public struct FundsView: View {
                 // the rest). Nothing renders until a fund exists.
                 EmptyView()
             } else {
-                LazyVStack(spacing: 24) {
+                VStack(spacing: 24) {
                     ForEach(viewModel.activeEventFunds) { fund in
                         eventFundContainer(fund)
                     }
@@ -1086,7 +1099,7 @@ public struct FundsView: View {
     /// promise something that cannot happen; the stored
     /// hide/show map itself is untouched.
     private var previousFundsSection: some View {
-        LazyVStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 24) {
             Button {
                 showPreviousFunds.toggle()
             } label: {
@@ -1170,7 +1183,13 @@ public struct FundsView: View {
                 }
             }
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
-                eventFundCardSizes[fund.id] = size
+                // Owner, Dec 15, 2026 (build 166 first-tap lag):
+                // the measured size only feeds the reorder drag
+                // preview. It writes into the non-publishing
+                // cardSizeStore box, so measuring on every layout
+                // — including the expand tap itself — never
+                // invalidates or re-renders the page.
+                cardSizeStore.eventFund[fund.id] = size
             }
             .if(isRearranging) { view in
                 view
@@ -1179,7 +1198,7 @@ public struct FundsView: View {
                         return NSItemProvider(object: fund.id.uuidString as NSString)
                     } preview: {
                         eventFundCard(fund)
-                            .frame(width: eventFundCardSizes[fund.id]?.width, height: eventFundCardSizes[fund.id]?.height)
+                            .frame(width: cardSizeStore.eventFund[fund.id]?.width, height: cardSizeStore.eventFund[fund.id]?.height)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     .onDrop(of: [.text], delegate: EventFundReorderDropDelegate(
@@ -2433,7 +2452,11 @@ public struct FundsView: View {
         // Owner, Nov 29, 2026 (drag preview): measure the card's
         // on-screen size, so the preview below can frame to it.
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
-            fundCardSizes[id] = size
+            // Same first-tap rule as the event-fund cards above:
+            // the size only feeds the reorder drag preview and
+            // writes into the non-publishing box — measuring
+            // never re-renders the page behind an expand tap.
+            cardSizeStore.fund[id] = size
         }
         // Drag to move (owner, Nov 16, 2026 — build 41): only in
         // reorder mode, so a normal scroll never starts a drag. The
@@ -2462,7 +2485,7 @@ public struct FundsView: View {
                     // size keeps the tile the exact shape AND size
                     // of the original.
                     fundCardView(for: id)
-                        .frame(width: fundCardSizes[id]?.width, height: fundCardSizes[id]?.height)
+                        .frame(width: cardSizeStore.fund[id]?.width, height: cardSizeStore.fund[id]?.height)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 .onDrop(of: [.text], delegate: FundReorderDropDelegate(
