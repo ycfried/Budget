@@ -1,4 +1,6 @@
 import XCTest
+import SwiftUI
+import UIKit
 @testable import OnBudget
 import OnBudgetKit
 
@@ -84,6 +86,21 @@ final class MoneyMoveNoticeAppTests: XCTestCase {
         XCTAssertEqual(viewModel.moneyMoveGroups[0].notices.count, 2)
         XCTAssertEqual(viewModel.surplusNotices.count, 1)
         XCTAssertEqual(appState.toast?.kind, .error)
+    }
+
+    /// Owner Dec 16, 2026: tapping the banner rendered the popup
+    /// as a tiny collapsed vertical strip center screen — a
+    /// ScrollView root inside the fitted iPad sheet reports no
+    /// intrinsic width. Hosted at regular width, the popup must
+    /// fit at the pinned 600pt, never a strip.
+    func testPopupHostedFittingWidthRegular() {
+        let (viewModel, _, _) = makeHomeViewModel()
+        let group = seedGroup(viewModel)
+        let host = UIHostingController(rootView: MoneyMovePopup(
+            group: group, onAction: { _ in }, onDismissGroup: {}, onClose: {}))
+        host.traitOverrides.horizontalSizeClass = .regular
+        let size = host.sizeThatFits(in: CGSize(width: 1024, height: 1366))
+        XCTAssertGreaterThanOrEqual(size.width, 560, "popup collapsed to \(size.width)pt wide")
     }
 }
 

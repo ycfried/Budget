@@ -6309,6 +6309,7 @@ public struct TzedakaSheet: View {
 /// for good. Changing a rule applies going forward — it never
 /// undoes a move that already happened, and the popup says so.
 public struct MoneyMovePopup: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     public let group: MoneyMoveGroup
     public let onAction: (MoneyMoveAction) -> Void
     public let onDismissGroup: () -> Void
@@ -6424,7 +6425,12 @@ public struct MoneyMovePopup: View {
             .padding(.horizontal, 24)
             .padding(.top, 20)
             .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // Fitted iPad sheet + ScrollView root collapses to a
+        // tiny vertical strip (owner, Dec 16, 2026): pin the
+        // regular width like the other fitted sheets.
+        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
     }
 }
 
@@ -6436,6 +6442,7 @@ public struct MoneyMovePopup: View {
 /// card stays). Buttons same size, one line, adjacent colours
 /// always differ (standing button rule).
 public struct UnlinkedRefundPopup: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     public let refund: Transaction
     public let totalCount: Int
     public let activeEventFunds: [EventFund]
@@ -6527,7 +6534,9 @@ public struct UnlinkedRefundPopup: View {
             .padding(.horizontal, 24)
             .padding(.top, 20)
             .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
         .sheet(isPresented: $showDestinationPicker) {
             RefundDestinationPickerSheet(
                 refund: refund,
