@@ -1562,7 +1562,7 @@ private struct RefundLinkGroupCard: View {
                     ($0.kind == .charge || $0.kind == .fundCharge || $0.kind == .charity || $0.kind == .expense)
                         && !$0.excluded && $0.state != .excluded && $0.state != .reversed
                         && $0.amountCents > 0 && $0.date <= group.refund.date
-                        && SearchMatch.matches(query: pickerSearch, fields: [$0.merchant, $0.date, String($0.amountCents), MoneyFormat.fmt($0.amountCents)])
+                        && SearchMatch.matches(query: pickerSearch, fields: [$0.merchant, $0.date, String($0.amountCents), MoneyFormat.formatCents($0.amountCents)])
                 }.sorted {
                     let ra = abs(group.refund.amountCents)
                     let da = abs($0.amountCents - ra); let db = abs($1.amountCents - ra)
