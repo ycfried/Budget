@@ -335,11 +335,13 @@ public struct AddTransactionView: View {
         // household's real charity settings (not the assumed 10%):
         // load them once, when this step first appears. A failed
         // load leaves the 10% fallback — the save itself still
-        // uses the server's default rate.
+        // uses the server's default rate. Settings only (Dec 15,
+        // 2026): this step used to pay the full Funds refresh
+        // (whole history, every card, review queues) for one row.
         .task {
             if !didLoadFunds {
                 didLoadFunds = true
-                await fundsViewModel.refresh(forceHistory: false)
+                await fundsViewModel.loadCharitySettingsOnly()
             }
         }
         // A failed save raises an alert on the funds view model
