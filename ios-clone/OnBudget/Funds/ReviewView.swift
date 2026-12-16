@@ -112,7 +112,7 @@ public struct ReviewView: View {
     /// held refunds live on the Pending tab now, so they don't
     /// count here.)
     private var decidedEmpty: Bool {
-        viewModel.resolvedP2PReview.isEmpty && viewModel.decidedSplitRefundReview.isEmpty && viewModel.decidedRefundDestinations.isEmpty && viewModel.resolvedDuplicates.isEmpty && viewModel.resolvedRuleConflicts.isEmpty && viewModel.linkedRefunds.isEmpty && viewModel.restorations.isEmpty && viewModel.decidedHeldRefunds.isEmpty
+        viewModel.resolvedP2PReview.isEmpty && viewModel.decidedSplitRefundReview.isEmpty && viewModel.decidedRefundDestinations.isEmpty && viewModel.resolvedDuplicates.isEmpty && viewModel.resolvedRuleConflicts.isEmpty && viewModel.linkedRefunds.isEmpty && viewModel.visibleRestorations.isEmpty && viewModel.decidedHeldRefunds.isEmpty
             && viewModel.resolvedP2PReviewError == nil && viewModel.decidedSplitRefundReviewError == nil && viewModel.decidedRefundDestinationError == nil && viewModel.resolvedError == nil && viewModel.resolvedRuleConflictsError == nil && viewModel.restorationsError == nil && viewModel.heldError == nil && viewModel.refundLinksError == nil
     }
 
@@ -326,6 +326,15 @@ public struct ReviewView: View {
         }
     }
 
+    /// Plain words, only the parts that moved money.
+    private func restorationText(_ entry: RestorationEntry) -> String {
+        var parts: [String] = []
+        if entry.restoredSurplusCents != 0 { parts.append("\(MoneyFormat.formatCents(entry.restoredSurplusCents)) put back") }
+        if entry.debtReductionCents != 0 { parts.append("debt down \(MoneyFormat.formatCents(entry.debtReductionCents))") }
+        if entry.fundCreditCents != 0 { parts.append("\(MoneyFormat.formatCents(entry.fundCreditCents)) to Extra Spending") }
+        return "Week of \(MoneyFormat.fmtLong(entry.weekStart)): " + parts.joined(separator: ", ")
+    }
+
     private var restorationsSection: some View {
         // The two groups keep quiet muted labels (the Funds
         // pattern: a quiet muted inline label, never a bold
@@ -336,14 +345,14 @@ public struct ReviewView: View {
         ReviewSectionCard(
             icon: "arrow.uturn.backward",
             title: "Refund Restorations & Held Refunds",
-            count: viewModel.restorations.count + viewModel.decidedHeldRefunds.count
+            count: viewModel.visibleRestorations.count + viewModel.decidedHeldRefunds.count
         ) {
             if let error = viewModel.restorationsError {
                 FundsErrorBox(error)
-            } else if !viewModel.restorations.isEmpty {
+            } else if !viewModel.visibleRestorations.isEmpty {
                 FundsMuted("Restorations")
-                ForEach(Array(viewModel.restorations.enumerated()), id: \.offset) { _, entry in
-                    Text("Week of \(MoneyFormat.fmtLong(entry.weekStart)) · Restored \(MoneyFormat.formatCents(entry.restoredSurplusCents)) · Debt cut \(MoneyFormat.formatCents(entry.debtReductionCents))\(entry.fundCreditCents != 0 ? " · Fund +\(MoneyFormat.formatCents(entry.fundCreditCents))" : "")")
+                ForEach(Array(viewModel.visibleRestorations.enumerated()), id: \.offset) { _, entry in
+                    Text(restorationText(entry))
                         .font(.system(size: 14))
                         .foregroundStyle(DesignTokens.muted)
                 }
@@ -365,7 +374,7 @@ public struct ReviewView: View {
                 }
             }
             if viewModel.restorationsError == nil && viewModel.heldError == nil
-                && viewModel.restorations.isEmpty && viewModel.decidedHeldRefunds.isEmpty {
+                && viewModel.visibleRestorations.isEmpty && viewModel.decidedHeldRefunds.isEmpty {
                 FundsMuted("No restorations or held refunds.")
             }
         }

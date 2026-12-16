@@ -463,6 +463,17 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     // MARK: - Review (admin)
 
     @Published public var restorations: [RestorationEntry] = []
+    /// Restorations worth showing (owner, Dec 16, 2026): $0 rows
+    /// hidden, exact repeats deduped — five identical
+    /// "Restored $0 · Debt cut $0" rows said nothing.
+    public var visibleRestorations: [RestorationEntry] {
+        var seen = Set<String>()
+        return restorations.filter { e in
+            guard e.restoredSurplusCents != 0 || e.debtReductionCents != 0 || e.fundCreditCents != 0 else { return false }
+            let key = "\(e.weekStart)|\(e.restoredSurplusCents)|\(e.debtReductionCents)|\(e.fundCreditCents)"
+            return seen.insert(key).inserted
+        }
+    }
     @Published public var restorationsError: String?
     @Published public var heldRefunds: [HeldRefund] = []
     @Published public var heldError: String?

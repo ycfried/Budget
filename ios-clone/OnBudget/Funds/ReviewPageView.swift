@@ -163,10 +163,10 @@ struct ReviewPageSkeleton: View {
     /// Height of the first (duplicate comparison) skeleton
     /// card: 14 padding + 20 header + 12 spacing + 240 inner
     /// comparison box + 14 padding.
-    static let firstCardHeight: CGFloat = 300
+    static let firstCardHeight: CGFloat = 78
     /// Height of each following skeleton card: 14 padding +
     /// 20 header + 12 spacing + 154 inner box + 14 padding.
-    static let cardHeight: CGFloat = 214
+    static let cardHeight: CGFloat = 78
     /// Card-to-card spacing, matching the loaded page stack.
     static let cardSpacing: CGFloat = 20
     /// Page chrome above and below the cards: pinned header,
@@ -187,7 +187,7 @@ struct ReviewPageSkeleton: View {
         } else {
             fill = 1 + Int((visible - firstCardHeight) / (cardHeight + cardSpacing))
         }
-        return max(fill, min(max(previousItemCount, 0), 7))
+        return min(7, max(fill, min(max(previousItemCount, 0), 7)))
     }
 
     private var cardCount: Int {
@@ -219,11 +219,10 @@ struct ReviewPageSkeleton: View {
                 SkeletonTextBar(fraction: 0.42, height: 20)
                 SkeletonBlock(width: 28, height: 18, cornerRadius: 6)
             }
-            if index == 0 {
-                duplicateComparisonBox
-            } else {
-                rowsBox
-            }
+            // Slim collapsed-section mirror (owner, Dec 16,
+            // 2026 — huge cards were ugly): header + one muted
+            // line, same height as a loaded collapsed section.
+            SkeletonTextBar(fraction: 0.55, height: 16)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)

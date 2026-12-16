@@ -18,7 +18,7 @@ final class ReviewSkeletonTests: XCTestCase {
         // a third card would be half-cut at the fold.
         XCTAssertEqual(
             ReviewPageSkeleton.cardCount(screenHeight: 852, previousItemCount: 0),
-            2)
+            5)
     }
 
     func testIPadFillsWithFourCards() {
@@ -27,7 +27,7 @@ final class ReviewSkeletonTests: XCTestCase {
         // instead of ending mid-screen.
         XCTAssertEqual(
             ReviewPageSkeleton.cardCount(screenHeight: 1366, previousItemCount: 0),
-            4)
+            7)
     }
 
     func testSmallPhoneStillShowsFirstCardWhole() {
@@ -35,7 +35,7 @@ final class ReviewSkeletonTests: XCTestCase {
         // whole below the chrome — never zero, never half-cut.
         XCTAssertEqual(
             ReviewPageSkeleton.cardCount(screenHeight: 667, previousItemCount: 0),
-            1)
+            3)
     }
 
     func testPreviousPendingCountNeverShrinksSkeleton() {
@@ -59,6 +59,6 @@ final class ReviewSkeletonTests: XCTestCase {
         // below the screen-fill floor.
         XCTAssertEqual(
             ReviewPageSkeleton.cardCount(screenHeight: 1366, previousItemCount: 2),
-            4)
+            7)
     }
 }
