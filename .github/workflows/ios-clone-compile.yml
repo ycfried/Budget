@@ -177,4 +177,5 @@ jobs:
             -only-testing:OnBudgetTests/TransactionsHeaderSkeletonTests \
             -only-testing:OnBudgetTests/FundsTappableRevealTests \
             -only-testing:OnBudgetTests/HistoryCacheSharingTests \
+            -only-testing:OnBudgetTests/LoadNecessaryReviewMutationsTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
