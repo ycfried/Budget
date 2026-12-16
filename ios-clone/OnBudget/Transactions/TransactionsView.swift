@@ -55,6 +55,24 @@ import OnBudgetKit
 ///   sign-in). Server failure: "Could not load transactions — the
 ///   server did not answer. Nothing here is a complete list." +
 ///   "Try Again".
+/// Count-line loading skeleton metrics (owner, Dec 15, 2026 —
+/// "What's this?": the skeleton was one very long bar under the
+/// title and looked broken). The loaded line is short centered
+/// 13pt text ("216 transactions · Total +$2,481.56" ≈ 200pt
+/// wide, 16pt line height), so the skeleton is a fixed-width
+/// shimmer bar of that size, centered in the same slot — never
+/// a fraction of the screen width (0.62 of the page was ~230pt
+/// on iPhone and far wider on iPad, and `SkeletonTextBar`
+/// left-aligns inside its container, so it also sat against
+/// the left edge instead of centered like the loaded line).
+public enum TransactionsCountLineSkeleton {
+    public static let barWidth: CGFloat = 200
+    public static let barHeight: CGFloat = 13
+    /// The loaded 13pt line's height — the slot height, so the
+    /// swap to real text does not move the search box.
+    public static let slotHeight: CGFloat = 16
+}
+
 public struct TransactionsView: View {
     @Bindable var viewModel: TransactionsViewModel
     /// The app shell, for the handoffs it owns: `pendingWeekFilter`
@@ -898,8 +916,12 @@ public struct TransactionsView: View {
         // stays empty, as before — the error box below already
         // says it (one failure message, not two stacked).
         if !isListReady, !isLoadFailed {
-            SkeletonTextBar(fraction: 0.62, height: 16)
-                .frame(maxWidth: .infinity, alignment: .center)
+            SkeletonBlock(
+                width: TransactionsCountLineSkeleton.barWidth,
+                height: TransactionsCountLineSkeleton.barHeight)
+                .frame(maxWidth: .infinity,
+                       minHeight: TransactionsCountLineSkeleton.slotHeight,
+                       alignment: .center)
                 .accessibilityLabel("Loading transactions")
         } else {
             // Owner, Nov 12, 2026: one quiet muted line, tighter wording
