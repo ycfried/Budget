@@ -341,6 +341,46 @@ public struct TransactionsView: View {
         // source as the views — synced here and on every rename
         // below.
         viewModel.fundNames = appState.fundNames
+        // Build 52: when a week filter is pending (Spending
+        // card / Weekly sheet), skip the page-1 load — the
+        // week handoff below fetches the whole history
+        // instead. Loading page 1 first would flash the
+        // paged list, then replace it with the week list.
+        // Dec 5, 2026 (Item C): a pending fund filter skips it
+        // the same way — the fund handoff fetches the fund's
+        // rows instead.
+        //
+        // First-switch lag (owner, Dec 16, 2026): the list load
+        // runs FIRST, alone. Review and Trash used to fire
+        // alongside it, so a cold first entry paid the page
+        // fetch, the whole-history Review load and the Trash
+        // query in the same second — the skeleton sat while
+        // they competed. Now the nonessential loads defer
+        // behind the list: a cold entry reveals rows as fast
+        // as the one essential fetch allows, and the banner /
+        // menu fill in right after (the Dec 15 rule — Review
+        // never gates the reveal; `reviewReady` still gates
+        // only the banner itself, so it never shows a stale
+        // count). The usual entry is warm — the shell preloaded
+        // the page (and, given a Home dwell, Review + Trash)
+        // during Home idle — so nothing here waits at all: the
+        // Review refresh hits its 60s guard and the banner is
+        // ready on the first frame. An in-flight preload load
+        // is joined the same way, so tapping Transactions
+        // mid-preload still defers Review/Trash behind the page.
+        if appState.pendingWeekFilter == nil, appState.pendingFundFilter == nil {
+            if case .idle = viewModel.loadState {
+                await viewModel.load()
+            } else if case .loading = viewModel.loadState {
+                await viewModel.awaitInFlightLoad()
+            }
+        }
+        // Handoffs before the nonessential loads (Dec 16, 2026):
+        // a jump / week / fund / Tzedaka handoff is the reason
+        // the user is here — it must not wait behind the Review
+        // load, as it did when consumeHandoffs ran after
+        // `await reviewTask.value`.
+        consumeHandoffs()
         // Dec 5, 2026 — audit S3: Trash was unreachable when every
         // trashed row sat beyond the loaded pages — the ⋯ menu
         // gates its Trash row on the loaded-page subset until
@@ -350,29 +390,10 @@ public struct TransactionsView: View {
         // the real trash state. Detached and best-effort — it never
         // blocks the reveal, and the menu snapshot refreshes when
         // it lands (see the trashTransactions onChange above).
-        Task { await viewModel.loadTrash() }
-        // Build 99 (loading audit, owner Nov 26, 2026): the
-        // Review count loads ALONGSIDE the list now, not after
-        // it — the old sequence (list, then review) let the list
-        // reveal first and the Needs Review banner pop in above
-        // it a moment later, pushing the whole list down. The
-        // page reveals only once both are settled (`reviewReady`,
-        // see `isListReady`), so the first paint is already the
-        // final layout.
-        let reviewTask = Task {
+        Task(priority: .utility) { await viewModel.loadTrash() }
+        let reviewTask = Task(priority: .utility) {
             await reviewViewModel.refreshReview()
             reviewReady = true
-        }
-        // Build 52: when a week filter is pending (Spending
-        // card / Weekly sheet), skip the page-1 load — the
-        // week handoff below fetches the whole history
-        // instead. Loading page 1 first would flash the
-        // paged list, then replace it with the week list.
-        // Dec 5, 2026 (Item C): a pending fund filter skips it
-        // the same way — the fund handoff fetches the fund's
-        // rows instead.
-        if case .idle = viewModel.loadState, appState.pendingWeekFilter == nil, appState.pendingFundFilter == nil {
-            await viewModel.load()
         }
         // Perf (Dec 14, 2026): the auto-sync fires here, once
         // the list load has settled — the onAppear trigger can
@@ -383,7 +404,6 @@ public struct TransactionsView: View {
         // guard dedupe them.
         Task { await viewModel.autoSyncIfNeeded() }
         await reviewTask.value
-        consumeHandoffs()
     }
 
     /// Build 99 (loading audit): the ⋯ menu's data-dependent rows

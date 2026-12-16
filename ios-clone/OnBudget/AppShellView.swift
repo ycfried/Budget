@@ -330,6 +330,15 @@ public struct AppShellView: View {
         }
         .task { ensureTransactionsViewModel(); ensureReviewViewModel(); ensureFundsViewModel() }
         .onChange(of: appState.householdId) { _, _ in ensureTransactionsViewModel(); ensureReviewViewModel(); ensureFundsViewModel() }
+        // First-switch lag (owner, Dec 16, 2026): preload the
+        // Transactions first page during Home idle, once per
+        // household — see preloadTransactionsDuringHomeIdle.
+        // Keyed on the household so a sign-out / household
+        // change cancels the old schedule and starts a fresh
+        // one for the new household's view models.
+        .task(id: appState.householdId?.uuidString ?? "") {
+            await preloadTransactionsDuringHomeIdle()
+        }
         // Audit (home, Dec 1, 2026): a `needs_review` notification
         // tap lands on the Transactions tab's Review page, not the
         // Funds tab — the Review queue moved to Transactions in
@@ -823,6 +832,92 @@ public struct AppShellView: View {
         viewModel.fundNames = appState.fundNames
         transactionsViewModel = viewModel
         appState.transactionsViewModel = viewModel
+    }
+
+    /// Preload Transactions during Home idle (owner, Dec 16,
+    /// 2026 — the first switch to Transactions lagged ~1s).
+    /// Diagnosis: the view models were already constructed here
+    /// at launch (cheap — UserDefaults reads), but the
+    /// Transactions view model sat empty/idle and its view does
+    /// not exist until the tab is first selected, so that switch
+    /// paid everything at once: first construction of the tab's
+    /// hierarchy, the skeleton, the first-page fetch, the first
+    /// render of real rows, every row icon's disk/Storage/Google
+    /// load — with the Review load (whole history + pending
+    /// queues), the Trash query and the detached extras all
+    /// competing in the same second. Later switches were fast
+    /// because the shell-owned view model kept the loaded page.
+    ///
+    /// The fix moves that cost to Home idle, staged so it never
+    /// competes with Home's own reveal:
+    /// 1. Wait for Home to reveal and settle (its sections
+    ///    loaded, capped so a hung Home load cannot starve the
+    ///    preload), then a short settle beat.
+    /// 2. Essential: the first page (`preloadFirstPageIfNeeded`
+    ///    — joins an in-flight boot load, never refetches a
+    ///    loaded page) plus warming the first page's icons.
+    ///    The detached row-data/extras `load()` spawns warm
+    ///    aliases, institutions and rule icons alongside.
+    /// 3. Nonessential, deferred further: the Review count and
+    ///    Trash, only if the user is still on Home after another
+    ///    idle beat — so the banner/menu are ready on first
+    ///    entry without the Review load ever competing with
+    ///    Home's reveal or the first page. Navigating away
+    ///    skips this stage; Transactions boot then loads them
+    ///    on entry exactly as before (deferred behind the list
+    ///    load there — see TransactionsView.boot).
+    /// A pending handoff (week / fund / Tzedaka / jump) skips
+    /// the preload entirely: the user is being routed into a
+    /// filtered list whose own load boot owns, and preloading
+    /// page 1 under it would only be cancelled/replaced.
+    /// Cancellation (sign-out, household change) stops the
+    /// schedule between stages; a fetch already in flight
+    /// finishes into its (discarded) view model harmlessly.
+    private func preloadTransactionsDuringHomeIdle() async {
+        guard appState.householdId != nil else { return }
+        ensureTransactionsViewModel()
+        ensureReviewViewModel()
+        guard let viewModel = transactionsViewModel else { return }
+        // Home reveal settle: poll like boot's preload hold,
+        // capped at ~5s. Cached figures make isLoaded true
+        // immediately on reopen; the settle beat below still
+        // keeps the preload off the reveal frame.
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, !(appState.homeViewModel?.isLoaded ?? true) {
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return }
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+        guard !Task.isCancelled,
+              transactionsViewModel === viewModel,
+              appState.pendingWeekFilter == nil,
+              appState.pendingFundFilter == nil,
+              !appState.pendingTzedakaFilter,
+              appState.pendingTransactionJump == nil else { return }
+        await viewModel.preloadFirstPageIfNeeded()
+        guard !Task.isCancelled, transactionsViewModel === viewModel else { return }
+        if case .failed = viewModel.loadState, appState.selectedTab != .transactions {
+            // Nobody saw this failure — let the first entry
+            // retry cold instead of greeting the user with it.
+            viewModel.resetFailedPreloadForRetry()
+            return
+        }
+        TransactionIconView.preloadIcons(
+            for: viewModel.shownTransactions,
+            institutionBySuffix: viewModel.institutionBySuffix
+        )
+        // Nonessential stage: Review + Trash, deferred behind
+        // another idle beat and only while still on Home.
+        try? await Task.sleep(for: .seconds(2))
+        guard !Task.isCancelled,
+              transactionsViewModel === viewModel,
+              appState.selectedTab == .home,
+              let reviewViewModel else { return }
+        await reviewViewModel.refreshReview()
+        guard !Task.isCancelled, transactionsViewModel === viewModel else { return }
+        // After Review, the shared history is warm, so Trash
+        // reads from it instead of its dedicated query.
+        await viewModel.loadTrash()
     }
 
     /// Build 30: the shell-owned FundsViewModel behind the

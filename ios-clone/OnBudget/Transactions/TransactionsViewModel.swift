@@ -2163,6 +2163,53 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         await loadTask?.value
     }
 
+    /// Preload the first page during Home idle (owner, Dec 16,
+    /// 2026 — first switch to Transactions lagged ~1s): the shell
+    /// constructs this view model at launch, but nothing loaded
+    /// it until TransactionsView's boot ran on the first tab
+    /// switch — so that switch paid the skeleton, the page fetch
+    /// and the first render of real rows all at once, with the
+    /// Review / Trash / extras loads competing in the same
+    /// second. The shell now calls this once Home has revealed
+    /// and settled, so the first switch renders the loaded page
+    /// immediately (the Dec 15 cached-rows-instant path).
+    /// Strictly a warm-up, never a refresh: an already-loaded
+    /// page is left alone (no refetch, no blanking), an
+    /// in-flight load is joined rather than restarted, and a
+    /// failed load is not retried in the background — the error
+    /// state (or `resetFailedPreloadForRetry`, when nobody has
+    /// seen it yet) is the entry path's to handle. The detached
+    /// row data / extras / search corpus `load()` spawns ride
+    /// along, so aliases, institutions and rule icons are warm
+    /// by first entry too. No auto-sync here: syncing stays an
+    /// on-open action (Home's open-sync already ran at launch).
+    public func preloadFirstPageIfNeeded() async {
+        switch loadState {
+        case .idle:
+            await load()
+        case .loading:
+            await awaitInFlightLoad()
+        case .loaded, .failed:
+            return
+        }
+    }
+
+    /// A preload that failed while the user was still on Home
+    /// must not poison the first entry (Dec 16, 2026): boot
+    /// only loads from `.idle`, so a background failure left in
+    /// `.failed` would greet the first switch with an error box
+    /// for a transient blip the user never saw, instead of the
+    /// retry a cold entry would have made. The shell calls this
+    /// when the preload settles failed AND Transactions is not
+    /// the visible tab; a failure the user is looking at keeps
+    /// its error state and pull-to-refresh, exactly as before.
+    public func resetFailedPreloadForRetry() {
+        guard case .failed = loadState else { return }
+        loadedPage = []
+        hasMore = false
+        loadState = .idle
+    }
+
     /// Auto-sync on open (build 69, owner Nov 24, 2026): the
     /// Transactions page syncs itself when it appears (Plaid +
     /// Gmail, same `runSync` as the manual control — and members
