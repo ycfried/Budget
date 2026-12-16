@@ -164,6 +164,58 @@ final class HomeLoadResilienceTests: XCTestCase {
     }
 }
 
+/// Speed (Dec 15, 2026) — Home render storm: banner
+/// derivations memoize, UserDefaults-backed banner state
+/// parses once and writes through, and section states
+/// compare equal so a no-change refresh assigns nothing.
+extension HomeLoadResilienceTests {
+
+    func testSectionStateEquality() throws {
+        let week = try sampleWeek()
+        XCTAssertEqual(HomeSectionState.loaded(week), HomeSectionState.loaded(week))
+        XCTAssertNotEqual(HomeSectionState<WeekResult>.loading, .loaded(week))
+        XCTAssertEqual(
+            HomeSectionState<WeekResult>.failed(.networkOffline),
+            .failed(.networkOffline))
+    }
+
+    func testMoneyMoveGroupsMemoTracksNotices() {
+        let viewModel = makeViewModel(transport: HomeFailingTransport(error: .networkOffline))
+        XCTAssertTrue(viewModel.moneyMoveGroups.isEmpty)
+        viewModel.moneyMoveNotices = [
+            MoneyMoveNotice(
+                id: UUID(), householdId: UUID(),
+                eventKey: "surplus:2026-12-06:3000:extra_spending", kind: .surplus,
+                weekStart: "2026-12-06", amountCents: 3000,
+                fromName: "Weekly leftover", toName: "Extra Spending"),
+        ]
+        XCTAssertEqual(viewModel.moneyMoveGroups.count, 1)
+        // Memoized read is the same answer.
+        XCTAssertEqual(viewModel.moneyMoveGroups, viewModel.moneyMoveGroups)
+        viewModel.moneyMoveNotices = []
+        XCTAssertTrue(viewModel.moneyMoveGroups.isEmpty)
+    }
+
+    /// The refund snooze writes through to UserDefaults (a
+    /// fresh view model for the household reads it back) and
+    /// the in-memory copy serves repeat reads.
+    func testRefundSnoozePersistsThroughCache() {
+        let householdId = UUID()
+        let transport = HomeFailingTransport(error: .networkOffline)
+        let refundId = UUID()
+        let until = Date().addingTimeInterval(7 * 24 * 3600)
+        let first = makeViewModel(transport: transport, householdId: householdId)
+        first.refundSnoozedUntil = [refundId: until]
+        XCTAssertEqual(
+            first.refundSnoozedUntil[refundId]?.timeIntervalSince1970 ?? 0,
+            until.timeIntervalSince1970, accuracy: 1)
+        let reopened = makeViewModel(transport: transport, householdId: householdId)
+        XCTAssertEqual(
+            reopened.refundSnoozedUntil[refundId]?.timeIntervalSince1970 ?? 0,
+            until.timeIntervalSince1970, accuracy: 1)
+    }
+}
+
 /// Failing transport: every request throws the configured error.
 /// Counts requests so the retry tests can see the second attempt.
 private final class HomeFailingTransport: HTTPTransport, @unchecked Sendable {

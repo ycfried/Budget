@@ -117,7 +117,10 @@ public struct ReviewView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        // Lazy feed (owner, Dec 15, 2026 — load only what
+        // is necessary): off-screen sections/rows no longer
+        // instantiate on every render. Same spacing.
+        LazyVStack(alignment: .leading, spacing: 20) {
             switch tab {
             case .pending:
                 // Build 64 (F-39, owner Nov 23, 2026): when there
@@ -166,8 +169,12 @@ public struct ReviewView: View {
                 fromTransaction: false,
                 targetRuleId: rule.id,
                 showToast: { message, kind in viewModel.toast = Toast(message: message, kind: kind) },
-                onSaved: { Task { await viewModel.refresh() } },
-                onRemoved: { Task { await viewModel.refresh() } },
+                // Speed (Dec 15, 2026): a merchant-rule edit only
+                // changes Review data — the full Funds refresh
+                // (whole history + every card) behind it froze
+                // the page after the toast.
+                onSaved: { Task { await viewModel.refreshReview(force: true) } },
+                onRemoved: { Task { await viewModel.refreshReview(force: true) } },
                 onWeekMathChanged: { viewModel.onWeekMathChanged?() }
             ))
         }
@@ -270,7 +277,7 @@ public struct ReviewView: View {
         }
 
         var body: some View {
-            VStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: icon)
                         .font(.system(size: 16, weight: .semibold))
@@ -569,7 +576,7 @@ public struct ReviewView: View {
     /// decision can be fixed without leaving Review. Decided items
     /// never count toward the Review badge or the all-clear.
     private var decidedP2PSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             Button {
                 decidedP2PExpanded.toggle()
             } label: {
@@ -697,7 +704,7 @@ public struct ReviewView: View {
     /// server contract). Decided items never count toward the
     /// Review badge or the all-clear.
     private var decidedSplitRefundSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             Button {
                 decidedSplitRefundExpanded.toggle()
             } label: {
@@ -768,7 +775,7 @@ public struct ReviewView: View {
     /// (decisions are final). Decided items never count toward
     /// the Review badge or the all-clear.
     private var decidedRefundDestinationSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             Button {
                 decidedRefundDestinationExpanded.toggle()
             } label: {
@@ -868,7 +875,7 @@ public struct ReviewView: View {
         // expand — INSTANT, no animation (standing rule). The
         // count reads "N resolved" so the header says what is
         // behind it without opening it.
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             Button {
                 resolvedExpanded.toggle()
             } label: {
@@ -971,7 +978,7 @@ public struct ReviewView: View {
     /// read-only, the decision is already made. Decided items
     /// never count toward the Review badge or the all-clear.
     private var decidedRuleConflictsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             Button {
                 decidedRuleConflictsExpanded.toggle()
             } label: {
@@ -1100,7 +1107,7 @@ public struct ReviewView: View {
     /// expand, INSTANT, no animation. First 20 + Show More,
     /// newest refund first.
     private var linkedRefundsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             Button {
                 linkedRefundsExpanded.toggle()
             } label: {
@@ -1484,6 +1491,10 @@ private struct RefundLinkGroupCard: View {
             if !group.pickerCandidates.isEmpty {
                 pickerSection
             }
+            if group.candidates.isEmpty && group.pickerCandidates.isEmpty {
+                FundsMuted("No purchase matches this refund. Choose where the money goes.")
+                leaveUnlinkedButton
+            }
         }
         .padding(12)
         .background(DesignTokens.inset)
@@ -1593,7 +1604,7 @@ private struct RefundLinkGroupCard: View {
 /// debt to pay down. Each row names the money effect in plain
 /// words. Tapping a row picks it at once (the decision is final,
 /// so the row's note is the confirm — no second dialog).
-private struct RefundDestinationPickerSheet: View {
+struct RefundDestinationPickerSheet: View {
     let refund: Transaction
     let activeEventFunds: [EventFund]
     let hasDebt: Bool

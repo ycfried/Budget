@@ -153,7 +153,7 @@ public enum TransactionSource: String, Equatable, Codable, Sendable {
 /// The server never returns 'owner' as a role value, so decoding never
 /// produces it — it is only ever assigned by the client when the
 /// member's id matches the household's owner id.
-public enum HouseholdRole: String, Equatable, Codable {
+public enum HouseholdRole: String, Equatable, Codable, Sendable {
     case owner
     case admin
     case member
@@ -429,6 +429,26 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
         case logoUrl = "logo_url"
         case createdAt = "created_at"
     }
+
+    /// Every column this model decodes, as a PostgREST select list
+    /// (speed, Dec 15, 2026 — narrow selects): reads used to ask
+    /// for `*`, which also ships columns no model reads
+    /// (`client_key` today, whatever is added tomorrow) on every
+    /// row of every page. The list is exactly the CodingKeys
+    /// above — every non-optional field (a missing one is a
+    /// decoding error, the Nov 9, 2026 lesson) plus every
+    /// optional the app actually reads (`original_purchase_id`
+    /// for refund links, `event_fund_id` for fund tags,
+    /// `pre_exclusion_state` for restore, the Plaid ids +
+    /// `external_id` for dedupe identity, `p2p_method` /
+    /// `logo_url` for row icons). Dropping any of those would
+    /// decode as nil and silently change behaviour, so the list
+    /// is all-or-nothing: add a model field, add its column here.
+    public static let selectColumns =
+        "id,household_id,date,merchant,amount_cents,card_suffix,source,state,kind,"
+        + "fund_allocation_cents,excluded,exclude_reason,late,external_id,dedupe_hash,"
+        + "original_purchase_id,event_fund_id,pre_exclusion_state,"
+        + "plaid_pending_transaction_id,plaid_transaction_id,p2p_method,logo_url,created_at"
 }
 
 /// The narrow row used for CSV-dedupe whole-history reads
@@ -723,6 +743,18 @@ public struct WeekResult: Equatable, Codable {
     public let weekLocked: Bool
     public let pendingRefundExcludedCents: Int
     public let unlinkedExcessCents: Int
+    /// Gross spending before refunds netted against it, in cents
+    /// (owner, Dec 15, 2026): compute-week sends it as
+    /// `gross_charges_cents`. `chargesCents` is NET — an unlinked
+    /// $148.28 refund covering $61.74 of charges reads Spent $0,
+    /// hiding that anything was bought. Nil on older servers.
+    public let grossChargesCents: Int?
+    /// Refund money actually applied against this week's charges
+    /// (linked portions + unlinked netted), in cents:
+    /// `refund_applied_cents`. Gross − applied = net charges.
+    /// The unapplied remainder of an oversized unlinked refund
+    /// stays in `unlinkedExcessCents` (held). Nil on older servers.
+    public let refundAppliedCents: Int?
 
     enum CodingKeys: String, CodingKey {
         case weekStart = "week_start"
@@ -743,6 +775,8 @@ public struct WeekResult: Equatable, Codable {
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
+        case grossChargesCents = "gross_charges_cents"
+        case refundAppliedCents = "refund_applied_cents"
     }
 
     /// Envelope keys: the flat fields plus the optional `result` wrapper.
@@ -766,6 +800,8 @@ public struct WeekResult: Equatable, Codable {
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
+        case grossChargesCents = "gross_charges_cents"
+        case refundAppliedCents = "refund_applied_cents"
     }
 
     public init(from decoder: Decoder) throws {
@@ -798,6 +834,8 @@ public struct WeekResult: Equatable, Codable {
         self.weekLocked = flat.weekLocked
         self.pendingRefundExcludedCents = flat.pendingRefundExcludedCents
         self.unlinkedExcessCents = flat.unlinkedExcessCents
+        self.grossChargesCents = flat.grossChargesCents
+        self.refundAppliedCents = flat.refundAppliedCents
     }
 
     public init(
@@ -806,7 +844,8 @@ public struct WeekResult: Equatable, Codable {
         weekLocked: Bool, pendingRefundExcludedCents: Int, unlinkedExcessCents: Int,
         overrideCents: Int? = nil, debtPaymentCents: Int? = nil, weeklySetAsideCents: Int = 0, allowanceOutCents: Int = 0,
         allowanceToFundCents: Int? = nil, setAsideRemainingCents: Int? = nil, setAsideCreditedCents: Int? = nil,
-        fundReturnsCents: Int = 0, baseCents: Int? = nil
+        fundReturnsCents: Int = 0, baseCents: Int? = nil,
+        grossChargesCents: Int? = nil, refundAppliedCents: Int? = nil
     ) {
         self.weekStart = weekStart
         self.baseCents = baseCents
@@ -826,6 +865,70 @@ public struct WeekResult: Equatable, Codable {
         self.weekLocked = weekLocked
         self.pendingRefundExcludedCents = pendingRefundExcludedCents
         self.unlinkedExcessCents = unlinkedExcessCents
+        self.grossChargesCents = grossChargesCents
+        self.refundAppliedCents = refundAppliedCents
+    }
+
+    /// The week's ORIGINAL allowance: the effective base the
+    /// Weekly Allowance sheet leads with and the Home/widget
+    /// Spending percent divides by (owner, Dec 15, 2026). A
+    /// temporary override is that week's allowance; added
+    /// allowance, set-aside, and debt payment never move it.
+    /// Server `base_cents` wins (snapshot/override-aware), then an
+    /// override in the payload, then the stored household base,
+    /// then the identity available + charges = base + added −
+    /// set aside, so older servers still reconcile.
+    public func effectiveBaseCents(baseAllowanceCents: Int?) -> Int {
+        if let baseCents {
+            return baseCents
+        } else if let overrideCents, !weekLocked {
+            return overrideCents
+        } else if let baseAllowanceCents, debtPaymentCents != nil {
+            return baseAllowanceCents
+        } else {
+            return availableCents + chargesCents - (fundReturnsCents + tempCents) + setAsideTotalCents
+        }
+    }
+
+
+    /// Gross spent / refund applied / net, when a refund actually
+    /// covered some of this week's spending (owner, Dec 15, 2026:
+    /// "why does my account say zero spend so far"). Net alone
+    /// hides the charges — $61.74 spent with a $148.28 unlinked
+    /// refund netted against it read "Spent $0.00". Nil when no
+    /// refund applied (the plain Spent line is the whole story)
+    /// or on an older server that sends neither gross nor
+    /// applied. Held excess rides along so every surface can
+    /// name the remainder that is not counted yet.
+    public var spentBreakdown: SpentBreakdown? {
+        let applied: Int
+        if let refundAppliedCents {
+            applied = refundAppliedCents
+        } else if let grossChargesCents {
+            applied = grossChargesCents - chargesCents
+        } else {
+            return nil
+        }
+        guard applied > 0 else { return nil }
+        // Gross is derived from net + applied so the three
+        // figures always reconcile on sight, even if a server
+        // gross ever disagreed by a late-charge cent.
+        return SpentBreakdown(
+            grossCents: chargesCents + applied,
+            refundAppliedCents: applied,
+            netCents: chargesCents,
+            heldExcessCents: max(0, unlinkedExcessCents)
+        )
+    }
+
+    /// The one-line spent summary for the Home card (owner,
+    /// Dec 15, 2026): "Spent $61.74 · Refund −$61.74 · Net
+    /// $0.00" when a refund covered spending, never a bare
+    /// "$0.00 spent so far" over real charges. Nil when no
+    /// refund applied — callers keep their plain spent line.
+    public var spentBreakdownLine: String? {
+        guard let b = spentBreakdown else { return nil }
+        return "Spent \(MoneyFormat.string(cents: b.grossCents)) · Refund −\(MoneyFormat.string(cents: b.refundAppliedCents)) · Net \(MoneyFormat.string(cents: b.netCents))"
     }
 
     /// The Weekly Allowance sheet's rows — rebuilt again (owner,
@@ -867,26 +970,7 @@ public struct WeekResult: Equatable, Codable {
         // Under an override the server reports temp 0 and the
         // override itself is the effective base below.
         let added = fundReturnsCents + tempCents
-        let effectiveBase: Int
-        if let baseCents {
-            // Server-authoritative, snapshot/override-aware.
-            effectiveBase = baseCents
-        } else if let overrideCents, !weekLocked {
-            // Older server, override in the payload: the override
-            // drives the week, so it is the Weekly Allowance row.
-            effectiveBase = overrideCents
-        } else if let baseAllowanceCents, debtPaymentCents != nil {
-            // Older server with a debt payment reported: the stored
-            // household base is the set allowance.
-            effectiveBase = baseAllowanceCents
-        } else {
-            // No authoritative base (oldest server, or the household
-            // read failed): derive it from the identity
-            // available + charges = base + added − set aside, so
-            // the rows reconcile exactly instead of showing a base
-            // the week's figures contradict.
-            effectiveBase = availableCents + chargesCents - added + setAsideTotalCents
-        }
+        let effectiveBase = effectiveBaseCents(baseAllowanceCents: baseAllowanceCents)
         var rows: [WeekSheetRow] = []
         // 1. Weekly Allowance — the set allowance for this week.
         rows.append(WeekSheetRow(label: "Weekly Allowance", cents: effectiveBase))
@@ -907,9 +991,28 @@ public struct WeekResult: Equatable, Codable {
         // ALL it can be deeply negative; the views render negative
         // figures red.
         rows.append(WeekSheetRow(label: "Available to Spend", cents: availableCents + chargesCents, isSubtotal: true))
-        // 5. Spent, 6. Balance — the server's charges and available.
-        rows.append(WeekSheetRow(label: "Spent", cents: chargesCents))
+        // 5. Spent — gross, refund applied, net when a refund
+        // covered spending (owner, Dec 15, 2026): a bare net
+        // "$0.00" hid $61.74 of real charges under a $148.28
+        // unlinked refund. The three rows reconcile:
+        // Available to Spend − Net Spent = Balance.
+        if let b = spentBreakdown {
+            rows.append(WeekSheetRow(label: "Spent", cents: b.grossCents))
+            rows.append(WeekSheetRow(label: "Refund Applied", cents: b.refundAppliedCents, isDeduction: true))
+            rows.append(WeekSheetRow(label: "Net Spent", cents: b.netCents))
+        } else {
+            rows.append(WeekSheetRow(label: "Spent", cents: chargesCents))
+        }
+        // 6. Balance — the server's available.
         rows.append(WeekSheetRow(label: "Balance", cents: availableCents))
+        // Refund Held — the part of an unlinked refund above
+        // this week's spending, not counted yet (owner, Dec 15,
+        // 2026: name the $86.54 remainder, never drop it
+        // silently). After Balance because it is not part of
+        // the calculation above it.
+        if unlinkedExcessCents > 0 {
+            rows.append(WeekSheetRow(label: "Refund Held", cents: unlinkedExcessCents))
+        }
         return rows
     }
 
@@ -1051,6 +1154,24 @@ public struct WeekResult: Equatable, Codable {
     }
 }
 
+/// Gross / refund-applied / net spent for one week (owner,
+/// Dec 15, 2026). See `WeekResult.spentBreakdown`.
+public struct SpentBreakdown: Equatable, Sendable {
+    public let grossCents: Int
+    public let refundAppliedCents: Int
+    public let netCents: Int
+    /// Unlinked refund money above the week's spending, held
+    /// and not counted yet.
+    public let heldExcessCents: Int
+
+    public init(grossCents: Int, refundAppliedCents: Int, netCents: Int, heldExcessCents: Int) {
+        self.grossCents = grossCents
+        self.refundAppliedCents = refundAppliedCents
+        self.netCents = netCents
+        self.heldExcessCents = heldExcessCents
+    }
+}
+
 /// See `WeekResult.adjustAllowanceFigures` (owner, Dec 14, 2026).
 public struct AdjustAllowanceFigures: Equatable, Sendable {
     /// The weekly allowance the user set.
@@ -1175,6 +1296,8 @@ private struct WeekResultFlat: Decodable {
     let weekLocked: Bool
     let pendingRefundExcludedCents: Int
     let unlinkedExcessCents: Int
+    let grossChargesCents: Int?
+    let refundAppliedCents: Int?
 
     enum CodingKeys: String, CodingKey {
         case weekStart = "week_start"
@@ -1195,6 +1318,8 @@ private struct WeekResultFlat: Decodable {
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
+        case grossChargesCents = "gross_charges_cents"
+        case refundAppliedCents = "refund_applied_cents"
     }
 
     /// Custom decoder (not synthesized): the wrapped path decodes
@@ -1224,6 +1349,8 @@ private struct WeekResultFlat: Decodable {
         self.weekLocked = try container.decodeIfPresent(Bool.self, forKey: .weekLocked) ?? false
         self.pendingRefundExcludedCents = try container.decodeIfPresent(Int.self, forKey: .pendingRefundExcludedCents) ?? 0
         self.unlinkedExcessCents = try container.decodeIfPresent(Int.self, forKey: .unlinkedExcessCents) ?? 0
+        self.grossChargesCents = try container.decodeIfPresent(Int.self, forKey: .grossChargesCents)
+        self.refundAppliedCents = try container.decodeIfPresent(Int.self, forKey: .refundAppliedCents)
     }
 
     /// Decode the flat fields out of an envelope container (same raw
@@ -1247,6 +1374,8 @@ private struct WeekResultFlat: Decodable {
         self.weekLocked = try container.decodeIfPresent(Bool.self, forKey: .weekLocked) ?? false
         self.pendingRefundExcludedCents = try container.decodeIfPresent(Int.self, forKey: .pendingRefundExcludedCents) ?? 0
         self.unlinkedExcessCents = try container.decodeIfPresent(Int.self, forKey: .unlinkedExcessCents) ?? 0
+        self.grossChargesCents = try container.decodeIfPresent(Int.self, forKey: .grossChargesCents)
+        self.refundAppliedCents = try container.decodeIfPresent(Int.self, forKey: .refundAppliedCents)
     }
 }
 
@@ -1467,6 +1596,8 @@ public struct WeekUnlinkedExcess: Equatable, Codable {
     enum CodingKeys: String, CodingKey {
         case weekStart = "week_start"
         case unlinkedExcessCents = "unlinked_excess_cents"
+        case grossChargesCents = "gross_charges_cents"
+        case refundAppliedCents = "refund_applied_cents"
     }
 }
 
@@ -1607,6 +1738,12 @@ public struct FundRequest: Equatable, Codable, Identifiable {
         case decidedAt = "decided_at"
         case createdAt = "created_at"
     }
+
+    /// Exactly the columns this model decodes (see
+    /// `Transaction.selectColumns` — no `*` reads).
+    public static let selectColumns =
+        "id,household_id,transaction_id,requested_by,amount_cents,note,status,"
+        + "remainder_cents,decided_by,decided_at,created_at"
 }
 
 /// One row of `fund_ledger`. Kinds: release, allocation,
@@ -1788,6 +1925,11 @@ public struct SavingsLedgerEntry: Equatable, Codable {
         case note
         case createdAt = "created_at"
     }
+
+    /// Exactly the columns this model decodes (see
+    /// `Transaction.selectColumns` — no `*` reads).
+    public static let selectColumns =
+        "id,household_id,kind,amount_cents,actual_balance_cents,attested_by,note,created_at"
 }
 
 // MARK: - Charity
@@ -2890,7 +3032,7 @@ public struct RefundLinkDismissal: Equatable, Codable {
 /// One late charge inside a `late_charge_notices` row's
 /// `late_charges` jsonb: a transaction that arrived after its
 /// week first closed.
-public struct LateChargeItem: Equatable, Codable {
+public struct LateChargeItem: Equatable, Codable, Sendable {
     public let id: UUID
     public let merchant: String
     public let amountCents: Int
@@ -3000,6 +3142,289 @@ public struct LateChargeNotice: Equatable, Codable {
             parts.append("Allowance \(MoneyFormat.formatCents(availableBefore(currentAvailableCents: current))) → \(MoneyFormat.formatCents(current))")
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Automatic money movement notices (owner, Dec 15, 2026)
+
+/// The automatic money events that must never happen silently
+/// (owner, Dec 15, 2026): surplus release/move, shortfall cover,
+/// weekly debt payment, weekly set-aside, fund return applied, and
+/// a late adjustment. Raw values match the server CHECK in
+/// `supabase/money-move-notices-dec15.sql` exactly.
+public enum MoneyMoveKind: String, Codable, CaseIterable, Sendable {
+    case surplus
+    case shortfallCover = "shortfall_cover"
+    case debtPayment = "debt_payment"
+    case setAside = "set_aside"
+    case fundReturn = "fund_return"
+    case lateAdjustment = "late_adjustment"
+
+    /// Plain title for the popup row.
+    public var title: String {
+        switch self {
+        case .surplus: return "Leftover moved"
+        case .shortfallCover: return "Shortfall covered"
+        case .debtPayment: return "Debt payment taken"
+        case .setAside: return "Set aside"
+        case .fundReturn: return "Returned to Spending"
+        case .lateAdjustment: return "Late charge posted"
+        }
+    }
+
+    /// Sort order inside a week's popup: the week-start moves
+    /// first, then the close/release moves, then late arrivals.
+    public var sortOrder: Int {
+        switch self {
+        case .setAside: return 0
+        case .debtPayment: return 1
+        case .fundReturn: return 2
+        case .shortfallCover: return 3
+        case .surplus: return 4
+        case .lateAdjustment: return 5
+        }
+    }
+}
+
+/// Where a popup action lands — the existing rule setting that
+/// controls future occurrences of that move, so "change / edit /
+/// stop future" is the real control, never a dead end.
+public enum MoneyMoveAction: String, Equatable, Sendable {
+    /// Debt card: the Debt Repayment Rule editor.
+    case debtRule
+    /// Debt card: "Leftover at week close" destination row.
+    case surplusDestination
+    /// Extra Spending card: the weekly set-aside editor (amount
+    /// and on/off — off stops future set-asides).
+    case setAside
+    /// Extra Spending card itself.
+    case extraSpending
+    /// The late charge's transaction.
+    case lateCharge
+
+    public var buttonTitle: String {
+        switch self {
+        case .debtRule: return "Debt Rule"
+        case .surplusDestination: return "Change Leftover"
+        case .setAside: return "Set-Aside Setting"
+        case .extraSpending: return "Extra Spending"
+        case .lateCharge: return "View Charge"
+        }
+    }
+}
+
+/// The `detail` jsonb on a money-move notice: only the fields the
+/// kind carries; everything optional so an older/newer server row
+/// still decodes.
+public struct MoneyMoveDetail: Equatable, Codable, Sendable {
+    public let destination: String?
+    public let destinationFundId: UUID?
+    public let surplusCents: Int?
+    public let shortfallCents: Int?
+    public let fellBack: Bool?
+    public let fallbackReason: String?
+    public let oldOutgoingDebtCents: Int?
+    public let newOutgoingDebtCents: Int?
+    public let lateCharges: [LateChargeItem]?
+
+    enum CodingKeys: String, CodingKey {
+        case destination
+        case destinationFundId = "destination_fund_id"
+        case surplusCents = "surplus_cents"
+        case shortfallCents = "shortfall_cents"
+        case fellBack = "fell_back"
+        case fallbackReason = "fallback_reason"
+        case oldOutgoingDebtCents = "old_outgoing_debt_cents"
+        case newOutgoingDebtCents = "new_outgoing_debt_cents"
+        case lateCharges = "late_charges"
+    }
+
+    public init(
+        destination: String? = nil, destinationFundId: UUID? = nil,
+        surplusCents: Int? = nil, shortfallCents: Int? = nil,
+        fellBack: Bool? = nil, fallbackReason: String? = nil,
+        oldOutgoingDebtCents: Int? = nil, newOutgoingDebtCents: Int? = nil,
+        lateCharges: [LateChargeItem]? = nil
+    ) {
+        self.destination = destination
+        self.destinationFundId = destinationFundId
+        self.surplusCents = surplusCents
+        self.shortfallCents = shortfallCents
+        self.fellBack = fellBack
+        self.fallbackReason = fallbackReason
+        self.oldOutgoingDebtCents = oldOutgoingDebtCents
+        self.newOutgoingDebtCents = newOutgoingDebtCents
+        self.lateCharges = lateCharges
+    }
+}
+
+/// One row of `money_move_notices` (owner, Dec 15, 2026 — no
+/// silent automatic money moves). Derived server-side from the
+/// authoritative source rows by `sync_money_move_notices`;
+/// idempotent on (household, event_key), $0 never recorded,
+/// dismissal persisted and never resurrecting. Visibility only —
+/// the accounting is unchanged.
+public struct MoneyMoveNotice: Equatable, Codable, Identifiable, Sendable {
+    public let id: UUID
+    public let householdId: UUID
+    public let eventKey: String
+    public let kind: MoneyMoveKind
+    public let weekStart: String
+    public let amountCents: Int
+    public let fromName: String
+    public let toName: String
+    public let detail: MoneyMoveDetail?
+    public let sourceId: UUID?
+    public let createdAt: String?
+    public let dismissedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case householdId = "household_id"
+        case eventKey = "event_key"
+        case kind
+        case weekStart = "week_start"
+        case amountCents = "amount_cents"
+        case fromName = "from_name"
+        case toName = "to_name"
+        case detail
+        case sourceId = "source_id"
+        case createdAt = "created_at"
+        case dismissedAt = "dismissed_at"
+    }
+
+    public init(
+        id: UUID, householdId: UUID, eventKey: String, kind: MoneyMoveKind,
+        weekStart: String, amountCents: Int, fromName: String, toName: String,
+        detail: MoneyMoveDetail? = nil, sourceId: UUID? = nil,
+        createdAt: String? = nil, dismissedAt: String? = nil
+    ) {
+        self.id = id
+        self.householdId = householdId
+        self.eventKey = eventKey
+        self.kind = kind
+        self.weekStart = weekStart
+        self.amountCents = amountCents
+        self.fromName = fromName
+        self.toName = toName
+        self.detail = detail
+        self.sourceId = sourceId
+        self.createdAt = createdAt
+        self.dismissedAt = dismissedAt
+    }
+
+    /// The popup sentence: what happened, the amount, from → to.
+    /// The week is the popup's heading, so it is not repeated per
+    /// row. A surplus fallback says why, like the old banner did.
+    public var sentence: String {
+        let amount = MoneyFormat.formatCents(amountCents)
+        switch kind {
+        case .surplus:
+            var text = "\(amount) leftover went to \(toName)."
+            if detail?.fellBack == true, detail?.fallbackReason == "no_debt" {
+                text += " There was no debt left to pay."
+            } else if detail?.fellBack == true, detail?.fallbackReason == "fund_gone" {
+                text += " That fund is gone, so it went to Extra Spending instead."
+            }
+            return text
+        case .shortfallCover:
+            return "\(amount) leftover covered the Extra Spending shortfall."
+        case .debtPayment:
+            return "\(amount) was taken from your weekly allowance to pay debt."
+        case .setAside:
+            return "\(amount) was set aside from your weekly allowance to Extra Spending."
+        case .fundReturn:
+            return "\(amount) came back from Extra Spending to Spending."
+        case .lateAdjustment:
+            if let charges = detail?.lateCharges, charges.count == 1, let charge = charges.first {
+                let name = charge.merchant.isEmpty ? "A charge" : charge.merchant.uppercased()
+                var text = "\(name) \(amount) arrived late and was posted to this week."
+                if let old = detail?.oldOutgoingDebtCents, let new = detail?.newOutgoingDebtCents, old != new {
+                    text += " Past overspend \(MoneyFormat.formatCents(old)) → \(MoneyFormat.formatCents(new))."
+                }
+                return text
+            }
+            return "\(amount) in late charges was posted to this week."
+        }
+    }
+
+    /// The rule setting that controls future occurrences, if any.
+    public var action: MoneyMoveAction {
+        switch kind {
+        case .surplus, .shortfallCover: return .surplusDestination
+        case .debtPayment: return .debtRule
+        case .setAside: return .setAside
+        case .fundReturn: return .extraSpending
+        case .lateAdjustment: return .lateCharge
+        }
+    }
+
+    /// The first late charge's transaction id (late kind only).
+    public var firstLateChargeId: UUID? { detail?.lateCharges?.first?.id }
+}
+
+/// One week's automatic moves, grouped (owner, Dec 15, 2026):
+/// routine weekly moves (set-aside, debt payment) happen every
+/// week, so Home shows ONE banner per week and the popup lists
+/// every move — whenever it happens, without spamming a banner
+/// per move. Newest week first; dismissing a group dismisses
+/// every notice in it, and the next week (if any) shows next.
+public struct MoneyMoveGroup: Equatable, Identifiable, Sendable {
+    public let weekStart: String
+    public let notices: [MoneyMoveNotice]
+
+    public var id: String { weekStart }
+
+    public init(weekStart: String, notices: [MoneyMoveNotice]) {
+        self.weekStart = weekStart
+        self.notices = notices
+    }
+
+    /// Group undismissed, non-$0 notices by week, newest week
+    /// first, moves in `MoneyMoveKind.sortOrder` inside a week.
+    /// Dismissed and $0 rows never group — dismissal is respected
+    /// and $0 moves are never noticed, even if a stray row exists.
+    public static func groups(from notices: [MoneyMoveNotice]) -> [MoneyMoveGroup] {
+        let visible = notices.filter { $0.dismissedAt == nil && $0.amountCents != 0 }
+        let byWeek = Dictionary(grouping: visible, by: \.weekStart)
+        return byWeek.keys.sorted(by: >).map { week in
+            MoneyMoveGroup(
+                weekStart: week,
+                notices: (byWeek[week] ?? []).sorted {
+                    ($0.kind.sortOrder, $0.eventKey) < ($1.kind.sortOrder, $1.eventKey)
+                })
+        }
+    }
+
+    /// Banner title: one move names itself; several say so.
+    public var bannerTitle: String {
+        if notices.count == 1, let only = notices.first {
+            return only.sentence
+        }
+        return "Money moved automatically"
+    }
+
+    /// Banner detail: the week, and how many moves (or the single
+    /// move's week).
+    public var bannerDetail: String {
+        let week = "Week of \(MoneyFormat.fmtLong(weekStart))"
+        if notices.count == 1 { return week }
+        return "\(notices.count) moves · \(week) · Tap to see them"
+    }
+
+    /// Popup heading.
+    public var popupTitle: String {
+        "Week of \(MoneyFormat.fmtLong(weekStart))"
+    }
+
+    /// The distinct rule actions for this group, in move order —
+    /// one button per setting, never duplicates.
+    public var actions: [MoneyMoveAction] {
+        var seen: [MoneyMoveAction] = []
+        for notice in notices where !seen.contains(notice.action) {
+            seen.append(notice.action)
+        }
+        return seen
     }
 }
 
@@ -3210,6 +3635,11 @@ public struct AuditLogEntry: Equatable, Codable, Identifiable {
         case action, detail
         case createdAt = "created_at"
     }
+
+    /// Exactly the columns this model decodes (see
+    /// `Transaction.selectColumns` — no `*` reads).
+    public static let selectColumns =
+        "id,household_id,actor,actor_name,action,detail,created_at"
 }
 
 /// A new audit row to append (live.js:396-401). The insert goes

@@ -394,9 +394,11 @@ final class TransactionSearchTests: XCTestCase {
         viewModel.adoptLoadedPageForTesting(Array(matches.prefix(50)), hasMore: true)
         viewModel.adoptSearchCorpus(matches)
         viewModel.filters.search = "avraham"
-        XCTAssertEqual(viewModel.shownTransactions.count, 50)
+        XCTAssertEqual(viewModel.shownTransactions.count, 25)
         XCTAssertTrue(viewModel.showsLoadMore)
         XCTAssertEqual(viewModel.countLine, "60 transactions · Total $600.00")
+        await viewModel.loadMore()
+        XCTAssertEqual(viewModel.shownTransactions.count, 50)
         await viewModel.loadMore()
         XCTAssertEqual(viewModel.shownTransactions.count, 60)
         XCTAssertFalse(viewModel.showsLoadMore)
@@ -449,6 +451,26 @@ final class TransactionSearchTests: XCTestCase {
         ]
         // 15000 - 300000 - 2000 + 100
         XCTAssertEqual(TransactionFilters.shownTotal(for: mixed), -286900)
+    }
+    // MARK: - Owner, Dec 15, 2026: 25-row cap + infinite scroll
+
+    @MainActor
+    func testAccumulatedPagesRenderCappedAt25() async throws {
+        // 214 accumulated rows render 25; count/total cover
+        // all in hand; Load More (or bottom-hit) reveals the
+        // next 25 from cache, no fetch.
+        let rows = try (0..<214).map { _ in
+            try txn(merchant: "WALMART", amount: 100, kind: "charge")
+        }
+        let viewModel = makeViewModel()
+        viewModel.adoptLoadedPageForTesting(rows, hasMore: true)
+        XCTAssertEqual(viewModel.shownTransactions.count, 25)
+        XCTAssertEqual(viewModel.countLine, "214 transactions · Total $214.00")
+        XCTAssertTrue(viewModel.showsLoadMore)
+        await viewModel.loadMore()
+        XCTAssertEqual(viewModel.shownTransactions.count, 50)
+        viewModel.capVisibleRows()
+        XCTAssertEqual(viewModel.shownTransactions.count, 25)
     }
 }
 

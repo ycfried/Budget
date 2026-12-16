@@ -139,6 +139,12 @@ public struct AppShellView: View {
     /// touches it (the sync guards on the tour being active),
     /// and the popup's onDismiss resets it.
     @State private var settingsSection: SettingsSubpage? = nil
+    /// Hoisted Settings section view models (speed, Dec 15,
+    /// 2026): shell-owned like the tab view models above, so
+    /// reopening Settings serves warm sections inside their
+    /// TTL instead of skeleton + refetch. Keyed by household
+    /// + user + role inside the store.
+    @StateObject private var settingsSections = SettingsSectionStore()
     /// The Settings hub's measured content height (owner, Nov 30,
     /// 2026 — item 1): on iPhone the fitted sheet rendered tall
     /// with the hub content centred in dead space, while iPad
@@ -309,7 +315,14 @@ public struct AppShellView: View {
             // keeps last-known values on screen until the new ones
             // land).
             if newTab == .home {
-                Task { await appState.homeViewModel?.refresh() }
+                // Speed (owner, Dec 15, 2026 — no lagging): a
+                // full Home refresh is ~30 fetches; bouncing
+                // tabs seconds apart re-ran all of them.
+                // Mutations already refresh Home through the
+                // week-recompute path, so a tab return only
+                // re-reads when figures are 15s+ old.
+                // Pull-to-refresh stays forced.
+                Task { await appState.homeViewModel?.refreshIfStale(maxAge: 15) }
             }
         }
         .task { ensureTransactionsViewModel(); ensureReviewViewModel(); ensureFundsViewModel() }
@@ -386,6 +399,7 @@ public struct AppShellView: View {
                 SettingsView(
                     context: context,
                     appState: appState,
+                    sections: settingsSections,
                     onBack: {
                         appState.dismissSettings()
                     },
@@ -845,14 +859,20 @@ public struct AppShellView: View {
             role: role,
             userId: userId
         ))
+        funds.loadsReviewOnRefresh = false
         funds.onWeekMathChanged = { [weak appState] in appState?.requestWeekRecompute() }
         funds.fundNames = appState.fundNames
         fundsViewModel = funds
         appState.fundsViewModel = funds
         // After a background recompute ran, the Funds figures
-        // refresh through the existing full reload (the debt card
-        // reads the stored closes it just rewrote); Home's view
-        // model is owned by AppState directly and refreshes there.
-        appState.onWeekRecomputed = { [weak funds] in Task { await funds?.refresh() } }
+        // refresh targeted (owner, Dec 15, 2026 — load only
+        // what is necessary): the walk rewrote the stored
+        // closes/releases/ledger, so those groups reload; the
+        // full reload behind every recompute re-fetched the
+        // whole history and every card. Home's view model is
+        // owned by AppState directly and refreshes there.
+        appState.onWeekRecomputed = { [weak funds] in
+            Task { await funds?.refreshTargeted(.afterWeekRecompute) }
+        }
     }
 }

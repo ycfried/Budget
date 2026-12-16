@@ -320,6 +320,24 @@ final class MerchantDisplayNameTests: XCTestCase {
         )
     }
 
+    // Speed (Dec 15, 2026): normalized patterns are cached;
+    // repeated resolution (every row, every render) must
+    // return identical results, and a changed display name
+    // under the same pattern must still win (the cache holds
+    // normalization only, never the outcome).
+    func testRepeatedResolutionStableAcrossCache() {
+        let rules = [rule(pattern: "TOIREM.ORG", matchType: "includes", display: "Toirem")]
+        for _ in 0..<50 {
+            XCTAssertEqual(
+                MerchantDisplayName.displayName(for: "TOIREM.ORG CHARITY", rules: rules),
+                "Toirem")
+        }
+        let renamed = [rule(pattern: "TOIREM.ORG", matchType: "includes", display: "Toiremorg")]
+        XCTAssertEqual(
+            MerchantDisplayName.displayName(for: "TOIREM.ORG CHARITY", rules: renamed),
+            "Toiremorg")
+    }
+
     func testNoSuffixKeepsOldBehaviour() {
         // Without a row's card, scope plays no part: the first
         // tied rule wins, exactly as before.

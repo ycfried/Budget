@@ -135,6 +135,84 @@ enum SettingsSubpage: Hashable, CaseIterable {
     }
 }
 
+/// The fetch-heavy Settings section view models, hoisted to
+/// the shell (speed, Dec 15, 2026). They used to be
+/// @StateObject inside each section view, so drilling back to
+/// the hub — or closing and reopening the popup — destroyed
+/// them: every revisit paid skeleton + the full fetch chain
+/// again for data loaded seconds earlier. The shell owns this
+/// store for the session; each section view model loads once,
+/// then serves revisits warm inside its TTL
+/// (`loadIfStale`), while mutations and Retry always refetch.
+///
+/// Profile is deliberately NOT hoisted: it fetches nothing,
+/// and its fresh-view-model semantics are load-bearing (the
+/// pending-email-confirmation note clears on next open, the
+/// password fields must not survive the popup).
+///
+/// Identity: the store is keyed by household + user + role.
+/// A different household, user, or role rebuilds every
+/// section view model from the fresh context — warm data can
+/// never cross households or leak across sign-out/sign-in.
+/// The context's closures route to the shell/app state, so a
+/// warm view model's captured context stays valid for the
+/// same identity; display snapshots inside it (household
+/// name, own name) refresh on every load.
+@MainActor
+final class SettingsSectionStore: ObservableObject {
+    /// The popup's shared toast, hoisted with the sections so
+    /// a warm view model's toast is the one on screen.
+    let toast = ToastState()
+
+    private var identityKey: String?
+    private var connected: ConnectedAccountsViewModel?
+    private var email: EmailAlertsViewModel?
+    private var members: MembersSettingsViewModel?
+    private var notifications: NotificationsSettingsViewModel?
+
+    private func prepare(context: SettingsContext) {
+        let key = "\(context.householdId.uuidString)|\(context.currentUserId?.uuidString ?? "")|\(context.isAdmin)|\(context.isOwner)"
+        guard key != identityKey else { return }
+        identityKey = key
+        connected = nil
+        email = nil
+        members = nil
+        notifications = nil
+    }
+
+    func connectedViewModel(context: SettingsContext, plaidLauncher: PlaidLinkLauncher) -> ConnectedAccountsViewModel {
+        prepare(context: context)
+        if let connected { return connected }
+        let viewModel = ConnectedAccountsViewModel(context: context, toast: toast, plaidLauncher: plaidLauncher)
+        connected = viewModel
+        return viewModel
+    }
+
+    func emailViewModel(context: SettingsContext) -> EmailAlertsViewModel {
+        prepare(context: context)
+        if let email { return email }
+        let viewModel = EmailAlertsViewModel(context: context, toast: toast)
+        email = viewModel
+        return viewModel
+    }
+
+    func membersViewModel(context: SettingsContext) -> MembersSettingsViewModel {
+        prepare(context: context)
+        if let members { return members }
+        let viewModel = MembersSettingsViewModel(context: context, toast: toast)
+        members = viewModel
+        return viewModel
+    }
+
+    func notificationsViewModel(context: SettingsContext) -> NotificationsSettingsViewModel {
+        prepare(context: context)
+        if let notifications { return notifications }
+        let viewModel = NotificationsSettingsViewModel(context: context, toast: toast)
+        notifications = viewModel
+        return viewModel
+    }
+}
+
 struct SettingsView: View {
     let context: SettingsContext
     /// The shared app state (build 48 — the Replay Tutorial card
@@ -152,17 +230,24 @@ struct SettingsView: View {
     /// popup closes.
     @Binding var selectedSection: SettingsSubpage?
 
-    @StateObject private var toast = ToastState()
+    /// Hoisted section view models + shared toast (speed,
+    /// Dec 15, 2026) — owned by the shell, so they survive
+    /// section switches and popup close/reopen.
+    let sections: SettingsSectionStore
+
+    private var toast: ToastState { sections.toast }
 
     init(
         context: SettingsContext,
         appState: AppViewModel,
+        sections: SettingsSectionStore,
         onBack: @escaping () -> Void = {},
         plaidLauncher: PlaidLinkLauncher = PlaidLinkNotLinkedLauncher(),
         selectedSection: Binding<SettingsSubpage?> = .constant(nil)
     ) {
         self.context = context
         self.appState = appState
+        self.sections = sections
         self.onBack = onBack
         self.plaidLauncher = plaidLauncher
         self._selectedSection = selectedSection
@@ -238,9 +323,9 @@ struct SettingsView: View {
         case .profile:
             ProfileSettingsView(context: context, toast: toast, hideCardTitle: true)
         case .household:
-            MembersSettingsView(context: context, toast: toast, hideCardTitle: true)
+            MembersSettingsView(viewModel: sections.membersViewModel(context: context), hideCardTitle: true)
         case .connections:
-            ConnectedAccountsView(context: context, toast: toast, plaidLauncher: plaidLauncher)
+            ConnectedAccountsView(viewModel: sections.connectedViewModel(context: context, plaidLauncher: plaidLauncher))
                 // Walkthrough anchor (Nov 26, 2026): the Bank
                 // Connection card — the tour's Connect step
                 // points here (Plaid). The scaffold carries
@@ -248,13 +333,13 @@ struct SettingsView: View {
                 // into view when it sits below the fold.
                 .tourAnchor(.bankConnection, tour: appState.tour)
                 .id(TourAnchor.bankConnection)
-            EmailAlertsView(context: context, toast: toast)
+            EmailAlertsView(viewModel: sections.emailViewModel(context: context))
                 // Walkthrough anchor (Nov 26, 2026): the Email
                 // Alerts card — the optional second layer.
                 .tourAnchor(.emailAlerts, tour: appState.tour)
                 .id(TourAnchor.emailAlerts)
         case .notifications:
-            NotificationsSettingsView(context: context, toast: toast, hideCardTitle: true)
+            NotificationsSettingsView(viewModel: sections.notificationsViewModel(context: context), hideCardTitle: true)
         case .app:
             ReplayTutorialSettingsCard(appState: appState, onBack: onBack)
             PrivacyTermsSettingsCard()

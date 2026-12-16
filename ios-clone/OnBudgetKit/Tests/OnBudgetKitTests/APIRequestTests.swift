@@ -19,7 +19,7 @@ import XCTest
 
 // MARK: - Stub transport
 
-final class StubTransport: HTTPTransport {
+final class StubTransport: HTTPTransport, @unchecked Sendable {
     var handler: (URLRequest) -> (Data, HTTPURLResponse)
     private(set) var requests: [URLRequest] = []
 
@@ -51,7 +51,7 @@ func testConfiguration() -> SupabaseConfiguration {
     )
 }
 
-func testTokenProvider(_ token: String = "test-jwt") -> () async throws -> String {
+func testTokenProvider(_ token: String = "test-jwt") -> @Sendable () async throws -> String {
     { token }
 }
 

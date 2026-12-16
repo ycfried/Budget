@@ -50,7 +50,16 @@ public struct ReviewPageView: View {
                 // push's review fetch has resolved — see
                 // `reviewReady` above.
                 if reviewReady {
-                    ReviewView(viewModel: viewModel, tab: reviewTab)
+                    // Decided history loads only when the Decided
+                    // tab is opened (owner, Dec 15, 2026): until
+                    // its first load lands the tab skeletons —
+                    // never the "Nothing decided yet" card over
+                    // history that simply has not loaded yet.
+                    if reviewTab == .decided, !viewModel.decidedReviewLoaded {
+                        ReviewPageSkeleton(previousItemCount: 0)
+                    } else {
+                        ReviewView(viewModel: viewModel, tab: reviewTab)
+                    }
                 } else {
                     // Previous pending count (still in memory on a
                     // reload) so the skeleton never shrinks below
@@ -102,6 +111,14 @@ public struct ReviewPageView: View {
         .task {
             await viewModel.refreshReview()
             reviewReady = true
+        }
+        // Decided opens -> load its history (owner, Dec 15,
+        // 2026). Pending-first: opening Review never pays for
+        // decided rows; the badge is pending-only either way.
+        .onChange(of: reviewTab) { _, tab in
+            if tab == .decided {
+                Task { await viewModel.loadDecidedReview() }
+            }
         }
         // Build 129 (owner, Nov 30, 2026 — Abi: swipe-back does
         // nothing on Review): the system pop gesture has nothing

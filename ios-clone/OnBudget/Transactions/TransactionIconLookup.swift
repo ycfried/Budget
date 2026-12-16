@@ -301,6 +301,111 @@ public enum TransactionIconLookup {
     /// never a fake brand colour and never a flat grey box.
     public static let fallbackTileHex = "#e2e8f0"
 
+    // MARK: - Resolution caches (speed, Dec 15, 2026)
+
+    /// Icon resolution runs per row, per render — and every logo
+    /// arrival re-renders the visible rows. The old shape paid,
+    /// per row: two UserDefaults dictionary reads + casts
+    /// (picked/custom), a UserDefaults array read + Set build
+    /// (removed), a scan of every merchant rule re-squashing
+    /// each rule's names, and `.map` allocations rebuilding the
+    /// ~130-entry keyword maps before scanning them. Now:
+    ///   - the owner-managed maps (picked / custom / removed /
+    ///     confirmed / needs-icon) load from UserDefaults ONCE
+    ///     into memory and write through on mutation;
+    ///   - resolved domains / brand hexes / P2P methods / bank
+    ///     lookups / overrides / favicon URLs memoize by name;
+    ///   - the keyword maps are pre-mapped and pre-sorted
+    ///     longest-first once, so a match stops at the first hit
+    ///     (MerchantKeywordMatch.sortedByLengthDescending — the
+    ///     same longest-wins / first-on-tie outcome);
+    ///   - rule name squashes are precomputed when the rule set
+    ///     is installed.
+    /// Every mutation that can change a resolution (pick /
+    /// custom / removed writes, a new rule set, a server-list
+    /// change, a lookup landing) clears the memos, so a changed
+    /// icon shows on the next render exactly as before — the
+    /// Dec 6 icon-lag rule. The lock guards the memos because
+    /// resolution is callable off the main actor (tests, the
+    /// widget); the owner-managed maps themselves were already
+    /// unsynchronized statics and stay main-actor in practice,
+    /// but their cache slots ride the same lock.
+    private static let cacheLock = NSLock()
+    private static var rawDomainMemo: [String: String?] = [:]
+    private static var brandHexMemo: [String: String?] = [:]
+    private static var p2pMemo: [String: String?] = [:]
+    private static var bankDomainMemo: [String: String?] = [:]
+    private static var bankBrandHexMemo: [String: String?] = [:]
+    private static var overrideMemo: [String: String?] = [:]
+    private static var faviconURLMemo: [String: URL] = [:]
+    /// Merchants already checked for the catch-up list this
+    /// session (see `recordNeedsIcon`) — cleared with the memos.
+    private static var needsIconChecked: Set<String> = []
+
+    /// Drop every in-memory icon cache (owner-managed maps,
+    /// needs-icon list, resolution memos) so the next read
+    /// reloads from UserDefaults. For tests that clear the
+    /// UserDefaults keys directly — production code mutates
+    /// through the record/clear functions above, which keep
+    /// the caches in step and never need this.
+    public static func resetInMemoryIconCaches() {
+        pickedIconDomainsCache = nil
+        customIconDomainsCache = nil
+        removedIconDomainsCache = nil
+        confirmedIconDomainsCache = nil
+        needsIconCache = nil
+        invalidateResolutionMemo()
+    }
+
+    private static func invalidateResolutionMemo() {
+        cacheLock.lock()
+        rawDomainMemo.removeAll()
+        brandHexMemo.removeAll()
+        p2pMemo.removeAll()
+        overrideMemo.removeAll()
+        needsIconChecked.removeAll()
+        cacheLock.unlock()
+    }
+
+    /// Memo read/write under the lock. A nil result is cached
+    /// too (an unmapped merchant stays unmapped until a
+    /// mutation clears the memo) — `updateValue` stores the
+    /// nil instead of removing the key. Oversized memos clear
+    /// whole, like MerchantDisplayName's normalized cache.
+    private static func memoValue(
+        _ memo: inout [String: String?], key: String, compute: () -> String?
+    ) -> String? {
+        cacheLock.lock()
+        if let hit = memo[key] {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+        let value = compute()
+        cacheLock.lock()
+        if memo.count > 2000 { memo.removeAll() }
+        memo.updateValue(value, forKey: key)
+        cacheLock.unlock()
+        return value
+    }
+
+    /// The keyword maps in match form, mapped + sorted ONCE.
+    private static let bankDomainEntries = MerchantKeywordMatch.sortedByLengthDescending(
+        bankDomains.map { (keyword: $0.keyword, value: $0.domain) })
+    private static let bankBrandEntries = MerchantKeywordMatch.sortedByLengthDescending(
+        bankBrandColors.map { (keyword: $0.keyword, value: $0.hex) })
+    private static let merchantDomainEntries = MerchantKeywordMatch.sortedByLengthDescending(
+        merchantDomains.map { (keyword: $0.keyword, value: $0.domain) })
+    private static let merchantBrandEntries = MerchantKeywordMatch.sortedByLengthDescending(
+        merchantBrandColors.map { (keyword: $0.keyword, value: $0.hex) })
+    private static let p2pEntries = MerchantKeywordMatch.sortedByLengthDescending(
+        p2pMethods.map { (keyword: $0.keyword, value: $0.keyword) })
+    private static let overrideEntries = MerchantKeywordMatch.sortedByLengthDescending(
+        merchantIconOverrides.map { (keyword: $0.keyword, value: $0.url) })
+    /// The server-curated map in match form, rebuilt whenever
+    /// the list is installed (see `serverCuratedDomains`).
+    private static var serverCuratedEntries: [(keyword: String, value: String)] = []
+
     // MARK: - Lookups
 
     /// Build 53 (audit C2): word-boundary, longest-first matching
@@ -309,7 +414,9 @@ public enum TransactionIconLookup {
     /// "ups" match "CUPS". The same helper serves all four maps.
     public static func bankDomain(for institutionName: String?) -> String? {
         guard let name = institutionName?.lowercased(), !name.isEmpty else { return nil }
-        return MerchantKeywordMatch.bestMatch(in: name, from: bankDomains.map { (keyword: $0.keyword, value: $0.domain) })
+        return memoValue(&bankDomainMemo, key: name) {
+            MerchantKeywordMatch.bestMatch(in: name, sortedByLengthDescending: bankDomainEntries)
+        }
     }
 
     /// The brand colour hex for an institution name, or nil when
@@ -317,7 +424,9 @@ public enum TransactionIconLookup {
     /// caller then uses the soft neutral fallback tile.
     public static func bankBrandHex(for institutionName: String?) -> String? {
         guard let name = institutionName?.lowercased(), !name.isEmpty else { return nil }
-        return MerchantKeywordMatch.bestMatch(in: name, from: bankBrandColors.map { (keyword: $0.keyword, value: $0.hex) })
+        return memoValue(&bankBrandHexMemo, key: name) {
+            MerchantKeywordMatch.bestMatch(in: name, sortedByLengthDescending: bankBrandEntries)
+        }
     }
 
     /// The curated domain for a merchant, or nil when the merchant
@@ -347,31 +456,38 @@ public enum TransactionIconLookup {
     /// point; `iconURL` uses this one so a removed domain can
     /// suppress even a curated override (HomeGoods).
     private static func rawMerchantDomain(for merchant: String, cardSuffix: String? = nil) -> String? {
-        if let picked = pickedIconDomain(for: merchant) {
-            return picked
+        // Memoized per (merchant, card suffix) — the suffix
+        // matters: a scoped rule's icon applies only to its
+        // accounts. Cleared by every icon-state mutation.
+        memoValue(&rawDomainMemo, key: merchant + "\u{1}" + (cardSuffix ?? "")) {
+            if let picked = pickedIconDomain(for: merchant) {
+                return picked
+            }
+            if let rule = ruleIconDomain(for: merchant, cardSuffix: cardSuffix) {
+                return rule
+            }
+            if let domain = MerchantKeywordMatch.bestMatch(in: merchant, sortedByLengthDescending: serverCuratedEntries) {
+                return domain
+            }
+            if let domain = MerchantKeywordMatch.bestMatch(in: merchant, sortedByLengthDescending: merchantDomainEntries) {
+                return domain
+            }
+            let squashKey = MerchantDisplayName.squash(merchant)
+            if !squashKey.isEmpty, let domain = lookupFoundDomains[squashKey] {
+                return domain
+            }
+            let key = customIconKey(for: merchant)
+            return customIconDomains()[key]
         }
-        if let rule = ruleIconDomain(for: merchant, cardSuffix: cardSuffix) {
-            return rule
-        }
-        if let domain = MerchantKeywordMatch.bestMatch(in: merchant, from: serverCuratedDomains.map { (keyword: $0.keyword, value: $0.domain) }) {
-            return domain
-        }
-        if let domain = MerchantKeywordMatch.bestMatch(in: merchant, from: merchantDomains.map { (keyword: $0.keyword, value: $0.domain) }) {
-            return domain
-        }
-        let squashKey = MerchantDisplayName.squash(merchant)
-        if !squashKey.isEmpty, let domain = lookupFoundDomains[squashKey] {
-            return domain
-        }
-        let key = customIconKey(for: merchant)
-        return customIconDomains()[key]
     }
 
     /// The brand colour hex for a merchant, or nil when the merchant
     /// is unmapped or has no known brand colour — the caller then
     /// uses the soft neutral fallback tile.
     public static func merchantBrandHex(for merchant: String) -> String? {
-        MerchantKeywordMatch.bestMatch(in: merchant, from: merchantBrandColors.map { (keyword: $0.keyword, value: $0.hex) })
+        memoValue(&brandHexMemo, key: merchant) {
+            MerchantKeywordMatch.bestMatch(in: merchant, sortedByLengthDescending: merchantBrandEntries)
+        }
     }
 
     // MARK: - P2P payment methods (owner, Nov 29, 2026)
@@ -399,7 +515,9 @@ public enum TransactionIconLookup {
     /// The method keyword at a word boundary in the merchant name
     /// (MerchantKeywordMatch) — the same match the icon map uses.
     public static func p2pMethod(for merchant: String) -> String? {
-        MerchantKeywordMatch.bestMatch(in: merchant, from: p2pMethods.map { (keyword: $0.keyword, value: $0.keyword) })
+        memoValue(&p2pMemo, key: merchant) {
+            MerchantKeywordMatch.bestMatch(in: merchant, sortedByLengthDescending: p2pEntries)
+        }
     }
 
     /// True when this merchant is a P2P payment (Zelle, PayPal,
@@ -567,7 +685,23 @@ public enum TransactionIconLookup {
     /// Google favicon URL for a domain (live.js uses
     /// `google.com/s2/favicons?sz=128&domain=…`).
     public static func faviconURL(forDomain domain: String) -> URL? {
-        URL(string: "https://www.google.com/s2/favicons?sz=128&domain=\(domain)")
+        // Memoized: built per row render, and the loader keys
+        // its caches by this URL — one stable instance per
+        // domain (speed, Dec 15, 2026).
+        cacheLock.lock()
+        if let hit = faviconURLMemo[domain] {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+        guard let url = URL(string: "https://www.google.com/s2/favicons?sz=128&domain=\(domain)") else {
+            return nil
+        }
+        cacheLock.lock()
+        if faviconURLMemo.count > 2000 { faviconURLMemo.removeAll() }
+        faviconURLMemo[domain] = url
+        cacheLock.unlock()
+        return url
     }
 
     /// Curated higher-resolution logo sources (build 60, owner
@@ -615,7 +749,10 @@ public enum TransactionIconLookup {
     /// return nil first), so the favicon domain is the raw
     /// domain itself, exactly what `resolvedDomain` returned.
     private static func iconURL(merchant: String, rawDomain: String?) -> URL? {
-        if let override = MerchantKeywordMatch.bestMatch(in: merchant, from: merchantIconOverrides.map { (keyword: $0.keyword, value: $0.url) }) {
+        let override = memoValue(&overrideMemo, key: merchant) {
+            MerchantKeywordMatch.bestMatch(in: merchant, sortedByLengthDescending: overrideEntries)
+        }
+        if let override {
             return URL(string: override)
         }
         guard let rawDomain else { return nil }
@@ -695,7 +832,25 @@ public enum TransactionIconLookup {
     /// icon-refresh observable: any row whose icon now resolves
     /// re-renders immediately, instead of waiting. An identical
     /// set is a no-op (no churn on every load).
-    public static var ruleIconRules: [MerchantRule] = []
+    private static var ruleIconRulesStorage: [MerchantRule] = []
+    /// Rule-name squashes precomputed at install (speed,
+    /// Dec 15, 2026): `ruleIconDomain` used to re-squash every
+    /// rule's display name + pattern for every row.
+    private static var ruleIconIndex: [(rule: MerchantRule, displaySquash: String, patternSquash: String)] = []
+
+    public static var ruleIconRules: [MerchantRule] {
+        get { ruleIconRulesStorage }
+        set {
+            ruleIconRulesStorage = newValue
+            ruleIconIndex = newValue.compactMap { rule in
+                guard let domain = rule.iconDomain, !domain.isEmpty else { return nil }
+                return (rule: rule,
+                        displaySquash: MerchantDisplayName.squash(rule.displayName),
+                        patternSquash: MerchantDisplayName.squash(rule.patternText))
+            }
+            invalidateResolutionMemo()
+        }
+    }
 
     public static func setRuleIconRules(_ rules: [MerchantRule]) {
         guard rules != ruleIconRules else { return }
@@ -711,14 +866,35 @@ public enum TransactionIconLookup {
     private static let serverCuratedFetchedAtKey = "hb-server-curated-domains-fetched-at"
     private static let serverIconListsTTL: TimeInterval = 24 * 60 * 60
 
-    public static var serverCuratedDomains: [(keyword: String, domain: String)] = []
+    private static var serverCuratedDomainsStorage: [(keyword: String, domain: String)] = []
+    /// Server-curated domains as a set, for `isKnownIconDomain`.
+    private static var serverCuratedDomainSet: Set<String> = []
+
+    public static var serverCuratedDomains: [(keyword: String, domain: String)] {
+        get { serverCuratedDomainsStorage }
+        set {
+            serverCuratedDomainsStorage = newValue
+            serverCuratedEntries = MerchantKeywordMatch.sortedByLengthDescending(
+                newValue.map { (keyword: $0.keyword, value: $0.domain) })
+            serverCuratedDomainSet = Set(newValue.map(\.domain))
+            invalidateResolutionMemo()
+        }
+    }
 
     /// The internet lookup's FOUND rows (global), same caching
     /// as the curated list. Keyed by the squashed merchant name.
     private static let lookupFoundDomainsKey = "hb-lookup-found-domains"
     private static let lookupFoundFetchedAtKey = "hb-lookup-found-domains-fetched-at"
 
-    public static var lookupFoundDomains: [String: String] = [:]
+    private static var lookupFoundDomainsStorage: [String: String] = [:]
+
+    public static var lookupFoundDomains: [String: String] {
+        get { lookupFoundDomainsStorage }
+        set {
+            lookupFoundDomainsStorage = newValue
+            invalidateResolutionMemo()
+        }
+    }
 
     /// Merchants the lookup was already attempted for this
     /// session (found or not) — the server cache answers
@@ -790,16 +966,19 @@ public enum TransactionIconLookup {
         guard !merchantSquash.isEmpty else { return nil }
         var best: MerchantRule?
         var bestScore = 0
-        for rule in ruleIconRules {
-            guard let domain = rule.iconDomain, !domain.isEmpty else { continue }
+        // Precomputed squashes (see ruleIconIndex) — only rules
+        // carrying an icon are indexed, the same set the old
+        // guard kept.
+        for entry in ruleIconIndex {
+            let rule = entry.rule
             if let scope = rule.scopeSuffixes {
                 guard let suffix = cardSuffix, scope.contains(suffix) else { continue }
             }
             var score = 0
-            if MerchantDisplayName.squash(rule.displayName) == merchantSquash { score += 4 }
-            if MerchantDisplayName.squash(rule.patternText) == merchantSquash { score += 4 }
+            if entry.displaySquash == merchantSquash { score += 4 }
+            if entry.patternSquash == merchantSquash { score += 4 }
             if rule.matchType == "includes" {
-                let words = MerchantDisplayName.squash(rule.patternText)
+                let words = entry.patternSquash
                 if !words.isEmpty, merchantSquash.contains(words) { score += 2 }
             }
             if rule.scopeSuffixes != nil { score += 1 }
@@ -848,9 +1027,16 @@ public enum TransactionIconLookup {
     /// `rawMerchantDomain`); choosing also clears any earlier
     /// removal of that domain, so a re-picked icon always shows.
     private static let pickedIconDomainsKey = "hb-merchant-picked-icon-domains"
+    /// In-memory copy, loaded from UserDefaults once and
+    /// written through on mutation (speed, Dec 15, 2026) —
+    /// resolution reads this per row, never UserDefaults.
+    private static var pickedIconDomainsCache: [String: String]?
 
     public static func pickedIconDomains() -> [String: String] {
-        UserDefaults.standard.dictionary(forKey: pickedIconDomainsKey) as? [String: String] ?? [:]
+        if let cached = pickedIconDomainsCache { return cached }
+        let loaded = UserDefaults.standard.dictionary(forKey: pickedIconDomainsKey) as? [String: String] ?? [:]
+        pickedIconDomainsCache = loaded
+        return loaded
     }
 
     public static func pickedIconDomain(for merchant: String) -> String? {
@@ -860,14 +1046,18 @@ public enum TransactionIconLookup {
     public static func recordPickedIconDomain(_ domain: String, forMerchant merchant: String) {
         var stored = pickedIconDomains()
         stored[customIconKey(for: merchant)] = domain.lowercased()
+        pickedIconDomainsCache = stored
         UserDefaults.standard.set(stored, forKey: pickedIconDomainsKey)
+        invalidateResolutionMemo()
         clearRemovedIconDomain(domain)
     }
 
     public static func clearPickedIconDomain(forMerchant merchant: String) {
         var stored = pickedIconDomains()
         stored.removeValue(forKey: customIconKey(for: merchant))
+        pickedIconDomainsCache = stored
         UserDefaults.standard.set(stored, forKey: pickedIconDomainsKey)
+        invalidateResolutionMemo()
     }
 
     /// Every icon the app already knows, for the editor's Choose
@@ -876,6 +1066,11 @@ public enum TransactionIconLookup {
     /// its favicon comes from. Deduped by domain, so one row per
     /// icon, not per keyword ("cash app" / "cashapp" share one).
     public static var knownIcons: [(keyword: String, domain: String, isBank: Bool)] {
+        cachedKnownIcons
+    }
+
+    /// Built once — the maps behind it are static.
+    private static let cachedKnownIcons: [(keyword: String, domain: String, isBank: Bool)] = {
         var seen = Set<String>()
         var out: [(keyword: String, domain: String, isBank: Bool)] = []
         for entry in merchantDomains {
@@ -887,7 +1082,13 @@ public enum TransactionIconLookup {
             out.append((keyword: entry.keyword, domain: entry.domain, isBank: true))
         }
         return out
-    }
+    }()
+
+    /// Built-in known domains as a set (merchant + bank + P2P).
+    private static let builtInKnownIconDomains: Set<String> =
+        Set(merchantDomains.map(\.domain))
+            .union(bankDomains.map(\.domain))
+            .union(p2pMethodDomains.map(\.domain))
 
     /// True when this domain is one the app already knows and has
     /// verified — a built-in merchant or bank domain, a P2P
@@ -899,11 +1100,8 @@ public enum TransactionIconLookup {
     public static func isKnownIconDomain(_ domain: String) -> Bool {
         let needle = domain.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return false }
-        if merchantDomains.contains(where: { $0.domain == needle }) { return true }
-        if bankDomains.contains(where: { $0.domain == needle }) { return true }
-        if p2pMethodDomains.contains(where: { $0.domain == needle }) { return true }
-        if serverCuratedDomains.contains(where: { $0.domain == needle }) { return true }
-        return false
+        return builtInKnownIconDomains.contains(needle)
+            || serverCuratedDomainSet.contains(needle)
     }
 
     // MARK: - Owner-managed icon state (build 99, Merchant Rules)
@@ -917,21 +1115,29 @@ public enum TransactionIconLookup {
     /// removed domain can come back only by uploading a new icon
     /// for that merchant (Change / Upload clears the exclusion).
     private static let removedIconDomainsKey = "hb-merchant-removed-icon-domains"
+    private static var removedIconDomainsCache: Set<String>?
 
     public static func removedIconDomains() -> Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: removedIconDomainsKey) ?? [])
+        if let cached = removedIconDomainsCache { return cached }
+        let loaded = Set(UserDefaults.standard.stringArray(forKey: removedIconDomainsKey) ?? [])
+        removedIconDomainsCache = loaded
+        return loaded
     }
 
     public static func recordRemovedIconDomain(_ domain: String) {
         var stored = removedIconDomains()
         stored.insert(domain.lowercased())
+        removedIconDomainsCache = stored
         UserDefaults.standard.set(Array(stored).sorted(), forKey: removedIconDomainsKey)
+        invalidateResolutionMemo()
     }
 
     public static func clearRemovedIconDomain(_ domain: String) {
         var stored = removedIconDomains()
         stored.remove(domain.lowercased())
+        removedIconDomainsCache = stored
         UserDefaults.standard.set(Array(stored).sorted(), forKey: removedIconDomainsKey)
+        invalidateResolutionMemo()
     }
 
     /// Domains whose icon the owner CONFIRMED ("Known Icons" →
@@ -940,14 +1146,19 @@ public enum TransactionIconLookup {
     /// only records that the owner verified this icon, so the
     /// Merchant Rules page can show it as confirmed.
     private static let confirmedIconDomainsKey = "hb-merchant-confirmed-icon-domains"
+    private static var confirmedIconDomainsCache: Set<String>?
 
     public static func confirmedIconDomains() -> Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: confirmedIconDomainsKey) ?? [])
+        if let cached = confirmedIconDomainsCache { return cached }
+        let loaded = Set(UserDefaults.standard.stringArray(forKey: confirmedIconDomainsKey) ?? [])
+        confirmedIconDomainsCache = loaded
+        return loaded
     }
 
     public static func recordConfirmedIconDomain(_ domain: String) {
         var stored = confirmedIconDomains()
         stored.insert(domain.lowercased())
+        confirmedIconDomainsCache = stored
         UserDefaults.standard.set(Array(stored).sorted(), forKey: confirmedIconDomainsKey)
     }
 
@@ -957,6 +1168,7 @@ public enum TransactionIconLookup {
     public static func clearConfirmedIconDomain(_ domain: String) {
         var stored = confirmedIconDomains()
         stored.remove(domain.lowercased())
+        confirmedIconDomainsCache = stored
         UserDefaults.standard.set(Array(stored).sorted(), forKey: confirmedIconDomainsKey)
     }
 
@@ -974,9 +1186,13 @@ public enum TransactionIconLookup {
     /// curated map always wins over this map — a later curated
     /// entry for the same merchant takes over.
     private static let customIconDomainsKey = "hb-merchant-custom-icon-domains"
+    private static var customIconDomainsCache: [String: String]?
 
     public static func customIconDomains() -> [String: String] {
-        UserDefaults.standard.dictionary(forKey: customIconDomainsKey) as? [String: String] ?? [:]
+        if let cached = customIconDomainsCache { return cached }
+        let loaded = UserDefaults.standard.dictionary(forKey: customIconDomainsKey) as? [String: String] ?? [:]
+        customIconDomainsCache = loaded
+        return loaded
     }
 
     /// The custom-map key for a merchant: store number stripped,
@@ -1001,7 +1217,9 @@ public enum TransactionIconLookup {
             return false
         }
         stored[key] = slug
+        customIconDomainsCache = stored
         UserDefaults.standard.set(stored, forKey: customIconDomainsKey)
+        invalidateResolutionMemo()
         return true
     }
 
@@ -1063,14 +1281,43 @@ public enum TransactionIconLookup {
     /// to the front even when already listed). The stored display
     /// drops the store number ("WALMART #1234" → "WALMART"), so
     /// variants collapse to one row instead of one per store.
+    /// In-memory copy of the catch-up list, loaded once and
+    /// written through (speed, Dec 15, 2026).
+    private static var needsIconCache: [String]?
+
+    private static func needsIconStored() -> [String] {
+        if let cached = needsIconCache { return cached }
+        let loaded = UserDefaults.standard.stringArray(forKey: needsIconKey) ?? []
+        needsIconCache = loaded
+        return loaded
+    }
+
+    /// True when this merchant was already checked for the
+    /// catch-up list this session (speed, Dec 15, 2026): row
+    /// appearance used to re-resolve the icon AND re-read +
+    /// re-scan the stored list for every row, every scroll
+    /// back. The checked set clears with the resolution memos
+    /// on any icon-state mutation, so a merchant whose icon
+    /// is removed is checked (and recorded) again — the
+    /// editor's Remove path relies on exactly that.
+    private static func needsIconAlreadyChecked(_ key: String) -> Bool {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if needsIconChecked.count > 2000 { needsIconChecked.removeAll() }
+        return !needsIconChecked.insert(key).inserted
+    }
+
     public static func recordNeedsIcon(_ merchant: String, cardSuffix: String? = nil) {
+        let checkKey = normalizedMerchant(merchant) + "\u{1}" + (cardSuffix ?? "")
+        guard !needsIconAlreadyChecked(checkKey) else { return }
         guard merchantDomain(for: merchant, cardSuffix: cardSuffix) == nil else { return }
         let display = stripStoreNumber(merchant.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !display.isEmpty else { return }
-        var stored = UserDefaults.standard.stringArray(forKey: needsIconKey) ?? []
+        var stored = needsIconStored()
         guard !stored.contains(where: { normalizedMerchant($0) == normalizedMerchant(display) }) else { return }
         stored.insert(display, at: 0)
         if stored.count > needsIconCap { stored = Array(stored.prefix(needsIconCap)) }
+        needsIconCache = stored
         UserDefaults.standard.set(stored, forKey: needsIconKey)
     }
 
@@ -1081,6 +1328,9 @@ public enum TransactionIconLookup {
     /// logo. Rows without a resolving marker keep the old
     /// behaviour exactly.
     public static func recordNeedsIcon(_ merchant: String, marker: String?, cardSuffix: String? = nil) {
+        let checkKey = normalizedMerchant(merchant) + "\u{1}marker:" + (marker ?? "")
+            + "\u{1}" + (cardSuffix ?? "")
+        guard !needsIconAlreadyChecked(checkKey) else { return }
         guard iconURL(for: merchant, marker: marker, cardSuffix: cardSuffix) == nil else { return }
         recordNeedsIcon(merchant, cardSuffix: cardSuffix)
     }
@@ -1090,6 +1340,9 @@ public enum TransactionIconLookup {
     /// added to the Merchants Without an Icon list — same rule
     /// as the marker variant above.
     public static func recordNeedsIcon(_ merchant: String, marker: String?, logoURL: URL?, cardSuffix: String? = nil) {
+        let checkKey = normalizedMerchant(merchant) + "\u{1}marker:" + (marker ?? "")
+            + "\u{1}logo:" + (logoURL == nil ? "0" : "1") + "\u{1}" + (cardSuffix ?? "")
+        guard !needsIconAlreadyChecked(checkKey) else { return }
         guard iconURL(for: merchant, marker: marker, logoURL: logoURL, cardSuffix: cardSuffix) == nil else { return }
         recordNeedsIcon(merchant, cardSuffix: cardSuffix)
     }
@@ -1099,8 +1352,7 @@ public enum TransactionIconLookup {
     /// curated domain, so a merchant drops off the list as soon
     /// as a later build maps it.
     public static func needsIconMerchants() -> [String] {
-        let stored = UserDefaults.standard.stringArray(forKey: needsIconKey) ?? []
-        return stored.filter {
+        needsIconStored().filter {
             merchantDomain(for: $0) == nil
         }
     }

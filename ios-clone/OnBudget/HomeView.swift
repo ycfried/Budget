@@ -77,6 +77,12 @@ public enum HomeSectionState<Value> {
     }
 }
 
+/// Speed (Dec 15, 2026): lets the refresh reveal skip
+/// re-assigning a section whose figures did not change —
+/// @Published fires (and Home re-renders whole) even for an
+/// identical value.
+extension HomeSectionState: Equatable where Value: Equatable {}
+
 /// Home load resilience (owner, Dec 14, 2026 — one slow load
 /// painted three red boxes on Home): the pure decisions behind
 /// the single banner, the one automatic retry, and keeping
@@ -124,7 +130,7 @@ public enum HomeLoadResilience {
 /// (stale-while-revalidate). Only a first-ever load with no
 /// cache shows skeletons. A failed refresh keeps these on
 /// screen under the one banner instead of blanking the cards.
-private struct HomeCache: Codable {
+private struct HomeCache: Codable, Equatable {
     var week: WeekResult?
     var charity: CharitySummary?
     var fund: FundSummary?
@@ -135,6 +141,50 @@ private struct HomeCache: Codable {
 }
 
 // MARK: - View model
+
+/// Unlinked-refund Home notice (owner, Dec 15, 2026, 9:51 PM):
+/// an unlinked refund silently netting against the week's charges
+/// (the $148.28 Amazon refund covering $61.74 of spending, net $0)
+/// must surface on Home, not only in Review. The banner names the
+/// refund; the popup offers Link to Purchase, Choose Where It
+/// Goes (the Dec 9 destination rules — a non-Spending choice stops
+/// the silent netting), or Later. Later snoozes the banner for a
+/// week, never permanently: the refund stays in Review and the
+/// banner returns until it is linked or decided.
+public enum UnlinkedRefundHome {
+    public static let snoozeDays = 7
+
+    /// Refunds that still need an answer: live, unlinked, not
+    /// decided to a destination, newest first. Auto-merged shells
+    /// never count (backend only).
+    public static func eligible(refunds: [Transaction], decidedRefundIds: Set<UUID>) -> [Transaction] {
+        refunds.filter {
+            $0.kind == .refund && $0.amountCents < 0 && $0.originalPurchaseId == nil
+                && !$0.excluded && $0.state != .excluded && $0.state != .reversed
+                && !$0.isAutoMergedShell && !decidedRefundIds.contains($0.id)
+        }.sorted {
+            if $0.date != $1.date { return $0.date > $1.date }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
+    /// The refund the banner shows: the newest eligible one whose
+    /// snooze has run out. Snoozing one reveals the next.
+    public static func bannerRefund(from eligible: [Transaction], snoozedUntil: [UUID: Date], now: Date) -> Transaction? {
+        eligible.first { (snoozedUntil[$0.id] ?? .distantPast) <= now }
+    }
+
+    public static func bannerTitle(refund: Transaction, totalCount: Int) -> String {
+        let amount = MoneyFormat.formatCents(abs(refund.amountCents))
+        let merchant = TransactionFormatting.displayMerchant(refund.merchant)
+        if totalCount > 1 {
+            return "\(totalCount) refunds need a home — \(merchant) \(amount) first"
+        }
+        return "Refund needs a home — \(merchant) \(amount)"
+    }
+
+    public static let bannerDetail = "It is covering this week's spending until you link it or choose where it goes. Tap to decide."
+}
 
 @MainActor
 public final class HomeViewModel: ObservableObject {
@@ -208,6 +258,115 @@ public final class HomeViewModel: ObservableObject {
     /// dismissing it reveals the next. Dismissing only hides the
     /// notification — the money already moved.
     @Published public var surplusNotices: [SurplusNotice] = []
+    /// Undismissed automatic money-move notices (owner, Dec 15,
+    /// 2026 — no silent moves): surplus, shortfall cover, debt
+    /// payment, set-aside, fund return, late adjustment, grouped
+    /// by week into ONE Home banner whose popup lists every move.
+    /// Best-effort like the notices above — a failed sync/fetch
+    /// leaves the previous list (and the older surplus/late
+    /// banners remain the fallback), never fails Home.
+    @Published public var moneyMoveNotices: [MoneyMoveNotice] = []
+
+    /// The week's groups, newest week first. The banner shows
+    /// the first; dismissing it reveals the next week.
+    /// Memoized (speed, Dec 15, 2026): the banner stack read
+    /// this three times per Home render, re-grouping and
+    /// re-sorting the notices each time. The cache keys on
+    /// the notices themselves, so a dismissal or a fresh
+    /// fetch regroups exactly once.
+    private var moneyMoveGroupsCache: (notices: [MoneyMoveNotice], groups: [MoneyMoveGroup])?
+
+    public var moneyMoveGroups: [MoneyMoveGroup] {
+        if let cache = moneyMoveGroupsCache, cache.notices == moneyMoveNotices {
+            return cache.groups
+        }
+        let groups = MoneyMoveGroup.groups(from: moneyMoveNotices)
+        moneyMoveGroupsCache = (moneyMoveNotices, groups)
+        return groups
+    }
+    /// Unlinked, undecided refunds (owner, Dec 15, 2026): the
+    /// Home banner + popup queue. Best-effort like the notices
+    /// above — a failed fetch leaves the previous list, never
+    /// fails Home. While one shows, the money-move / surplus /
+    /// late banners queue behind it (one notice banner at a
+    /// time, nothing duplicated or lost).
+    @Published public var unlinkedRefunds: [Transaction] = []
+
+    public var unlinkedRefundBanner: Transaction? {
+        UnlinkedRefundHome.bannerRefund(from: unlinkedRefunds, snoozedUntil: refundSnoozedUntil, now: Date())
+    }
+
+    /// Later = snooze a week, per household, client-side like the
+    /// over-cap dismissal. Never permanent: after the week the
+    /// banner returns until the refund is linked or decided, and
+    /// the Review card stays the whole time.
+    private var refundSnoozeKey: String {
+        "hb-home-unlinked-refund-snoozed-\(householdId.uuidString)"
+    }
+
+    /// In-memory copy, parsed from UserDefaults once and
+    /// written through on snooze (speed, Dec 15, 2026): the
+    /// banner stack read `unlinkedRefundBanner` four times
+    /// per render, and each read re-read and re-parsed this
+    /// UserDefaults string.
+    private var refundSnoozedUntilCache: [UUID: Date]?
+
+    public var refundSnoozedUntil: [UUID: Date] {
+        get {
+            if let cached = refundSnoozedUntilCache { return cached }
+            let raw = UserDefaults.standard.string(forKey: refundSnoozeKey) ?? ""
+            var map: [UUID: Date] = [:]
+            for pair in raw.split(separator: ",") {
+                let parts = pair.split(separator: ":")
+                if parts.count == 2, let id = UUID(uuidString: String(parts[0])),
+                   let epoch = TimeInterval(parts[1]) {
+                    map[id] = Date(timeIntervalSince1970: epoch)
+                }
+            }
+            refundSnoozedUntilCache = map
+            return map
+        }
+        set {
+            refundSnoozedUntilCache = newValue
+            let raw = newValue.map { "\($0.key.uuidString):\(Int($0.value.timeIntervalSince1970))" }
+                .sorted().joined(separator: ",")
+            UserDefaults.standard.set(raw, forKey: refundSnoozeKey)
+            objectWillChange.send()
+        }
+    }
+
+    public func snoozeUnlinkedRefund(_ refund: Transaction, now: Date = Date()) {
+        var map = refundSnoozedUntil
+        map[refund.id] = now.addingTimeInterval(TimeInterval(UnlinkedRefundHome.snoozeDays * 24 * 3600))
+        refundSnoozedUntil = map
+    }
+
+    /// Choose where an unlinked refund goes, from the Home popup
+    /// (owner, Dec 15, 2026): the same `decide_refund_destination`
+    /// RPC Review uses — Spending keeps it netting against the
+    /// week, every other destination moves the money there and
+    /// stops the silent netting. The banner leaves at once; a
+    /// failure brings it back with a red toast.
+    public func decideUnlinkedRefundDestination(refund: Transaction, destination: RefundDestination, fundId: UUID?) async {
+        guard let index = unlinkedRefunds.firstIndex(where: { $0.id == refund.id }) else { return }
+        unlinkedRefunds.remove(at: index)
+        do {
+            _ = try await client.rpcs.decideRefundDestination(
+                pRefundId: refund.id, pDestination: destination, pFundId: fundId)
+            let label: String = {
+                if destination == .eventFund, let fundId,
+                   let fund = activeEventFunds.first(where: { $0.id == fundId }) {
+                    return fund.name
+                }
+                return destination.label
+            }()
+            appState.showToast("Refund goes to \(label).", kind: .success)
+            await refresh()
+        } catch {
+            unlinkedRefunds.insert(refund, at: min(index, unlinkedRefunds.count))
+            appState.showToast("Could not save that choice. Try again.", kind: .error)
+        }
+    }
     /// Active event spending funds (owner, Nov 29, 2026 — a fund
     /// must pop up on Home as soon as it exists, like on Funds).
     /// Best-effort, like the Plaid map: a failed fetch leaves the
@@ -309,6 +468,7 @@ public final class HomeViewModel: ObservableObject {
         // refreshes behind them. No cache = first-ever load =
         // skeletons, as before.
         if let cache = Self.readCache(householdId: householdId) {
+            persistedCache = cache
             if let week = cache.week { self.week = .loaded(week) }
             if let charity = cache.charity { self.charity = .loaded(charity) }
             if let fund = cache.fund { self.fund = .loaded(fund) }
@@ -328,11 +488,21 @@ public final class HomeViewModel: ObservableObject {
         return try? JSONDecoder().decode(HomeCache.self, from: data)
     }
 
+    /// The cache as last persisted, held in memory (speed,
+    /// Dec 15, 2026): `writeCache` used to re-read and
+    /// JSON-decode the whole cache from UserDefaults on every
+    /// refresh (twice on the retry path), then re-encode and
+    /// rewrite it even when nothing had changed — main-actor
+    /// work in the middle of the reveal.
+    private var persistedCache: HomeCache?
+
     /// Persist the figures now on screen, merging with the
     /// previous cache so a section that failed this load keeps
-    /// its older cached value instead of being erased.
+    /// its older cached value instead of being erased. Merges
+    /// into the in-memory copy and writes only on a real
+    /// change.
     private func writeCache() {
-        var cache = Self.readCache(householdId: householdId) ?? HomeCache()
+        var cache = persistedCache ?? HomeCache()
         if case .loaded(let value) = week { cache.week = value }
         if case .loaded(let value) = charity { cache.charity = value }
         if case .loaded(let value) = fund { cache.fund = value }
@@ -340,6 +510,8 @@ public final class HomeViewModel: ObservableObject {
         if allowanceSet != nil { cache.allowanceSet = allowanceSet }
         if allowanceCents != nil { cache.allowanceCents = allowanceCents }
         if purchasesThisWeek != nil { cache.purchasesThisWeek = purchasesThisWeek }
+        guard cache != persistedCache else { return }
+        persistedCache = cache
         if let data = try? JSONEncoder().encode(cache) {
             UserDefaults.standard.set(data, forKey: Self.cacheKey(householdId: householdId))
         }
@@ -361,11 +533,23 @@ public final class HomeViewModel: ObservableObject {
         "hb-home-spending-fund-count-\(householdId.uuidString)"
     }
 
+    /// In-memory copy (speed, Dec 15, 2026): read per render
+    /// by the loading skeleton; the refresh tail writes it
+    /// through `recordActiveEventFundCount`.
+    private var lastKnownActiveEventFundCountCache: Int?
+
     public var lastKnownActiveEventFundCount: Int {
-        if UserDefaults.standard.object(forKey: activeEventFundCountKey) == nil {
-            return 1
-        }
-        return UserDefaults.standard.integer(forKey: activeEventFundCountKey)
+        if let cached = lastKnownActiveEventFundCountCache { return cached }
+        let value = UserDefaults.standard.object(forKey: activeEventFundCountKey) == nil
+            ? 1
+            : UserDefaults.standard.integer(forKey: activeEventFundCountKey)
+        lastKnownActiveEventFundCountCache = value
+        return value
+    }
+
+    private func recordActiveEventFundCount(_ count: Int) {
+        lastKnownActiveEventFundCountCache = count
+        UserDefaults.standard.set(count, forKey: activeEventFundCountKey)
     }
 
     /// The over-cap banner dismissal, per household — the
@@ -385,8 +569,15 @@ public final class HomeViewModel: ObservableObject {
         "hb-home-over-cap-banner-dismissed-\(householdId.uuidString)"
     }
 
+    /// In-memory copy, parsed once and written through
+    /// (speed, Dec 15, 2026): `overCapBannerFund` read this
+    /// per render, re-parsing the UserDefaults string each
+    /// time.
+    private var overCapBannerDismissedCache: [UUID: Int]?
+
     private var overCapBannerDismissed: [UUID: Int] {
         get {
+            if let cached = overCapBannerDismissedCache { return cached }
             let raw = UserDefaults.standard.string(forKey: overCapBannerDismissedKey) ?? ""
             var out: [UUID: Int] = [:]
             for pair in raw.split(separator: ";") {
@@ -394,9 +585,11 @@ public final class HomeViewModel: ObservableObject {
                 guard parts.count == 2, let id = UUID(uuidString: String(parts[0])), let cents = Int(parts[1]) else { continue }
                 out[id] = cents
             }
+            overCapBannerDismissedCache = out
             return out
         }
         set {
+            overCapBannerDismissedCache = newValue
             let raw = newValue.map { "\($0.key.uuidString):\($0.value)" }.sorted().joined(separator: ";")
             UserDefaults.standard.set(raw, forKey: overCapBannerDismissedKey)
         }
@@ -758,8 +951,49 @@ public final class HomeViewModel: ObservableObject {
         // Surplus notices (owner, Dec 9, 2026): best-effort like
         // the late-charge notices — a failed fetch leaves the
         // previous list, never fails Home.
+        // Speed (owner, Dec 15, 2026): refund decisions and
+        // surplus notices were each fetched TWICE per refresh
+        // (banner + charity credit). One shared task each;
+        // the banner list derives from the all-notices fetch
+        // (undismissed, newest first, max 10 — same shape the
+        // dedicated query returned).
+        let refundDecisionsTask = Task<[RefundDestinationDecision]?, Never> {
+            try? await client.postgrest.refundDestinationDecisions(householdId: householdId)
+        }
+        let allSurplusNoticesTask = Task<[SurplusNotice]?, Never> {
+            try? await client.postgrest.surplusNotices(householdId: householdId)
+        }
         let surplusNoticesTask = Task<[SurplusNotice]?, Never> {
-            try? await client.postgrest.undismissedSurplusNotices(householdId: householdId)
+            guard let all = await allSurplusNoticesTask.value else { return nil }
+            return Array(all.filter { $0.dismissedAt == nil }.prefix(10))
+        }
+        // Automatic money-move notices (owner, Dec 15, 2026):
+        // sync derives any new notices from the source rows
+        // (idempotent, $0 suppressed, dismissal never resurrects),
+        // then read the undismissed ones. Best-effort — a failure
+        // leaves the previous list and the older banners show.
+        let moneyMoveNoticesTask = Task<[MoneyMoveNotice]?, Never> {
+            _ = try? await client.rpcs.syncMoneyMoveNotices(pHouseholdId: householdId)
+            return try? await client.postgrest.moneyMoveNotices(householdId: householdId)
+        }
+        // Unlinked refunds (owner, Dec 15, 2026): one filtered
+        // read (kind=refund, no purchase link) plus the destination
+        // decisions, so a decided refund never banners. Best-effort.
+        let unlinkedRefundsTask = Task<[Transaction]?, Never> {
+            do {
+                async let refundsLoad: [Transaction] = client.postgrest.fetch(PostgrestQuery(
+                    table: "transactions", columns: Transaction.selectColumns,
+                    filters: [.householdId(householdId), .equal("kind", "refund"),
+                              .isNull("original_purchase_id", true), .equal("excluded", "false")],
+                    orders: [PostgrestOrder("date", ascending: false)],
+                    limit: 50))
+                let refunds = try await refundsLoad
+                guard let decisions = await refundDecisionsTask.value else { return nil }
+                let decided = Set(decisions.map(\.refundId))
+                return UnlinkedRefundHome.eligible(refunds: refunds, decidedRefundIds: decided)
+            } catch {
+                return nil
+            }
         }
         let splitCharityTask = Task<(given: Int, pending: Int, refundCredit: Int, surplusCredit: Int), Never> {
             do {
@@ -772,13 +1006,15 @@ public final class HomeViewModel: ObservableObject {
                 // than failing the charity section.
                 var refundCredit = 0
                 do {
-                    let decisions = try await client.postgrest.refundDestinationDecisions(householdId: householdId)
+                    guard let decisions = await refundDecisionsTask.value else {
+                        throw CancellationError()
+                    }
                     let tzedakaRefundIds = decisions.filter { $0.destination == .tzedaka }.map { $0.refundId }
                     if !tzedakaRefundIds.isEmpty {
                         let refundRows: [Transaction] = try await client.postgrest.fetch(
                             PostgrestQuery(
                                 table: "transactions",
-                                columns: "*",
+                                columns: Transaction.selectColumns,
                                 filters: [.in("id", tzedakaRefundIds.map { $0.uuidString })]
                             )
                         )
@@ -798,7 +1034,9 @@ public final class HomeViewModel: ObservableObject {
                 // section.
                 var surplusCredit = 0
                 do {
-                    let notices = try await client.postgrest.surplusNotices(householdId: householdId)
+                    guard let notices = await allSurplusNoticesTask.value else {
+                        throw CancellationError()
+                    }
                     surplusCredit = SurplusNotice.tzedakaCreditCents(notices)
                 } catch {
                     // Best-effort: no credit.
@@ -809,7 +1047,7 @@ public final class HomeViewModel: ObservableObject {
                 let parents: [Transaction] = try await client.postgrest.fetch(
                     PostgrestQuery(
                         table: "transactions",
-                        columns: "*",
+                        columns: Transaction.selectColumns,
                         filters: [.in("id", ids.map { $0.uuidString })]
                     )
                 )
@@ -1092,21 +1330,12 @@ public final class HomeViewModel: ObservableObject {
         }
         Self.logReady("fund", loadStart: loadStart)
 
-        // Plaid suffix → institution map (bank icons). Best-effort —
-        // never blocks Home. No sync stamp is kept here: the sync
-        // line lives in Settings only.
-        var institutionMap: [String: String]?
-        do {
-            institutionMap = try await plaidTask.value
-        } catch {
-            institutionMap = nil
-        }
-        Self.logReady("plaid", loadStart: loadStart)
-
-        // Gmail connections (build 49): best-effort — a failed fetch
-        // leaves no banner rather than failing Home.
-        let gmailConnections = try? await emailTask.value
-        Self.logReady("email", loadStart: loadStart)
+        // Speed (owner, Dec 15, 2026): the Plaid institution map
+        // and Gmail connections are best-effort tail data (bank
+        // icons, error banner) — they used to be awaited HERE,
+        // before the reveal, so the slowest of them gated all
+        // four cards. They are awaited in the tail below now;
+        // the cards reveal on week/tx/charity/fund alone.
 
         // ---- Reveal together: every section assignment happens
         // here, in one step, after all fetches have resolved. ----
@@ -1121,28 +1350,40 @@ public final class HomeViewModel: ObservableObject {
         if !revealFailures, coreErrors.contains(where: HomeLoadResilience.isRetryable) {
             // Still apply the sections that DID load, so the
             // retry only has to heal the rest.
-            if let weekResult { week = .loaded(weekResult) }
+            if let weekResult, week != .loaded(weekResult) { week = .loaded(weekResult) }
             if let allowanceValue {
-                allowanceSet = allowanceValue.allowanceExplicitlySet
-                allowanceCents = allowanceValue.baseAllowanceCents
-                allowanceError = nil
+                if allowanceSet != allowanceValue.allowanceExplicitlySet {
+                    allowanceSet = allowanceValue.allowanceExplicitlySet
+                }
+                if allowanceCents != allowanceValue.baseAllowanceCents {
+                    allowanceCents = allowanceValue.baseAllowanceCents
+                }
+                if allowanceError != nil { allowanceError = nil }
             }
-            if txError == nil { recent = .loaded(txRows) }
-            if let charitySummary { charity = .loaded(charitySummary) }
-            if let fundSummary { fund = .loaded(fundSummary) }
+            if txError == nil, recent != .loaded(txRows) { recent = .loaded(txRows) }
+            if let charitySummary, charity != .loaded(charitySummary) { charity = .loaded(charitySummary) }
+            if let fundSummary, fund != .loaded(fundSummary) { fund = .loaded(fundSummary) }
             writeCache()
             return true
         }
+        // Equality-guarded (speed, Dec 15, 2026): a refresh
+        // that changed nothing assigns nothing, so Home does
+        // not re-render whole for identical figures. The
+        // values on screen are the same either way.
         if let weekResult {
-            week = .loaded(weekResult)
-        } else if let weekError, !week.isLoaded {
+            if week != .loaded(weekResult) { week = .loaded(weekResult) }
+        } else if let weekError, !week.isLoaded, week != .failed(weekError) {
             week = .failed(weekError)
         }
         if let allowanceValue {
-            allowanceSet = allowanceValue.allowanceExplicitlySet
-            allowanceCents = allowanceValue.baseAllowanceCents
-            allowanceError = nil
-        } else {
+            if allowanceSet != allowanceValue.allowanceExplicitlySet {
+                allowanceSet = allowanceValue.allowanceExplicitlySet
+            }
+            if allowanceCents != allowanceValue.baseAllowanceCents {
+                allowanceCents = allowanceValue.baseAllowanceCents
+            }
+            if allowanceError != nil { allowanceError = nil }
+        } else if allowanceError != allowanceErrorValue {
             // Keep the last-known allowance; the banner carries
             // the failure now, not a red box inside the card.
             allowanceError = allowanceErrorValue
@@ -1150,7 +1391,7 @@ public final class HomeViewModel: ObservableObject {
         if txError == nil {
             // The whole fetched page — the view takes the
             // fitted prefix (see fittedRowCount).
-            recent = .loaded(txRows)
+            if recent != .loaded(txRows) { recent = .loaded(txRows) }
             if let weekStart {
                 // Purchases/empty-week math still excludes Trash
                 // rows — they only became VISIBLE above, they
@@ -1162,82 +1403,125 @@ public final class HomeViewModel: ObservableObject {
                 // figure comes from compute-week, which excludes
                 // kind='transfer' the same way (engine.mjs
                 // isExcludedFromMath), so the two numbers agree.
-                purchasesThisWeek = weekRows.filter(\.countsAsPurchase).count
-                hasWeekTransactions = !weekRows.isEmpty
-            } else {
+                let purchases = weekRows.filter(\.countsAsPurchase).count
+                if purchasesThisWeek != purchases { purchasesThisWeek = purchases }
+                if hasWeekTransactions != !weekRows.isEmpty {
+                    hasWeekTransactions = !weekRows.isEmpty
+                }
+            } else if purchasesThisWeek != nil {
                 purchasesThisWeek = nil
             }
         } else if let txError, !recent.isLoaded {
-            recent = .failed(txError)
-            purchasesThisWeek = nil
+            if recent != .failed(txError) { recent = .failed(txError) }
+            if purchasesThisWeek != nil { purchasesThisWeek = nil }
         }
         if let charitySummary {
-            charity = .loaded(charitySummary)
-        } else if let charityError, !charity.isLoaded {
+            if charity != .loaded(charitySummary) { charity = .loaded(charitySummary) }
+        } else if let charityError, !charity.isLoaded, charity != .failed(charityError) {
             charity = .failed(charityError)
         }
         if let fundSummary {
-            fund = .loaded(fundSummary)
-        } else if let fundError, !fund.isLoaded {
+            if fund != .loaded(fundSummary) { fund = .loaded(fundSummary) }
+        } else if let fundError, !fund.isLoaded, fund != .failed(fundError) {
             fund = .failed(fundError)
         }
         // The ONE banner (Dec 14, 2026): any core failure after
         // the retry is a single slim line at the top — never a
         // red box per card. Cleared by a clean load.
         let showingLastKnown = week.isLoaded || charity.isLoaded || fund.isLoaded || recent.isLoaded
-        loadIssue = HomeLoadResilience.bannerMessage(errors: coreErrors, showingLastKnown: showingLastKnown)
+        let newLoadIssue = HomeLoadResilience.bannerMessage(errors: coreErrors, showingLastKnown: showingLastKnown)
+        if loadIssue != newLoadIssue { loadIssue = newLoadIssue }
         hasCompletedLoad = true
         writeCache()
-        // Pending top-ups (build 43): best-effort — a failed fetch
-        // leaves 0 and never fails the fund card (the ledger-based
-        // figures above are unaffected).
-        do {
-            pendingTopupsCents = try await fundTopupsTask.value
-        } catch {
-            pendingTopupsCents = 0
-        }
+        // Tail (speed, Dec 15, 2026 — render storm): the
+        // best-effort sections used to assign one by one,
+        // each assignment separated by an await — every
+        // @Published write re-rendered the whole Home page
+        // (rows, icons, banners), so one refresh paid ~15
+        // full renders after the reveal. The tail now
+        // collects each group first and assigns in ONE
+        // synchronous, equality-guarded block: three render
+        // passes at most, and a refresh that changed nothing
+        // assigns nothing at all. Group order and failure
+        // semantics are unchanged — a failed fetch still
+        // leaves the previous value, never fails Home.
+        //
+        // Group 1: pending top-ups, institution map, Gmail
+        // banner.
+        // Pending top-ups (build 43): best-effort — a failed
+        // fetch leaves 0 and never fails the fund card (the
+        // ledger-based figures above are unaffected).
+        let newPendingTopups = (try? await fundTopupsTask.value) ?? 0
         Self.logReady("fundTopups", loadStart: loadStart)
-        if let institutionMap {
+        let institutionMap = try? await plaidTask.value
+        Self.logReady("plaid", loadStart: loadStart)
+        // Gmail error banner (build 49): nil when nothing is
+        // broken (or the fetch failed) — the banner only ever
+        // appears on a real error connection, never on a load
+        // failure.
+        let gmailConnections = try? await emailTask.value
+        let newGmailError = GmailErrorBanner.message(for: gmailConnections ?? [])
+        Self.logReady("email", loadStart: loadStart)
+        if pendingTopupsCents != newPendingTopups { pendingTopupsCents = newPendingTopups }
+        if let institutionMap, institutionBySuffix != institutionMap {
             institutionBySuffix = institutionMap
         }
-        // Gmail error banner (build 49): nil when nothing is broken
-        // (or the fetch failed) — the banner only ever appears on a
-        // real error connection, never on a load failure.
-        gmailErrorMessage = GmailErrorBanner.message(for: gmailConnections ?? [])
+        if gmailErrorMessage != newGmailError { gmailErrorMessage = newGmailError }
 
-        // Late-charge notices (Dec 6, 2026): best-effort — a
-        // failed fetch leaves the previous list, never fails Home.
-        // The banner only ever appears on a real notice, never on
-        // a load failure. Dec 7, 2026 (owner): a banner that is
-        // never tapped or dismissed disappears on its own after
-        // 7 days — expired notices are hidden here so a stale
+        // Group 2: the notice banners. Late-charge notices
+        // (Dec 6, 2026): best-effort — a failed fetch leaves
+        // the previous list, never fails Home. The banner only
+        // ever appears on a real notice, never on a load
+        // failure. Dec 7, 2026 (owner): a banner that is never
+        // tapped or dismissed disappears on its own after 7
+        // days — expired notices are hidden here so a stale
         // one does not sit on Home (client-side; no server
-        // change).
-        if let notices = await lateChargeNoticesTask.value {
-            lateChargeNotices = notices.filter { !$0.isExpired }
+        // change). Surplus (Dec 9), money-move and unlinked
+        // refunds (Dec 15) follow the same rule.
+        let newLateChargeNotices = await lateChargeNoticesTask.value?.filter { !$0.isExpired }
+        let newSurplusNotices = await surplusNoticesTask.value
+        let newMoneyMoveNotices = await moneyMoveNoticesTask.value
+        let newUnlinkedRefunds = await unlinkedRefundsTask.value
+        if let newLateChargeNotices, lateChargeNotices != newLateChargeNotices {
+            lateChargeNotices = newLateChargeNotices
+        }
+        if let newSurplusNotices, surplusNotices != newSurplusNotices {
+            surplusNotices = newSurplusNotices
+        }
+        if let newMoneyMoveNotices, moneyMoveNotices != newMoneyMoveNotices {
+            moneyMoveNotices = newMoneyMoveNotices
+        }
+        if let newUnlinkedRefunds, unlinkedRefunds != newUnlinkedRefunds {
+            unlinkedRefunds = newUnlinkedRefunds
         }
 
-        // Surplus notices (owner, Dec 9, 2026): best-effort — a
-        // failed fetch leaves the previous list, never fails Home.
-        // The banner only ever appears on a real notice, never on
-        // a load failure.
-        if let notices = await surplusNoticesTask.value {
-            surplusNotices = notices
-        }
-
-        // Active event funds (owner, Nov 29, 2026): best-effort —
-        // a failed fetch leaves the previous list, never fails
-        // Home. A fund that ended (or passed its end date) drops
-        // out of the list here, so its Home row disappears with
-        // it. The names map keeps ALL funds, so a recent row
-        // tagged to an ended fund still names its fund (owner,
-        // Dec 1, 2026).
-        if let loaded = try? await eventFundsTask.value {
-            activeEventFunds = loaded.pairs.map(\.fund)
-            overCapBannerEventFunds = loaded.bannerPairs.map(\.fund)
-            eventFundSpentCents = Dictionary(uniqueKeysWithValues: loaded.bannerPairs.map { ($0.fund.id, $0.spentCents) })
-            eventFundNamesById = Dictionary(uniqueKeysWithValues: loaded.allFunds.map { ($0.id, $0.name) })
-            savingsSpentCents = loaded.savingsSpentCents
+        // Group 3: event funds, split parts, display names.
+        // Active event funds (owner, Nov 29, 2026): best-effort
+        // — a failed fetch leaves the previous list, never
+        // fails Home. A fund that ended (or passed its end
+        // date) drops out of the list here, so its Home row
+        // disappears with it. The names map keeps ALL funds, so
+        // a recent row tagged to an ended fund still names its
+        // fund (owner, Dec 1, 2026). Split parts (Dec 1) and
+        // display names (Dec 2) are best-effort the same way.
+        let loadedEventFunds = try? await eventFundsTask.value
+        let newSplitParts = await splitPartsTask.value
+        let newMerchantRules = await merchantRulesTask.value
+        let newMerchantAliases = await merchantAliasesTask.value
+        if let loaded = loadedEventFunds {
+            let newActive = loaded.pairs.map(\.fund)
+            if activeEventFunds != newActive { activeEventFunds = newActive }
+            let newBannerFunds = loaded.bannerPairs.map(\.fund)
+            if overCapBannerEventFunds != newBannerFunds {
+                overCapBannerEventFunds = newBannerFunds
+            }
+            let newSpent = Dictionary(uniqueKeysWithValues: loaded.bannerPairs.map { ($0.fund.id, $0.spentCents) })
+            if eventFundSpentCents != newSpent { eventFundSpentCents = newSpent }
+            let newNames = Dictionary(uniqueKeysWithValues: loaded.allFunds.map { ($0.id, $0.name) })
+            if eventFundNamesById != newNames { eventFundNamesById = newNames }
+            if savingsSpentCents != loaded.savingsSpentCents {
+                savingsSpentCents = loaded.savingsSpentCents
+            }
             // Remember how many VISIBLE active funds there are, so
             // the Home loading skeleton can show one card skeleton
             // per fund (owner, Nov 29, 2026 — the skeleton must
@@ -1247,7 +1531,7 @@ public final class HomeViewModel: ObservableObject {
             let visibleCount = loaded.pairs.filter {
                 !FundHomeVisibility.isEventFundHidden(fundId: $0.fund.id, hiddenMap: appState.fundHidden)
             }.count
-            UserDefaults.standard.set(visibleCount, forKey: activeEventFundCountKey)
+            recordActiveEventFundCount(visibleCount)
         }
         // Dec 9, 2026 (over-cap banner): a fund back under its
         // cap clears its banner dismissal, so the next over
@@ -1258,27 +1542,16 @@ public final class HomeViewModel: ObservableObject {
         // there is no fund). Set on every refresh, not only the
         // first, so a later refresh never re-shows the skeleton
         // while the previous cards are still on screen.
-        eventFundsLoaded = true
+        if !eventFundsLoaded { eventFundsLoaded = true }
+        if splitParts != newSplitParts { splitParts = newSplitParts }
+        if let newMerchantRules, merchantRules != newMerchantRules {
+            merchantRules = newMerchantRules
+        }
+        if let newMerchantAliases, merchantAliases != newMerchantAliases {
+            merchantAliases = newMerchantAliases
+        }
         Self.logReady("eventFunds", loadStart: loadStart)
-
-        // Split parts (owner, Dec 1, 2026): the recent rows' "·
-        // Split" labels resolve through this map. Best-effort
-        // like the active funds above — a failed fetch leaves
-        // the previous map, never fails Home.
-        splitParts = await splitPartsTask.value
         Self.logReady("splits", loadStart: loadStart)
-
-        // Display names (owner, Dec 2, 2026 — display follows
-        // aliases): the recent rows resolve their titles through
-        // these. Best-effort like the splits above — a failed
-        // fetch leaves the previous lists, so the rows show their
-        // direct-rule names, as before.
-        if let rules = await merchantRulesTask.value {
-            merchantRules = rules
-        }
-        if let aliases = await merchantAliasesTask.value {
-            merchantAliases = aliases
-        }
         Self.logReady("merchantNames", loadStart: loadStart)
 
         // Widget snapshot (build 17): the two numbers the Home-screen widget shows — the
@@ -1323,6 +1596,33 @@ public final class HomeViewModel: ObservableObject {
             try await client.rpcs.dismissSurplusNotice(pNoticeId: notice.id)
         } catch {
             surplusNotices.insert(notice, at: index)
+            appState.showToast("Could not dismiss the notice. Try again.", kind: .error)
+        }
+    }
+
+    /// Dismiss one week's money-move group (owner, Dec 15, 2026):
+    /// every notice in the group leaves at once; a failure brings
+    /// them back with a RED toast. Dismissal is persisted
+    /// server-side and a later sync never recreates the notices —
+    /// the money already moved, only the notification hides. The
+    /// mirrored surplus/late rows are dropped locally too, so the
+    /// fallback banners cannot resurrect the same move.
+    public func dismissMoneyMoveGroup(_ group: MoneyMoveGroup) async {
+        let ids = Set(group.notices.map(\.id))
+        let removed = moneyMoveNotices.filter { ids.contains($0.id) }
+        guard !removed.isEmpty else { return }
+        moneyMoveNotices.removeAll { ids.contains($0.id) }
+        let sourceIds = Set(group.notices.compactMap(\.sourceId))
+        let removedSurplus = surplusNotices.filter { sourceIds.contains($0.id) }
+        let removedLate = lateChargeNotices.filter { sourceIds.contains($0.id) }
+        surplusNotices.removeAll { sourceIds.contains($0.id) }
+        lateChargeNotices.removeAll { sourceIds.contains($0.id) }
+        do {
+            try await client.rpcs.dismissMoneyMoveNotices(pNoticeIds: Array(ids))
+        } catch {
+            moneyMoveNotices.append(contentsOf: removed)
+            surplusNotices.append(contentsOf: removedSurplus)
+            lateChargeNotices.append(contentsOf: removedLate)
             appState.showToast("Could not dismiss the notice. Try again.", kind: .error)
         }
     }
@@ -1376,21 +1676,43 @@ public final class HomeViewModel: ObservableObject {
         // Bank + email in parallel (Dec 14, 2026): the two edge
         // calls are independent, and running them in series
         // doubled the wait for whichever landed second.
-        let emailTask = Task {
-            _ = try? await client.functions.gmailPoll(householdId: householdId)
+        let emailTask = Task { () -> GmailPollResult? in
+            try? await client.functions.gmailPoll(householdId: householdId)
         }
         do {
-            _ = try await client.functions.plaidSyncAllowingPartialFailure(householdId: householdId)
+            let outcome = try await client.functions.plaidSyncAllowingPartialFailure(householdId: householdId)
             // Dec 3, 2026 — H-H8: the throttle window starts
             // only once a sync actually ran. The old code stamped
             // the time BEFORE the sync, so a failed open-sync
             // consumed the whole window and the next open skipped
             // the retry.
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
-            await emailTask.value
-            await refresh()
+            let email = await emailTask.value
+            // Speed (owner, Dec 15, 2026): the sync results were
+            // discarded and Home re-ran its full ~30-fetch
+            // refresh even when bank+email added nothing — a
+            // second full load behind every due open-sync.
+            // Refresh only when rows actually changed; figures
+            // otherwise refresh on the normal stale gate.
+            let bankResult: PlaidSyncResult
+            switch outcome {
+            case .success(let result): bankResult = result
+            case .partial(let failure): bankResult = failure.result
+            }
+            let changed = bankResult.added + bankResult.updated + bankResult.reversed > 0
+                || (email?.stored ?? 0) > 0
+            if changed {
+                // Bank/email rows landed: drop the shared
+                // whole-history cache so Funds/Review/
+                // Transactions never read pre-sync rows as
+                // fresh (speed, Dec 15, 2026).
+                TransactionHistoryCache.shared.invalidate()
+                await refresh()
+            } else {
+                await refreshIfStale()
+            }
         } catch {
-            await emailTask.value
+            _ = await emailTask.value
             // Silent: the hourly cron is the backstop, and the
             // manual sync button surfaces errors. A failed
             // background refresh must never toast on open. The
@@ -1514,6 +1836,10 @@ public final class HomeViewModel: ObservableObject {
         } else {
             appState.showToast(bankText, kind: bankKind)
         }
+        // The sync may have landed rows: drop the shared
+        // whole-history cache before refreshing (speed,
+        // Dec 15, 2026).
+        TransactionHistoryCache.shared.invalidate()
         await refresh()
     }
 
@@ -1715,6 +2041,20 @@ public struct HomeView: View {
     /// Funds tab.
     @State private var showTzedakaSheet = false
     @State private var showPastWeeks = false
+    /// Automatic money-move popup (owner, Dec 15, 2026): the
+    /// group the banner opened, and the rule action waiting for
+    /// the popup to finish dismissing before it navigates (the
+    /// Weekly-sheet pattern — never switch tabs under a sheet).
+    @State private var showMoneyMovePopup = false
+    @State private var moneyMovePopupGroup: MoneyMoveGroup?
+    @State private var pendingMoneyMoveAction: MoneyMoveAction?
+    @State private var pendingMoneyMoveGroup: MoneyMoveGroup?
+    /// Unlinked-refund popup (owner, Dec 15, 2026): the refund
+    /// the banner opened, and the Link navigation waiting for the
+    /// popup to finish dismissing (never switch tabs under a sheet).
+    @State private var showUnlinkedRefundPopup = false
+    @State private var unlinkedRefundPopupRefund: Transaction?
+    @State private var pendingRefundLinkJump: UUID?
     /// Build 67 (owner, Nov 23, 2026 — the two cards still were
     /// not the same size): the taller of the two iPad columns'
     /// heights, so both columns render at exactly that height,
@@ -1876,7 +2216,11 @@ public struct HomeView: View {
         // allowance still showed the old state. Refresh when the
         // cover closes; opening it changes nothing.
         .onChange(of: appState.showSettings) { _, isShowing in
-            if !isShowing { Task { await viewModel.refresh() } }
+            // Speed (Dec 15, 2026): stale-gated like tab
+            // return — a quick open/close that changed
+            // nothing skips the ~30-fetch reload; a real
+            // Settings edit takes longer than the gate.
+            if !isShowing { Task { await viewModel.refreshIfStale(maxAge: 15) } }
         }
         // The walkthrough trigger (build 48, owner Nov 19, 2026):
         // first entry to Home after the household is set — the week
@@ -1963,6 +2307,68 @@ public struct HomeView: View {
         .fullScreenCover(isPresented: $appState.showVideoTutorial) {
             VideoTutorialView(appState: appState)
         }
+        // Automatic money-move popup (owner, Dec 15, 2026): what
+        // moved, the amount, from/to, the week, the rule settings
+        // that control future occurrences, and Dismiss. Same
+        // presentation as the Weekly sheet. A rule action
+        // navigates only after the popup is fully gone.
+        .modifier(FittedSheetOnIPad(isPresented: $showMoneyMovePopup, isIPad: isIPad, onDismiss: {
+            if let action = pendingMoneyMoveAction, let group = pendingMoneyMoveGroup {
+                pendingMoneyMoveAction = nil
+                pendingMoneyMoveGroup = nil
+                openMoneyMoveAction(action, group: group)
+            }
+        }, appState: appState) {
+            if let group = moneyMovePopupGroup {
+                MoneyMovePopup(
+                    group: group,
+                    onAction: { action in
+                        pendingMoneyMoveAction = action
+                        pendingMoneyMoveGroup = group
+                        showMoneyMovePopup = false
+                    },
+                    onDismissGroup: {
+                        showMoneyMovePopup = false
+                        Task { await viewModel.dismissMoneyMoveGroup(group) }
+                    },
+                    onClose: { showMoneyMovePopup = false })
+            }
+        })
+        // Unlinked-refund popup (owner, Dec 15, 2026): Link to
+        // Purchase, Choose Where It Goes, or Later. Link jumps to
+        // the refund on Transactions (Actions → Link Refund, the
+        // searchable picker) only after the popup is fully gone.
+        .modifier(FittedSheetOnIPad(isPresented: $showUnlinkedRefundPopup, isIPad: isIPad, onDismiss: {
+            if let refundId = pendingRefundLinkJump {
+                pendingRefundLinkJump = nil
+                appState.jumpToTransaction(refundId)
+            }
+        }, appState: appState) {
+            if let refund = unlinkedRefundPopupRefund {
+                UnlinkedRefundPopup(
+                    refund: refund,
+                    totalCount: viewModel.unlinkedRefunds.count,
+                    activeEventFunds: viewModel.activeEventFunds,
+                    hasDebt: {
+                        if case .loaded(let result) = viewModel.week { return result.carriedDebtCents > 0 }
+                        return false
+                    }(),
+                    onLink: {
+                        pendingRefundLinkJump = refund.id
+                        showUnlinkedRefundPopup = false
+                    },
+                    onDecideDestination: { destination, fundId in
+                        showUnlinkedRefundPopup = false
+                        Task { await viewModel.decideUnlinkedRefundDestination(
+                            refund: refund, destination: destination, fundId: fundId) }
+                    },
+                    onLater: {
+                        viewModel.snoozeUnlinkedRefund(refund)
+                        showUnlinkedRefundPopup = false
+                    },
+                    onClose: { showUnlinkedRefundPopup = false })
+            }
+        })
         .alert(notLoadedAlertTitle, isPresented: $showNotLoadedAlert) {
             Button("Close", role: .cancel) {}
         } message: {
@@ -2737,7 +3143,11 @@ private struct HomeCardSkeletonBody: View {
     @ViewBuilder
     private func heroBodyAmountDonut(_ result: WeekResult, simple: Bool = false) -> some View {
         let overBudget = result.availableCents < 0
-        let fraction = SpendingProgress.remainingFraction(availableCents: result.availableCents, chargesCents: result.chargesCents)
+        // Owner, Dec 15, 2026: percent left is of the ORIGINAL
+        // allowance (effective base; a temp override is that
+        // week's allowance), not the pool after set-aside.
+        let allowanceBaseCents = result.effectiveBaseCents(baseAllowanceCents: viewModel.allowanceCents)
+        let fraction = SpendingProgress.remainingFraction(availableCents: result.availableCents, allowanceBaseCents: allowanceBaseCents)
         if simple {
             // Build 71: the simple hero renders the ONE shared
             // Home card body (HomeCardLoadedBody) — the same view
@@ -2763,7 +3173,7 @@ private struct HomeCardSkeletonBody: View {
                     ? "\(FundSectionID.spending.displayName(customNames: appState.fundNames)), over allowance by \(MoneyFormat.string(cents: -result.availableCents)), show breakdown"
                     : "\(FundSectionID.spending.displayName(customNames: appState.fundNames)), \(MoneyFormat.string(cents: result.availableCents)) left this week, show breakdown",
                 donut: {
-                    spendingDonut(fraction: fraction, overBudget: overBudget, size: heroDonutSize, showLeftLabel: true, poolCents: result.availableCents + result.chargesCents)
+                    spendingDonut(fraction: fraction, overBudget: overBudget, size: heroDonutSize, showLeftLabel: true, allowanceCents: allowanceBaseCents)
                 },
                 bottomLine1: {
                     // Dec 1, 2026: line 1 of the fixed two-line
@@ -2774,15 +3184,29 @@ private struct HomeCardSkeletonBody: View {
                     // genuinely unset value, never a bare dash
                     // (owner loading/empty language, Nov 12, 2026).
                     if viewModel.allowanceSet != false {
-                        HStack(spacing: 0) {
-                            Text(MoneyFormat.string(cents: result.chargesCents))
+                        // Owner, Dec 15, 2026: a refund covering
+                        // the week's charges must not read as a
+                        // bare "$0.00 spent so far" over real
+                        // purchases — gross, refund, net on the
+                        // one line, shrinking to fit (one-line
+                        // rule, never wrapping or clipping).
+                        if let breakdownLine = result.spentBreakdownLine {
+                            Text(breakdownLine)
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(DesignTokens.fundDeep)
-                            Text(" spent so far")
-                                .font(.system(size: 14))
-                                .foregroundStyle(DesignTokens.fundDeep)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        } else {
+                            HStack(spacing: 0) {
+                                Text(MoneyFormat.string(cents: result.chargesCents))
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.fundDeep)
+                                Text(" spent so far")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(DesignTokens.fundDeep)
+                            }
+                            .lineLimit(1)
                         }
-                        .lineLimit(1)
                     } else {
                         Text("Not set")
                             .font(.system(size: 14))
@@ -2807,7 +3231,19 @@ private struct HomeCardSkeletonBody: View {
                     // The set-aside line shrinks to fit rather
                     // than clipping (ONE-LINE HARD RULE); the debt
                     // line keeps its existing behaviour.
-                    if let mathLine = result.debtMathLine(baseAllowanceCents: viewModel.allowanceCents) {
+                    if result.unlinkedExcessCents > 0 {
+                        // Owner, Dec 15, 2026: name the held
+                        // remainder on the card — the part of an
+                        // unlinked refund above this week's
+                        // spending is not counted yet, and a
+                        // silent $86.54 reads as lost money. The
+                        // Weekly sheet carries the full rows.
+                        Text("Refund held \(MoneyFormat.string(cents: result.unlinkedExcessCents)) — not counted yet")
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    } else if let mathLine = result.debtMathLine(baseAllowanceCents: viewModel.allowanceCents) {
                         Text(mathLine)
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
@@ -2860,7 +3296,9 @@ private struct HomeCardSkeletonBody: View {
                 // set the line reads "Not set".
                 HStack(spacing: 8) {
                     if viewModel.allowanceSet != false {
-                        Text("\(MoneyFormat.string(cents: result.chargesCents)) spent")
+                        Text(result.spentBreakdownLine ?? "\(MoneyFormat.string(cents: result.chargesCents)) spent")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                         Text("·")
                         Text(leftPercentText(result: result))
                     } else {
@@ -2879,7 +3317,7 @@ private struct HomeCardSkeletonBody: View {
 
     /// Progress circle, like the widget's donut (build 46, owner
     /// Nov 18, 2026): the remaining slice in Spending deep blue
-    /// #1d4ed8, over budget the ring is empty (0% left) and the
+    /// #1d4ed8, over budget the ring is empty (negative % left) and the
     /// amount reads red, the spent slice pale light blue #dbeafe,
     /// the remaining percentage in the centre. Same colours as
     /// OnBudgetWidget.donut, so the card and the widget can never
@@ -2892,14 +3330,14 @@ private struct HomeCardSkeletonBody: View {
     /// thick coloured band. In the simpler Home the centre also
     /// carries "left" under the percentage, like the mockup's ring
     /// (59% over "left").
-    private func spendingDonut(fraction: Double, overBudget: Bool, size: CGFloat, showLeftLabel: Bool = false, poolCents: Int? = nil) -> some View {
+    private func spendingDonut(fraction: Double, overBudget: Bool, size: CGFloat, showLeftLabel: Bool = false, allowanceCents: Int? = nil) -> some View {
         let lineWidth: CGFloat = 5
         let percent = Int((fraction * 100).rounded())
         return ZStack {
             Circle()
                 .stroke(DesignTokens.paleBlue, lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: fraction)
+                .trim(from: 0, to: min(1, max(0, fraction)))
                 .stroke(
                     overBudget ? DesignTokens.heroOverBudget : DesignTokens.deep,
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: fraction >= 1 ? .butt : .round)
@@ -2928,15 +3366,17 @@ private struct HomeCardSkeletonBody: View {
         }
         .frame(width: size, height: size)
         .accessibilityIdentifier("home.heroDonut")
-        .accessibilityLabel(poolCents.map { "\(percent) percent of \(MoneyFormat.string(cents: $0)) available left" } ?? "\(percent) percent of the weekly allowance left")
+        .accessibilityLabel(allowanceCents.map { "\(percent) percent of the \(MoneyFormat.string(cents: $0)) weekly allowance left" } ?? "\(percent) percent of the weekly allowance left")
     }
 
     private func leftPercentText(result: WeekResult) -> String {
-        if result.availableCents < 0 { return "Over allowance" }
-        let allowance = result.availableCents + result.chargesCents
-        guard allowance > 0 else { return "0% left" }
-        let percent = Int((Double(result.availableCents) / Double(allowance) * 100).rounded())
-        return "\(percent)% left"
+        // Same original-allowance denominator as the ring (owner,
+        // Dec 15, 2026); negative available reads a negative
+        // percent, uncapped like the Tzedaka percent.
+        let fraction = SpendingProgress.remainingFraction(
+            availableCents: result.availableCents,
+            allowanceBaseCents: result.effectiveBaseCents(baseAllowanceCents: viewModel.allowanceCents))
+        return "\(Int((fraction * 100).rounded()))% left"
     }
 
     // MARK: Simpler Home — fund card + quiet rows
@@ -2966,7 +3406,8 @@ private struct HomeCardSkeletonBody: View {
                 // same word the Savings card already uses.
                 label: "Available",
                 amountText: MoneyFormat.amountText(cents: result.availableCents, isMoneyIn: false),
-                subText: "\(MoneyFormat.string(cents: result.chargesCents)) spent · \(leftPercentText(result: result))",
+                subText: result.spentBreakdownLine.map { "\($0) · \(leftPercentText(result: result))" }
+                    ?? "\(MoneyFormat.string(cents: result.chargesCents)) spent · \(leftPercentText(result: result))",
                 givenCents: nil,
                 isNegative: result.availableCents < 0
             )
@@ -3183,6 +3624,8 @@ private struct HomeCardSkeletonBody: View {
                             Text(subText)
                                 .font(.system(size: 14))
                                 .foregroundStyle(DesignTokens.muted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                         }
                         if !hero {
                             HStack {
@@ -4243,13 +4686,44 @@ private struct HomeCardSkeletonBody: View {
     // `recentRows` (the fitted list, see fittedRowCount). The
     // 16pt gap between them is the header-to-first-row gap.
 
+    /// Route a money-move popup action to the existing rule
+    /// setting that controls future occurrences (owner, Dec 15,
+    /// 2026): the Debt card carries the Debt Repayment Rule and
+    /// the "Leftover at week close" destination row; the Extra
+    /// Spending card carries the weekly set-aside amount and its
+    /// on/off switch (off stops future set-asides); a late charge
+    /// opens its transaction. Changing a rule never undoes the
+    /// move that already happened — the popup says so.
+    private func openMoneyMoveAction(_ action: MoneyMoveAction, group: MoneyMoveGroup) {
+        switch action {
+        case .debtRule, .surplusDestination:
+            appState.openFund(.debt)
+        case .setAside, .extraSpending:
+            appState.openFund(.fund)
+        case .lateCharge:
+            if let chargeId = group.notices.first(where: { $0.kind == .lateAdjustment })?.firstLateChargeId {
+                appState.jumpToTransaction(chargeId)
+            } else {
+                appState.openFund(.debt)
+            }
+        }
+    }
+
     /// Everything above the Recent list, as one measured block:
     /// the gmail error banner (when present), the hero/card tiers
     /// + quiet rows, Past Weeks, and the Recent header. Its
     /// height is reported via `HomeAboveHeightKey` (see
     /// aboveHeightProbe) and drives the fitted row count.
     private var aboveContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        // Banner derivations ONCE per render (speed, Dec 15,
+        // 2026): the stack below read unlinkedRefundBanner
+        // four times and moneyMoveGroups three times, each a
+        // recomputation (the view model memoizes them now
+        // too — this also guarantees one consistent answer
+        // across the queue conditions in a single render).
+        let refundBanner = viewModel.unlinkedRefundBanner
+        let moneyMoveGroups = viewModel.moneyMoveGroups
+        return VStack(alignment: .leading, spacing: 16) {
             // Build 65: the page select lives in the shell
             // (AppShellView) now — one control for all tabs,
             // so Home no longer renders its own.
@@ -4297,6 +4771,120 @@ private struct HomeCardSkeletonBody: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .accessibilityIdentifier("home.loadIssueBanner")
             }
+            // Owner, Dec 15, 2026 — no silent automatic money
+            // moves: ONE banner per week for every automatic move
+            // (surplus, shortfall cover, debt payment, set-aside,
+            // fund return, late adjustment). Tap opens the popup
+            // listing each move with its amount, from/to, week,
+            // and the rule settings; X dismisses the whole week
+            // (persisted, never resurrects) and reveals the next
+            // week. Same shape as the banners below: tappable
+            // text + chevron, X, matched 28×28 frames, info blue.
+            // While a group shows, the older surplus/late banners
+            // stay hidden — the group already contains those
+            // moves; they remain only as the fallback when the
+            // unified fetch has nothing (e.g. server not landed).
+            // Owner, Dec 15, 2026 (9:51 PM) — an unlinked refund
+            // covering the week's spending gets a Home banner and
+            // popup, not silence: amount + merchant, tap to link
+            // it or choose where it goes, X snoozes a week (Later,
+            // never permanent — Review keeps the card). It queues
+            // AHEAD of the money-move banner: one notice banner at
+            // a time, the rest wait their turn, nothing duplicated.
+            if let refund = refundBanner {
+                HStack(alignment: .center, spacing: 8) {
+                    Button {
+                        unlinkedRefundPopupRefund = refund
+                        showUnlinkedRefundPopup = true
+                    } label: {
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(UnlinkedRefundHome.bannerTitle(refund: refund, totalCount: viewModel.unlinkedRefunds.count))
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(UnlinkedRefundHome.bannerDetail)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(DesignTokens.ink)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(DesignTokens.muted)
+                                .frame(width: 28, height: 28)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(UnlinkedRefundHome.bannerTitle(refund: refund, totalCount: viewModel.unlinkedRefunds.count)). \(UnlinkedRefundHome.bannerDetail)")
+                    .accessibilityIdentifier("home.unlinkedRefundBanner")
+                    Button {
+                        viewModel.snoozeUnlinkedRefund(refund)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Later. Hide this notice for a week.")
+                }
+                .padding(12)
+                .background(DesignTokens.infoBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            if refundBanner == nil, let group = moneyMoveGroups.first {
+                HStack(alignment: .center, spacing: 8) {
+                    Button {
+                        moneyMovePopupGroup = group
+                        showMoneyMovePopup = true
+                    } label: {
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(group.bannerTitle)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(group.bannerDetail)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(DesignTokens.ink)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(DesignTokens.muted)
+                                .frame(width: 28, height: 28)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(group.bannerTitle). \(group.bannerDetail). Tap to see what moved.")
+                    .accessibilityIdentifier("home.moneyMoveBanner")
+                    Button {
+                        Task { await viewModel.dismissMoneyMoveGroup(group) }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss this notice.")
+                }
+                .padding(12)
+                .background(DesignTokens.infoBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
             // Dec 6, 2026 (the McKenzie charge): when a charge
             // arrived after its week closed and moved the past
             // overspend and this week's allowance, Home says so
@@ -4311,7 +4899,7 @@ private struct HomeCardSkeletonBody: View {
             // obvious, so a chevron now says the banner opens
             // the charge; a banner never tapped or dismissed
             // disappears on its own after 7 days.
-            if let notice = viewModel.lateChargeNotices.first {
+            if refundBanner == nil, moneyMoveGroups.isEmpty, let notice = viewModel.lateChargeNotices.first {
                 let currentAvailable: Int? = {
                     if case .loaded(let result) = viewModel.week { return result.availableCents }
                     return nil
@@ -4462,7 +5050,7 @@ private struct HomeCardSkeletonBody: View {
             // card. There is no over-cap banner in this base (it
             // lands with build 160); when it does, it sits between
             // the late-charge banner and this one.
-            if let notice = viewModel.surplusNotices.first {
+            if refundBanner == nil, moneyMoveGroups.isEmpty, let notice = viewModel.surplusNotices.first {
                 HStack(alignment: .top, spacing: 8) {
                     Button {
                         switch notice.destination {
@@ -4774,6 +5362,7 @@ private func makeFundsViewModel(appState: AppViewModel) -> FundsViewModel? {
           let userId = appState.client.currentSession?.user.id else { return nil }
     let viewModel = FundsViewModel(context: FundsContext(
         client: appState.client, householdId: householdId, role: role, userId: userId))
+    viewModel.loadsReviewOnRefresh = false
     viewModel.onWeekMathChanged = { [weak appState] in appState?.requestWeekRecompute() }
     viewModel.fundNames = appState.fundNames
     return viewModel
@@ -5087,7 +5676,7 @@ public struct WeeklySheet: View {
             // week's spending, so it survives here at the bottom,
             // small and muted, only when it applies.
             if week.unlinkedExcessCents != 0 {
-                Text("Unlinked refunds above this week's spending are not counted here.")
+                Text("Refund held \(MoneyFormat.string(cents: week.unlinkedExcessCents)): unlinked refund money above this week's spending, not counted yet. Link it to a purchase or choose where it goes in Review.")
                     .font(.system(size: 12))
                     .foregroundStyle(DesignTokens.muted)
             }
@@ -5108,9 +5697,13 @@ public struct WeeklySheet: View {
         // Build 65: load the Funds figures the forms need (base
         // allowance for the Temporary Allowance preview); forward
         // the forms' toasts to the one root toast, like FundsView.
+        // Targeted (Dec 15, 2026): allowance + this week's
+        // figures only — the Calculator loads its own data on
+        // open (ensureCalculatorDataLoaded), so the sheet no
+        // longer pays the full Funds reload to appear.
         .task {
             if let viewModel = ensureFundsViewModel() {
-                await viewModel.refresh()
+                await viewModel.refreshTargeted([.allowance, .debtWeek])
             }
         }
         .onChange(of: fundsViewModel?.toast) { _, newValue in
@@ -5501,10 +6094,12 @@ public struct TzedakaSheet: View {
         // Build 65: load the Funds figures the forms need (the
         // charity Available for the Record a Donation over-available
         // check); forward the forms' toasts to the one root toast,
-        // like FundsView.
+        // like FundsView. Targeted (Dec 15, 2026): the history
+        // the charity derivation reads + the charity inputs —
+        // not every fund card.
         .task {
             if let viewModel = ensureFundsViewModel() {
-                await viewModel.refresh()
+                await viewModel.refreshTargeted([.transactions, .charity])
             }
         }
         .onChange(of: fundsViewModel?.toast) { _, newValue in
@@ -5578,5 +6173,250 @@ public struct TzedakaSheet: View {
         // claustrophobic"): 10pt of air per row, so the numbers
         // card breathes.
         .padding(.vertical, 10)
+    }
+}
+
+// MARK: - Automatic money-move popup (owner, Dec 15, 2026)
+
+/// The popup behind the Home money-move banner: every automatic
+/// move of one week — what happened, the amount, from → to — plus
+/// one button per rule setting that controls future occurrences
+/// (change destination / edit / stop future, via the existing
+/// controls on the fund cards) and Dismiss. Buttons are all the
+/// same size, one line, and adjacent buttons never share a colour
+/// (standing button rule; a two-option popup's buttons differ).
+/// Closing with the X keeps the banner; Dismiss hides the week
+/// for good. Changing a rule applies going forward — it never
+/// undoes a move that already happened, and the popup says so.
+public struct MoneyMovePopup: View {
+    public let group: MoneyMoveGroup
+    public let onAction: (MoneyMoveAction) -> Void
+    public let onDismissGroup: () -> Void
+    public let onClose: () -> Void
+
+    public init(
+        group: MoneyMoveGroup,
+        onAction: @escaping (MoneyMoveAction) -> Void,
+        onDismissGroup: @escaping () -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self.group = group
+        self.onAction = onAction
+        self.onDismissGroup = onDismissGroup
+        self.onClose = onClose
+    }
+
+    /// Button treatments in order — solid blue, ink outline, blue
+    /// outline, slate outline, deep outline — so no two adjacent
+    /// buttons (Dismiss included) ever share a colour.
+    private func buttonColors(index: Int) -> (foreground: Color, background: Color, border: Color) {
+        switch index % 5 {
+        case 0: return (.white, DesignTokens.primary, DesignTokens.primary)
+        case 1: return (DesignTokens.ink, DesignTokens.surface, DesignTokens.ink)
+        case 2: return (DesignTokens.primary, DesignTokens.surface, DesignTokens.primary)
+        case 3: return (DesignTokens.slate, DesignTokens.surface, DesignTokens.slate)
+        default: return (DesignTokens.deep, DesignTokens.surface, DesignTokens.deep)
+        }
+    }
+
+    private func popupButton(title: String, index: Int, action: @escaping () -> Void) -> some View {
+        let colors = buttonColors(index: index)
+        return Button(action: action) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(colors.foreground)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(colors.background)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(colors.border, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                SheetHeader(title: "Money Moved", onClose: onClose)
+                Text(group.popupTitle)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(DesignTokens.ink)
+                VStack(spacing: 0) {
+                    ForEach(Array(group.notices.enumerated()), id: \.element.id) { index, notice in
+                        HStack(alignment: .top, spacing: 8) {
+                            // Info icon BEFORE the label (standing
+                            // rule, Dec 14, 2026).
+                            Image(systemName: "info.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundStyle(DesignTokens.primary)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(notice.kind.title)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.ink)
+                                Text(notice.sentence)
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(DesignTokens.ink)
+                                Text("\(notice.fromName) → \(notice.toName)")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(DesignTokens.muted)
+                            }
+                            Spacer()
+                            Text(MoneyFormat.formatCents(notice.amountCents))
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(DesignTokens.ink)
+                        }
+                        .padding(.vertical, 10)
+                        if index < group.notices.count - 1 {
+                            Divider()
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(DesignTokens.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(DesignTokens.border, lineWidth: 1)
+                )
+                Text("These moves already happened. Changing a setting below applies from now on — it does not undo them.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.muted)
+                VStack(spacing: 12) {
+                    ForEach(Array(group.actions.enumerated()), id: \.element) { index, action in
+                        popupButton(title: action.buttonTitle, index: index) {
+                            onAction(action)
+                        }
+                        .accessibilityIdentifier("home.moneyMoveAction.\(action.rawValue)")
+                    }
+                    popupButton(title: "Dismiss", index: group.actions.count) {
+                        onDismissGroup()
+                    }
+                    .accessibilityIdentifier("home.moneyMoveDismiss")
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 24)
+        }
+    }
+}
+
+/// The unlinked-refund popup (owner, Dec 15, 2026): what the
+/// refund is, what it is doing to the week's numbers, and the
+/// three ways out — Link to Purchase, Choose Where It Goes
+/// (Spending / Tzedaka / Extra Spending / event fund / Debt, the
+/// Dec 9 destination picker), or Later (snooze a week; the Review
+/// card stays). Buttons same size, one line, adjacent colours
+/// always differ (standing button rule).
+public struct UnlinkedRefundPopup: View {
+    public let refund: Transaction
+    public let totalCount: Int
+    public let activeEventFunds: [EventFund]
+    public let hasDebt: Bool
+    public let onLink: () -> Void
+    public let onDecideDestination: (RefundDestination, UUID?) -> Void
+    public let onLater: () -> Void
+    public let onClose: () -> Void
+    @State private var showDestinationPicker = false
+
+    public init(
+        refund: Transaction, totalCount: Int, activeEventFunds: [EventFund], hasDebt: Bool,
+        onLink: @escaping () -> Void,
+        onDecideDestination: @escaping (RefundDestination, UUID?) -> Void,
+        onLater: @escaping () -> Void, onClose: @escaping () -> Void
+    ) {
+        self.refund = refund
+        self.totalCount = totalCount
+        self.activeEventFunds = activeEventFunds
+        self.hasDebt = hasDebt
+        self.onLink = onLink
+        self.onDecideDestination = onDecideDestination
+        self.onLater = onLater
+        self.onClose = onClose
+    }
+
+    private func popupButton(title: String, index: Int, action: @escaping () -> Void) -> some View {
+        let colors: (foreground: Color, background: Color, border: Color)
+        switch index % 3 {
+        case 0: colors = (.white, DesignTokens.primary, DesignTokens.primary)
+        case 1: colors = (DesignTokens.ink, DesignTokens.surface, DesignTokens.ink)
+        default: colors = (DesignTokens.primary, DesignTokens.surface, DesignTokens.primary)
+        }
+        return Button(action: action) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(colors.foreground)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(colors.background)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                SheetHeader(title: "Refund Needs a Home", onClose: onClose)
+                HStack(alignment: .center, spacing: 10) {
+                    TransactionIconView(merchant: refund.merchant, size: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(TransactionFormatting.displayMerchant(refund.merchant))
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(DesignTokens.ink)
+                            .lineLimit(1)
+                        Text("\(MoneyFormat.fmtLong(refund.date))\(refund.cardSuffix.isEmpty ? "" : " · ••\(refund.cardSuffix)")")
+                            .font(.system(size: 13))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
+                    Spacer()
+                    Text("+\(MoneyFormat.formatCents(abs(refund.amountCents)))")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.primary)
+                }
+                Text("This refund is not linked to a purchase, so it is covering this week's spending. Link it to the purchase it came from, or choose where the money goes — either way it stops quietly covering charges.")
+                    .font(.system(size: 15))
+                    .foregroundStyle(DesignTokens.ink)
+                if totalCount > 1 {
+                    Text("\(totalCount - 1) more unlinked refund\(totalCount - 1 == 1 ? "" : "s") after this one — each gets its own turn here and in Review.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                VStack(spacing: 12) {
+                    popupButton(title: "Link to Purchase", index: 0) { onLink() }
+                        .accessibilityIdentifier("home.unlinkedRefundLink")
+                    popupButton(title: "Choose Where It Goes", index: 1) { showDestinationPicker = true }
+                        .accessibilityIdentifier("home.unlinkedRefundChoose")
+                    popupButton(title: "Later", index: 2) { onLater() }
+                        .accessibilityIdentifier("home.unlinkedRefundLater")
+                }
+                Text("Later hides this for a week. The refund stays in Review until you link it or choose where it goes.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.muted)
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 24)
+        }
+        .sheet(isPresented: $showDestinationPicker) {
+            RefundDestinationPickerSheet(
+                refund: refund,
+                activeEventFunds: activeEventFunds,
+                hasDebt: hasDebt,
+                onPick: { destination, fundId in
+                    showDestinationPicker = false
+                    onDecideDestination(destination, fundId)
+                })
+        }
     }
 }

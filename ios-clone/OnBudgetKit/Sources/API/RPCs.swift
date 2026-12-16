@@ -488,6 +488,28 @@ extension RPCClient {
             "p_notice_id": pNoticeId.uuidString,
         ])
     }
+
+    /// Derive automatic money-move notices from the authoritative
+    /// source rows (owner, Dec 15, 2026 — no silent moves).
+    /// Idempotent server-side; $0 never recorded; a dismissed
+    /// notice is never recreated. Returns how many were newly
+    /// created. Best-effort on Home load.
+    @discardableResult
+    public func syncMoneyMoveNotices(pHouseholdId: UUID) async throws -> Int {
+        try await callScalar(name: "sync_money_move_notices", params: [
+            "p_household_id": pHouseholdId.uuidString,
+        ])
+    }
+
+    /// Dismiss a week's money-move group at once (any household
+    /// member — it only hides notifications, not money actions).
+    /// Mirrored surplus/late source rows are dismissed server-side
+    /// too, so nothing resurrects.
+    public func dismissMoneyMoveNotices(pNoticeIds: [UUID]) async throws {
+        try await callVoid(name: "dismiss_money_move_notices", params: [
+            "p_notice_ids": pNoticeIds.map { $0.uuidString },
+        ])
+    }
 }
 
 // MARK: - Duplicates

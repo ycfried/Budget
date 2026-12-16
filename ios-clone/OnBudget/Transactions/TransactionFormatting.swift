@@ -128,6 +128,23 @@ public enum SearchMatch {
 }
 
 public enum TransactionFormatting {
+    // Speed (owner, Dec 15, 2026 — no lagging): DateFormatter
+    // creation is expensive and these helpers run per row per
+    // render (displayDay alone allocated 2-3 formatters a row).
+    // Cached statics, configured once. DateFormatter is
+    // thread-safe for formatting/parsing once configured.
+    private static func makeFormatter(_ format: String, locale: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: locale)
+        formatter.dateFormat = format
+        formatter.timeZone = TimeZone(identifier: "America/New_York")
+        return formatter
+    }
+    private static let dayFormatter = makeFormatter("yyyy-MM-dd", locale: "en_US_POSIX")
+    private static let dayNoonFormatter = makeFormatter("yyyy-MM-dd HH:mm:ss", locale: "en_US_POSIX")
+    private static let shortFormatter = makeFormatter("MMM d", locale: "en-US")
+    private static let longFormatter = makeFormatter("MMM d, yyyy", locale: "en-US")
+    private static let monthFormatter = makeFormatter("MMMM yyyy", locale: "en-US")
 
     /// The app's data floor (live.js:231, 756).
     public static let dataFloorDate = "2026-11-01"
@@ -310,11 +327,7 @@ public enum TransactionFormatting {
 
     /// Today's date as `YYYY-MM-DD` in New York (live.js `nyTodayString`).
     public static func nyTodayString(date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.string(from: date)
+        dayFormatter.string(from: date)
     }
 
     /// The current Sunday–Saturday week in New York, as `YYYY-MM-DD` bounds.
@@ -370,21 +383,13 @@ public enum TransactionFormatting {
 
     /// `YYYY-MM-DD` for a Date, in New York.
     public static func string(from date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.string(from: date)
+        dayFormatter.string(from: date)
     }
 
     /// Parse a `YYYY-MM-DD` string as a New York noon date (noon
     /// avoids DST midnight shifts — live.js uses `T12:00:00` too).
     public static func dateFromString(_ string: String) -> Date? {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.date(from: "\(string) 12:00:00")
+        dayNoonFormatter.date(from: "\(string) 12:00:00")
     }
 
     /// `displayDay` (live.js:41): Today / Yesterday (NY date), else
@@ -403,21 +408,13 @@ public enum TransactionFormatting {
     /// `fmtShort`: `Mon D` (live.js `fmtShort`).
     public static func fmtShort(_ dateString: String) -> String {
         guard let date = dateFromString(dateString) else { return dateString }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en-US")
-        formatter.dateFormat = "MMM d"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.string(from: date)
+        return shortFormatter.string(from: date)
     }
 
     /// `fmtLong`: `Mon D, YYYY` (live.js `fmtLong`).
     public static func fmtLong(_ dateString: String) -> String {
         guard let date = dateFromString(dateString) else { return dateString }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en-US")
-        formatter.dateFormat = "MMM d, yyyy"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.string(from: date)
+        return longFormatter.string(from: date)
     }
 
     /// `weekRangeOf` (live.js:4076): `Mon D – Mon D, YYYY` (Sun–Sat).
@@ -436,11 +433,7 @@ public enum TransactionFormatting {
     /// `Month YYYY` for a `YYYY-MM` value (filter month options).
     public static func monthLabel(_ yearMonth: String) -> String {
         guard let date = dateFromString("\(yearMonth)-02") else { return yearMonth }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en-US")
-        formatter.dateFormat = "MMMM yyyy"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.string(from: date)
+        return monthFormatter.string(from: date)
     }
 
     // MARK: - Row labels
@@ -1071,7 +1064,9 @@ public struct TransactionFilters: Equatable {
     public func apply(to transactions: [Transaction], displayNames: [UUID: String] = [:], fundNames: [UUID: String] = [:]) -> [Transaction] {
         if amountRangeInvalid { return [] }
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        let week = TransactionFormatting.currentWeekBounds()
+        // Speed (Dec 15, 2026): week bounds (Calendar +
+        // formatters) only when the week filter is on.
+        let week = weekOnly ? TransactionFormatting.currentWeekBounds() : (start: "", end: "")
         let filtered = transactions.filter { tx in
             // Auto-merged email shells (owner, Dec 14, 2026) are
             // backend only: hidden from Transactions entirely —
@@ -1093,7 +1088,9 @@ public struct TransactionFilters: Equatable {
             // so a clean-name Zelle row ("CHONI MARASOW", marker
             // 'zelle') matches the filter; a nil marker falls
             // back to the name match exactly as before.
-            let isP2PRow = TransactionIconLookup.isP2P(merchant: tx.merchant, marker: tx.p2pMethod)
+            // Speed (Dec 15, 2026): the P2P keyword scan only
+            // runs when the P2P filter is actually on.
+            let isP2PRow = p2pOnly && TransactionIconLookup.isP2P(merchant: tx.merchant, marker: tx.p2pMethod)
             if status == .excluded {
                 // A1 (audit, Dec 14, 2026): the Excluded status
                 // requires trash regardless of the P2P toggle —
@@ -1304,11 +1301,29 @@ public struct TransactionFilters: Equatable {
     }
 }
 
-/// Merchant stem for refund-link candidate search (live.js:3890-3901):
-/// the first word of the merchant, used as an `ilike %stem%` match,
-/// falling back to every same-card charge in the window when no name
-/// matches.
+/// Refund-link candidate picker rules (owner, Dec 15, 2026 —
+/// "the link to purchase only shows a limited amount of
+/// transaction from that merchant, you should be able to search
+/// other transactions or load more or filter"): the picker pages
+/// the whole history, toggles Same merchant / All merchants,
+/// searches merchant/amount/date, and pins exact-amount
+/// candidates first, labeled "Same amount". Pure logic here so
+/// the sheet, the view model, and the tests share one rule set.
 public enum RefundLinkCandidates {
+
+    /// Which merchants the picker shows. Same merchant is the
+    /// default (the refund's merchant stem); All merchants drops
+    /// the stem so a purchase under a different name is findable.
+    public enum Scope: String, CaseIterable, Hashable {
+        case sameMerchant
+        case allMerchants
+    }
+
+    /// Rows per Load More page.
+    public static let pageSize = 25
+
+    /// The merchant stem for the Same merchant scope: the first
+    /// word of the merchant, used as an `ilike %stem%` match.
     public static func merchantStem(for merchant: String) -> String? {
         let cleaned = merchant.trimmingCharacters(in: .whitespaces)
         guard !cleaned.isEmpty else { return nil }
@@ -1316,12 +1331,57 @@ public enum RefundLinkCandidates {
         return first.isEmpty ? nil : first
     }
 
-    /// 90 days before the refund date, as `YYYY-MM-DD`.
-    public static func windowStart(for refundDate: String) -> String {
-        guard let date = TransactionFormatting.dateFromString(refundDate),
-              let start = Calendar(identifier: .gregorian).date(byAdding: .day, value: -90, to: date) else {
-            return TransactionFormatting.dataFloorDate
+    /// True when the purchase amount exactly equals the refund
+    /// amount (refunds store negative cents, purchases positive,
+    /// so compare magnitudes).
+    public static func isExactAmount(_ purchase: Transaction, refundAmountCents: Int) -> Bool {
+        abs(purchase.amountCents) == abs(refundAmountCents)
+    }
+
+    /// Picker order: exact-amount candidates first, then newest
+    /// first (date, then createdAt, then id — a total order, so
+    /// paging never reshuffles rows already shown).
+    public static func sorted(_ candidates: [Transaction], refundAmountCents: Int) -> [Transaction] {
+        candidates.sorted { a, b in
+            let aExact = isExactAmount(a, refundAmountCents: refundAmountCents)
+            let bExact = isExactAmount(b, refundAmountCents: refundAmountCents)
+            if aExact != bExact { return aExact }
+            if a.date != b.date { return a.date > b.date }
+            if a.createdAt != b.createdAt { return a.createdAt > b.createdAt }
+            return a.id.uuidString > b.id.uuidString
         }
-        return TransactionFormatting.string(from: start)
+    }
+
+    /// Search match for one candidate: the shared SearchMatch
+    /// rules (every word a case-insensitive substring, AND) over
+    /// merchant, resolved display name, ISO date, formatted
+    /// amount, amount digits, and card suffix. The rendered
+    /// "Dec 4" label is never searched, same as Transactions.
+    public static func matches(_ purchase: Transaction, query: String, displayName: String) -> Bool {
+        SearchMatch.matches(query: query, fields: [
+            purchase.merchant,
+            displayName,
+            purchase.date,
+            TransactionFormatting.formatCents(purchase.amountCents),
+            String(abs(purchase.amountCents)),
+            purchase.cardSuffix,
+        ])
+    }
+
+    /// The rows the picker shows: deduped by id (the pinned
+    /// exact-amount fetch overlaps the paged fetch), search
+    /// filtered, exact-amount first then newest first.
+    public static func visible(
+        _ candidates: [Transaction],
+        query: String,
+        refundAmountCents: Int,
+        displayName: (Transaction) -> String
+    ) -> [Transaction] {
+        var seen: Set<UUID> = []
+        let unique = candidates.filter { seen.insert($0.id).inserted }
+        let filtered = unique.filter {
+            matches($0, query: query, displayName: displayName($0))
+        }
+        return sorted(filtered, refundAmountCents: refundAmountCents)
     }
 }

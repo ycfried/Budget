@@ -48,6 +48,12 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public let availableCents: Int
     public let charityRemainingCents: Int
     public let spentCents: Int?
+    /// The week's ORIGINAL allowance (effective base; a temp
+    /// override is that week's allowance) — the Spending percent
+    /// denominator (owner, Dec 15, 2026). Optional so snapshots
+    /// written before this field still decode; nil falls back to
+    /// the old spent+available pool until the next refresh.
+    public let allowanceBaseCents: Int?
     public let charityGivenCents: Int?
     public let charityCommittedCents: Int?
     /// Custom fund names (build 37 — fund rename, owner Nov 16,
@@ -63,6 +69,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         availableCents: Int,
         charityRemainingCents: Int,
         spentCents: Int? = nil,
+        allowanceBaseCents: Int? = nil,
         charityGivenCents: Int? = nil,
         charityCommittedCents: Int? = nil,
         fundNames: [String: String]? = nil,
@@ -72,6 +79,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.availableCents = availableCents
         self.charityRemainingCents = charityRemainingCents
         self.spentCents = spentCents
+        self.allowanceBaseCents = allowanceBaseCents
         self.charityGivenCents = charityGivenCents
         self.charityCommittedCents = charityCommittedCents
         self.fundNames = fundNames
@@ -113,6 +121,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
             availableCents: availableCents,
             charityRemainingCents: charityRemainingCents,
             spentCents: spentCents,
+            allowanceBaseCents: allowanceBaseCents,
             charityGivenCents: charityGivenCents,
             charityCommittedCents: charityCommittedCents,
             fundNames: names,
@@ -127,13 +136,28 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         date.timeIntervalSince(computedAt) > 3600 || computedAt > date
     }
 
-    /// Spent share of the weekly allowance for the donut (build 28):
-    /// spent / (spent + available), clamped 0...1; nil when the
-    /// snapshot carries no spent figure (pre-build-26 snapshots).
-    /// Over budget (available < 0) reads as fully spent (1.0) — the
-    /// ring is full red. A zero allowance with no spending reads 0.
+    /// Remaining share of the ORIGINAL weekly allowance (owner,
+    /// Dec 15, 2026) — available / allowanceBaseCents, uncapped
+    /// like the Home ring. Nil when the snapshot predates the
+    /// base field or carries no usable base.
+    public var remainingFraction: Double? {
+        guard let base = allowanceBaseCents, base > 0 else { return nil }
+        return SpendingProgress.remainingFraction(availableCents: availableCents, allowanceBaseCents: base)
+    }
+
+    /// Used share for the donut/bars: the complement of
+    /// remainingFraction (set-aside/debt money is not available,
+    /// so it counts as used — $315.46 of $400 left = 79% left,
+    /// 21% used), clamped 0...1 for drawing. Nil when the
+    /// snapshot carries no spent figure (pre-build-26). Snapshots
+    /// without a base fall back to the old spent/(spent+available)
+    /// pool until the next refresh rewrites them. Over budget
+    /// reads fully used (1.0), ring full red.
     public var spentFraction: Double? {
         guard let spent = spentCents else { return nil }
+        if let remaining = remainingFraction {
+            return min(1.0, max(0.0, 1.0 - remaining))
+        }
         if availableCents < 0 { return 1.0 }
         let allowance = spent + availableCents
         guard allowance > 0 else { return 0.0 }
@@ -192,6 +216,7 @@ public enum WidgetSnapshotStore {
             availableCents: week.availableCents,
             charityRemainingCents: charity.remainingCents,
             spentCents: week.chargesCents,
+            allowanceBaseCents: week.effectiveBaseCents(baseAllowanceCents: nil),
             charityGivenCents: charity.givenCents,
             charityCommittedCents: charity.committedCents,
             // Build 37 (fund rename): the household's custom fund names ride along, so the

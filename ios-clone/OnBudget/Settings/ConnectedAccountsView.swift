@@ -206,25 +206,48 @@ final class ConnectedAccountsViewModel: ObservableObject {
 
     // MARK: - Load
 
+    /// When the last successful load landed (speed, Dec 15,
+    /// 2026): the section view model is hoisted to the shell
+    /// now, so revisiting Connections inside the warm TTL
+    /// shows the loaded rows at once instead of skeleton +
+    /// refetch. Mutations and Retry call `load()` directly
+    /// and always refetch; only the appearance path is gated.
+    private(set) var lastLoadedAt: Date?
+
+    func loadIfStale(maxAge: TimeInterval = 30) async {
+        if hasLoaded, let lastLoadedAt,
+           Date().timeIntervalSince(lastLoadedAt) < maxAge {
+            return
+        }
+        await load()
+    }
+
     func load() async {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
+        // Speed (Dec 15, 2026): nicknames and the auto-sync
+        // flag do not depend on the items/accounts chain, so
+        // they fetch IN PARALLEL with it instead of after it —
+        // the load is items→accounts, not four round trips in
+        // series. Results are still only applied on the
+        // success path below, exactly as before: a failed
+        // items/accounts read changes nothing on screen.
+        async let nicknamesLoad = try? await context.client.postgrest.accountNicknames(householdId: context.householdId)
+        async let autoSyncLoad = try? await context.client.postgrest.autoSyncEnabled(householdId: context.householdId)
         do {
             let items = try await context.client.postgrest.plaidItems(householdId: context.householdId)
             let itemIds = items.map { $0.plaidItemId }
             let accounts = try await context.client.postgrest.plaidAccounts(itemIds: itemIds)
             // Nicknames fail soft: the list still renders without them.
-            let nicknames = (try? await context.client.postgrest.accountNicknames(householdId: context.householdId)) ?? []
+            let nicknames = await nicknamesLoad ?? []
             // Auto-sync is server truth. A failed read keeps the
             // previous value and disables the toggle with a note —
-            // it never silently shows OFF.
-            if let enabled = try? await context.client.postgrest.autoSyncEnabled(householdId: context.householdId) {
-                autoSyncOn = enabled
-                autoSyncUnknown = false
-            } else {
-                autoSyncUnknown = true
-            }
+            // it never silently shows OFF. Held in locals and
+            // assigned with the rows below, in one synchronous
+            // block, so the card renders once per load instead
+            // of once per published write.
+            let autoSyncValue = await autoSyncLoad
             let nicknameByAccount: [String: String] = Dictionary(
                 nicknames.compactMap { nick in
                     guard let name = nick.nickname else { return nil }
@@ -234,17 +257,16 @@ final class ConnectedAccountsViewModel: ObservableObject {
             )
             let syncTimes = items.compactMap { $0.lastSyncAt }.sorted()
             let householdLastSync = syncTimes.last
-            if let householdLastSync {
-                syncLine = "Last synced \(OnBudgetKit.MoneyFormat.fmtDateTime(householdLastSync))"
-            } else {
-                syncLine = "Not synced yet."
-            }
+            let newSyncLine = householdLastSync.map {
+                "Last synced \(OnBudgetKit.MoneyFormat.fmtDateTime($0))"
+            } ?? "Not synced yet."
             let activeSyncTimes = items.filter { $0.status != "disconnected" }.compactMap { $0.lastSyncAt }.sorted()
+            let newSyncStale: Bool
             if let stalest = activeSyncTimes.first,
                let stalestDate = ISO8601DateFormatter().date(from: stalest) {
-                syncStale = Date().timeIntervalSince(stalestDate) > 180 * 60
+                newSyncStale = Date().timeIntervalSince(stalestDate) > 180 * 60
             } else {
-                syncStale = false
+                newSyncStale = false
             }
             var built: [ConnectedAccountRow] = []
             for item in items where item.isActive {
@@ -272,9 +294,21 @@ final class ConnectedAccountsViewModel: ObservableObject {
                     ))
                 }
             }
+            // One synchronous assignment block (speed,
+            // Dec 15, 2026): every published write for this
+            // load lands together, one render pass.
+            if let autoSyncValue {
+                autoSyncOn = autoSyncValue
+                autoSyncUnknown = false
+            } else {
+                autoSyncUnknown = true
+            }
+            syncLine = newSyncLine
+            syncStale = newSyncStale
             rows = built
             loadError = nil
             loadFailed = false
+            lastLoadedAt = Date()
         } catch {
             loadError = "Could not load bank accounts."
             loadFailed = true
@@ -386,6 +420,10 @@ final class ConnectedAccountsViewModel: ObservableObject {
                     } else {
                         toast.show("Connected. Tap \"Sync\" to pull transactions.", kind: .success)
                     }
+                    // The exchange may have imported history:
+                    // drop the shared whole-history cache
+                    // (speed, Dec 15, 2026).
+                    TransactionHistoryCache.shared.invalidate()
                     await load()
                 } else if exchanged.duplicate {
                     toast.show("This bank is already connected.")
@@ -434,6 +472,9 @@ final class ConnectedAccountsViewModel: ObservableObject {
                 )
             }
             toast.show(text, kind: isError ? .error : .success)
+            // Bank rows may have landed: drop the shared
+            // whole-history cache (speed, Dec 15, 2026).
+            TransactionHistoryCache.shared.invalidate()
             await load()
         } catch {
             toast.showError("Sync failed: \(settingsErrorMessage(error))")
@@ -563,13 +604,15 @@ final class ConnectedAccountsViewModel: ObservableObject {
 // MARK: - View
 
 struct ConnectedAccountsView: View {
-    @StateObject private var viewModel: ConnectedAccountsViewModel
+    /// Hoisted to the shell (speed, Dec 15, 2026) — see
+    /// SettingsSectionStore. Observed, not owned, here.
+    @ObservedObject private var viewModel: ConnectedAccountsViewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// Build 68 (item 14): the nickname explainer behind the ⓘ.
     @State private var showingNicknameInfo = false
 
-    init(context: SettingsContext, toast: ToastState, plaidLauncher: PlaidLinkLauncher = PlaidLinkNotLinkedLauncher()) {
-        _viewModel = StateObject(wrappedValue: ConnectedAccountsViewModel(context: context, toast: toast, plaidLauncher: plaidLauncher))
+    init(viewModel: ConnectedAccountsViewModel) {
+        self.viewModel = viewModel
     }
 
     var body: some View {
@@ -667,7 +710,7 @@ struct ConnectedAccountsView: View {
             }
             }
         }
-        .task { await viewModel.load() }
+        .task { await viewModel.loadIfStale() }
         // ONE dialog for the whole screen (build 30 — same stacked
         // `.alert` collapse as the Members screen: only one of the
         // four stacked modifiers ever fired; build 74: the

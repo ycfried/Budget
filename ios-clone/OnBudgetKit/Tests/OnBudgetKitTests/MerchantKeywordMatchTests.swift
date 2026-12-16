@@ -73,6 +73,40 @@ final class MerchantKeywordMatchTests: XCTestCase {
         XCTAssertEqual(MerchantKeywordMatch.bestMatch(in: "APPLE GRILL", from: Array(tie.reversed())), "second.example")
     }
 
+    /// Speed (Dec 15, 2026): the pre-sorted scan stops at the
+    /// first match — pin that it returns EXACTLY what the
+    /// full scan returns, longest-wins and first-on-tie
+    /// included, for every shape the icon maps contain.
+    func testSortedScanMatchesFullScan() {
+        let sorted = MerchantKeywordMatch.sortedByLengthDescending(entries)
+        for name in ["APPLEBEE'S", "APPLE STORE", "TRADER JOE'S #123", "BP #1234",
+                     "CVS/PHARMACY", "TARGET", "PANASONIC", "CUPS", "AVRAHAM FRIEDMAN"] {
+            XCTAssertEqual(
+                MerchantKeywordMatch.bestMatch(in: name, sortedByLengthDescending: sorted),
+                MerchantKeywordMatch.bestMatch(in: name, from: entries),
+                name
+            )
+        }
+        // Same-length tie: first listed wins in the sorted
+        // scan too (the sort is stable).
+        let tie: [(keyword: String, value: String)] = [
+            (keyword: "grill", value: "first.example"),
+            (keyword: "apple", value: "second.example"),
+        ]
+        XCTAssertEqual(
+            MerchantKeywordMatch.bestMatch(
+                in: "APPLE GRILL",
+                sortedByLengthDescending: MerchantKeywordMatch.sortedByLengthDescending(tie)),
+            "first.example"
+        )
+        XCTAssertEqual(
+            MerchantKeywordMatch.bestMatch(
+                in: "APPLE GRILL",
+                sortedByLengthDescending: MerchantKeywordMatch.sortedByLengthDescending(Array(tie.reversed()))),
+            "second.example"
+        )
+    }
+
     func testNoMatchForUnmappedName() {
         XCTAssertNil(MerchantKeywordMatch.bestMatch(in: "AVRAHAM FRIEDMAN", from: entries))
         XCTAssertNil(MerchantKeywordMatch.bestMatch(in: "THE TIMEPIECE", from: entries))

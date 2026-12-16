@@ -199,7 +199,23 @@ public struct TransactionActionsSheet: View {
     @State private var deleteReasonError: String?
     @State private var excludeReason: String = ""
     @State private var excludeReasonError: String?
+    /// Refund-link picker state (owner, Dec 15, 2026 — search,
+    /// Load More over the whole history, Same merchant / All
+    /// merchants toggle, exact-amount candidates pinned first).
+    /// `linkCandidates` nil = first page still loading;
+    /// `linkPageOffset` counts paged rows only (the pinned
+    /// exact-amount fetch overlaps and must not shift paging);
+    /// `linkSearchCorpus` is the whole-scope fetch search runs
+    /// over, loaded once per scope when a query is typed.
     @State private var linkCandidates: [Transaction]?
+    @State private var linkScope: RefundLinkCandidates.Scope = .sameMerchant
+    @State private var linkQuery: String = ""
+    @State private var linkPageOffset: Int = 0
+    @State private var linkHasMore: Bool = false
+    @State private var linkLoadingMore: Bool = false
+    @State private var linkSearchCorpus: [Transaction]?
+    @State private var linkSearching: Bool = false
+    @State private var linkLoadToken: Int = 0
     @State private var linkedSummary: (merchant: String, amountCents: Int, date: String)?
     /// Build 99 (loading audit): true once the linked-purchase
     /// summary fetch (the sheet's `.task`) has resolved — the
@@ -1497,9 +1513,7 @@ public struct TransactionActionsSheet: View {
                 flow = .unlinkConfirm
             } else {
                 flow = .linkCandidates
-                Task {
-                    linkCandidates = await viewModel.linkCandidates(for: transaction)
-                }
+                Task { await loadLinkCandidates(resetScope: true) }
             }
         case .reclassifyTo(let kind):
             // Tzedaka is never a reclassify row (it is the top
@@ -1846,61 +1860,190 @@ public struct TransactionActionsSheet: View {
     @ViewBuilder
     // MARK: - Link / unlink refund
 
+    /// Rows the picker shows: search runs over the whole-scope
+    /// corpus once loaded (whole history), otherwise the paged
+    /// rows; exact-amount candidates pin first either way.
+    private var linkVisibleCandidates: [Transaction] {
+        let source = linkQuery.isEmpty
+            ? (linkCandidates ?? [])
+            : (linkSearchCorpus ?? linkCandidates ?? [])
+        return RefundLinkCandidates.visible(
+            source,
+            query: linkQuery,
+            refundAmountCents: transaction.amountCents
+        ) { purchase in
+            TransactionFormatting.rowTitle(
+                for: purchase,
+                rules: viewModel.merchantRules,
+                aliases: viewModel.merchantAliases
+            )
+        }
+    }
+
+    /// First page + pinned exact-amount candidates for the
+    /// current scope. Same merchant with no rows at all falls
+    /// back to All merchants (the toggle shows the switch), so
+    /// the picker never opens on a dead end. A load token drops
+    /// stale completions when the scope flips mid-fetch.
+    private func loadLinkCandidates(resetScope: Bool) async {
+        if resetScope {
+            linkScope = .sameMerchant
+            linkQuery = ""
+        }
+        linkLoadToken += 1
+        let token = linkLoadToken
+        let scope = linkScope
+        linkCandidates = nil
+        linkSearchCorpus = nil
+        linkHasMore = false
+        linkPageOffset = 0
+        async let pageFetch = viewModel.linkCandidatePage(
+            for: transaction, scope: scope, offset: 0)
+        async let exactFetch = viewModel.linkExactAmountCandidates(
+            for: transaction, scope: scope)
+        let page = await pageFetch
+        let exact = await exactFetch
+        guard token == linkLoadToken else { return }
+        // Scope flipped while loading: reload for the new scope
+        // instead of showing the old scope's rows under it.
+        if scope != linkScope {
+            await loadLinkCandidates(resetScope: false)
+            return
+        }
+        if page.rows.isEmpty, exact.isEmpty, linkScope == .sameMerchant {
+            linkScope = .allMerchants
+            await loadLinkCandidates(resetScope: false)
+            return
+        }
+        linkCandidates = exact + page.rows
+        linkPageOffset = page.rows.count
+        linkHasMore = page.hasMore
+        if !linkQuery.isEmpty {
+            await loadLinkSearchCorpus(token: token)
+        }
+    }
+
+    private func loadMoreLinkCandidates() async {
+        guard linkHasMore, !linkLoadingMore else { return }
+        linkLoadingMore = true
+        let token = linkLoadToken
+        let page = await viewModel.linkCandidatePage(
+            for: transaction, scope: linkScope, offset: linkPageOffset)
+        linkLoadingMore = false
+        guard token == linkLoadToken else { return }
+        linkCandidates = (linkCandidates ?? []) + page.rows
+        linkPageOffset += page.rows.count
+        linkHasMore = page.hasMore
+    }
+
+    /// Search covers the whole history in the current scope:
+    /// fetch every page once, then filter client-side with the
+    /// shared SearchMatch rules.
+    private func loadLinkSearchCorpus(token: Int) async {
+        guard linkSearchCorpus == nil, !linkSearching else { return }
+        linkSearching = true
+        let all = await viewModel.linkAllCandidates(
+            for: transaction, scope: linkScope)
+        linkSearching = false
+        guard token == linkLoadToken else { return }
+        linkSearchCorpus = all
+    }
+
     private var linkCandidatesContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             summaryHeader
-            if let linkCandidates {
-                if linkCandidates.isEmpty {
-                    Text("No Matching Purchase Found")
+            Text("Choose the purchase this refund came from.")
+                .font(.system(size: 15))
+                .foregroundStyle(DesignTokens.ink)
+            // Owner, Dec 15, 2026: search + Same merchant / All
+            // merchants filter, so the purchase is findable even
+            // under a different name or deep in the history.
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+                TextField("Search purchases", text: $linkQuery)
+                    .font(.system(size: 17))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                if !linkQuery.isEmpty {
+                    Button { linkQuery = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(Color(hex: "#9ca3af"))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 48)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(DesignTokens.sheetRowFieldFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(DesignTokens.border, lineWidth: 1)
+                    )
+            )
+            .onChange(of: linkQuery) { _, newValue in
+                guard !newValue.isEmpty else { return }
+                Task { await loadLinkSearchCorpus(token: linkLoadToken) }
+            }
+            SegmentedPill(
+                selection: $linkScope,
+                options: [
+                    (.sameMerchant, "Same merchant"),
+                    (.allMerchants, "All merchants"),
+                ]
+            )
+            .onChange(of: linkScope) { _, _ in
+                // While a load is in flight it re-checks the scope
+                // on completion; reloading here too would double it.
+                guard linkCandidates != nil else { return }
+                Task { await loadLinkCandidates(resetScope: false) }
+            }
+            if linkCandidates != nil {
+                let visible = linkVisibleCandidates
+                if visible.isEmpty {
+                    Text(linkQuery.isEmpty
+                        ? "No Matching Purchase Found"
+                        : "No Purchases Match \"\(linkQuery)\"")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
-                    Text(
-                        "No charge on the same card in the 90 days before \(TransactionFormatting.fmtLong(transaction.date)). If the purchase was older, on another card, or under a different name, it cannot be linked from here."
-                    )
-                    .font(.system(size: 15))
-                    .foregroundStyle(DesignTokens.muted)
-                } else {
-                    Text("Choose the purchase this refund came from.")
+                    Text(linkQuery.isEmpty
+                        ? "No charge on or before \(TransactionFormatting.fmtLong(transaction.date)) to link this refund to."
+                        : "Try a different merchant, amount, or date — or switch to All merchants.")
                         .font(.system(size: 15))
-                        .foregroundStyle(DesignTokens.ink)
+                        .foregroundStyle(DesignTokens.muted)
+                } else {
                     VStack(spacing: 0) {
-                        ForEach(linkCandidates) { purchase in
-                            Button {
-                                Task {
-                                    isWorking = true
-                                    let ok = await viewModel.linkRefund(transaction, to: purchase)
-                                    isWorking = false
-                                    if ok { onDismiss() }
-                                }
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(TransactionFormatting.rowTitle(for: purchase, rules: viewModel.merchantRules, aliases: viewModel.merchantAliases))
-                                            .font(.system(size: 16, weight: .bold))
-                                            .foregroundStyle(DesignTokens.ink)
-                                            // Owner, Dec 1, 2026 (one-line
-                                            // rule): a long name shrinks a
-                                            // little instead of wrapping.
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.8)
-                                        Text("\(TransactionFormatting.formatCents(purchase.amountCents)) · \(TransactionFormatting.displayDay(purchase.date))")
-                                            .font(.system(size: 14))
-                                            .foregroundStyle(DesignTokens.muted)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(DesignTokens.muted)
-                                }
-                                .padding(.vertical, 10)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isWorking)
-                            if purchase.id != linkCandidates.last?.id {
+                        ForEach(visible) { purchase in
+                            linkCandidateRow(purchase)
+                            if purchase.id != visible.last?.id {
                                 Divider()
                             }
                         }
+                    }
+                    if linkSearching {
+                        Text("Searching all purchases…")
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                    } else if linkQuery.isEmpty, linkHasMore {
+                        Button(linkLoadingMore ? "Loading…" : "Load More") {
+                            Task { await loadMoreLinkCandidates() }
+                        }
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(DesignTokens.primaryFill)
+                        )
+                        .buttonStyle(.plain)
+                        .disabled(linkLoadingMore)
                     }
                 }
             } else {
@@ -1909,9 +2052,6 @@ public struct TransactionActionsSheet: View {
                 // date line, same padding), not the centred logo
                 // loader — the list swaps in place, top-anchored
                 // under the same prompt line, so nothing moves.
-                Text("Choose the purchase this refund came from.")
-                    .font(.system(size: 15))
-                    .foregroundStyle(DesignTokens.ink)
                 VStack(spacing: 0) {
                     ForEach(0..<3, id: \.self) { index in
                         HStack {
@@ -1934,6 +2074,66 @@ public struct TransactionActionsSheet: View {
             // button is gone — the header back chevron + swipe-
             // right return to the list, so Cancel duplicated them.
         }
+    }
+
+    private func linkCandidateRow(_ purchase: Transaction) -> some View {
+        let title = TransactionFormatting.rowTitle(
+            for: purchase,
+            rules: viewModel.merchantRules,
+            aliases: viewModel.merchantAliases
+        )
+        let isExact = RefundLinkCandidates.isExactAmount(
+            purchase, refundAmountCents: transaction.amountCents)
+        return Button {
+            Task {
+                isWorking = true
+                let ok = await viewModel.linkRefund(transaction, to: purchase)
+                isWorking = false
+                if ok { onDismiss() }
+            }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        TransactionFormatting.highlightedSearchText(title, query: linkQuery)
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(DesignTokens.ink)
+                            // Owner, Dec 1, 2026 (one-line rule): a
+                            // long name shrinks a little instead of
+                            // wrapping.
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        if isExact {
+                            Text("Same amount")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule().fill(DesignTokens.primaryFill)
+                                )
+                        }
+                    }
+                    // Amount highlights a search match; the date
+                    // label never does (standing search rule).
+                    (TransactionFormatting.highlightedSearchText(
+                        TransactionFormatting.formatCents(purchase.amountCents),
+                        query: linkQuery
+                    ) + Text(" · \(TransactionFormatting.displayDay(purchase.date))"))
+                        .font(.system(size: 14))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isWorking)
     }
 
     @ViewBuilder

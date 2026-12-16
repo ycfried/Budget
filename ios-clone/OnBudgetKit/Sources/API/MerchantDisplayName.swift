@@ -1,3 +1,5 @@
+import Foundation
+
 /// Merchant display-name resolution for Activity feeds (build 41 —
 /// owner, Nov 16, 2026: the Activity & Transactions feeds showed
 /// RAW merchant names — "TOIREMORG", "=TENYADKALLAHGEMACH",
@@ -33,6 +35,26 @@
 /// unchanged (display only — the data, the rules, and any merge
 /// are untouched).
 public enum MerchantDisplayName {
+    // Speed (owner, Dec 15, 2026 — no lagging): row titles
+    // resolve through every rule on every render, and each
+    // rule's pattern was re-normalized (key + squash, string
+    // building) per row per pass — thousands of allocations
+    // for a 25-row page. Normalized forms cache by pattern
+    // text (patterns are few and stable; a rule edit is a
+    // new pattern text or the same normalization).
+    private static let normalizedCacheLock = NSLock()
+    private static var normalizedCache: [String: (key: String, squash: String)] = [:]
+
+    private static func normalized(_ pattern: String) -> (key: String, squash: String) {
+        normalizedCacheLock.lock()
+        defer { normalizedCacheLock.unlock() }
+        if let hit = normalizedCache[pattern] { return hit }
+        let value = (key: key(pattern), squash: squash(pattern))
+        if normalizedCache.count > 2000 { normalizedCache.removeAll() }
+        normalizedCache[pattern] = value
+        return value
+    }
+
     /// `merchantRuleKey`: upper-case, collapse whitespace runs to
     /// one space, strip leading non-alphanumerics ("=TENYAD…" →
     /// "TENYAD…").
@@ -149,15 +171,16 @@ public enum MerchantDisplayName {
             // M-P13: a rule scoped to other accounts never matches
             // this row.
             guard scopeApplies(rule, cardSuffix: cardSuffix) else { continue }
-            let patternKey = key(rule.patternText)
+            let pattern = normalized(rule.patternText)
+            let patternKey = pattern.key
             guard !patternKey.isEmpty else { continue }
             var tier = -1
             if patternKey == merchantKey {
                 tier = 0
             } else if (rule.matchType == "includes" || rule.matchType == "prefix")
-                        && merchantSquash.contains(squash(rule.patternText)) {
+                        && merchantSquash.contains(pattern.squash) {
                 tier = 1
-            } else if squash(rule.patternText) == merchantSquash {
+            } else if pattern.squash == merchantSquash {
                 tier = 2
             }
             guard tier >= 0 else { continue }

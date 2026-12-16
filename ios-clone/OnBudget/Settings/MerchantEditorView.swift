@@ -1014,6 +1014,9 @@ final class MerchantEditorViewModel: ObservableObject {
                 // The repair is done — do NOT fall through to the
                 // update branch below (it would re-run the update
                 // and overwrite this toast with "Saved.").
+                // Rows were stamped retroactively: drop the
+                // shared whole-history cache (speed, Dec 15, 2026).
+                TransactionHistoryCache.shared.invalidate()
                 onSaved()
                 return true
             }
@@ -1166,6 +1169,10 @@ final class MerchantEditorViewModel: ObservableObject {
                 showSavedToast("Saved.")
             }
             if kindChanged { onWeekMathChanged?() }
+            // A rule save can rename/reclassify rows
+            // retroactively: drop the shared whole-history
+            // cache (speed, Dec 15, 2026).
+            TransactionHistoryCache.shared.invalidate()
             onSaved()
             return true
         } catch {
@@ -1370,6 +1377,10 @@ final class MerchantEditorViewModel: ObservableObject {
         guard let rule = entry?.backingRule else { return false }
         do {
             try await client.rpcs.deleteMerchantRule(pRuleId: rule.id)
+            // A rule change can reclassify/rename rows
+            // retroactively: drop the shared whole-history
+            // cache (speed, Dec 15, 2026).
+            TransactionHistoryCache.shared.invalidate()
             showToast("Rule removed.", .success)
             onRemoved()
             return true

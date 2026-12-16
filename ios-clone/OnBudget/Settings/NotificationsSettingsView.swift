@@ -36,40 +36,74 @@ final class NotificationsSettingsViewModel: ObservableObject {
         self.toast = toast
     }
 
+    /// Warm-TTL stamp (speed, Dec 15, 2026): hoisted with
+    /// the Notifications section — see
+    /// ConnectedAccountsViewModel.
+    private(set) var lastLoadedAt: Date?
+
+    @MainActor
+    func loadIfStale(maxAge: TimeInterval = 30) async {
+        if let lastLoadedAt,
+           Date().timeIntervalSince(lastLoadedAt) < maxAge {
+            // The device authorization is a local read, not a
+            // fetch — always refresh it, so returning from iOS
+            // Settings after enabling notifications drops the
+            // "Open Settings" button at once instead of after
+            // the TTL. Only the server preferences are warm.
+            systemIsOn = Self.isOn(await PushNotificationCoordinator.shared.authorizationStatus())
+            return
+        }
+        await load()
+    }
+
+    private static func isOn(_ status: UNAuthorizationStatus) -> Bool {
+        switch status {
+        case .authorized, .provisional, .ephemeral:
+            return true
+        case .denied, .notDetermined:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
     @MainActor
     func load() async {
         isLoading = true
         loadError = nil
-        // System state (this device) — only whether it is on matters
-        // now (Build 43: the status text is gone).
-        let status = await PushNotificationCoordinator.shared.authorizationStatus()
-        switch status {
-        case .authorized, .provisional, .ephemeral:
-            systemIsOn = true
-        case .denied:
-            systemIsOn = false
-        case .notDetermined:
-            systemIsOn = false
-        @unknown default:
-            systemIsOn = false
-        }
-        // Per-user toggles.
+        // Speed (Dec 15, 2026): the device authorization and
+        // the per-user toggles fetch IN PARALLEL — the local
+        // status read used to gate the server fetch in series.
+        // Both results assign in one synchronous block.
+        async let statusLoad = PushNotificationCoordinator.shared.authorizationStatus()
         guard let userId = context.currentUserId else {
+            systemIsOn = Self.isOn(await statusLoad)
             loadError = "Could not load notification settings. Try again."
             isLoading = false
             return
         }
+        async let preferencesLoad = context.client.postgrest.notificationPreferences(
+            householdId: context.householdId, userId: userId
+        )
+        let status = await statusLoad
+        // Collect first, assign together: a nil saved row
+        // keeps the all-on defaults, a failed fetch shows the
+        // error — the old do/catch split, preserved.
+        let result: Result<NotificationPreferences?, Error>
         do {
-            if let saved = try await context.client.postgrest.notificationPreferences(
-                householdId: context.householdId, userId: userId
-            ) {
-                preferences = saved
-            }
-            isLoading = false
+            result = .success(try await preferencesLoad)
         } catch {
-            loadError = "Could not load notification settings. Try again."
-            isLoading = false
+            result = .failure(error)
         }
+        systemIsOn = Self.isOn(status)
+        switch result {
+        case .success(let saved):
+            if let saved { preferences = saved }
+            lastLoadedAt = Date()
+        case .failure:
+            loadError = "Could not load notification settings. Try again."
+        }
+        isLoading = false
     }
 
     /// Save the toggles after a change. On failure the toggle reverts
@@ -81,6 +115,10 @@ final class NotificationsSettingsViewModel: ObservableObject {
             preferences = try await context.client.rpcs.setNotificationPreferences(
                 pHouseholdId: context.householdId, preferences: newPreferences
             )
+            // Just-saved server truth is warm (speed,
+            // Dec 15, 2026): a revisit inside the TTL must not
+            // refetch over it.
+            lastLoadedAt = Date()
         } catch {
             preferences = previous
             toast.show("Could not save notification settings. Try again.", kind: .error)
@@ -94,7 +132,9 @@ final class NotificationsSettingsViewModel: ObservableObject {
 }
 
 struct NotificationsSettingsView: View {
-    @StateObject private var viewModel: NotificationsSettingsViewModel
+    /// Hoisted to the shell (speed, Dec 15, 2026) — see
+    /// SettingsSectionStore. Observed, not owned, here.
+    @ObservedObject private var viewModel: NotificationsSettingsViewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// Build 68 (item 14): the notifications explainer behind ⓘ.
     @State private var showingAboutInfo = false
@@ -106,9 +146,9 @@ struct NotificationsSettingsView: View {
     /// everywhere else.
     private let hideCardTitle: Bool
 
-    init(context: SettingsContext, toast: ToastState, hideCardTitle: Bool = false) {
+    init(viewModel: NotificationsSettingsViewModel, hideCardTitle: Bool = false) {
         self.hideCardTitle = hideCardTitle
-        _viewModel = StateObject(wrappedValue: NotificationsSettingsViewModel(context: context, toast: toast))
+        self.viewModel = viewModel
     }
 
     // Build 43 (owner, Nov 17, 2026): the 15 per-type toggles are
@@ -306,7 +346,7 @@ struct NotificationsSettingsView: View {
             }
         }
         .accessibilityIdentifier("settings.notifications")
-        .task { await viewModel.load() }
+        .task { await viewModel.loadIfStale() }
     }
 
     /// Loading skeletons shaped like the loaded card (Nov 26,

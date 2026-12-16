@@ -119,3 +119,88 @@ private final class DeleteStubTransport: HTTPTransport, @unchecked Sendable {
         return (body, response)
     }
 }
+
+/// Speed (Dec 15, 2026): the fetch-heavy Settings section
+/// view models are hoisted to the shell in a
+/// SettingsSectionStore, warm inside a TTL. These tests pin
+/// the identity keying (warm data never crosses households,
+/// users, or roles) and that a FAILED load is never warm —
+/// revisiting retries instead of serving the failure.
+@MainActor
+final class SettingsSectionStoreTests: XCTestCase {
+
+    private func makeContext(
+        transport: DeleteStubTransport,
+        householdId: UUID,
+        userId: UUID,
+        isAdmin: Bool = true,
+        isOwner: Bool = true
+    ) -> SettingsContext {
+        let client = SupabaseClient(store: InMemorySessionStore(), transport: transport)
+        client.restoreSession(AuthSession(
+            accessToken: "test-access", refreshToken: "test-refresh",
+            tokenType: "bearer", expiresAt: Date().addingTimeInterval(3600),
+            user: AuthUser(id: userId, email: "test@example.com")))
+        return SettingsContext(
+            client: client,
+            householdId: householdId,
+            isAdmin: isAdmin,
+            isOwner: isOwner,
+            currentUserId: userId,
+            displayName: "Test User",
+            email: "test@example.com")
+    }
+
+    func testStoreReusesViewModelsForSameIdentity() {
+        let store = SettingsSectionStore()
+        let context = makeContext(
+            transport: DeleteStubTransport(), householdId: UUID(), userId: UUID())
+        XCTAssertTrue(
+            store.membersViewModel(context: context) === store.membersViewModel(context: context))
+        XCTAssertTrue(
+            store.notificationsViewModel(context: context)
+                === store.notificationsViewModel(context: context))
+        XCTAssertTrue(
+            store.emailViewModel(context: context) === store.emailViewModel(context: context))
+    }
+
+    func testStoreRebuildsOnIdentityChange() {
+        let store = SettingsSectionStore()
+        let householdId = UUID()
+        let userId = UUID()
+        let first = store.membersViewModel(context: makeContext(
+            transport: DeleteStubTransport(), householdId: householdId, userId: userId))
+        // Different household: fresh view model.
+        let otherHousehold = store.membersViewModel(context: makeContext(
+            transport: DeleteStubTransport(), householdId: UUID(), userId: userId))
+        XCTAssertFalse(first === otherHousehold)
+        // Different user (sign-out/sign-in): fresh again.
+        let otherUser = store.membersViewModel(context: makeContext(
+            transport: DeleteStubTransport(), householdId: householdId, userId: UUID()))
+        XCTAssertFalse(otherHousehold === otherUser)
+        // Role change: fresh again.
+        let demoted = store.membersViewModel(context: makeContext(
+            transport: DeleteStubTransport(), householdId: householdId, userId: userId,
+            isAdmin: false, isOwner: false))
+        XCTAssertFalse(otherUser === demoted)
+    }
+
+    /// The stub answers `{}` to everything, so the section
+    /// loads fail to decode: a failed load stamps no warm
+    /// time, and loadIfStale retries on revisit.
+    func testFailedSectionLoadIsNeverWarm() async {
+        let transport = DeleteStubTransport()
+        let store = SettingsSectionStore()
+        let context = makeContext(
+            transport: transport, householdId: UUID(), userId: UUID())
+        let connected = store.connectedViewModel(
+            context: context, plaidLauncher: PlaidLinkNotLinkedLauncher())
+        await connected.load()
+        XCTAssertTrue(connected.loadFailed)
+        XCTAssertNil(connected.lastLoadedAt)
+        let afterFirst = transport.paths.count
+        XCTAssertGreaterThan(afterFirst, 0)
+        await connected.loadIfStale()
+        XCTAssertGreaterThan(transport.paths.count, afterFirst)
+    }
+}

@@ -55,6 +55,24 @@ import OnBudgetKit
 ///   sign-in). Server failure: "Could not load transactions — the
 ///   server did not answer. Nothing here is a complete list." +
 ///   "Try Again".
+/// Count-line loading skeleton metrics (owner, Dec 15, 2026 —
+/// "What's this?": the skeleton was one very long bar under the
+/// title and looked broken). The loaded line is short centered
+/// 13pt text ("216 transactions · Total +$2,481.56" ≈ 200pt
+/// wide, 16pt line height), so the skeleton is a fixed-width
+/// shimmer bar of that size, centered in the same slot — never
+/// a fraction of the screen width (0.62 of the page was ~230pt
+/// on iPhone and far wider on iPad, and `SkeletonTextBar`
+/// left-aligns inside its container, so it also sat against
+/// the left edge instead of centered like the loaded line).
+public enum TransactionsCountLineSkeleton {
+    public static let barWidth: CGFloat = 200
+    public static let barHeight: CGFloat = 13
+    /// The loaded 13pt line's height — the slot height, so the
+    /// swap to real text does not move the search box.
+    public static let slotHeight: CGFloat = 16
+}
+
 public struct TransactionsView: View {
     @Bindable var viewModel: TransactionsViewModel
     /// The app shell, for the handoffs it owns: `pendingWeekFilter`
@@ -149,6 +167,7 @@ public struct TransactionsView: View {
             // `.onAppear` (not `boot`'s `.task`) so it also fires
             // on a tab switch back, not only the first open.
             .onAppear {
+                viewModel.capVisibleRows()
                 // Perf (Dec 14, 2026 — tab-switch freeze): the
                 // auto-sync waits for the in-flight first load
                 // to settle instead of firing Plaid + Gmail +
@@ -391,7 +410,12 @@ public struct TransactionsView: View {
     /// partial list with a wrong count line or a banner that pops
     /// in later.
     private var isListReady: Bool {
-        if case .loaded = viewModel.loadState, reviewReady { return true }
+        // Owner, Dec 15, 2026: cached rows show instantly on
+        // tab switch — the Review load never gates the reveal
+        // (it pulls the whole history + queues; gating on it
+        // re-skeletoned a cached list every switch). Skeleton
+        // only on a genuinely cold first load.
+        if case .loaded = viewModel.loadState { return true }
         return false
     }
 
@@ -661,7 +685,10 @@ public struct TransactionsView: View {
                 // Walkthrough anchor (build 48): the + Add button.
                 .tourAnchor(.addButton, tour: appState.tour)
                 .id(TourAnchor.addButton)
-            Button("Filters") { showingFilters = true }
+            Button("Filters") {
+                showingFilters = true
+                Task { await viewModel.loadCardsInHistory() }
+            }
                 .buttonStyle(SmallTertiaryButtonStyle())
             Menu {
                 // Build 99 (loading audit, owner Nov 26, 2026 —
@@ -898,8 +925,12 @@ public struct TransactionsView: View {
         // stays empty, as before — the error box below already
         // says it (one failure message, not two stacked).
         if !isListReady, !isLoadFailed {
-            SkeletonTextBar(fraction: 0.62, height: 16)
-                .frame(maxWidth: .infinity, alignment: .center)
+            SkeletonBlock(
+                width: TransactionsCountLineSkeleton.barWidth,
+                height: TransactionsCountLineSkeleton.barHeight)
+                .frame(maxWidth: .infinity,
+                       minHeight: TransactionsCountLineSkeleton.slotHeight,
+                       alignment: .center)
                 .accessibilityLabel("Loading transactions")
         } else {
             // Owner, Nov 12, 2026: one quiet muted line, tighter wording
@@ -1084,14 +1115,15 @@ public struct TransactionsView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 20))
         case .loaded:
-            // Build 99 (loading audit): the rows are here but the
-            // Review count is not yet — keep the skeleton until
-            // it is, so the banner's arrival cannot push the
-            // revealed list down.
-            if !reviewReady {
-                loadingSkeleton
-            } else {
+            // Owner, Dec 15, 2026: reveal as soon as rows land;
+            // the Review banner fills in behind the list.
+            do {
                 let shown = viewModel.shownTransactions
+                // Speed (owner, Dec 15, 2026): these sets were
+                // rebuilt inside every row (25x per render).
+                // Hoisted once per list pass.
+                let duplicateIds = pendingDuplicateIds
+                let refundedIds = viewModel.isWeekMode ? viewModel.refundedChargeIds : []
                 if shown.isEmpty {
                     emptyState
                 } else {
@@ -1108,7 +1140,18 @@ public struct TransactionsView: View {
                 // container, so the look is unchanged.
                 LazyVStack(spacing: 0) {
                     ForEach(shown) { transaction in
-                        transactionRow(transaction, isFirst: shown.first?.id == transaction.id)
+                        transactionRow(transaction, isFirst: shown.first?.id == transaction.id,
+                                       duplicateIds: duplicateIds, refundedIds: refundedIds)
+                            .onAppear {
+                                // Infinite scroll (owner, Dec 15,
+                                // 2026): hitting the bottom loads
+                                // the next 25 automatically; the
+                                // Load More button stays as the
+                                // fallback if this never fires.
+                                if transaction.id == shown.last?.id, viewModel.showsLoadMore, !viewModel.isLoadingMore {
+                                    Task { await viewModel.loadMore() }
+                                }
+                            }
                         if transaction.id != shown.last?.id {
                             Divider()
                                 .padding(.leading, 64)
@@ -1128,20 +1171,19 @@ public struct TransactionsView: View {
 
     /// One list row, with its walkthrough anchor (build 48): the
     /// first row — the tour points at it and expands it for the
-    /// "open a row" step — carries `.id(TourAnchor.firstRow)` so
-    /// the tour's `scrollTo` can find it. Dec 1, 2026 (scroll
-    /// glitch): the id is applied ONLY to the first row. The old
-    /// `.id(isFirst ? .firstRow : nil)` gave every other row the
-    /// same explicit identity (nil), and SwiftUI matched rows to
-    /// the wrong slots while scrolling with a row expanded —
-    /// headers drawn twice at the top, blank rows below, the
-    /// expanded detail stuck at the top. A row with no explicit
-    /// id keeps the ForEach's own (transaction) identity, which
-    /// is unique per row. The `.tourFrame` anchor still reports
-    /// the first row's frame for the tour; its scroll-time writes
-    /// are gated in `TourState.setFrame`.
+    /// "open a row" step — reports its frame via `.tourFrame`.
+    /// Dec 15, 2026 (owner — Seforim Nook in Tzedaka gifts, not
+    /// tappable): the first row must NOT carry a constant
+    /// `.id(TourAnchor.firstRow)`. That overrode the transaction
+    /// identity, so after a filter change SwiftUI could keep the
+    /// previous first row's rendered content (a $20.67 charge)
+    /// in the slot now holding the first charity gift, and taps
+    /// landed on a row that no longer matched what was drawn.
+    /// Every row keeps the ForEach's own (transaction) identity,
+    /// unique per row; the tour reads the frame anchor only.
     @ViewBuilder
-    private func transactionRow(_ transaction: Transaction, isFirst: Bool) -> some View {
+    private func transactionRow(_ transaction: Transaction, isFirst: Bool,
+                                duplicateIds: Set<UUID>, refundedIds: Set<UUID>) -> some View {
         let row = TransactionRowView(
             transaction: transaction,
             institutionName: transaction.cardSuffix == "0000"
@@ -1158,11 +1200,11 @@ public struct TransactionsView: View {
             // week start onward are loaded, so the
             // mark is exact (build 53: the fetch is
             // date-range filtered, not whole-history).
-            isRefunded: viewModel.isWeekMode && viewModel.refundedChargeIds.contains(transaction.id),
+            isRefunded: refundedIds.contains(transaction.id),
             // Owner, Nov 26, 2026 (Needs Review):
             // a row in a pending duplicate pair
             // carries a blue dot on its icon.
-            isPendingDuplicate: pendingDuplicateIds.contains(transaction.id),
+            isPendingDuplicate: duplicateIds.contains(transaction.id),
             // Event funds (owner, Nov 28, 2026 —
             // core): the small label for which fund
             // the row is on, resolved from the
@@ -1204,11 +1246,6 @@ public struct TransactionsView: View {
             isFirst ? .firstRow : nil,
             tour: appState.tour
         )
-        if isFirst {
-            row.id(TourAnchor.firstRow)
-        } else {
-            row
-        }
     }
 
     private var emptyState: some View {
@@ -1271,7 +1308,7 @@ public struct TransactionsView: View {
         // did nothing. The label is the feedback; the button is
         // never greyed out (PrimaryButtonStyle has no disabled
         // treatment), so it reads as busy, not dead.
-        if viewModel.showsLoadMore, reviewReady {
+        if viewModel.showsLoadMore {
             Button(viewModel.isLoadingMore || viewModel.isSearchingAllHistory ? "Loading…" : "Load More") {
                 Task { await viewModel.loadMore() }
             }

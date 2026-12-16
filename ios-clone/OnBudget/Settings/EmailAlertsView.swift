@@ -203,14 +203,28 @@ final class EmailAlertsViewModel: ObservableObject {
         GmailErrorBanner.message(for: connections)
     }
 
+    /// Warm-TTL stamp (speed, Dec 15, 2026): hoisted with
+    /// the Connections section — see ConnectedAccountsViewModel.
+    private(set) var lastLoadedAt: Date?
+
+    func loadIfStale(maxAge: TimeInterval = 30) async {
+        if hasLoaded, let lastLoadedAt,
+           Date().timeIntervalSince(lastLoadedAt) < maxAge {
+            return
+        }
+        await load()
+    }
+
     func load() async {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         do {
-            connections = try await context.client.postgrest.emailConnections(householdId: context.householdId)
+            let loaded = try await context.client.postgrest.emailConnections(householdId: context.householdId)
+            connections = loaded
             loadError = nil
             loadFailed = false
+            lastLoadedAt = Date()
         } catch {
             loadError = "Could not load email connections."
             loadFailed = true
@@ -375,6 +389,9 @@ final class EmailAlertsViewModel: ObservableObject {
             )
             resultMessage = text
             resultIsError = isError
+            // Email alerts may have landed as rows: drop the
+            // shared whole-history cache (speed, Dec 15, 2026).
+            TransactionHistoryCache.shared.invalidate()
             await load()
             // Build 49 (owner, Nov 19, 2026): a connection in error
             // state must never read as a successful check. The poll
@@ -423,7 +440,9 @@ final class EmailAlertsViewModel: ObservableObject {
 // MARK: - View
 
 struct EmailAlertsView: View {
-    @StateObject private var viewModel: EmailAlertsViewModel
+    /// Hoisted to the shell (speed, Dec 15, 2026) — see
+    /// SettingsSectionStore. Observed, not owned, here.
+    @ObservedObject private var viewModel: EmailAlertsViewModel
     /// The last Gmail callback recorded at the app level
     /// (onbudget://gmail-callback arriving outside an active
     /// ASWebAuthenticationSession). Shown below so such a return is
@@ -432,8 +451,8 @@ struct EmailAlertsView: View {
     @EnvironmentObject private var appState: AppViewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    init(context: SettingsContext, toast: ToastState) {
-        _viewModel = StateObject(wrappedValue: EmailAlertsViewModel(context: context, toast: toast))
+    init(viewModel: EmailAlertsViewModel) {
+        self.viewModel = viewModel
     }
 
     var body: some View {
@@ -552,7 +571,7 @@ struct EmailAlertsView: View {
             }
             }
         }
-        .task { await viewModel.load() }
+        .task { await viewModel.loadIfStale() }
         .onDisappear {
             // The Gmail callback line is a one-time delivery notice
             // (audit F-P1-7): clear it when leaving, after the live

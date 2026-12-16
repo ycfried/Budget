@@ -198,7 +198,7 @@ public enum WidgetSnapshotRefresher {
                     let parents: [Transaction] = try await client.postgrest.fetch(
                         PostgrestQuery(
                             table: "transactions",
-                            columns: "*",
+                            columns: Transaction.selectColumns,
                             filters: [.in("id", ids.map { $0.uuidString })]
                         )
                     )
@@ -233,6 +233,7 @@ public enum WidgetSnapshotRefresher {
                 availableCents: week.availableCents,
                 charityRemainingCents: committed - givenTotal - pendingTotal,
                 spentCents: week.chargesCents,
+                allowanceBaseCents: week.effectiveBaseCents(baseAllowanceCents: nil),
                 charityGivenCents: givenTotal,
                 charityCommittedCents: committed,
                 fundNames: fundNames,
