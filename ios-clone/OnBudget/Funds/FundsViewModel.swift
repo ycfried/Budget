@@ -4310,19 +4310,33 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         do {
             // Rules + aliases come from the Review load's one
             // shared fetch (Dec 15, 2026) — this load used to
-            // refetch both. Only separations + distinct
-            // merchants are read here. A failed shared fetch is
-            // this section's error state, never candidates
-            // computed from partial rules.
+            // refetch both. The distinct merchant names derive
+            // from the shared whole-history cache instead of a
+            // `distinctMerchants` scan of the transactions table:
+            // the Review load already fetches that history (same
+            // Nov 1 floor), so this joins its in-flight fetch or
+            // reuses the warm copy and costs no request of its
+            // own. Only separations are read here. A failed
+            // shared fetch is this section's error state, never
+            // candidates computed from partial rules.
             async let separationsLoad = context.client.postgrest.merchantSeparations(householdId: context.householdId)
-            async let merchantsLoad = context.client.postgrest.distinctMerchants(householdId: context.householdId)
+            async let historyLoad = historyCache.history(
+                householdId: context.householdId
+            ) { [context] in
+                try await context.client.postgrest.allTransactions(householdId: context.householdId)
+            }
             guard let shared = await rulesTask.value else {
                 merchantPairCandidates = []
                 merchantPairsError = "Could not load possible same merchants. Try again."
                 return
             }
             let separations = try await separationsLoad
-            let merchants = try await merchantsLoad
+            // Same derivation `distinctMerchants` applied to its
+            // merchant-column scan: non-blank names, deduped,
+            // sorted — the entries build sees identical input.
+            let history = try await historyLoad
+            let merchants = Array(Set(history.rows.map(\.merchant)
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })).sorted()
             let entries = MerchantEntries.build(merchants: merchants, rules: shared.rules, aliases: shared.aliases)
             merchantPairEntries = entries
             merchantPairCandidates = MerchantEntries.candidates(entries: entries, aliases: shared.aliases, separations: separations)

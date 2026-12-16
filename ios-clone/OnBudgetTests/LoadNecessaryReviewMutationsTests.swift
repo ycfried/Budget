@@ -32,14 +32,21 @@ final class LoadNecessaryReviewMutationsTests: XCTestCase {
     /// duplicates/P2P/conflicts/split refunds. The rules +
     /// aliases pair is fetched ONCE for the whole load (pairs
     /// and suggestions share it — it used to be fetched three
-    /// times). 13 requests with empty queues, down from 21.
+    /// times), and the merchant names derive from the shared
+    /// history instead of a distinct-merchants scan. 12 requests
+    /// with empty queues, down from 21.
     func testRefreshReviewLoadsPendingOnly() async {
         let (viewModel, transport) = makeViewModel()
         await viewModel.refreshReview(force: true)
         let paths = transport.paths
-        XCTAssertEqual(paths.count, 13, "pending load paths: \(paths)")
+        XCTAssertEqual(paths.count, 12, "pending load paths: \(paths)")
         XCTAssertFalse(paths.contains { $0.contains("restoration_entries") })
-        XCTAssertFalse(paths.contains { $0.contains("merchant_rule_conflicts") })
+        // The decided conflicts TABLE read must not run; the
+        // pending detect RPC (…/rpc/detect_merchant_rule_conflicts)
+        // must — its path contains the table name as a substring,
+        // so match the table path exactly, not the substring.
+        XCTAssertFalse(paths.contains { $0.hasSuffix("/merchant_rule_conflicts") })
+        XCTAssertEqual(paths.filter { $0.hasSuffix("/rpc/detect_merchant_rule_conflicts") }.count, 1)
         XCTAssertEqual(paths.filter { $0.contains("duplicate_candidates") }.count, 1)
         XCTAssertEqual(paths.filter { $0.contains("p2p_review_items") }.count, 1)
         XCTAssertEqual(paths.filter { $0.contains("split_refund_review_items") }.count, 1)
@@ -73,7 +80,7 @@ final class LoadNecessaryReviewMutationsTests: XCTestCase {
 
         transport.reset()
         await viewModel.refreshReview(force: true)
-        XCTAssertEqual(transport.paths.count, 18, "pending 13 + decided 5: \(transport.paths)")
+        XCTAssertEqual(transport.paths.count, 17, "pending 12 + decided 5: \(transport.paths)")
     }
 
     // MARK: - Mutation targeted refresh

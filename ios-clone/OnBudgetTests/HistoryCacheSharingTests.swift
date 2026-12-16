@@ -20,21 +20,30 @@ final class HistoryCacheSharingTests: XCTestCase {
         private(set) var historyRequests = 0
         private(set) var trashRequests = 0
         let rowsJSON: String
+        let trashJSON: String
 
-        init(rowsJSON: String) { self.rowsJSON = rowsJSON }
+        init(rowsJSON: String, trashJSON: String) {
+            self.rowsJSON = rowsJSON
+            self.trashJSON = trashJSON
+        }
 
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
             let url = request.url!
             let query = url.query ?? ""
             let isTransactions = url.path.hasSuffix("/transactions")
+            let isTrashQuery = isTransactions && query.contains("or=")
             lock.lock()
-            if isTransactions, query.contains("or=") {
+            if isTrashQuery {
                 trashRequests += 1
             } else if isTransactions, query.contains("limit=1000") {
                 historyRequests += 1
             }
             lock.unlock()
-            let body = isTransactions ? rowsJSON : "[]"
+            // The dedicated trash query carries the server-side
+            // excluded OR filter, so it answers trashed rows
+            // only — the stub applies that filter like PostgREST
+            // would, instead of handing back the whole history.
+            let body = isTrashQuery ? trashJSON : (isTransactions ? rowsJSON : "[]")
             let response = HTTPURLResponse(
                 url: url, statusCode: 200, httpVersion: nil,
                 headerFields: ["Content-Range": "0-1/2"])!
@@ -42,31 +51,38 @@ final class HistoryCacheSharingTests: XCTestCase {
         }
     }
 
-    private func rowsJSON(householdId: UUID) -> String {
-        """
-        [{"id":"\(UUID().uuidString)","household_id":"\(householdId.uuidString)",
+    /// The whole history (one live row, one trashed row) and
+    /// the trashed subset the dedicated trash query's server
+    /// filter would return.
+    private func rowsJSON(householdId: UUID) -> (all: String, trash: String) {
+        let live = """
+        {"id":"\(UUID().uuidString)","household_id":"\(householdId.uuidString)",
           "date":"2026-12-10","merchant":"AMAZON","amount_cents":2500,
           "card_suffix":"1636","source":"plaid","state":"verified","kind":"charge",
           "fund_allocation_cents":0,"excluded":false,"exclude_reason":"","late":false,
           "external_id":null,"dedupe_hash":"h1","original_purchase_id":null,
           "event_fund_id":null,"pre_exclusion_state":null,
           "plaid_pending_transaction_id":null,"plaid_transaction_id":null,
-          "p2p_method":null,"logo_url":null,"created_at":"2026-12-10T00:00:00Z"},
-         {"id":"\(UUID().uuidString)","household_id":"\(householdId.uuidString)",
+          "p2p_method":null,"logo_url":null,"created_at":"2026-12-10T00:00:00Z"}
+        """
+        let trashed = """
+        {"id":"\(UUID().uuidString)","household_id":"\(householdId.uuidString)",
           "date":"2026-12-09","merchant":"OLD SHOP","amount_cents":900,
           "card_suffix":"1636","source":"plaid","state":"excluded","kind":"charge",
           "fund_allocation_cents":0,"excluded":true,"exclude_reason":"not spending","late":false,
           "external_id":null,"dedupe_hash":"h2","original_purchase_id":null,
           "event_fund_id":null,"pre_exclusion_state":"verified",
           "plaid_pending_transaction_id":null,"plaid_transaction_id":null,
-          "p2p_method":null,"logo_url":null,"created_at":"2026-12-09T00:00:00Z"}]
+          "p2p_method":null,"logo_url":null,"created_at":"2026-12-09T00:00:00Z"}
         """
+        return (all: "[\(live),\(trashed)]", trash: "[\(trashed)]")
     }
 
     @MainActor
     func testReviewWarmsCacheForTransactionsAndTrash() async throws {
         let householdId = UUID()
-        let transport = CountingTransport(rowsJSON: rowsJSON(householdId: householdId))
+        let rows = rowsJSON(householdId: householdId)
+        let transport = CountingTransport(rowsJSON: rows.all, trashJSON: rows.trash)
         let client = SupabaseClient(store: InMemorySessionStore(), transport: transport)
         client.restoreSession(AuthSession(
             accessToken: "test-access", refreshToken: "test-refresh",

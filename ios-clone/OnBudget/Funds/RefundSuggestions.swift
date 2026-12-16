@@ -220,10 +220,14 @@ public enum RefundSuggestions {
     /// - linkedTotals: purchase id → sum of |amount| of live linked refunds.
     /// Groups sorted by refund date (newest first); inside a group,
     /// exact before different-merchant, then purchase date (newest
-    /// first). A refund with no candidates and no picker charges
-    /// produces no group. Only exact-amount matches are suggested —
-    /// a smaller refund against a bigger purchase is picker material
-    /// only, never a suggestion.
+    /// first). A refund that never had a candidate or picker charge
+    /// still produces a group (owner, Dec 15, 2026 — every unlinked
+    /// refund surfaces for a destination choice); a refund whose
+    /// every would-be candidate/picker pair was dismissed produces
+    /// none — the dismissal was the user's decision, and a dismissed
+    /// pair never reappears, fallback picker included. Only
+    /// exact-amount matches are suggested — a smaller refund against
+    /// a bigger purchase is picker material only, never a suggestion.
     public static func compute(
         refunds: [Transaction],
         purchases: [Transaction],
@@ -241,6 +245,12 @@ public enum RefundSuggestions {
             var exact: [Transaction] = []
             var differentMerchant: [Transaction] = []
             var picker: [Transaction] = []
+            // A pair the user dismissed that WOULD have been a
+            // candidate/picker charge: if nothing undismissed is
+            // left, the refund stays off Review (the dismissal was
+            // the decision) instead of resurfacing as a bare
+            // destination card under the Dec 15 rule below.
+            var dismissedWouldBeOption = false
             for purchase in purchases {
                 guard purchase.amountCents > 0 else { continue }
                 // Same card; a missing suffix on either side never matches
@@ -248,7 +258,7 @@ public enum RefundSuggestions {
                 guard !refund.cardSuffix.isEmpty, !purchase.cardSuffix.isEmpty,
                       refund.cardSuffix == purchase.cardSuffix else { continue }
                 guard purchase.date <= refund.date, purchase.date >= since else { continue }
-                guard !dismissed.contains("\(refund.id.uuidString)|\(purchase.id.uuidString)") else { continue }
+                let isDismissed = dismissed.contains("\(refund.id.uuidString)|\(purchase.id.uuidString)")
                 let room = remainingRefundRoom(
                     purchaseAmountCents: purchase.amountCents,
                     linkedTotalCents: linkedTotals[purchase.id] ?? 0
@@ -260,13 +270,15 @@ public enum RefundSuggestions {
                     // fits in what the purchase has left — a fully
                     // refunded purchase is never suggested.
                     guard refundAbs <= room else { continue }
-                    if namesMatch { exact.append(purchase) } else { differentMerchant.append(purchase) }
+                    if isDismissed { dismissedWouldBeOption = true }
+                    else if namesMatch { exact.append(purchase) } else { differentMerchant.append(purchase) }
                 } else if namesMatch, purchase.amountCents >= refundAbs {
                     // No partial suggestions: a smaller refund against
                     // a bigger purchase is picker material only, never
                     // a suggestion. The picker lists it; the server fit
                     // check stays the guard when it is tapped.
-                    picker.append(purchase)
+                    if isDismissed { dismissedWouldBeOption = true }
+                    else { picker.append(purchase) }
                 }
             }
             let newestFirst: (Transaction, Transaction) -> Bool = {
@@ -292,14 +304,25 @@ public enum RefundSuggestions {
             // same-merchant purchase big enough meant NO group at
             // all — the refund was silent in Review. Fall back to
             // same-card purchases big enough to hold it (manual
-            // link), and always surface the refund so the user can
-            // at least choose where the money goes.
+            // link), and surface the refund so the user can at
+            // least choose where the money goes. Dismissed pairs
+            // stay out of the fallback too, and when every option
+            // the refund ever had was dismissed, no group surfaces
+            // at all — dismissing everything was the user's
+            // decision, not silence to break.
             if candidates.isEmpty && pickerCandidates.isEmpty {
-                pickerCandidates = purchases.filter {
+                let fallback = purchases.filter {
                     $0.amountCents >= refundAbs && $0.cardSuffix == refund.cardSuffix
                         && !$0.cardSuffix.isEmpty && $0.date <= refund.date && $0.date >= since
                         && remainingRefundRoom(purchaseAmountCents: $0.amountCents, linkedTotalCents: linkedTotals[$0.id] ?? 0) >= refundAbs
-                }.sorted(by: newestFirst)
+                }
+                pickerCandidates = fallback
+                    .filter { !dismissed.contains("\(refund.id.uuidString)|\($0.id.uuidString)") }
+                    .sorted(by: newestFirst)
+                if pickerCandidates.isEmpty,
+                   dismissedWouldBeOption || fallback.count != pickerCandidates.count {
+                    continue
+                }
             }
             groups.append(RefundSuggestionGroup(refund: refund, candidates: candidates, pickerCandidates: pickerCandidates))
         }
