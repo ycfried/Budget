@@ -29,7 +29,7 @@ final class TransactionSearchTests: XCTestCase {
         state: String = "verified",
         excluded: Bool = false,
         eventFundId: UUID? = nil
-    ) throws -> Transaction {
+    ) throws -> OnBudgetKit.Transaction {
         var json: [String: Any] = [
             "id": UUID().uuidString,
             "household_id": UUID().uuidString,
@@ -54,7 +54,7 @@ final class TransactionSearchTests: XCTestCase {
         ]
         if let eventFundId { json["event_fund_id"] = eventFundId.uuidString }
         let data = try JSONSerialization.data(withJSONObject: json)
-        return try JSONDecoder().decode(Transaction.self, from: data)
+        return try JSONDecoder().decode(OnBudgetKit.Transaction.self, from: data)
     }
 
     func testLowercaseQueryMatchesUppercaseMerchant() throws {
