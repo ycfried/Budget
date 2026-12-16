@@ -775,8 +775,6 @@ public struct WeekResult: Equatable, Codable {
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
-        case grossChargesCents = "gross_charges_cents"
-        case refundAppliedCents = "refund_applied_cents"
     }
 
     /// Envelope keys: the flat fields plus the optional `result` wrapper.

@@ -43,7 +43,7 @@ public enum MerchantDisplayName {
     // text (patterns are few and stable; a rule edit is a
     // new pattern text or the same normalization).
     private static let normalizedCacheLock = NSLock()
-    private static var normalizedCache: [String: (key: String, squash: String)] = [:]
+    private nonisolated(unsafe) static var normalizedCache: [String: (key: String, squash: String)] = [:]
 
     private static func normalized(_ pattern: String) -> (key: String, squash: String) {
         normalizedCacheLock.lock()
