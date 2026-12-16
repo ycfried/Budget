@@ -858,9 +858,14 @@ public struct AppShellView: View {
         fundsViewModel = funds
         appState.fundsViewModel = funds
         // After a background recompute ran, the Funds figures
-        // refresh through the existing full reload (the debt card
-        // reads the stored closes it just rewrote); Home's view
-        // model is owned by AppState directly and refreshes there.
-        appState.onWeekRecomputed = { [weak funds] in Task { await funds?.refresh() } }
+        // refresh targeted (owner, Dec 15, 2026 — load only
+        // what is necessary): the walk rewrote the stored
+        // closes/releases/ledger, so those groups reload; the
+        // full reload behind every recompute re-fetched the
+        // whole history and every card. Home's view model is
+        // owned by AppState directly and refreshes there.
+        appState.onWeekRecomputed = { [weak funds] in
+            Task { await funds?.refreshTargeted(.afterWeekRecompute) }
+        }
     }
 }

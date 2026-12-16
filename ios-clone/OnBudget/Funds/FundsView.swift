@@ -331,11 +331,11 @@ public struct FundsView: View {
 
     @ViewBuilder
     private var fundsScrollContent: some View {
-    VStack(spacing: 24) {
         // Build 65: the page select lives in the shell
         // (AppShellView) now — one control for all tabs,
         // so Funds no longer renders its own.
         if let form = openForm {
+            VStack(spacing: 24) {
             // The balance the open form acts on stays visible
             // above it (F-P2-12); the sections below the cards
             // stay hidden while a form is open.
@@ -356,7 +356,33 @@ public struct FundsView: View {
             case .manageDebt(let mode):
                 DebtManagementSheet(viewModel: viewModel, initialMode: mode, onClose: { openForm = nil })
             }
+            }
+        } else if appState.tour.isActive {
+            // Tour anchors (Dec 15, 2026): while the walkthrough
+            // runs, the feed stays an eager VStack — a tour
+            // target below the fold (an expanded card's actions)
+            // must EXIST for its anchor frame and the scroll-to
+            // to find it; a LazyVStack only instantiates
+            // near-visible cards. The tour is a first-run path,
+            // so eager layout there costs nothing ongoing.
+            VStack(spacing: 24) {
+                fundsFeedContent
+            }
         } else {
+            // Lazy feed (owner, Dec 15, 2026 — load only what
+            // is necessary): off-screen fund cards (and their
+            // expanded Activity feeds) no longer instantiate
+            // and lay out on every page render. Same 24pt
+            // rhythm; scroll-to ids (previous funds) are direct
+            // children, which LazyVStack resolves.
+            LazyVStack(spacing: 24) {
+                fundsFeedContent
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var fundsFeedContent: some View {
             // While reordering, the bar lives in the pinned
             // safeAreaInset below (Done is the only way out
             // of the mode) — the in-content row is hidden so
@@ -377,10 +403,8 @@ public struct FundsView: View {
             // the user's own: reorder mode moves the
             // containers with up/down arrows and remembers
             // it per household.
-            VStack(spacing: 24) {
-                ForEach(fundOrder, id: \.rawValue) { id in
-                    fundContainer(for: id)
-                }
+            ForEach(fundOrder, id: \.rawValue) { id in
+                fundContainer(for: id)
             }
             // Event spending funds (owner, Nov 28, 2026 —
             // core): the active funds sit below the four
@@ -389,8 +413,6 @@ public struct FundsView: View {
             // spent, left) — plus the Add button, the one
             // Funds-page entry point for creating a fund.
             eventFundsSection
-        }
-    }
     }
 
     public var body: some View {
@@ -999,7 +1021,7 @@ public struct FundsView: View {
                 // in the white card with its shadow), one per
                 // last-known active fund, so the page does not shift
                 // when the cards land.
-                VStack(spacing: 24) {
+                LazyVStack(spacing: 24) {
                     ForEach(0..<viewModel.lastKnownActiveEventFundCount, id: \.self) { _ in
                         FundsExpandableCard(
                             title: "Spending Fund",
@@ -1033,7 +1055,7 @@ public struct FundsView: View {
                 // the rest). Nothing renders until a fund exists.
                 EmptyView()
             } else {
-                VStack(spacing: 24) {
+                LazyVStack(spacing: 24) {
                     ForEach(viewModel.activeEventFunds) { fund in
                         eventFundContainer(fund)
                     }
@@ -1064,7 +1086,7 @@ public struct FundsView: View {
     /// promise something that cannot happen; the stored
     /// hide/show map itself is untouched.
     private var previousFundsSection: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        LazyVStack(alignment: .leading, spacing: 24) {
             Button {
                 showPreviousFunds.toggle()
             } label: {

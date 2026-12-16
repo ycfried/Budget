@@ -5587,9 +5587,13 @@ public struct WeeklySheet: View {
         // Build 65: load the Funds figures the forms need (base
         // allowance for the Temporary Allowance preview); forward
         // the forms' toasts to the one root toast, like FundsView.
+        // Targeted (Dec 15, 2026): allowance + this week's
+        // figures only — the Calculator loads its own data on
+        // open (ensureCalculatorDataLoaded), so the sheet no
+        // longer pays the full Funds reload to appear.
         .task {
             if let viewModel = ensureFundsViewModel() {
-                await viewModel.refresh()
+                await viewModel.refreshTargeted([.allowance, .debtWeek])
             }
         }
         .onChange(of: fundsViewModel?.toast) { _, newValue in
@@ -5980,10 +5984,12 @@ public struct TzedakaSheet: View {
         // Build 65: load the Funds figures the forms need (the
         // charity Available for the Record a Donation over-available
         // check); forward the forms' toasts to the one root toast,
-        // like FundsView.
+        // like FundsView. Targeted (Dec 15, 2026): the history
+        // the charity derivation reads + the charity inputs —
+        // not every fund card.
         .task {
             if let viewModel = ensureFundsViewModel() {
-                await viewModel.refresh()
+                await viewModel.refreshTargeted([.transactions, .charity])
             }
         }
         .onChange(of: fundsViewModel?.toast) { _, newValue in

@@ -12,6 +12,158 @@ public enum FundReturnDestination: Hashable {
     case debt
 }
 
+
+/// One targeted post-mutation reload (owner, Dec 15, 2026 —
+/// load only what is necessary): the exact set of load groups a
+/// mutation can have changed, instead of the full `refresh()`
+/// (whole-history transactions + every card, ~31 requests plus
+/// transaction pages on the Funds instance). Each bit is one
+/// existing load (or one slice of a bundled load — allowance,
+/// debt and charity split into their parts below); a mutation
+/// names only the bits its RPC can move, so the figures it
+/// touched reload from the server exactly as before and every
+/// other figure keeps its last-known value. Week math is
+/// unchanged: mutations still fire `onWeekMathChanged`, and the
+/// recompute pass reloads `afterWeekRecompute` once the stored
+/// closes are rewritten. Pull-to-refresh and first entry still
+/// run the full `refresh()`.
+public struct FundsRefreshScope: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// Whole-history transactions (paged — one request per
+    /// 1000 rows). Only for mutations that create, delete or
+    /// reclassify a transaction row, and the recompute pass
+    /// (a Transactions-tab mutation leaves this instance's
+    /// history stale; the feeds, purchases count and event-fund
+    /// spent all derive from it).
+    public static let transactions = FundsRefreshScope(rawValue: 1 << 0)
+    /// Fund ledger + surplus releases + shortfall (3 requests).
+    public static let fund = FundsRefreshScope(rawValue: 1 << 1)
+    /// Top-up history (1 request, paged).
+    public static let topups = FundsRefreshScope(rawValue: 1 << 2)
+    /// Past savings records (1 request, paged). Legacy ledger —
+    /// no current mutation writes it; full refresh only.
+    public static let savings = FundsRefreshScope(rawValue: 1 << 3)
+    /// Charity income rows + history (2 requests): committed
+    /// total and the income feed, reassembled with the cached
+    /// charity inputs (see `loadCharityParts`).
+    public static let charityIncome = FundsRefreshScope(rawValue: 1 << 4)
+    /// Charity settings / default rate (1 request).
+    public static let charitySettings = FundsRefreshScope(rawValue: 1 << 5)
+    /// Verified gift amounts (1 request, paged): Given.
+    public static let charityGiven = FundsRefreshScope(rawValue: 1 << 6)
+    /// Off-card cash gifts (1 request).
+    public static let charityCashGifts = FundsRefreshScope(rawValue: 1 << 7)
+    /// Surplus-to-Tzedaka notices (1 request): the surplus
+    /// credit a week close can add.
+    public static let charitySurplusCredit = FundsRefreshScope(rawValue: 1 << 8)
+    /// Reassemble the charity summary from cached inputs and
+    /// the current transactions/splits (0 requests) — for
+    /// transaction changes that move Pending/Given derivation.
+    public static let charityReassemble = FundsRefreshScope(rawValue: 1 << 9)
+    /// Split parts (1 request, paged).
+    public static let splits = FundsRefreshScope(rawValue: 1 << 10)
+    /// Base weekly allowance (1 request).
+    public static let allowanceBase = FundsRefreshScope(rawValue: 1 << 11)
+    /// Threshold + set-aside amount/mode + surplus destination
+    /// (4 requests).
+    public static let allowanceSettings = FundsRefreshScope(rawValue: 1 << 12)
+    /// compute-week (1 request): this week's Available, debt
+    /// balance and payment.
+    public static let debtWeek = FundsRefreshScope(rawValue: 1 << 13)
+    public static let debtRule = FundsRefreshScope(rawValue: 1 << 14)
+    public static let debtPayments = FundsRefreshScope(rawValue: 1 << 15)
+    public static let debtAdjustments = FundsRefreshScope(rawValue: 1 << 16)
+    /// Stored week closes (1 request): only the recompute walk
+    /// rewrites these, so only the recompute pass reloads them.
+    public static let debtHistory = FundsRefreshScope(rawValue: 1 << 17)
+    public static let debtAudit = FundsRefreshScope(rawValue: 1 << 18)
+    public static let debtSnapshots = FundsRefreshScope(rawValue: 1 << 19)
+    /// Merchant rules + aliases (2 requests).
+    public static let merchantRules = FundsRefreshScope(rawValue: 1 << 20)
+    public static let expenses = FundsRefreshScope(rawValue: 1 << 21)
+    public static let eventFunds = FundsRefreshScope(rawValue: 1 << 22)
+    public static let calculatorIncome = FundsRefreshScope(rawValue: 1 << 23)
+    /// Decided split-refund items + refund destination
+    /// decisions (2 requests): the charity summary's decided
+    /// reductions/credits derive from them, and a Review-tab
+    /// decision triggers the recompute pass that reloads them.
+    public static let charityDecidedInputs = FundsRefreshScope(rawValue: 1 << 24)
+
+    /// The whole allowance bundle (5 requests), as `refresh()`
+    /// loads it.
+    public static let allowance: FundsRefreshScope = [.allowanceBase, .allowanceSettings]
+    /// The whole debt bundle (7 requests), as `refresh()`
+    /// loads it.
+    public static let debt: FundsRefreshScope = [
+        .debtWeek, .debtRule, .debtPayments, .debtAdjustments,
+        .debtHistory, .debtAudit, .debtSnapshots,
+    ]
+    /// Every charity part (9 requests with splits), as
+    /// `refresh()` loads it.
+    public static let charity: FundsRefreshScope = [
+        .splits, .charityIncome, .charitySettings, .charityGiven,
+        .charityCashGifts, .charitySurplusCredit, .charityDecidedInputs,
+    ]
+
+    /// After the debounced week-close walk rewrote the stored
+    /// closes (owner, Dec 15, 2026): only what the walk — or
+    /// the mutation that triggered it, possibly on another
+    /// tab's view model — can have moved. The walk writes
+    /// week_closes, surplus_releases, fund_ledger,
+    /// debt_payments, held_refunds, restoration_entries and
+    /// audit rows; a surplus sent to Tzedaka lands as a notice.
+    /// Transactions reload because the triggering mutation may
+    /// have reclassified a row on the Transactions tab (this
+    /// instance's feeds/counts derive from the history), and
+    /// charity reassembles from cached inputs over the fresh
+    /// history. Top-ups, savings records, calculator income,
+    /// event funds and the debt rule/adjustments/snapshots/
+    /// rule-audit cannot move in the walk (event-fund changes
+    /// reload on the Funds instance that made them), so they
+    /// stay last-known.
+    public static let afterWeekRecompute: FundsRefreshScope = [
+        .transactions, .fund, .splits, .charityDecidedInputs,
+        .charitySurplusCredit, .charityReassemble,
+        .allowance, .debtWeek, .debtPayments, .debtHistory,
+        .merchantRules, .expenses,
+    ]
+
+    /// Base request count of this scope (paged loads counted
+    /// once — transactions/ledger/top-ups can add pages).
+    /// Pinned by tests so a scope cannot silently grow back
+    /// toward the full refresh.
+    public var baseRequestCount: Int {
+        var count = 0
+        if contains(.transactions) { count += 1 }
+        if contains(.fund) { count += 3 }
+        if contains(.topups) { count += 1 }
+        if contains(.savings) { count += 1 }
+        if contains(.charityIncome) { count += 2 }
+        if contains(.charitySettings) { count += 1 }
+        if contains(.charityGiven) { count += 1 }
+        if contains(.charityCashGifts) { count += 1 }
+        if contains(.charitySurplusCredit) { count += 1 }
+        if contains(.splits) { count += 1 }
+        if contains(.allowanceBase) { count += 1 }
+        if contains(.allowanceSettings) { count += 4 }
+        if contains(.debtWeek) { count += 1 }
+        if contains(.debtRule) { count += 1 }
+        if contains(.debtPayments) { count += 1 }
+        if contains(.debtAdjustments) { count += 1 }
+        if contains(.debtHistory) { count += 1 }
+        if contains(.debtAudit) { count += 1 }
+        if contains(.debtSnapshots) { count += 1 }
+        if contains(.merchantRules) { count += 2 }
+        if contains(.expenses) { count += 1 }
+        if contains(.eventFunds) { count += 1 }
+        if contains(.calculatorIncome) { count += 1 }
+        if contains(.charityDecidedInputs) { count += 2 }
+        return count
+    }
+}
+
 /// View model for the Funds tab, the Review area, and Trash
 /// (live web v66, CLONE_SPEC §§9, 11).
 ///
@@ -781,7 +933,10 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         async let savingsLoad: Void = loadSavings()
         async let allowanceLoad: Void = loadAllowance()
         async let debtLoad: Void = loadDebt()
-        async let merchantRulesLoad: Void = loadMerchantRules()
+        // One rules/aliases fetch, shared with the review load
+        // below (Dec 15, 2026) — pairs/suggestions compute
+        // from this same read instead of refetching it.
+        let merchantRulesTask = Task { await loadMerchantRules() }
         async let expensesLoad: Void = loadExpenses()
         async let eventFundsLoad: Void = loadEventFunds()
         // Build 69 (owner, Nov 24, 2026 — "Calculator should be
@@ -796,7 +951,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         async let charityLoad: Void = loadCharity()
         // Review queues only on the instance that shows them
         // (see loadsReviewOnRefresh) — never on the Funds page.
-        async let reviewLoad: Void = loadReviewIfNeeded()
+        async let reviewLoad: Void = loadReviewIfNeeded(rulesTask: merchantRulesTask)
         // The four cards reveal together once their four loads have
         // resolved (success or failure — a failed card shows its
         // error state, never a lingering skeleton). The top-ups
@@ -818,7 +973,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // Funds instance; on the Review instance it still rides
         // along after reveal, where its own page gates on it.)
         await savingsLoad
-        await merchantRulesLoad
+        _ = await merchantRulesTask.value
         await expensesLoad
         await eventFundsLoad
         cardsReady = true
@@ -942,15 +1097,25 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         if !force, reviewLoaded, let last = lastReviewRefreshAt, Date().timeIntervalSince(last) < 60 {
             return
         }
+        // Pending first (owner, Dec 15, 2026 — load only what
+        // is necessary): the Decided history loads only when
+        // the Decided tab is opened (`loadDecidedReview`), so
+        // opening Review — and the Transactions badge count,
+        // which is pending-only — never pays for decided
+        // payments/duplicates/conflicts/split refunds/
+        // restorations. Once Decided HAS been opened, a forced
+        // refresh reloads it too, so a resolve made from the
+        // Decided tab (Change) shows its result at once.
         async let transactionsLoad: Void = loadTransactions()
-        async let rulesLoad: Void = loadMerchantRules()
-        async let coreLoad: Void = loadReviewCore()
-        await transactionsLoad
-        await rulesLoad
+        let rulesTask = Task { await loadMerchantRules() }
+        async let coreLoad: Void = loadReviewPendingCore(rulesTask: rulesTask)
+        async let decidedLoad: Void = loadDecidedReviewCoreIfLoaded()
         await coreLoad
+        await transactionsLoad
         if context.isAdmin {
-            await loadRefundSuggestions()
+            await loadRefundSuggestions(sharedAliases: await rulesTask.value?.aliases)
         }
+        await decidedLoad
         lastReviewRefreshAt = Date()
         reviewLoaded = transactionsError == nil
     }
@@ -961,41 +1126,84 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     private var lastReviewRefreshAt: Date?
     private var reviewLoaded = false
 
-    /// The review queues (build 30): restorations, held refunds,
-    /// duplicates, P2P items — everything except the refund
-    /// suggestions, which need the transactions first and run
-    /// separately. The six reads are independent, so they run
-    /// together; each sets its own list or its own error, never
-    /// throws. For non-admins the queues clear (members never see
-    /// review data) and the suggestions must NOT be recomputed —
-    /// `refreshReview()` only runs them for admins.
-    private func loadReviewCore() async {
-        guard context.isAdmin else {
-            restorations = []; heldRefunds = []; pendingDuplicates = []
-            duplicateTransactions = [:]; pendingP2PReview = []
-            p2pReviewTransactions = [:]; resolvedP2PReview = []
-            resolvedP2PReviewTransactions = [:]; resolvedDuplicates = []; refundSuggestions = []
-            merchantPairCandidates = []; merchantPairsError = nil
-            ruleConflicts = []; ruleConflictsError = nil
-            resolvedRuleConflicts = []; resolvedRuleConflictsError = nil
-            linkedRefunds = []
-            pendingSplitRefundReview = []; splitRefundReviewTransactions = [:]
-            decidedSplitRefundReview = []; decidedSplitRefundReviewTransactions = [:]
-            decidedRefundDestinations = []; decidedRefundDestinationTransactions = [:]
+    /// Whether the Decided history has been loaded in this
+    /// session (owner, Dec 15, 2026): false until the Decided
+    /// tab is first opened. The Decided tab skeletons while
+    /// `decidedReviewLoading` and never paints its empty card
+    /// before the first load lands.
+    @Published public private(set) var decidedReviewLoaded = false
+    @Published public private(set) var decidedReviewLoading = false
+    private var decidedReviewTask: Task<Void, Never>?
+    private var decidedReviewRerunRequested = false
+
+    /// Load the Decided history — only when the Decided tab
+    /// is opened (owner, Dec 15, 2026). Coalesced like
+    /// `refreshReview`: a forced caller (a resolve landed
+    /// while the load ran) asks for one rerun, so the history
+    /// never reads pre-resolve rows. Once loaded, plain calls
+    /// return at once; `refreshReview(force:)` keeps it fresh
+    /// from then on.
+    public func loadDecidedReview(force: Bool = false) async {
+        if let task = decidedReviewTask {
+            if force { decidedReviewRerunRequested = true }
+            await task.value
             return
         }
-        async let restorationsLoad: Void = loadRestorations()
+        if decidedReviewLoaded, !force { return }
+        decidedReviewLoading = true
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.loadDecidedReviewCore()
+            while self.decidedReviewRerunRequested {
+                self.decidedReviewRerunRequested = false
+                await self.loadDecidedReviewCore()
+            }
+            self.decidedReviewLoaded = true
+            self.decidedReviewLoading = false
+            self.decidedReviewTask = nil
+        }
+        decidedReviewTask = task
+        await task.value
+    }
+
+    /// The PENDING review queues (build 30; pending-only
+    /// since Dec 15, 2026): held refunds, pending duplicates,
+    /// P2P items, merchant pairs, rule conflicts, split
+    /// refunds — everything the Pending tab and the badge
+    /// read, except the refund suggestions (they need the
+    /// transactions first and run separately). Two decided
+    /// reads stay here because Pending accuracy needs them:
+    /// held refunds arrive in one fetch with the pending rows
+    /// (the badge counts the pending ones), and the refund
+    /// destination decisions tell the suggestions which
+    /// refunds are already decided — without them a decided
+    /// refund would resurface as pending. Their Decided-tab
+    /// transaction rows load with the Decided history.
+    /// `rulesTask` is the one rules/aliases fetch the whole
+    /// Review load shares (see `loadMerchantRules`); only the
+    /// merchant-pairs load waits for it.
+    /// For non-admins the queues clear (members never see
+    /// review data) and the suggestions must NOT be recomputed —
+    /// `refreshReview()` only runs them for admins.
+    private func loadReviewPendingCore(rulesTask: Task<(rules: [MerchantRule], aliases: [MerchantAlias])?, Never>) async {
+        guard context.isAdmin else {
+            heldRefunds = []; pendingDuplicates = []
+            duplicateTransactions = [:]; pendingP2PReview = []
+            p2pReviewTransactions = [:]; refundSuggestions = []
+            merchantPairCandidates = []; merchantPairsError = nil
+            ruleConflicts = []; ruleConflictsError = nil
+            linkedRefunds = []
+            pendingSplitRefundReview = []; splitRefundReviewTransactions = [:]
+            decidedRefundDestinations = []
+            return
+        }
         async let heldLoad: Void = loadHeldRefunds()
         async let pendingDuplicatesLoad: Void = loadPendingDuplicates()
-        async let resolvedDuplicatesLoad: Void = loadResolvedDuplicates()
         async let p2pLoad: Void = loadP2PReview()
-        async let resolvedP2PLoad: Void = loadResolvedP2PReview()
-        async let pairsLoad: Void = loadMerchantPairs()
+        async let pairsLoad: Void = loadMerchantPairs(rulesTask: rulesTask)
         async let conflictsLoad: Void = loadRuleConflicts()
-        async let resolvedConflictsLoad: Void = loadResolvedRuleConflicts()
         async let splitRefundLoad: Void = loadSplitRefundReview()
-        async let decidedSplitRefundLoad: Void = loadDecidedSplitRefundReview()
-        async let decidedRefundDestinationLoad: Void = loadDecidedRefundDestinations()
+        async let decidedRefundDestinationLoad: Void = loadDecidedRefundDestinationItems()
         // Split parts (audit, Dec 1, 2026): the Split Refunds cards
         // read `splitParts` for their "split $X Tzedaka · $Y
         // Spending" line, and this refresh is the Review page's
@@ -1004,34 +1212,69 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // straight from Transactions left the map empty and every
         // split card printed "$0.00 Tzedaka · $0.00 Spending".
         async let splitsLoad: Void = loadSplits()
-        await restorationsLoad
         await heldLoad
         await pendingDuplicatesLoad
-        await resolvedDuplicatesLoad
         await p2pLoad
-        await resolvedP2PLoad
         await pairsLoad
         await conflictsLoad
-        await resolvedConflictsLoad
         await splitRefundLoad
-        await decidedSplitRefundLoad
         await decidedRefundDestinationLoad
         await splitsLoad
     }
 
-    /// The review queues plus their suggestions, for the full
-    /// `refresh()` (the transactions are already loaded by then,
-    /// so the suggestions can run right after the core).
-    private func loadReviewIfNeeded() async {
-        guard loadsReviewOnRefresh else { return }
-        await loadReview()
+    /// The DECIDED history (owner, Dec 15, 2026): restorations,
+    /// resolved duplicates/P2P/rule conflicts, decided split
+    /// refunds, and the decided refund destinations' rows —
+    /// loaded only when the Decided tab opens, then kept fresh
+    /// by forced review refreshes. Linked refunds and decided
+    /// held refunds need no fetch here: both derive from loads
+    /// the pending pass already ran (transactions, held rows).
+    private func loadDecidedReviewCore() async {
+        guard context.isAdmin else {
+            restorations = []; resolvedP2PReview = []
+            resolvedP2PReviewTransactions = [:]; resolvedDuplicates = []
+            resolvedRuleConflicts = []; resolvedRuleConflictsError = nil
+            decidedSplitRefundReview = []; decidedSplitRefundReviewTransactions = [:]
+            decidedRefundDestinationTransactions = [:]
+            return
+        }
+        async let restorationsLoad: Void = loadRestorations()
+        async let resolvedDuplicatesLoad: Void = loadResolvedDuplicates()
+        async let resolvedP2PLoad: Void = loadResolvedP2PReview()
+        async let resolvedConflictsLoad: Void = loadResolvedRuleConflicts()
+        async let decidedSplitRefundLoad: Void = loadDecidedSplitRefundReview()
+        async let decidedRefundDestinationRowsLoad: Void = loadDecidedRefundDestinationTransactions()
+        await restorationsLoad
+        await resolvedDuplicatesLoad
+        await resolvedP2PLoad
+        await resolvedConflictsLoad
+        await decidedSplitRefundLoad
+        await decidedRefundDestinationRowsLoad
     }
 
-    private func loadReview() async {
-        await loadReviewCore()
+    /// The pending queues plus their suggestions, for the full
+    /// `refresh()` (the transactions are already loaded by then,
+    /// so the suggestions can run right after the core). The
+    /// Decided history rides along only once it has been
+    /// opened — a full refresh never pays for it unasked.
+    private func loadReviewIfNeeded(rulesTask: Task<(rules: [MerchantRule], aliases: [MerchantAlias])?, Never>) async {
+        guard loadsReviewOnRefresh else { return }
+        await loadReview(rulesTask: rulesTask)
+    }
+
+    private func loadReview(rulesTask: Task<(rules: [MerchantRule], aliases: [MerchantAlias])?, Never>) async {
+        async let decidedLoad: Void = loadDecidedReviewCoreIfLoaded()
+        await loadReviewPendingCore(rulesTask: rulesTask)
         if context.isAdmin {
-            await loadRefundSuggestions()
+            await loadRefundSuggestions(sharedAliases: await rulesTask.value?.aliases)
         }
+        await decidedLoad
+    }
+
+    /// The Decided history, only once it has been opened —
+    /// refreshes never pay for it unasked (Dec 15, 2026).
+    private func loadDecidedReviewCoreIfLoaded() async {
+        if decidedReviewLoaded { await loadDecidedReviewCore() }
     }
 
     private func loadRestorations() async {
@@ -1094,10 +1337,24 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// Merchant rename rules for the Activity feeds (build 41):
     /// best-effort, like the ingestion path — on any error the
     /// feeds proceed with no rules (raw names, as today).
-    private func loadMerchantRules() async {
+    /// Merchant rules + aliases, fetched once and shared
+    /// (owner, Dec 15, 2026 — load only what is necessary):
+    /// the Review load used to fetch this pair THREE times —
+    /// here, again inside the merchant-pairs load, and the
+    /// aliases a third time inside refund suggestions. The
+    /// fetched pair now returns to the caller so pairs and
+    /// suggestions compute from the same read. Nil when
+    /// either read failed: the published lists keep the
+    /// semantics below (rules clear, aliases keep last-known),
+    /// and the Review sections that need fresh rules/aliases
+    /// show their error state instead of computing from a
+    /// partial read.
+    @discardableResult
+    private func loadMerchantRules() async -> (rules: [MerchantRule], aliases: [MerchantAlias])? {
+        async let rulesLoad = context.client.postgrest.merchantRules(householdId: context.householdId)
+        async let aliasesLoad = context.client.postgrest.merchantAliases(householdId: context.householdId)
+        let aliases = try? await aliasesLoad
         do {
-            async let rulesLoad = context.client.postgrest.merchantRules(householdId: context.householdId)
-            async let aliasesLoad = context.client.postgrest.merchantAliases(householdId: context.householdId)
             merchantRules = try await rulesLoad
             // The icon resolver reads the rules synchronously
             // (the rule's icon survives a rename — owner, Dec 1,
@@ -1109,11 +1366,14 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // both, and the two can never drift apart. A failed
             // aliases read leaves the previous list, like the
             // rules below.
-            if let aliases = try? await aliasesLoad {
+            if let aliases {
                 merchantAliases = aliases
+                return (rules: merchantRules, aliases: aliases)
             }
+            return nil
         } catch {
             merchantRules = []
+            return nil
         }
     }
 
@@ -1215,25 +1475,81 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// load that failed the first time) would sit stale until a
     /// pull-to-refresh or restart. The section shows its
     /// skeleton while the reload runs.
-    /// Post-action refresh for event-fund / expense changes
-    /// (owner, Dec 15, 2026 — page froze after the delete-fund
-    /// success toast): the full `refresh()` (~40 requests,
-    /// whole transaction history, review queues) ran behind
-    /// every fund save/end/delete and expense tag/create, each
-    /// @Published assignment re-rendering the page on the main
-    /// actor while the toast was up. Only what the action can
-    /// have changed reloads now — event funds, allowance and
-    /// debt figures, expenses — concurrently, last-known values
-    /// staying on screen (no skeleton flash). Week math still
-    /// recomputes through `onWeekMathChanged` where wired.
-    private func refreshAfterFundChange(expensesChanged: Bool = false) async {
-        async let funds: Void = loadEventFunds()
-        async let allowance: Void = loadAllowance()
-        async let debt: Void = loadDebt()
-        if expensesChanged { await loadExpenses() }
-        await funds
-        await allowance
-        await debt
+    /// Targeted post-mutation refresh (owner, Dec 15, 2026 —
+    /// load only what is necessary; extends the Dec 15
+    /// event-fund/expense pattern, where the full `refresh()`
+    /// behind every fund save/end/delete froze the page after
+    /// the toast): reload ONLY the load groups in `scope` —
+    /// the ones the mutation's RPC can have moved —
+    /// concurrently, last-known values staying on screen (no
+    /// skeleton flash, `cardsReady` untouched). Every fund
+    /// action names its scope at the call site; the recompute
+    /// pass names `FundsRefreshScope.afterWeekRecompute`.
+    /// Week math still recomputes through `onWeekMathChanged`
+    /// where wired — this reload shows the mutation's own
+    /// figures at once, the recompute pass then shows the
+    /// rewritten closes. A targeted reload never arms the 60s
+    /// re-entry guard (it is not a full load).
+    ///
+    /// Coalescing, same rule as `refresh()`: a caller arriving
+    /// while a targeted reload runs unions its scope into ONE
+    /// rerun after it, so a post-mutation reload never joins a
+    /// pre-mutation read and a burst costs at most two passes.
+    private var targetedRefreshTask: Task<Void, Never>?
+    private var targetedRefreshRerunScope: FundsRefreshScope = []
+
+    public func refreshTargeted(_ scope: FundsRefreshScope) async {
+        guard !scope.isEmpty else { return }
+        if let task = targetedRefreshTask {
+            targetedRefreshRerunScope.formUnion(scope)
+            await task.value
+            return
+        }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            var next = scope
+            repeat {
+                self.targetedRefreshRerunScope = []
+                await self.performTargetedRefresh(next)
+                next = self.targetedRefreshRerunScope
+            } while !next.isEmpty
+            self.targetedRefreshTask = nil
+        }
+        targetedRefreshTask = task
+        await task.value
+    }
+
+    private func performTargetedRefresh(_ scope: FundsRefreshScope) async {
+        // Independent groups start together. Charity assembly
+        // derives from the transactions and split parts, so it
+        // runs after those two land when they are in scope.
+        var loads: [Task<Void, Never>] = []
+        if scope.contains(.fund) { loads.append(Task { await loadFund() }) }
+        if scope.contains(.topups) { loads.append(Task { await loadTopups() }) }
+        if scope.contains(.savings) { loads.append(Task { await loadSavings() }) }
+        if !scope.intersection(.allowance).isEmpty {
+            loads.append(Task { await loadAllowance(scope: scope) })
+        }
+        if !scope.intersection(.debt).isEmpty {
+            loads.append(Task { await loadDebt(scope: scope) })
+        }
+        if scope.contains(.merchantRules) {
+            loads.append(Task { _ = await loadMerchantRules() })
+        }
+        if scope.contains(.expenses) { loads.append(Task { await loadExpenses() }) }
+        if scope.contains(.eventFunds) { loads.append(Task { await loadEventFunds() }) }
+        if scope.contains(.calculatorIncome) {
+            loads.append(Task { await loadCalculatorIncome() })
+        }
+        if scope.contains(.transactions) { await loadTransactions() }
+        // With no cached charity inputs, loadCharityParts falls
+        // back to the full charity load, which reads the splits
+        // itself — don't fetch them twice.
+        let charityWillFullLoad = charityInputs == nil
+            && !scope.intersection(Self.charityScopeBits).isEmpty
+        if scope.contains(.splits), !charityWillFullLoad { await loadSplits() }
+        await loadCharityParts(scope: scope)
+        for load in loads { await load.value }
     }
 
     public func refreshEventFunds() async {
@@ -1312,6 +1628,104 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         }
     }
 
+    /// The charity summary's fetched inputs, cached at the
+    /// last full `loadCharity()` (owner, Dec 15, 2026 —
+    /// targeted refresh): a charity mutation reloads only the
+    /// input it moved (income, settings, given, cash gifts,
+    /// decided inputs, surplus notices) and reassembles the
+    /// summary from the rest, instead of refetching all nine
+    /// reads behind every donation. The derivation from
+    /// transactions/splits always runs fresh at assembly, so
+    /// a transaction change reassembles exactly.
+    private struct CharityInputs {
+        var committedCents: Int
+        var defaultRateBp: Int
+        var givenAmountsCents: Int
+        var cashGiftRows: [CharityCashGift]
+        var decidedSplitItems: [SplitRefundReviewItem]
+        var refundDecisions: [RefundDestinationDecision]
+        var surplusNotices: [SurplusNotice]
+    }
+    private var charityInputs: CharityInputs?
+
+    /// Assemble the summary from fetched inputs + the current
+    /// transactions/split parts — the exact derivation the
+    /// full load always ran (split Tzedaka parts fold into
+    /// Given/Pending; decided split refunds come back off;
+    /// refund/surplus credits raise Available).
+    private func assembleCharitySummary(_ inputs: CharityInputs) -> CharitySummary {
+        let charityRows = allTransactions.filter { $0.kind == .charity && !$0.excluded && $0.date >= MoneyFormat.dataFloor }
+        // Split Tzedaka parts (owner, Dec 1, 2026): the
+        // whole-history server queries only see kind='charity'
+        // rows, so the parts on split purchases are added here
+        // — verified parts to Given, provisional parts to
+        // Pending. Only charge rows are read here, so a
+        // kind='charity' row can never be counted twice (once
+        // by the server query, once by its parts).
+        let splitTotals = SplitMath.charityTotals(
+            transactions: allTransactions.filter { $0.kind == .charge },
+            splits: splitParts)
+        // Decided Tzedaka refunds (audit, Dec 1, 2026): a refund
+        // on a split purchase decided to come off Tzedaka
+        // reduces what the split gave — the Tzedaka part counts
+        // as given/pending above, so the decided refund comes
+        // back off it, capped at the purchase's Tzedaka part
+        // (the decide RPC does not validate the fit). Verified
+        // splits come off Given, provisional splits off
+        // Pending; a pending (undecided) refund changes nothing
+        // yet.
+        var decidedTzedakaGivenCents = 0
+        var decidedTzedakaPendingCents = 0
+        let byId = Dictionary(uniqueKeysWithValues: allTransactions.map { ($0.id, $0) })
+        for item in inputs.decidedSplitItems where item.decidedDestination == .tzedaka {
+            guard let purchase = byId[item.splitTransactionId],
+                  !purchase.isInTrash, purchase.state != .reversed,
+                  purchase.date >= SplitMath.dataFloorDate else { continue }
+            let tzedakaPart = (splitParts[item.splitTransactionId] ?? [])
+                .filter { $0.destination == .tzedaka }
+                .reduce(0) { $0 + $1.amountCents }
+            let reduction = min(item.amountCents, tzedakaPart)
+            if purchase.state == .verified {
+                decidedTzedakaGivenCents += reduction
+            } else if purchase.state == .provisional {
+                decidedTzedakaPendingCents += reduction
+            }
+        }
+        // Refund destination credit (owner, Dec 9, 2026): a
+        // dismissed refund decided to Tzedaka puts the money
+        // back — it increases Available.
+        var refundTzedakaCreditCents = 0
+        for decision in inputs.refundDecisions where decision.destination == .tzedaka {
+            guard let refund = byId[decision.refundId],
+                  !refund.isInTrash, refund.state != .reversed else { continue }
+            refundTzedakaCreditCents += abs(refund.amountCents)
+        }
+        // Surplus credit (owner, Dec 9, 2026): a released
+        // surplus sent to Tzedaka puts the money back — it
+        // increases Available, like a refund decided to
+        // Tzedaka. App-side only (Tzedaka has no server money
+        // row). ALL notices count, dismissed or not —
+        // dismissal only hides the banner; the credit must
+        // survive it.
+        let surplusTzedakaCreditCents = SurplusNotice.tzedakaCreditCents(inputs.surplusNotices)
+        // Given counts only verified gifts; pending gifts count once
+        // they post (live.js:3814-3820) — but they come off
+        // Available immediately (owner, Nov 22, 2026 — build 60):
+        // Available is committed − given − pending, Total
+        // unchanged. Cash gifts given off-card (build 40) are
+        // NOT transaction rows, so their sum is added to Given
+        // here.
+        return CharitySummary(
+            committedCents: inputs.committedCents,
+            givenCents: inputs.givenAmountsCents + inputs.cashGiftRows.reduce(0) { $0 + $1.amountCents } + splitTotals.givenCents - decidedTzedakaGivenCents,
+            pendingGiftCents: charityRows.filter { $0.state == .provisional }.reduce(0) { $0 + $1.amountCents } + splitTotals.pendingCents - decidedTzedakaPendingCents,
+            defaultRateBp: inputs.defaultRateBp,
+            cashGiftCents: inputs.cashGiftRows.reduce(0) { $0 + $1.amountCents },
+            refundCreditCents: refundTzedakaCreditCents,
+            surplusCreditCents: surplusTzedakaCreditCents
+        )
+    }
+
     private func loadCharity() async {
         // The six reads are independent — fetch them together
         // (Dec 1, 2026 — Funds 15s: the old shape ran them as a
@@ -1332,110 +1746,32 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         async let given = context.client.postgrest.verifiedCharityGiftAmounts(householdId: context.householdId)
         async let cashGiftsLoad = loadCharityCashGifts()
         async let historyLoad = loadCharityIncomeHistory()
+        // The decided inputs + surplus notices ride along
+        // concurrently too (Dec 15, 2026): they used to run as
+        // three sequential best-effort reads after the trio,
+        // adding round trips to the card's reveal. Same
+        // best-effort semantics — a failed read is an empty
+        // list, never a failed summary.
+        async let decidedSplitLoad = (try? await context.client.postgrest.decidedSplitRefundReviewItems(householdId: context.householdId)) ?? []
+        async let refundDecisionsLoad = (try? await context.client.postgrest.refundDestinationDecisions(householdId: context.householdId)) ?? []
+        async let surplusNoticesLoad = (try? await context.client.postgrest.surplusNotices(householdId: context.householdId)) ?? []
         do {
             await splitsLoad
             let incomeRows = try await income
             let settingsValue = try await settings
             let givenAmounts = try await given
             let cashGiftRows = await cashGiftsLoad
-            let defaultRate = settingsValue?.defaultRateBp ?? 1000
-            let charityRows = allTransactions.filter { $0.kind == .charity && !$0.excluded && $0.date >= MoneyFormat.dataFloor }
-            // Split Tzedaka parts (owner, Dec 1, 2026): the
-            // whole-history server queries above only see
-            // kind='charity' rows, so the parts on split purchases
-            // are added here — verified parts to Given,
-            // provisional parts to Pending. Only charge rows are
-            // read here, so a kind='charity' row can never be
-            // counted twice (once by the server query, once by
-            // its parts).
-            let splitTotals = SplitMath.charityTotals(
-                transactions: allTransactions.filter { $0.kind == .charge },
-                splits: splitParts)
-            // Decided Tzedaka refunds (audit, Dec 1, 2026): a refund
-            // on a split purchase decided to come off Tzedaka
-            // reduces what the split gave — the Tzedaka part counts
-            // as given/pending above, so the decided refund comes
-            // back off it, capped at the purchase's Tzedaka part
-            // (the decide RPC does not validate the fit). Verified
-            // splits come off Given, provisional splits off
-            // Pending; a pending (undecided) refund changes nothing
-            // yet. Fetched here, best-effort like the cash gifts:
-            // this load runs concurrently with the review load, so
-            // reading `decidedSplitRefundReview` here would race it.
-            // A failed fetch leaves the subtraction at 0 rather
-            // than failing the charity summary.
-            var decidedTzedakaGivenCents = 0
-            var decidedTzedakaPendingCents = 0
-            // Refund destination credit (owner, Dec 9, 2026):
-            // a dismissed refund decided to Tzedaka puts the money
-            // back — it increases Available. Same best-effort
-            // fetch as the split decisions above (this load races
-            // the review load, so it reads the decisions itself).
-            var refundTzedakaCreditCents = 0
-            do {
-                let decided = try await context.client.postgrest.decidedSplitRefundReviewItems(householdId: context.householdId)
-                let byId = Dictionary(uniqueKeysWithValues: allTransactions.map { ($0.id, $0) })
-                for item in decided where item.decidedDestination == .tzedaka {
-                    guard let purchase = byId[item.splitTransactionId],
-                          !purchase.isInTrash, purchase.state != .reversed,
-                          purchase.date >= SplitMath.dataFloorDate else { continue }
-                    let tzedakaPart = (splitParts[item.splitTransactionId] ?? [])
-                        .filter { $0.destination == .tzedaka }
-                        .reduce(0) { $0 + $1.amountCents }
-                    let reduction = min(item.amountCents, tzedakaPart)
-                    if purchase.state == .verified {
-                        decidedTzedakaGivenCents += reduction
-                    } else if purchase.state == .provisional {
-                        decidedTzedakaPendingCents += reduction
-                    }
-                }
-            } catch {
-                decidedTzedakaGivenCents = 0
-                decidedTzedakaPendingCents = 0
-            }
-            do {
-                let decisions = try await context.client.postgrest.refundDestinationDecisions(householdId: context.householdId)
-                let byId = Dictionary(uniqueKeysWithValues: allTransactions.map { ($0.id, $0) })
-                for decision in decisions where decision.destination == .tzedaka {
-                    guard let refund = byId[decision.refundId],
-                          !refund.isInTrash, refund.state != .reversed else { continue }
-                    refundTzedakaCreditCents += abs(refund.amountCents)
-                }
-            } catch {
-                refundTzedakaCreditCents = 0
-            }
-            // Surplus credit (owner, Dec 9, 2026): a released
-            // surplus sent to Tzedaka puts the money back — it
-            // increases Available, like a refund decided to
-            // Tzedaka. App-side only (Tzedaka has no server money
-            // row). ALL notices count, dismissed or not —
-            // dismissal only hides the banner; the credit must
-            // survive it. Same best-effort fetch as the refund
-            // credit above (this load races the review load, so it
-            // reads the notices itself).
-            var surplusTzedakaCreditCents = 0
-            do {
-                let notices = try await context.client.postgrest.surplusNotices(householdId: context.householdId)
-                surplusTzedakaCreditCents = SurplusNotice.tzedakaCreditCents(notices)
-            } catch {
-                surplusTzedakaCreditCents = 0
-            }
-            // Given counts only verified gifts; pending gifts count once
-            // they post (live.js:3814-3820) — but they come off
-            // Available immediately (owner, Nov 22, 2026 — build 60):
-            // Available is committed − given − pending, Total
-            // unchanged. Cash gifts given off-card (build 40) are
-            // NOT transaction rows, so their sum is added to Given
-            // here.
-            charitySummary = CharitySummary(
+            let inputs = CharityInputs(
                 committedCents: incomeRows.filter { $0.status == "active" }.reduce(0) { $0 + $1.committedCents },
-                givenCents: givenAmounts.reduce(0, +) + cashGiftRows.reduce(0) { $0 + $1.amountCents } + splitTotals.givenCents - decidedTzedakaGivenCents,
-                pendingGiftCents: charityRows.filter { $0.state == .provisional }.reduce(0) { $0 + $1.amountCents } + splitTotals.pendingCents - decidedTzedakaPendingCents,
-                defaultRateBp: defaultRate,
-                cashGiftCents: cashGiftRows.reduce(0) { $0 + $1.amountCents },
-                refundCreditCents: refundTzedakaCreditCents,
-                surplusCreditCents: surplusTzedakaCreditCents
+                defaultRateBp: settingsValue?.defaultRateBp ?? 1000,
+                givenAmountsCents: givenAmounts.reduce(0, +),
+                cashGiftRows: cashGiftRows,
+                decidedSplitItems: await decidedSplitLoad,
+                refundDecisions: await refundDecisionsLoad,
+                surplusNotices: await surplusNoticesLoad
             )
+            charityInputs = inputs
+            charitySummary = assembleCharitySummary(inputs)
             charityCashGifts = cashGiftRows
             charitySettings = settingsValue
             charityError = nil
@@ -1446,6 +1782,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             charitySummary = nil
             charitySettings = nil
             charityCashGifts = []
+            charityInputs = nil
             charityError = "Could not load charity. Try again."
             // The history still lands (as before — the old shape
             // fetched it after the catch too), so a failed summary
@@ -1454,6 +1791,109 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             charityIncome = history.rows
             charityIncomeError = history.error
         }
+    }
+
+    /// Targeted charity reload (owner, Dec 15, 2026): fetch
+    /// only the inputs `scope` names, update the cached
+    /// inputs, reassemble. With no cached inputs (never
+    /// loaded, or the full load failed) this falls back to
+    /// the full `loadCharity()` — a partial figure is never
+    /// assembled from missing inputs. Core reads (income /
+    /// settings / given) failing sets the error state, like
+    /// the full load; the best-effort reads (cash gifts,
+    /// decided inputs, notices) keep their last-known values
+    /// on failure, never blanking a figure that was right.
+    private static let charityScopeBits: FundsRefreshScope = [
+        .charityIncome, .charitySettings, .charityGiven,
+        .charityCashGifts, .charitySurplusCredit,
+        .charityDecidedInputs, .charityReassemble,
+    ]
+
+    private func loadCharityParts(scope: FundsRefreshScope) async {
+        guard !scope.intersection(Self.charityScopeBits).isEmpty else { return }
+        guard var inputs = charityInputs else {
+            await loadCharity()
+            return
+        }
+        let incomeTask = scope.contains(.charityIncome)
+            ? Task { try await context.client.postgrest.activeCharityIncome(householdId: context.householdId) }
+            : nil
+        let historyTask = scope.contains(.charityIncome)
+            ? Task { await loadCharityIncomeHistory() } : nil
+        let settingsTask = scope.contains(.charitySettings)
+            ? Task { try await context.client.postgrest.charitySettings(householdId: context.householdId) }
+            : nil
+        let givenTask = scope.contains(.charityGiven)
+            ? Task { try await context.client.postgrest.verifiedCharityGiftAmounts(householdId: context.householdId) }
+            : nil
+        let cashTask = scope.contains(.charityCashGifts)
+            ? Task { try? await context.client.postgrest.charityCashGifts(householdId: context.householdId) }
+            : nil
+        let decidedSplitTask = scope.contains(.charityDecidedInputs)
+            ? Task { try? await context.client.postgrest.decidedSplitRefundReviewItems(householdId: context.householdId) }
+            : nil
+        let refundDecisionsTask = scope.contains(.charityDecidedInputs)
+            ? Task { try? await context.client.postgrest.refundDestinationDecisions(householdId: context.householdId) }
+            : nil
+        let noticesTask = scope.contains(.charitySurplusCredit)
+            ? Task { try? await context.client.postgrest.surplusNotices(householdId: context.householdId) }
+            : nil
+        var coreFailed = false
+        if let incomeTask {
+            do {
+                let incomeRows = try await incomeTask.value
+                inputs.committedCents = incomeRows.filter { $0.status == "active" }.reduce(0) { $0 + $1.committedCents }
+            } catch { coreFailed = true }
+        }
+        if let settingsTask {
+            do {
+                let settingsValue = try await settingsTask.value
+                charitySettings = settingsValue
+                inputs.defaultRateBp = settingsValue?.defaultRateBp ?? 1000
+            } catch { coreFailed = true }
+        }
+        if let givenTask {
+            do {
+                inputs.givenAmountsCents = try await givenTask.value.reduce(0, +)
+            } catch { coreFailed = true }
+        }
+        if let cashTask, let rows = await cashTask.value {
+            inputs.cashGiftRows = rows
+            charityCashGifts = rows
+        }
+        if let decidedSplitTask, let items = await decidedSplitTask.value {
+            inputs.decidedSplitItems = items
+        }
+        if let refundDecisionsTask, let decisions = await refundDecisionsTask.value {
+            inputs.refundDecisions = decisions
+        }
+        if let noticesTask, let notices = await noticesTask.value {
+            inputs.surplusNotices = notices
+        }
+        if let historyTask {
+            let history = await historyTask.value
+            // A failed history read keeps the last-known rows
+            // (the error line shows); a good read replaces them.
+            if history.error == nil { charityIncome = history.rows }
+            charityIncomeError = history.error
+        }
+        charityInputs = inputs
+        charitySummary = assembleCharitySummary(inputs)
+        charityError = coreFailed ? "Could not load charity. Try again." : nil
+    }
+
+    /// Load ONLY the charity settings (owner, Dec 15, 2026):
+    /// the Add-transaction income step's throwaway view model
+    /// needs the household's real default rate for its preview
+    /// — it used to pay the full refresh (whole history, every
+    /// card, review queues) for that one row. `cardsReady`
+    /// flips so the form's skeleton gate resolves either way:
+    /// a failed read leaves the 10% fallback, exactly as the
+    /// full refresh's failure did, and the save itself still
+    /// uses the server's default rate.
+    public func loadCharitySettingsOnly() async {
+        charitySettings = try? await context.client.postgrest.charitySettings(householdId: context.householdId)
+        cardsReady = true
     }
 
     /// Cash gifts (build 40): fault-tolerant — if the
@@ -1634,17 +2074,33 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         }
     }
 
-    /// Decided refund destinations (owner, Dec 9, 2026 — refund
-    /// choose-category): where each dismissed refund's money went,
-    /// newest first, listed read-only — same shape as the decided
-    /// split load above. A failed load clears them (the Decided
-    /// tab shows an error, never stale rows).
-    private func loadDecidedRefundDestinations() async {
+    /// Decided refund destination ITEMS (owner, Dec 9, 2026 —
+    /// refund choose-category; split Dec 15, 2026): where each
+    /// dismissed refund's money went. The items load with the
+    /// PENDING queues because the refund suggestions must
+    /// exclude already-decided refunds — without them a
+    /// decided refund resurfaces as pending and inflates the
+    /// badge. Only the items: their transaction rows are
+    /// Decided-tab history and load with it (below).
+    private func loadDecidedRefundDestinationItems() async {
         do {
-            let items = try await context.client.postgrest.refundDestinationDecisions(householdId: context.householdId)
-            decidedRefundDestinations = items
+            decidedRefundDestinations = try await context.client.postgrest.refundDestinationDecisions(householdId: context.householdId)
             decidedRefundDestinationError = nil
-            let ids = Array(Set(items.map { $0.refundId }))
+        } catch {
+            decidedRefundDestinations = []
+            decidedRefundDestinationError = "Could not load decided refund destinations. Try again."
+        }
+    }
+
+    /// The decided refund destinations' transaction rows —
+    /// Decided-tab history, loaded only when Decided opens
+    /// (Dec 15, 2026). Reads the items the pending pass
+    /// already fetched; a failed row read clears the rows
+    /// (the Decided tab shows the section error, never stale
+    /// rows), like the combined load did.
+    private func loadDecidedRefundDestinationTransactions() async {
+        do {
+            let ids = Array(Set(decidedRefundDestinations.map { $0.refundId }))
             if !ids.isEmpty {
                 let rows: [Transaction] = try await context.client.postgrest.fetch(
                     PostgrestQuery(
@@ -1658,7 +2114,6 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 decidedRefundDestinationTransactions = [:]
             }
         } catch {
-            decidedRefundDestinations = []
             decidedRefundDestinationTransactions = [:]
             decidedRefundDestinationError = "Could not load decided refund destinations. Try again."
         }
@@ -1709,12 +2164,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         }
     }
 
-    private func loadRefundSuggestions() async {
+    private func loadRefundSuggestions(sharedAliases: [MerchantAlias]?) async {
         do {
             // Dec 9, 2026 — refund choose-category: a decided
             // refund leaves the Pending tab — its destination is
             // final and it lives in the Decided tab now. The
-            // decisions load in loadReviewCore runs before this
+            // decisions load in the pending core runs before this
             // in both call paths (loadReview, refreshReview).
             let decidedRefundIds = Set(decidedRefundDestinations.map { $0.refundId })
             let refunds = allTransactions.filter {
@@ -1727,14 +2182,19 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 ($0.kind == .charge || $0.kind == .fundCharge) && !$0.excluded
                     && $0.state != .excluded && $0.state != .reversed
             }
-            // The two reads are independent — fetch them together
-            // (Dec 1, 2026 — Funds 15s: the old shape awaited the
-            // dismissals AFTER the aliases, adding a round trip
-            // to the Review load after every resolve).
-            async let aliasesLoad = context.client.postgrest.merchantAliases(householdId: context.householdId)
-            async let dismissalsLoad = loadRefundLinkDismissals()
-            let aliases = try await aliasesLoad
-            let dismissals = await dismissalsLoad
+            // Aliases come from the Review load's one shared
+            // rules/aliases fetch (Dec 15, 2026 — this load used
+            // to fetch them a third time). A failed shared fetch
+            // is the suggestions error state, never suggestions
+            // computed from stale aliases. Dismissals are the
+            // one read left here.
+            guard let aliases = sharedAliases else {
+                refundSuggestions = []
+                linkedRefunds = []
+                refundLinksError = "Could not load refund link suggestions. Try again."
+                return
+            }
+            let dismissals = await loadRefundLinkDismissals()
             var linkedTotals: [UUID: Int] = [:]
             for row in allTransactions where row.kind == .refund {
                 if let purchaseId = row.originalPurchaseId, !row.excluded,
@@ -1766,34 +2226,52 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         (try? await context.client.postgrest.refundLinkDismissals(householdId: context.householdId)) ?? []
     }
 
-    private func loadAllowance() async {
+    /// The allowance bundle, whole or in parts (owner, Dec 15,
+    /// 2026 — targeted refresh): `scope` names which of the
+    /// five reads run — base, or the settings group (threshold
+    /// + set-aside amount/mode + surplus destination). The
+    /// full refresh passes `.allowance` and reads all five
+    /// together, exactly as before; a base-allowance save
+    /// reloads only the base. Unrequested values keep their
+    /// last-known state.
+    private func loadAllowance(scope: FundsRefreshScope = .allowance) async {
         // Large-purchase threshold (Nov 16, 2026): a separate read,
         // so a missing column (migration not yet applied) fails only
         // this read — nil means the $100 default. It runs alongside
         // the allowance read (Dec 1, 2026 — Funds 15s: the old
         // shape awaited it AFTER the allowance, adding a whole
         // round trip to the Spending card's critical path).
-        async let allowanceLoad = context.client.postgrest.householdAllowance(householdId: context.householdId)
-        async let thresholdLoad = loadLargePurchaseThreshold()
-        async let setAsideLoad = loadWeeklySetAside()
-        async let setAsideModeLoad = loadWeeklySetAsideMode()
-        async let surplusDestinationLoad = loadSurplusDestination()
-        do {
-            let allowance = try await allowanceLoad
-            baseAllowanceCents = allowance.baseAllowanceCents
-            allowanceExplicitlySet = allowance.allowanceExplicitlySet
-            allowanceError = nil
-        } catch {
-            baseAllowanceCents = nil
-            allowanceExplicitlySet = false
-            allowanceError = "Could not load your current allowance. Try again."
+        let allowanceTask = scope.contains(.allowanceBase)
+            ? Task { try await context.client.postgrest.householdAllowance(householdId: context.householdId) }
+            : nil
+        let thresholdTask = scope.contains(.allowanceSettings)
+            ? Task { await loadLargePurchaseThreshold() } : nil
+        let setAsideTask = scope.contains(.allowanceSettings)
+            ? Task { await loadWeeklySetAside() } : nil
+        let setAsideModeTask = scope.contains(.allowanceSettings)
+            ? Task { await loadWeeklySetAsideMode() } : nil
+        let surplusDestinationTask = scope.contains(.allowanceSettings)
+            ? Task { await loadSurplusDestination() } : nil
+        if let allowanceTask {
+            do {
+                let allowance = try await allowanceTask.value
+                baseAllowanceCents = allowance.baseAllowanceCents
+                allowanceExplicitlySet = allowance.allowanceExplicitlySet
+                allowanceError = nil
+            } catch {
+                baseAllowanceCents = nil
+                allowanceExplicitlySet = false
+                allowanceError = "Could not load your current allowance. Try again."
+            }
         }
-        largePurchaseThresholdCents = await thresholdLoad
-        weeklySetAsideCents = await setAsideLoad
-        weeklySetAsideOn = await setAsideModeLoad
-        let surplus = await surplusDestinationLoad
-        surplusDestination = surplus.destination
-        surplusDestinationFundId = surplus.fundId
+        if let thresholdTask { largePurchaseThresholdCents = await thresholdTask.value }
+        if let setAsideTask { weeklySetAsideCents = await setAsideTask.value }
+        if let setAsideModeTask { weeklySetAsideOn = await setAsideModeTask.value }
+        if let surplusDestinationTask {
+            let surplus = await surplusDestinationTask.value
+            surplusDestination = surplus.destination
+            surplusDestinationFundId = surplus.fundId
+        }
     }
 
     /// The weekly set-aside, fault-tolerant like the threshold
@@ -1877,7 +2355,13 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// the rule and payments reads need the new tables, so each
     /// fails independently — a failed rule/payments read hides the
     /// editor and the actions, while the balance still shows.
-    private func loadDebt() async {
+    /// The debt bundle, whole or in parts (owner, Dec 15,
+    /// 2026 — targeted refresh): `scope` names which of the
+    /// seven reads run. The full refresh passes `.debt` and
+    /// keeps the exact failure semantics below; a targeted
+    /// reload (a payment, a rule save) reads only the parts
+    /// that action moved and keeps the rest last-known.
+    private func loadDebt(scope: FundsRefreshScope = .debt) async {
         // WHY DEBT WAS THE BOTTLENECK (owner, Nov 16, 2026 — build
         // 38): this ran FIVE round-trips one after another
         // (computeWeek → debtSettings → debtPayments → weekCloses →
@@ -1888,36 +2372,71 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // other three cards. The failure semantics are unchanged:
         // a computeWeek failure fails the whole load (balance
         // unknown); each detail read still fails independently.
-        do {
-            async let week = context.client.functions.computeWeek(householdId: context.householdId)
-            async let rule = context.client.postgrest.debtSettings(householdId: context.householdId)
-            async let payments = context.client.postgrest.debtPayments(householdId: context.householdId)
-            async let adjustments = context.client.postgrest.debtAdjustments(householdId: context.householdId)
-            async let history = context.client.postgrest.weekCloses(householdId: context.householdId)
-            async let audit = context.client.postgrest.auditLogPage(householdId: context.householdId, limit: 100)
-            async let snapshots = context.client.postgrest.setAsideWeekSnapshots(householdId: context.householdId)
-            debtWeek = try await week
-            debtError = nil
-            do { debtRule = try await rule ?? .default } catch { debtRule = nil }
-            do { debtPayments = try await payments } catch { debtPayments = [] }
-            do { debtAdjustments = try await adjustments } catch { debtAdjustments = [] }
+        let weekTask = scope.contains(.debtWeek)
+            ? Task { try await context.client.functions.computeWeek(householdId: context.householdId) }
+            : nil
+        let ruleTask = scope.contains(.debtRule)
+            ? Task { try await context.client.postgrest.debtSettings(householdId: context.householdId) }
+            : nil
+        let paymentsTask = scope.contains(.debtPayments)
+            ? Task { try await context.client.postgrest.debtPayments(householdId: context.householdId) }
+            : nil
+        let adjustmentsTask = scope.contains(.debtAdjustments)
+            ? Task { try await context.client.postgrest.debtAdjustments(householdId: context.householdId) }
+            : nil
+        let historyTask = scope.contains(.debtHistory)
+            ? Task { try await context.client.postgrest.weekCloses(householdId: context.householdId) }
+            : nil
+        let auditTask = scope.contains(.debtAudit)
+            ? Task { try await context.client.postgrest.auditLogPage(householdId: context.householdId, limit: 100) }
+            : nil
+        let snapshotsTask = scope.contains(.debtSnapshots)
+            ? Task { try await context.client.postgrest.setAsideWeekSnapshots(householdId: context.householdId) }
+            : nil
+        if let weekTask {
             do {
-                debtHistory = try await history.sorted { $0.weekStart > $1.weekStart }
+                debtWeek = try await weekTask.value
+                debtError = nil
+            } catch {
+                debtWeek = nil
+                debtError = "Could not load debt. Try again."
+                // Full load: a computeWeek failure fails the
+                // whole bundle, as before. Targeted reload: the
+                // detail lists keep their last-known values (or
+                // the fresh reads below) — only the balance is
+                // unknown, and the error box says so.
+                if scope.contains(.debt) {
+                    debtRule = nil
+                    debtPayments = []
+                    debtAdjustments = []
+                    debtHistory = []
+                    setAsideSnapshots = []
+                    debtRuleAudit = []
+                    return
+                }
+            }
+        }
+        if let ruleTask {
+            do { debtRule = try await ruleTask.value ?? .default } catch { debtRule = nil }
+        }
+        if let paymentsTask {
+            do { debtPayments = try await paymentsTask.value } catch { debtPayments = [] }
+        }
+        if let adjustmentsTask {
+            do { debtAdjustments = try await adjustmentsTask.value } catch { debtAdjustments = [] }
+        }
+        if let historyTask {
+            do {
+                debtHistory = try await historyTask.value.sorted { $0.weekStart > $1.weekStart }
             } catch { debtHistory = [] }
-            do { setAsideSnapshots = try await snapshots } catch { setAsideSnapshots = [] }
+        }
+        if let snapshotsTask {
+            do { setAsideSnapshots = try await snapshotsTask.value } catch { setAsideSnapshots = [] }
+        }
+        if let auditTask {
             do {
-                debtRuleAudit = try await audit.rows.filter { $0.action == "Debt repayment rule changed" }
+                debtRuleAudit = try await auditTask.value.rows.filter { $0.action == "Debt repayment rule changed" }
             } catch { debtRuleAudit = [] }
-        } catch {
-            debtWeek = nil
-            debtRule = nil
-            debtPayments = []
-            debtAdjustments = []
-            debtHistory = []
-            setAsideSnapshots = []
-            debtRuleAudit = []
-            debtError = "Could not load debt. Try again."
-            return
         }
     }
 
@@ -2013,7 +2532,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             } else {
                 succeed("Top-up saved: \(MoneyFormat.formatCents(result.fundAddedCents)) added to fund.")
             }
-            await refresh()
+            // Targeted (Dec 15, 2026): a pending top-up moves
+            // no fund money — only the top-up history reloads.
+            await refreshTargeted(result.status == "pending" ? [.topups] : [.fund, .topups])
             return true
         } catch {
             fail(title: "Could Not Save Top-Up", error: error)
@@ -2031,7 +2552,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         do {
             let result = try await context.client.rpcs.confirmFundTopup(pTopupId: id)
             succeed("Top-up confirmed: \(MoneyFormat.formatCents(result.fundAddedCents)) added to fund.")
-            await refresh()
+            await refreshTargeted([.fund, .topups])
             return true
         } catch {
             fail(title: "Could Not Confirm Top-Up", error: error)
@@ -2083,7 +2604,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             } else {
                 succeed("Top-up reversed: \(MoneyFormat.formatCents(result.fundAddedCents)) taken out of the fund.")
             }
-            await refresh()
+            await refreshTargeted([.fund, .topups])
             return true
         } catch let error as OnBudgetError {
             // The RPC's own Available guard can still fire (a
@@ -2092,7 +2613,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             if case .insufficientFund = error {
                 alertTitle = "Could Not Reverse Top-Up"
                 alertMessage = "Only \(MoneyFormat.formatCents(savingsRemainingCents)) is left in \(fundName)."
-                await refresh()
+                await refreshTargeted([.fund, .topups])
                 return false
             }
             fail(title: "Could Not Reverse Top-Up", error: error)
@@ -2230,12 +2751,14 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             } else {
                 alertMessage = userMessage(for: error)
             }
-            await refresh()
+            // Targeted (Dec 15, 2026): the refusal names the
+            // remaining cap — reload the fund figures behind it.
+            await refreshTargeted([.fund])
             return false
         } catch {
             alertTitle = "Could Not Remove From \(fundName)"
             alertMessage = userMessage(for: error)
-            await refresh()
+            await refreshTargeted([.fund])
             return false
         }
         switch destination {
@@ -2248,7 +2771,10 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // this week's Available; Debt lowers the debt and, under
         // rule ALL, this week's payment), so the week recomputes.
         onWeekMathChanged?()
-        await refresh()
+        // Targeted (Dec 15, 2026): fund cap + this week's
+        // figures; the debt destination also writes a payment
+        // row for the Debt feed.
+        await refreshTargeted(destination == .debt ? [.fund, .debtWeek, .debtPayments] : [.fund, .debtWeek])
         return true
     }
 
@@ -2260,7 +2786,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 pHouseholdId: context.householdId, pRateBp: basisPoints
             )
             succeed("Default charity rate saved: \(MoneyFormat.formatRateBp(basisPoints))%.")
-            await refresh()
+            await refreshTargeted([.charitySettings])
         }
     }
 
@@ -2310,7 +2836,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // a past date, the stored close of that week), so it
             // recomputes.
             onWeekMathChanged?()
-            await refresh()
+            // Targeted (Dec 15, 2026): the income row (and its
+            // transaction row) plus the charity inputs it moved.
+            await refreshTargeted([.transactions, .charityIncome])
         }
         return succeeded
     }
@@ -2351,7 +2879,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // A manual add commits to charity at once, so it
             // recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refreshTargeted([.charityIncome])
         }
         return succeeded
     }
@@ -2376,7 +2904,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 pGiftDate: MoneyFormat.todayNY(),
                 pNote: note
             )
-            await refresh()
+            await refreshTargeted([.charityCashGifts])
             // Audit (funds, Dec 1, 2026): the toast carries no
             // "left to give" figure — the old code computed it
             // from the refreshed summary but never used it (the
@@ -2410,7 +2938,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         var succeeded = false
         await guarded("delete-cash-gift", title: "Could Not Delete Donation") {
             let result = try await context.client.rpcs.reverseCharityCashGift(pGiftId: gift.id)
-            await refresh()
+            await refreshTargeted([.charityCashGifts])
             // Same as the record toast above (build 60): the
             // card's Available is committed − given − pending,
             // so the toast uses the refreshed client summary,
@@ -2446,7 +2974,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // past-dated row, the stored close of that week), so it
             // recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refreshTargeted([.transactions, .charityIncome])
         }
         return succeeded
     }
@@ -2478,7 +3006,10 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 pExpenseId: expense.id, pName: displayName, pAmountCents: amountCents, pFrequency: frequency)
             succeed("Expense saved.")
             succeeded = true
-            await refresh()
+            // Targeted (Dec 15, 2026): the expense list and the
+            // merchant rules behind the rename — week figures
+            // do not move.
+            await refreshTargeted([.expenses, .merchantRules])
         }
         return succeeded
     }
@@ -2495,7 +3026,10 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             succeed("Expense removed.")
             succeeded = true
             onWeekMathChanged?()
-            await refresh()
+            // Targeted (Dec 15, 2026): the expense list, the
+            // reclassified row, this week's figures, and the
+            // charity derivation over the fresh history.
+            await refreshTargeted([.expenses, .transactions, .debtWeek, .charityReassemble])
         }
         return succeeded
     }
@@ -2564,8 +3098,17 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             onWeekMathChanged?()
             // Build 78: the refresh runs in the background — the
             // caller closes the editor at once, instead of waiting
-            // on the full re-fetch.
-            Task { await refreshAfterFundChange(expensesChanged: true) }
+            // on the full re-fetch. Targeted (Dec 15, 2026): the
+            // expenses already reloaded for the verify above; the
+            // reclassified row, this week's figures and the
+            // charity derivation reload here, plus the merchant
+            // rules when the editor renamed the merchant.
+            let renamed = MerchantDisplayName.key(displayName) != MerchantDisplayName.key(transaction.merchant)
+            Task {
+                await refreshTargeted(renamed
+                    ? [.transactions, .debtWeek, .charityReassemble, .merchantRules]
+                    : [.transactions, .debtWeek, .charityReassemble])
+            }
         }
         return succeeded
     }
@@ -2600,7 +3143,10 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 id: expenseId, householdId: context.householdId, transactionId: nil,
                 name: name, amountCents: amountCents, frequency: frequency)
             succeed("Expense created.")
-            Task { await refreshAfterFundChange(expensesChanged: true) }
+            // No refresh (Dec 15, 2026): the expenses already
+            // reloaded for the verify above, and a from-scratch
+            // expense has no linked row — allowance, debt and
+            // week figures cannot move.
         }
         return created
     }
@@ -2644,7 +3190,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 saveEventFundOrder()
             }
             succeed("Spending fund created.")
-            Task { await refreshAfterFundChange() }
+            Task { await refreshTargeted([.eventFunds]) }
         }
         return created
     }
@@ -2666,7 +3212,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 pDurationDays: durationDays, pStartsOn: startsOn, pEndsOn: endsOn)
             succeed("Spending fund saved.")
             succeeded = true
-            Task { await refreshAfterFundChange() }
+            Task { await refreshTargeted([.eventFunds]) }
         }
         return succeeded
     }
@@ -2685,7 +3231,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             eventFunds.removeAll { $0.id == fund.id }
             succeed("Spending fund ended.")
             succeeded = true
-            Task { await refreshAfterFundChange() }
+            Task { await refreshTargeted([.eventFunds]) }
         }
         return succeeded
     }
@@ -2731,7 +3277,10 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             succeed("Spending fund deleted — its purchases count as regular spending again.")
             succeeded = true
             onWeekMathChanged?()
-            Task { await refreshAfterFundChange() }
+            // Targeted (Dec 15, 2026): the fund list, the
+            // untagged rows back in regular spending, and this
+            // week's figures.
+            Task { await refreshTargeted([.eventFunds, .transactions, .debtWeek, .charityReassemble]) }
         }
         return succeeded
     }
@@ -3008,7 +3557,10 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             guard applied else { return }
             succeeded = true
             onWeekMathChanged?()
-            await refresh()
+            // Targeted (Dec 15, 2026): the history, this week's
+            // figures, and Given/charity derivation over the
+            // fresh history (a deleted gift moves Given).
+            await refreshTargeted([.transactions, .debtWeek, .charityGiven, .charityReassemble])
         }
         return succeeded
     }
@@ -3031,7 +3583,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // The override set this week's total, so removing it
             // moves Available — it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refreshTargeted([.debtWeek])
         }
     }
 
@@ -3061,7 +3613,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             succeed("Allowance saved.")
             // The base sets this week's Available, so it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refreshTargeted([.allowanceBase, .debtWeek])
         }
     }
 
@@ -3073,7 +3625,11 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             try await context.client.rpcs.setLargePurchaseThreshold(pHouseholdId: context.householdId, pThresholdCents: cents)
             largePurchaseThresholdCents = cents
             succeed("Large purchase threshold saved.")
-            await refresh()
+            // No refresh (Dec 15, 2026): the stored copy above
+            // is the figure every reader uses, and nothing else
+            // moves — the full reload behind this save was pure
+            // wait. (Same local-only pattern as
+            // setSurplusDestination.)
         }
     }
 
@@ -3103,12 +3659,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             succeed("Added \(MoneyFormat.formatCents(amountCents)).")
             // A top-up raises this week's budget, so it recomputes.
             onWeekMathChanged?()
-            // Dec 9, 2026 (Funds six-row alignment): refresh()
-            // reloads the week's figures (compute-week), and the
-            // top-up is inside the override the sheet rows read —
-            // so the Added Allowance row updates without a manual
-            // refresh. No separate reload call needed here.
-            await refresh()
+            // Dec 9, 2026 (Funds six-row alignment): the week's
+            // figures (compute-week) carry the top-up inside the
+            // override the sheet rows read — so the Added
+            // Allowance row updates without a manual refresh.
+            // Targeted (Dec 15, 2026): compute-week only.
+            await refreshTargeted([.debtWeek])
         }
         return succeeded
     }
@@ -3123,7 +3679,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // The rule sets this week's debt payment, so Home's
             // Available moves — it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refreshTargeted([.debtWeek, .debtRule, .debtAudit])
         }
     }
 
@@ -3156,7 +3712,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // A debt payment moves the stored closes (the walk nets
         // payments against the debt chain), so it recomputes.
         onWeekMathChanged?()
-        await refresh()
+        await refreshTargeted([.fund, .debtWeek, .debtPayments])
         return remaining
     }
 
@@ -3192,7 +3748,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // A debt payment moves the stored closes (the walk nets
         // payments against the debt chain), so it recomputes.
         onWeekMathChanged?()
-        await refresh()
+        await refreshTargeted([.debtWeek, .debtPayments])
         return remaining
     }
 
@@ -3222,7 +3778,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // Moving allowance out of the week changes what the week
         // close counts as unspent, so it recomputes.
         onWeekMathChanged?()
-        await refresh()
+        await refreshTargeted([.fund, .debtWeek])
         return remainingAvailable
     }
 
@@ -3251,7 +3807,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // Clearing debt moves the stored closes, so it
             // recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refreshTargeted([.debtWeek, .debtAdjustments, .debtAudit])
             return true
         } catch {
             fail(title: "Could Not Clear \(debtName)", error: error)
@@ -3276,7 +3832,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // (the walk nets adjustments into the debt chain), so
             // it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refreshTargeted([.debtWeek, .debtAdjustments, .debtAudit])
             return true
         } catch {
             fail(title: "Could Not Add \(debtName)", error: error)
@@ -3302,7 +3858,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // (the walk nets adjustments into the debt chain), so
             // it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refreshTargeted([.debtWeek, .debtAdjustments, .debtAudit])
             return true
         } catch {
             fail(title: "Could Not Set \(debtName)", error: error)
@@ -3705,29 +4261,31 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// agree. Pairs already merged (an alias row) or separated
     /// (a separation row) never come back. Charity merchants are
     /// never candidates (the TOIREMORG $2 pair is two real gifts).
-    private func loadMerchantPairs() async {
+    private func loadMerchantPairs(rulesTask: Task<(rules: [MerchantRule], aliases: [MerchantAlias])?, Never>) async {
         guard context.isAdmin else {
             merchantPairCandidates = []
             merchantPairsError = nil
             return
         }
         do {
-            async let rulesLoad = context.client.postgrest.merchantRules(householdId: context.householdId)
-            async let aliasesLoad = context.client.postgrest.merchantAliases(householdId: context.householdId)
+            // Rules + aliases come from the Review load's one
+            // shared fetch (Dec 15, 2026) — this load used to
+            // refetch both. Only separations + distinct
+            // merchants are read here. A failed shared fetch is
+            // this section's error state, never candidates
+            // computed from partial rules.
             async let separationsLoad = context.client.postgrest.merchantSeparations(householdId: context.householdId)
             async let merchantsLoad = context.client.postgrest.distinctMerchants(householdId: context.householdId)
-            let rules = try await rulesLoad
-            let aliases = try await aliasesLoad
+            guard let shared = await rulesTask.value else {
+                merchantPairCandidates = []
+                merchantPairsError = "Could not load possible same merchants. Try again."
+                return
+            }
             let separations = try await separationsLoad
             let merchants = try await merchantsLoad
-            // The icon resolver reads the rules synchronously
-            // (the rule's icon survives a rename — owner, Dec 1,
-            // 2026, merchant icons), so hand them over as soon
-            // as they land.
-            TransactionIconLookup.setRuleIconRules(rules)
-            let entries = MerchantEntries.build(merchants: merchants, rules: rules, aliases: aliases)
+            let entries = MerchantEntries.build(merchants: merchants, rules: shared.rules, aliases: shared.aliases)
             merchantPairEntries = entries
-            merchantPairCandidates = MerchantEntries.candidates(entries: entries, aliases: aliases, separations: separations)
+            merchantPairCandidates = MerchantEntries.candidates(entries: entries, aliases: shared.aliases, separations: separations)
             merchantPairsError = nil
         } catch {
             merchantPairCandidates = []
@@ -3918,7 +4476,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                     pNameA: survivingEntry?.bankName ?? candidate.survivingName,
                     pNameB: mergedEntry?.bankName ?? candidate.mergedName
                 )
-                await loadMerchantPairs()
+                await loadMerchantPairs(rulesTask: Task { await loadMerchantRules() })
             } catch {
                 merchantPairCandidates.insert(candidate, at: min(index, merchantPairCandidates.count))
                 toast = Toast(message: userMessage(for: error), kind: .error)
@@ -4291,7 +4849,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // The override sets this week's total, so Available
             // moves — it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refreshTargeted([.debtWeek])
         }
         return succeeded
     }
