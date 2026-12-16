@@ -1042,7 +1042,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// Re-entry decision (owner, Dec 15, 2026): fresh cache
     /// shows real cards at once; a stale cache skeletons until
     /// the reload resolves — never visible-but-dead cards.
-    public static func reentryShowsSkeleton(cardsReady: Bool, lastRefreshAt: Date?, now: Date) -> Bool {
+    public nonisolated static func reentryShowsSkeleton(cardsReady: Bool, lastRefreshAt: Date?, now: Date) -> Bool {
         guard cardsReady, let lastRefreshAt else { return !cardsReady }
         return now.timeIntervalSince(lastRefreshAt) >= 60
     }
