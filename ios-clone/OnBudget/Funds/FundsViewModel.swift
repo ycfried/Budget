@@ -1365,6 +1365,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         async let resolvedP2PLoad: Void = loadResolvedP2PReview()
         async let resolvedConflictsLoad: Void = loadResolvedRuleConflicts()
         async let decidedSplitRefundLoad: Void = loadDecidedSplitRefundReview()
+        // Owner, Dec 16, 2026: a destination decided from the
+        // Home popup never appeared here — this load only fetched
+        // transactions for the decisions already in memory, and
+        // the Decided tab's loaded flag kept it from re-asking.
+        // Reload the decisions first, then their rows.
+        await loadDecidedRefundDestinationItems()
         async let decidedRefundDestinationRowsLoad: Void = loadDecidedRefundDestinationTransactions()
         await restorationsLoad
         await resolvedDuplicatesLoad

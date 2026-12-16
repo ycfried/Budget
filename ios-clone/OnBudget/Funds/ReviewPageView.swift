@@ -117,7 +117,7 @@ public struct ReviewPageView: View {
         // decided rows; the badge is pending-only either way.
         .onChange(of: reviewTab) { _, tab in
             if tab == .decided {
-                Task { await viewModel.loadDecidedReview() }
+                Task { await viewModel.loadDecidedReview(force: true) }
             }
         }
         // Build 129 (owner, Nov 30, 2026 — Abi: swipe-back does

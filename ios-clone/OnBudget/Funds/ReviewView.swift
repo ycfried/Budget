@@ -159,10 +159,8 @@ public struct ReviewView: View {
                 } else {
                     decidedP2PSection
                     decidedSplitRefundSection
-                    decidedRefundDestinationSection
                     resolvedSection
                     decidedRuleConflictsSection
-                    restorationsSection
                     linkedRefundsSection
                 }
             }
@@ -1123,6 +1121,13 @@ public struct ReviewView: View {
     /// Duplicates and Decided Rule Conflicts — tap the header to
     /// expand, INSTANT, no animation. First 20 + Show More,
     /// newest refund first.
+    /// Every refund decision in one place (owner, Dec 16, 2026):
+    /// linked, sent to a destination unlinked, held, restored.
+    private var refundsCount: Int {
+        viewModel.linkedRefunds.count + viewModel.decidedRefundDestinations.count
+            + viewModel.decidedHeldRefunds.count + viewModel.visibleRestorations.count
+    }
+
     private var linkedRefundsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button {
@@ -1132,11 +1137,11 @@ public struct ReviewView: View {
                     Image(systemName: "link")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(DesignTokens.primary)
-                    Text("Linked Refunds")
+                    Text("Refunds")
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(DesignTokens.ink)
                     Spacer()
-                    Text("\(viewModel.linkedRefunds.count) linked")
+                    Text("\(refundsCount) decided")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(DesignTokens.muted)
                     Image(systemName: "chevron.down")
@@ -1151,16 +1156,49 @@ public struct ReviewView: View {
             // while collapsed (the default), so the section says
             // what is behind it without opening it.
             if !linkedRefundsExpanded {
-                FundsMuted(viewModel.linkedRefunds.isEmpty
-                    ? "No refunds linked to a purchase yet."
-                    : "Tap to see the linked refunds.")
+                FundsMuted(refundsCount == 0
+                    ? "No refund decisions yet."
+                    : "Tap to see every refund decision.")
             }
             if linkedRefundsExpanded {
+                if refundsCount == 0 {
+                    FundsMuted("No refund decisions yet.")
+                }
+                if !viewModel.decidedRefundDestinations.isEmpty {
+                    FundsMuted("Sent Somewhere (Not Linked)")
+                    ForEach(viewModel.decidedRefundDestinations) { decision in
+                        DecidedRefundDestinationRow(
+                            decision: decision,
+                            refund: viewModel.decidedRefundDestinationTransactions[decision.refundId],
+                            statusLine: decidedRefundDestinationStatusLine(for: decision)
+                        )
+                        Divider()
+                    }
+                }
+                if !viewModel.decidedHeldRefunds.isEmpty {
+                    FundsMuted("Held Refunds")
+                    ForEach(viewModel.decidedHeldRefunds) { held in
+                        HeldRefundRow(
+                            held: held,
+                            statusText: heldStatusText(held),
+                            isBusy: viewModel.busyAction == "release-\(held.id.uuidString)",
+                            onRelease: { Task { await viewModel.releaseHeldRefund(held) } }
+                        )
+                        Divider()
+                    }
+                }
+                if !viewModel.visibleRestorations.isEmpty {
+                    FundsMuted("Restorations")
+                    ForEach(Array(viewModel.visibleRestorations.enumerated()), id: \.offset) { _, entry in
+                        Text(restorationText(entry))
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
+                }
                 if let error = viewModel.refundLinksError {
                     FundsErrorBox(error)
-                } else if viewModel.linkedRefunds.isEmpty {
-                    FundsMuted("No refunds linked to a purchase yet.")
-                } else {
+                } else if !viewModel.linkedRefunds.isEmpty {
+                    FundsMuted("Linked to a Purchase")
                     let shown = Array(viewModel.linkedRefunds.prefix(linkedRefundsShownCount))
                     if viewModel.linkedRefunds.count > shown.count {
                         FundsMuted("Showing the first \(shown.count) of \(viewModel.linkedRefunds.count) linked refunds.")

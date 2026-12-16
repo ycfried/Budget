@@ -1077,7 +1077,7 @@ public struct FundTopupsHistory: View {
         viewModel.fundLedger.filter { entry in
             guard entry.amountCents > 0 else { return false }
             switch entry.kind {
-            case "release", "set_aside", "reversal", "allowance_transfer":
+            case "release", "set_aside", "reversal", "allowance_transfer", "refund":
                 return true
             case "adjustment":
                 return !entry.note.hasPrefix("Manual top-up")
@@ -1303,6 +1303,16 @@ public struct FundTopupsHistory: View {
             case "set_aside": return "Set Aside"
             case "allowance_transfer": return "From Allowance"
             case "reversal": return "Reversal"
+            case "refund":
+                // Owner, Dec 16, 2026: a refund sent to Extra
+                // Spending was untraceable — kind 'refund' was
+                // filtered out of this feed entirely. Name the
+                // merchant from the ledger note ("Refund AMAZON
+                // -3815 cents to Extra Spending.").
+                let merchant = entry.note
+                    .replacingOccurrences(of: "Refund ", with: "")
+                    .components(separatedBy: " -").first ?? ""
+                return merchant.isEmpty ? "Refund" : "Refund · \(merchant)"
             default: return "Adjustment"
             }
         }()
@@ -1323,7 +1333,9 @@ public struct FundTopupsHistory: View {
         } detail: {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(entry.createdAt.map { MoneyFormat.displayDay($0) } ?? "") · \(MoneyFormat.formatCents(entry.amountCents)) added to the fund.")
-                if !entry.note.isEmpty {
+                if entry.kind == "refund" {
+                    Text("Refund sent to Extra Spending instead of linking to a purchase.")
+                } else if !entry.note.isEmpty {
                     Text(entry.note)
                 }
                 Text("No transaction row — recorded on the fund only.")

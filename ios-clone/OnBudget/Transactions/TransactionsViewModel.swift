@@ -162,6 +162,20 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// `spendingSplitRefundIds` below). Loaded with the splits above.
     public var nonSpendingRefundIds: Set<UUID> = []
 
+    /// Decided refund destinations by refund id (owner, Dec 16,
+    /// 2026 — traceability): the expanded refund row names where
+    /// the money went instead of only "Not linked".
+    public var refundDestinations: [UUID: RefundDestinationDecision] = [:]
+
+    public func refundDestinationLabel(for transaction: Transaction) -> String? {
+        guard let decision = refundDestinations[transaction.id] else { return nil }
+        if decision.destination == .eventFund, let fundId = decision.fundId,
+           let fund = eventFunds.first(where: { $0.id == fundId }) {
+            return fund.name
+        }
+        return decision.destination.label
+    }
+
     /// Refund ids that net as UNLINKED refunds, in the refund's
     /// dated week (Dec 3, 2026 — T-08, the server's rule): a
     /// refund on a split charge decided to spending. It never nets
@@ -2172,6 +2186,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             if let funds = try? await fundsFetch { self.eventFunds = funds }
             if let pending = try? await pendingFetch, let decided = try? await decidedFetch {
                 let decisions = (try? await destinationsFetch) ?? []
+                self.refundDestinations = Dictionary(uniqueKeysWithValues: decisions.map { ($0.refundId, $0) })
                 self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided, decisions: decisions)
                 self.spendingSplitRefundIds = Self.spendingSplitRefundIds(decided: decided)
             }

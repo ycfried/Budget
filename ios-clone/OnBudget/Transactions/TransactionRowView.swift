@@ -75,6 +75,9 @@ public struct TransactionRowView: View {
     /// split row is never wholly Tzedaka, since both parts are
     /// > 0); the expanded detail lists the parts.
     let splitParts: [SplitAllocation]?
+    /// Where an unlinked refund's money was sent (owner, Dec 16,
+    /// 2026), nil when undecided/linked.
+    let refundDestinationLabel: String?
     /// Merchant rules + confirmed aliases for the row title
     /// (owner, Dec 2, 2026 — display follows aliases): a merged
     /// bank row reads under its rule's display name, not the raw
@@ -95,6 +98,7 @@ public struct TransactionRowView: View {
         isPendingDuplicate: Bool = false,
         eventFundName: String? = nil,
         splitParts: [SplitAllocation]? = nil,
+        refundDestinationLabel: String? = nil,
         merchantRules: [MerchantRule] = [],
         merchantAliases: [MerchantAlias] = [],
         onToggle: @escaping () -> Void,
@@ -109,6 +113,7 @@ public struct TransactionRowView: View {
         self.isPendingDuplicate = isPendingDuplicate
         self.eventFundName = eventFundName
         self.splitParts = splitParts
+        self.refundDestinationLabel = refundDestinationLabel
         self.merchantRules = merchantRules
         self.merchantAliases = merchantAliases
         self.onToggle = onToggle
@@ -440,6 +445,9 @@ public struct TransactionDetailView: View {
     /// row, so tapping in shows the split. Nil / empty renders
     /// nothing.
     let splitParts: [SplitAllocation]?
+    /// Where an unlinked refund's money was sent (owner, Dec 16,
+    /// 2026), nil when undecided/linked.
+    let refundDestinationLabel: String?
     /// The active search query (Dec 5, 2026 — search by type):
     /// the Type row's value highlights a type match, so a row
     /// found by "refund" shows why once expanded. Empty when no
@@ -452,6 +460,7 @@ public struct TransactionDetailView: View {
         self.hasActions = hasActions
         self.isRefunded = isRefunded
         self.splitParts = splitParts
+        self.refundDestinationLabel = refundDestinationLabel
         self.searchQuery = searchQuery
         self.onActions = onActions
     }
@@ -505,7 +514,8 @@ public struct TransactionDetailView: View {
                     label: "Refund Link",
                     value: transaction.originalPurchaseId != nil
                         ? "Linked to a purchase"
-                        : "Not linked to a purchase yet"
+                        : (refundDestinationLabel.map { "Not linked — sent to \($0)" }
+                            ?? "Not linked to a purchase yet")
                 )
             }
             // Type row (build 65, owner Nov 23, 2026): the

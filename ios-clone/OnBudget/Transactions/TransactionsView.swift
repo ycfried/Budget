@@ -1358,6 +1358,7 @@ public struct TransactionsView: View {
             // the "Split" label + the parts in the
             // detail, from the loaded splits.
             splitParts: viewModel.splitParts(for: transaction),
+            refundDestinationLabel: viewModel.refundDestinationLabel(for: transaction),
             // Display names (owner, Dec 2, 2026 —
             // display follows aliases): the row title
             // resolves through the rules + aliases, so
