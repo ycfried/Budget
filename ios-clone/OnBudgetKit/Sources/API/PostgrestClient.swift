@@ -1476,6 +1476,25 @@ public struct PostgrestClient: Sendable {
         return rows.map(\.amountCents)
     }
 
+
+    /// Linked-refund reductions for Tzedaka (owner, Dec 16,
+    /// 2026): charity gifts + refunds linked to a purchase,
+    /// whole history, reduced by the shared CharityRefundMath
+    /// so Home and the widget net exactly what Funds nets.
+    public func charityRefundReductions(householdId: UUID) async throws -> (givenCents: Int, pendingCents: Int) {
+        async let gifts: [Transaction] = fetchAllPages(PostgrestQuery(
+            table: "transactions", columns: Transaction.selectColumns,
+            filters: [.householdId(householdId), .equal("kind", "charity"),
+                      .equal("excluded", "false"), .onOrAfterNov1()],
+            orders: [PostgrestOrder("created_at", ascending: true), PostgrestOrder("id", ascending: true)]))
+        async let refunds: [Transaction] = fetchAllPages(PostgrestQuery(
+            table: "transactions", columns: Transaction.selectColumns,
+            filters: [.householdId(householdId), .equal("kind", "refund"),
+                      .equal("excluded", "false"), .isNull("original_purchase_id", false)],
+            orders: [PostgrestOrder("created_at", ascending: true), PostgrestOrder("id", ascending: true)]))
+        return CharityRefundMath.reductions(transactions: try await gifts + refunds)
+    }
+
     // MARK: Duplicates, restoration, history
 
     /// Pending duplicate candidates (live.js:1877-1878), newest

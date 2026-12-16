@@ -211,7 +211,8 @@ public enum WidgetSnapshotRefresher {
             } catch {
                 splitCharity = (0, 0)
             }
-            let givenTotal = givenAmounts.reduce(0, +) + cashGiftRows.reduce(0) { $0 + $1.amountCents } + splitCharity.givenCents
+            let charityRefund = (try? await client.postgrest.charityRefundReductions(householdId: householdId)) ?? (givenCents: 0, pendingCents: 0)
+            let givenTotal = givenAmounts.reduce(0, +) + cashGiftRows.reduce(0) { $0 + $1.amountCents } + splitCharity.givenCents - charityRefund.givenCents
             // Pending gifts come off Available immediately (owner,
             // Nov 22, 2026 — build 60), exactly as the app's
             // CharitySummary.remainingCents does — the widget must
@@ -220,9 +221,9 @@ public enum WidgetSnapshotRefresher {
             // reads as $0 pending rather than failing the sync.
             let pendingTotal: Int
             do {
-                pendingTotal = try await client.postgrest.provisionalCharityGiftAmounts(householdId: householdId).reduce(0, +) + splitCharity.pendingCents
+                pendingTotal = try await client.postgrest.provisionalCharityGiftAmounts(householdId: householdId).reduce(0, +) + splitCharity.pendingCents - charityRefund.pendingCents
             } catch {
-                pendingTotal = splitCharity.pendingCents
+                pendingTotal = splitCharity.pendingCents - charityRefund.pendingCents
             }
             // The fund names ride along from the existing snapshot
             // (a rename pushes them there immediately, and a Home

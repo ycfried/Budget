@@ -2136,6 +2136,31 @@ public struct CharityGiftResult: Equatable, Codable {
 /// so Available + Given + Pending = Total. A pending gift that
 /// disappears drops out of Pending and Available recovers on its
 /// own (the figure derives from the current rows every load).
+
+/// Linked refunds on charity gifts (owner, Dec 16, 2026): a
+/// refund linked to a Tzedaka purchase means that much of the
+/// gift came back, so Given (verified gift) / Pending
+/// (provisional gift) come down by the refund, capped at the
+/// gift amount. ONE derivation for Home, Funds, and the
+/// widget — build 169 netted it only on Funds, so Home read
+/// $215.84 lower Available than Funds for the two linked
+/// Amazon refunds ($67.56 + $148.28).
+public enum CharityRefundMath {
+    public static func reductions(transactions: [Transaction]) -> (givenCents: Int, pendingCents: Int) {
+        var byPurchase: [UUID: Int] = [:]
+        for row in transactions where row.kind == .refund && !row.excluded && row.state != .reversed {
+            if let pid = row.originalPurchaseId { byPurchase[pid, default: 0] += abs(row.amountCents) }
+        }
+        var given = 0, pending = 0
+        for gift in transactions where gift.kind == .charity && !gift.excluded && gift.date >= "2026-11-01" {
+            let back = min(byPurchase[gift.id] ?? 0, gift.amountCents)
+            if gift.state == .verified { given += back }
+            else if gift.state == .provisional { pending += back }
+        }
+        return (given, pending)
+    }
+}
+
 public struct CharitySummary: Equatable, Codable {
     public let committedCents: Int
     public let givenCents: Int
@@ -2216,10 +2241,11 @@ public struct CharitySummary: Equatable, Codable {
         let pending = charityTransactions.filter {
             $0.kind == .charity && $0.state == .provisional && !$0.excluded && $0.date >= "2026-11-01"
         }
+        let refundBack = CharityRefundMath.reductions(transactions: charityTransactions)
         return CharitySummary(
             committedCents: committed,
-            givenCents: verified.reduce(0) { $0 + $1.amountCents } + cashGiftCents,
-            pendingGiftCents: pending.reduce(0) { $0 + $1.amountCents },
+            givenCents: verified.reduce(0) { $0 + $1.amountCents } + cashGiftCents - refundBack.givenCents,
+            pendingGiftCents: pending.reduce(0) { $0 + $1.amountCents } - refundBack.pendingCents,
             defaultRateBp: defaultRateBp,
             cashGiftCents: cashGiftCents,
             refundCreditCents: refundCreditCents,

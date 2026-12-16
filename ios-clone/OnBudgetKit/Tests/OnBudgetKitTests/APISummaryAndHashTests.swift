@@ -324,4 +324,38 @@ final class SHA256Tests: XCTestCase {
         XCTAssertNotEqual(first.nonce, second.nonce)
         XCTAssertEqual(first.hash, SHA256.hex("charity|2026-11-03|TOIREMORG|200|0000|\(first.nonce)"))
     }
+
+    func testLinkedCharityRefundsNetGivenOwnerDec16() {
+        // Owner Dec 16, 2026: Funds Available $130.57 / Given
+        // $1,604.51 vs Home -$85.27 / $1,820.35 — difference
+        // $215.84 = $67.56 + $148.28 refunds linked to charity
+        // purchases ($67.56 gift Nov 25 fully, $444.84 gift
+        // Nov 22 partly). Shared derivation must net both.
+        let householdId = UUID()
+        func txn(id: UUID = UUID(), kind: TransactionKind, state: TransactionState = .verified,
+                 amount: Int, date: String, purchase: UUID? = nil) -> Transaction {
+            Transaction(id: id, householdId: householdId, date: date, merchant: "AMAZON",
+                        amountCents: amount, cardSuffix: "1005", source: .plaid, state: state,
+                        kind: kind, fundAllocationCents: 0, excluded: false, excludeReason: "",
+                        late: false, externalId: nil, dedupeHash: "h", originalPurchaseId: purchase,
+                        preExclusionState: nil, plaidPendingTransactionId: nil,
+                        plaidTransactionId: nil, createdAt: "2026-12-16T00:00:00Z")
+        }
+        let gift1 = UUID(), gift2 = UUID(), pendingGift = UUID()
+        let rows = [
+            txn(id: gift1, kind: .charity, amount: 6756, date: "2026-11-25"),
+            txn(id: gift2, kind: .charity, amount: 44484, date: "2026-11-22"),
+            txn(kind: .refund, amount: -6756, date: "2026-12-15", purchase: gift1),
+            txn(kind: .refund, amount: -14828, date: "2026-12-14", purchase: gift2),
+            txn(id: pendingGift, kind: .charity, state: .provisional, amount: 1000, date: "2026-12-15"),
+            txn(kind: .refund, amount: -99999, date: "2026-12-15", purchase: pendingGift),
+            txn(kind: .refund, amount: -500, date: "2026-12-15"), // unlinked: no net
+        ]
+        let r = CharityRefundMath.reductions(transactions: rows)
+        XCTAssertEqual(r.givenCents, 21584)
+        XCTAssertEqual(r.pendingCents, 1000) // capped at gift
+        let summary = CharitySummary.compute(activeIncome: [], charityTransactions: rows, defaultRateBp: 1000)
+        XCTAssertEqual(summary.givenCents, 6756 + 44484 - 21584)
+        XCTAssertEqual(summary.pendingGiftCents, 0)
+    }
 }

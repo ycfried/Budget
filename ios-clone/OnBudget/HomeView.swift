@@ -972,6 +972,11 @@ public final class HomeViewModel: ObservableObject {
         let charityPendingTask = Task<[Int], Error> {
             try await client.postgrest.provisionalCharityGiftAmounts(householdId: householdId)
         }
+        // Linked charity refunds (owner, Dec 16, 2026): net
+        // what Funds nets, shared derivation. Best-effort.
+        let charityRefundTask = Task<(givenCents: Int, pendingCents: Int), Never> {
+            (try? await client.postgrest.charityRefundReductions(householdId: householdId)) ?? (0, 0)
+        }
         // Split purchases (owner, Dec 1, 2026): the Tzedaka part
         // of a split purchase counts as a gift exactly like a
         // charity-gift row — but the whole-history server queries
@@ -1346,10 +1351,11 @@ public final class HomeViewModel: ObservableObject {
                 // (Dec 3, 2026 — R-P2: the splitCharityTask
                 // already makes that subtraction).
                 let splitCharity = await splitCharityTask.value
+                let charityRefund = await charityRefundTask.value
                 charitySummary = CharitySummary(
                     committedCents: income.filter { $0.status == "active" }.reduce(0) { $0 + $1.committedCents },
-                    givenCents: givenAmounts.reduce(0, +) + cashGiftCents + splitCharity.given,
-                    pendingGiftCents: pendingAmounts.reduce(0, +) + splitCharity.pending,
+                    givenCents: givenAmounts.reduce(0, +) + cashGiftCents + splitCharity.given - charityRefund.givenCents,
+                    pendingGiftCents: pendingAmounts.reduce(0, +) + splitCharity.pending - charityRefund.pendingCents,
                     defaultRateBp: settings?.defaultRateBp ?? 1000,
                     cashGiftCents: cashGiftCents,
                     refundCreditCents: splitCharity.refundCredit,

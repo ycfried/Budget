@@ -1863,21 +1863,11 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // dismissal only hides the banner; the credit must
         // survive it.
         let surplusTzedakaCreditCents = SurplusNotice.tzedakaCreditCents(inputs.surplusNotices)
-        // Refund linked to a charity purchase (owner, Dec 16,
-        // 2026 — $67.56 Amazon): the gift came back, so Given
-        // (verified) / Pending (provisional) come down by the
-        // linked refund, capped at the gift amount.
-        var charityRefundGivenCents = 0
-        var charityRefundPendingCents = 0
-        var charityRefundByPurchase: [UUID: Int] = [:]
-        for row in allTransactions where row.kind == .refund && !row.excluded && row.state != .reversed {
-            if let pid = row.originalPurchaseId { charityRefundByPurchase[pid, default: 0] += abs(row.amountCents) }
-        }
-        for gift in charityRows {
-            let back = min(charityRefundByPurchase[gift.id] ?? 0, gift.amountCents)
-            if gift.state == .verified { charityRefundGivenCents += back }
-            else if gift.state == .provisional { charityRefundPendingCents += back }
-        }
+        // Refund linked to a charity purchase: shared
+        // CharityRefundMath (Home/widget net the same).
+        let charityRefund = CharityRefundMath.reductions(transactions: allTransactions)
+        let charityRefundGivenCents = charityRefund.givenCents
+        let charityRefundPendingCents = charityRefund.pendingCents
         // Given counts only verified gifts; pending gifts count once
         // they post (live.js:3814-3820) — but they come off
         // Available immediately (owner, Nov 22, 2026 — build 60):
@@ -4771,6 +4761,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             }
             guard applied else { return }
             succeed("Refund linked to its purchase.")
+            onWeekMathChanged?()
             await refreshReview(force: true)
         }
     }
