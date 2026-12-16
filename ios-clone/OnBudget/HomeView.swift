@@ -136,6 +136,50 @@ private struct HomeCache: Codable {
 
 // MARK: - View model
 
+/// Unlinked-refund Home notice (owner, Dec 15, 2026, 9:51 PM):
+/// an unlinked refund silently netting against the week's charges
+/// (the $148.28 Amazon refund covering $61.74 of spending, net $0)
+/// must surface on Home, not only in Review. The banner names the
+/// refund; the popup offers Link to Purchase, Choose Where It
+/// Goes (the Dec 9 destination rules — a non-Spending choice stops
+/// the silent netting), or Later. Later snoozes the banner for a
+/// week, never permanently: the refund stays in Review and the
+/// banner returns until it is linked or decided.
+public enum UnlinkedRefundHome {
+    public static let snoozeDays = 7
+
+    /// Refunds that still need an answer: live, unlinked, not
+    /// decided to a destination, newest first. Auto-merged shells
+    /// never count (backend only).
+    public static func eligible(refunds: [Transaction], decidedRefundIds: Set<UUID>) -> [Transaction] {
+        refunds.filter {
+            $0.kind == .refund && $0.amountCents < 0 && $0.originalPurchaseId == nil
+                && !$0.excluded && $0.state != .excluded && $0.state != .reversed
+                && !$0.isAutoMergedShell && !decidedRefundIds.contains($0.id)
+        }.sorted {
+            if $0.date != $1.date { return $0.date > $1.date }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
+    /// The refund the banner shows: the newest eligible one whose
+    /// snooze has run out. Snoozing one reveals the next.
+    public static func bannerRefund(from eligible: [Transaction], snoozedUntil: [UUID: Date], now: Date) -> Transaction? {
+        eligible.first { (snoozedUntil[$0.id] ?? .distantPast) <= now }
+    }
+
+    public static func bannerTitle(refund: Transaction, totalCount: Int) -> String {
+        let amount = MoneyFormat.formatCents(abs(refund.amountCents))
+        let merchant = TransactionFormatting.displayMerchant(refund.merchant)
+        if totalCount > 1 {
+            return "\(totalCount) refunds need a home — \(merchant) \(amount) first"
+        }
+        return "Refund needs a home — \(merchant) \(amount)"
+    }
+
+    public static let bannerDetail = "It is covering this week's spending until you link it or choose where it goes. Tap to decide."
+}
+
 @MainActor
 public final class HomeViewModel: ObservableObject {
 
@@ -221,6 +265,79 @@ public final class HomeViewModel: ObservableObject {
     /// the first; dismissing it reveals the next week.
     public var moneyMoveGroups: [MoneyMoveGroup] {
         MoneyMoveGroup.groups(from: moneyMoveNotices)
+    }
+    /// Unlinked, undecided refunds (owner, Dec 15, 2026): the
+    /// Home banner + popup queue. Best-effort like the notices
+    /// above — a failed fetch leaves the previous list, never
+    /// fails Home. While one shows, the money-move / surplus /
+    /// late banners queue behind it (one notice banner at a
+    /// time, nothing duplicated or lost).
+    @Published public var unlinkedRefunds: [Transaction] = []
+
+    public var unlinkedRefundBanner: Transaction? {
+        UnlinkedRefundHome.bannerRefund(from: unlinkedRefunds, snoozedUntil: refundSnoozedUntil, now: Date())
+    }
+
+    /// Later = snooze a week, per household, client-side like the
+    /// over-cap dismissal. Never permanent: after the week the
+    /// banner returns until the refund is linked or decided, and
+    /// the Review card stays the whole time.
+    private var refundSnoozeKey: String {
+        "hb-home-unlinked-refund-snoozed-\(householdId.uuidString)"
+    }
+
+    public var refundSnoozedUntil: [UUID: Date] {
+        get {
+            let raw = UserDefaults.standard.string(forKey: refundSnoozeKey) ?? ""
+            var map: [UUID: Date] = [:]
+            for pair in raw.split(separator: ",") {
+                let parts = pair.split(separator: ":")
+                if parts.count == 2, let id = UUID(uuidString: String(parts[0])),
+                   let epoch = TimeInterval(parts[1]) {
+                    map[id] = Date(timeIntervalSince1970: epoch)
+                }
+            }
+            return map
+        }
+        set {
+            let raw = newValue.map { "\($0.key.uuidString):\(Int($0.value.timeIntervalSince1970))" }
+                .sorted().joined(separator: ",")
+            UserDefaults.standard.set(raw, forKey: refundSnoozeKey)
+            objectWillChange.send()
+        }
+    }
+
+    public func snoozeUnlinkedRefund(_ refund: Transaction, now: Date = Date()) {
+        var map = refundSnoozedUntil
+        map[refund.id] = now.addingTimeInterval(TimeInterval(UnlinkedRefundHome.snoozeDays * 24 * 3600))
+        refundSnoozedUntil = map
+    }
+
+    /// Choose where an unlinked refund goes, from the Home popup
+    /// (owner, Dec 15, 2026): the same `decide_refund_destination`
+    /// RPC Review uses — Spending keeps it netting against the
+    /// week, every other destination moves the money there and
+    /// stops the silent netting. The banner leaves at once; a
+    /// failure brings it back with a red toast.
+    public func decideUnlinkedRefundDestination(refund: Transaction, destination: RefundDestination, fundId: UUID?) async {
+        guard let index = unlinkedRefunds.firstIndex(where: { $0.id == refund.id }) else { return }
+        unlinkedRefunds.remove(at: index)
+        do {
+            _ = try await client.rpcs.decideRefundDestination(
+                pRefundId: refund.id, pDestination: destination, pFundId: fundId)
+            let label: String = {
+                if destination == .eventFund, let fundId,
+                   let fund = activeEventFunds.first(where: { $0.id == fundId }) {
+                    return fund.name
+                }
+                return destination.label
+            }()
+            appState.showToast("Refund goes to \(label).", kind: .success)
+            await refresh()
+        } catch {
+            unlinkedRefunds.insert(refund, at: min(index, unlinkedRefunds.count))
+            appState.showToast("Could not save that choice. Try again.", kind: .error)
+        }
     }
     /// Active event spending funds (owner, Nov 29, 2026 — a fund
     /// must pop up on Home as soon as it exists, like on Funds).
@@ -784,6 +901,25 @@ public final class HomeViewModel: ObservableObject {
             _ = try? await client.rpcs.syncMoneyMoveNotices(pHouseholdId: householdId)
             return try? await client.postgrest.moneyMoveNotices(householdId: householdId)
         }
+        // Unlinked refunds (owner, Dec 15, 2026): one filtered
+        // read (kind=refund, no purchase link) plus the destination
+        // decisions, so a decided refund never banners. Best-effort.
+        let unlinkedRefundsTask = Task<[Transaction]?, Never> {
+            do {
+                async let refundsLoad: [Transaction] = client.postgrest.fetch(PostgrestQuery(
+                    table: "transactions", columns: "*",
+                    filters: [.householdId(householdId), .equal("kind", "refund"),
+                              .isNull("original_purchase_id", true), .equal("excluded", "false")],
+                    orders: [PostgrestOrder("date", ascending: false)],
+                    limit: 50))
+                async let decisionsLoad = client.postgrest.refundDestinationDecisions(householdId: householdId)
+                let refunds = try await refundsLoad
+                let decided = Set(try await decisionsLoad.map(\.refundId))
+                return UnlinkedRefundHome.eligible(refunds: refunds, decidedRefundIds: decided)
+            } catch {
+                return nil
+            }
+        }
         let splitCharityTask = Task<(given: Int, pending: Int, refundCredit: Int, surplusCredit: Int), Never> {
             do {
                 // Refund destination credit (owner, Dec 9, 2026):
@@ -1253,6 +1389,9 @@ public final class HomeViewModel: ObservableObject {
         // never fails Home.
         if let notices = await moneyMoveNoticesTask.value {
             moneyMoveNotices = notices
+        }
+        if let refunds = await unlinkedRefundsTask.value {
+            unlinkedRefunds = refunds
         }
 
         // Active event funds (owner, Nov 29, 2026): best-effort —
@@ -1780,6 +1919,12 @@ public struct HomeView: View {
     @State private var moneyMovePopupGroup: MoneyMoveGroup?
     @State private var pendingMoneyMoveAction: MoneyMoveAction?
     @State private var pendingMoneyMoveGroup: MoneyMoveGroup?
+    /// Unlinked-refund popup (owner, Dec 15, 2026): the refund
+    /// the banner opened, and the Link navigation waiting for the
+    /// popup to finish dismissing (never switch tabs under a sheet).
+    @State private var showUnlinkedRefundPopup = false
+    @State private var unlinkedRefundPopupRefund: Transaction?
+    @State private var pendingRefundLinkJump: UUID?
     /// Build 67 (owner, Nov 23, 2026 — the two cards still were
     /// not the same size): the taller of the two iPad columns'
     /// heights, so both columns render at exactly that height,
@@ -2053,6 +2198,41 @@ public struct HomeView: View {
                         Task { await viewModel.dismissMoneyMoveGroup(group) }
                     },
                     onClose: { showMoneyMovePopup = false })
+            }
+        })
+        // Unlinked-refund popup (owner, Dec 15, 2026): Link to
+        // Purchase, Choose Where It Goes, or Later. Link jumps to
+        // the refund on Transactions (Actions → Link Refund, the
+        // searchable picker) only after the popup is fully gone.
+        .modifier(FittedSheetOnIPad(isPresented: $showUnlinkedRefundPopup, isIPad: isIPad, onDismiss: {
+            if let refundId = pendingRefundLinkJump {
+                pendingRefundLinkJump = nil
+                appState.jumpToTransaction(refundId)
+            }
+        }, appState: appState) {
+            if let refund = unlinkedRefundPopupRefund {
+                UnlinkedRefundPopup(
+                    refund: refund,
+                    totalCount: viewModel.unlinkedRefunds.count,
+                    activeEventFunds: viewModel.activeEventFunds,
+                    hasDebt: {
+                        if case .loaded(let result) = viewModel.week { return result.carriedDebtCents > 0 }
+                        return false
+                    }(),
+                    onLink: {
+                        pendingRefundLinkJump = refund.id
+                        showUnlinkedRefundPopup = false
+                    },
+                    onDecideDestination: { destination, fundId in
+                        showUnlinkedRefundPopup = false
+                        Task { await viewModel.decideUnlinkedRefundDestination(
+                            refund: refund, destination: destination, fundId: fundId) }
+                    },
+                    onLater: {
+                        viewModel.snoozeUnlinkedRefund(refund)
+                        showUnlinkedRefundPopup = false
+                    },
+                    onClose: { showUnlinkedRefundPopup = false })
             }
         })
         .alert(notLoadedAlertTitle, isPresented: $showNotLoadedAlert) {
@@ -4462,7 +4642,61 @@ private struct HomeCardSkeletonBody: View {
             // stay hidden — the group already contains those
             // moves; they remain only as the fallback when the
             // unified fetch has nothing (e.g. server not landed).
-            if let group = viewModel.moneyMoveGroups.first {
+            // Owner, Dec 15, 2026 (9:51 PM) — an unlinked refund
+            // covering the week's spending gets a Home banner and
+            // popup, not silence: amount + merchant, tap to link
+            // it or choose where it goes, X snoozes a week (Later,
+            // never permanent — Review keeps the card). It queues
+            // AHEAD of the money-move banner: one notice banner at
+            // a time, the rest wait their turn, nothing duplicated.
+            if let refund = viewModel.unlinkedRefundBanner {
+                HStack(alignment: .center, spacing: 8) {
+                    Button {
+                        unlinkedRefundPopupRefund = refund
+                        showUnlinkedRefundPopup = true
+                    } label: {
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(UnlinkedRefundHome.bannerTitle(refund: refund, totalCount: viewModel.unlinkedRefunds.count))
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(UnlinkedRefundHome.bannerDetail)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(DesignTokens.ink)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(DesignTokens.muted)
+                                .frame(width: 28, height: 28)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(UnlinkedRefundHome.bannerTitle(refund: refund, totalCount: viewModel.unlinkedRefunds.count)). \(UnlinkedRefundHome.bannerDetail)")
+                    .accessibilityIdentifier("home.unlinkedRefundBanner")
+                    Button {
+                        viewModel.snoozeUnlinkedRefund(refund)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.muted)
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Later. Hide this notice for a week.")
+                }
+                .padding(12)
+                .background(DesignTokens.infoBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            if viewModel.unlinkedRefundBanner == nil, let group = viewModel.moneyMoveGroups.first {
                 HStack(alignment: .center, spacing: 8) {
                     Button {
                         moneyMovePopupGroup = group
@@ -4523,7 +4757,7 @@ private struct HomeCardSkeletonBody: View {
             // obvious, so a chevron now says the banner opens
             // the charge; a banner never tapped or dismissed
             // disappears on its own after 7 days.
-            if viewModel.moneyMoveGroups.isEmpty, let notice = viewModel.lateChargeNotices.first {
+            if viewModel.unlinkedRefundBanner == nil, viewModel.moneyMoveGroups.isEmpty, let notice = viewModel.lateChargeNotices.first {
                 let currentAvailable: Int? = {
                     if case .loaded(let result) = viewModel.week { return result.availableCents }
                     return nil
@@ -4674,7 +4908,7 @@ private struct HomeCardSkeletonBody: View {
             // card. There is no over-cap banner in this base (it
             // lands with build 160); when it does, it sits between
             // the late-charge banner and this one.
-            if viewModel.moneyMoveGroups.isEmpty, let notice = viewModel.surplusNotices.first {
+            if viewModel.unlinkedRefundBanner == nil, viewModel.moneyMoveGroups.isEmpty, let notice = viewModel.surplusNotices.first {
                 HStack(alignment: .top, spacing: 8) {
                     Button {
                         switch notice.destination {
@@ -5921,6 +6155,119 @@ public struct MoneyMovePopup: View {
             .padding(.horizontal, 24)
             .padding(.top, 20)
             .padding(.bottom, 24)
+        }
+    }
+}
+
+/// The unlinked-refund popup (owner, Dec 15, 2026): what the
+/// refund is, what it is doing to the week's numbers, and the
+/// three ways out — Link to Purchase, Choose Where It Goes
+/// (Spending / Tzedaka / Extra Spending / event fund / Debt, the
+/// Dec 9 destination picker), or Later (snooze a week; the Review
+/// card stays). Buttons same size, one line, adjacent colours
+/// always differ (standing button rule).
+public struct UnlinkedRefundPopup: View {
+    public let refund: Transaction
+    public let totalCount: Int
+    public let activeEventFunds: [EventFund]
+    public let hasDebt: Bool
+    public let onLink: () -> Void
+    public let onDecideDestination: (RefundDestination, UUID?) -> Void
+    public let onLater: () -> Void
+    public let onClose: () -> Void
+    @State private var showDestinationPicker = false
+
+    public init(
+        refund: Transaction, totalCount: Int, activeEventFunds: [EventFund], hasDebt: Bool,
+        onLink: @escaping () -> Void,
+        onDecideDestination: @escaping (RefundDestination, UUID?) -> Void,
+        onLater: @escaping () -> Void, onClose: @escaping () -> Void
+    ) {
+        self.refund = refund
+        self.totalCount = totalCount
+        self.activeEventFunds = activeEventFunds
+        self.hasDebt = hasDebt
+        self.onLink = onLink
+        self.onDecideDestination = onDecideDestination
+        self.onLater = onLater
+        self.onClose = onClose
+    }
+
+    private func popupButton(title: String, index: Int, action: @escaping () -> Void) -> some View {
+        let colors: (foreground: Color, background: Color, border: Color)
+        switch index % 3 {
+        case 0: colors = (.white, DesignTokens.primary, DesignTokens.primary)
+        case 1: colors = (DesignTokens.ink, DesignTokens.surface, DesignTokens.ink)
+        default: colors = (DesignTokens.primary, DesignTokens.surface, DesignTokens.primary)
+        }
+        return Button(action: action) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(colors.foreground)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(colors.background)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                SheetHeader(title: "Refund Needs a Home", onClose: onClose)
+                HStack(alignment: .center, spacing: 10) {
+                    TransactionIconView(merchant: refund.merchant, size: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(TransactionFormatting.displayMerchant(refund.merchant))
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(DesignTokens.ink)
+                            .lineLimit(1)
+                        Text("\(MoneyFormat.fmtLong(refund.date))\(refund.cardSuffix.isEmpty ? "" : " · ••\(refund.cardSuffix)")")
+                            .font(.system(size: 13))
+                            .foregroundStyle(DesignTokens.muted)
+                    }
+                    Spacer()
+                    Text("+\(MoneyFormat.formatCents(abs(refund.amountCents)))")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(DesignTokens.primary)
+                }
+                Text("This refund is not linked to a purchase, so it is covering this week's spending. Link it to the purchase it came from, or choose where the money goes — either way it stops quietly covering charges.")
+                    .font(.system(size: 15))
+                    .foregroundStyle(DesignTokens.ink)
+                if totalCount > 1 {
+                    Text("\(totalCount - 1) more unlinked refund\(totalCount - 1 == 1 ? "" : "s") after this one — each gets its own turn here and in Review.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                VStack(spacing: 12) {
+                    popupButton(title: "Link to Purchase", index: 0) { onLink() }
+                        .accessibilityIdentifier("home.unlinkedRefundLink")
+                    popupButton(title: "Choose Where It Goes", index: 1) { showDestinationPicker = true }
+                        .accessibilityIdentifier("home.unlinkedRefundChoose")
+                    popupButton(title: "Later", index: 2) { onLater() }
+                        .accessibilityIdentifier("home.unlinkedRefundLater")
+                }
+                Text("Later hides this for a week. The refund stays in Review until you link it or choose where it goes.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.muted)
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 24)
+        }
+        .sheet(isPresented: $showDestinationPicker) {
+            RefundDestinationPickerSheet(
+                refund: refund,
+                activeEventFunds: activeEventFunds,
+                hasDebt: hasDebt,
+                onPick: { destination, fundId in
+                    showDestinationPicker = false
+                    onDecideDestination(destination, fundId)
+                })
         }
     }
 }

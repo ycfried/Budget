@@ -1597,7 +1597,7 @@ private struct RefundLinkGroupCard: View {
 /// debt to pay down. Each row names the money effect in plain
 /// words. Tapping a row picks it at once (the decision is final,
 /// so the row's note is the confirm — no second dialog).
-private struct RefundDestinationPickerSheet: View {
+struct RefundDestinationPickerSheet: View {
     let refund: Transaction
     let activeEventFunds: [EventFund]
     let hasDebt: Bool
