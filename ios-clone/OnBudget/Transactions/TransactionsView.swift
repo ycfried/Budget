@@ -24,22 +24,28 @@ import OnBudgetKit
 ///   system-grey filled field, magnifier inside on the left, short
 ///   "Search transactions" placeholder, no explainer underneath.
 ///   LIVE: typing filters as you go (250ms debounce) — there is
-///   no Search button any more (build 65, item 12). Searches
-///   loaded transactions only (merchant / date / amount).
-///   Filters apply client-side to the rows already loaded, so a
-///   search or filter change needs no refetch.
+///   no Search button any more (build 65, item 12). Search and
+///   filters match over the WHOLE history (owner, Dec 14, 2026),
+///   but render capped at 25 first like every other mode.
 /// - Active-filter chips: one removable chip per applied filter.
 /// - List: pages of 25 (owner, Nov 15, 2026 — the list loaded
-///   everything at once and felt slow). Fetch asks for `pageSize +
-///   1`; the probe row decides whether Load More shows — a page of
-///   exactly 25 with no probe row does NOT show the button. Load
-///   More appends the next 25 (offset) and never refetches what is
-///   already loaded; the existing rows stay visible while it
-///   appends. Filters, search, and sort apply client-side to
-///   everything loaded so far. Dec 5, 2026 (owner — Load More
-///   visibility): the button shows only when there is a list to
-///   extend — an empty result (no rows, or no matches) never shows
-///   it, even when older rows are still unloaded.
+///   everything at once and felt slow). The first render is
+///   exactly 25 rows in every mode (plain, week, Tzedaka, fund,
+///   search/filter over the whole history); only a manual Load
+///   More tap appends the next 25 (owner, Dec 16, 2026 — the
+///   Dec 15 infinite-scroll auto-load at the bottom looked laggy
+///   and the list could start with too many rows, so there is
+///   NO auto-load trigger anywhere in the list). Fetch asks for
+///   `pageSize + 1`; the probe row decides whether Load More
+///   shows — a page of exactly 25 with no probe row does NOT
+///   show the button. Load More never refetches what is already
+///   loaded; the existing rows stay visible while it appends,
+///   and the button keeps its slot/height while it reads
+///   "Loading…", so nothing overlaps or jumps. Dec 5, 2026
+///   (owner — Load More visibility): the button shows only when
+///   there is a list to extend — an empty result (no rows, or
+///   no matches) never shows it, even when older rows are still
+///   unloaded, and it hides once every match is rendered.
 /// - Pull-to-refresh + the ⋯ menu's Sync Now: the same manual
 ///   sync (`viewModel.runSync`, Plaid bank + Gmail email halves),
 ///   throttled to one sync at a time (`isSyncing`). Build 69
@@ -1169,14 +1175,15 @@ public struct TransactionsView: View {
     /// was in hand — mutating matchLimit and invalidating
     /// the observed shown/allMatches caches on every cycle,
     /// a render storm on entry that defeats the 25-row cap.
-    /// Infinite-scroll onAppear only means "near the bottom"
-    /// in a LAZY stack, which defers off-screen rows.
-    /// So: LazyVStack restored, no `do {}` wrapper, onAppear
-    /// kept (correct under lazy semantics). The Dec 15 data
-    /// behaviour is untouched: 25-row cap, Load More, banner
-    /// no longer gating the reveal. clipShape, the tour
-    /// `.id`, ForEach transaction identity and the row body
-    /// are byte-identical to build 165 and stay.
+    /// Dec 16, 2026 (owner — build 168 still started with too
+    /// many rows and the bottom auto-load looked laggy): the
+    /// onAppear auto-load (3) is REMOVED outright, lazy stack
+    /// or not — no row appearance can grow the list; only the
+    /// manual Load More button below it appends the next 25.
+    /// The LazyVStack itself stays (build 165's container; it
+    /// also defers off-screen row builds), no `do {}` wrapper.
+    /// clipShape, the tour `.id`, ForEach transaction identity
+    /// and the row body are byte-identical to build 165.
     /// Regression: TransactionSearchTests hosts this list in
     /// a ScrollView and asserts its rendered content height
     /// (25 rows ≈ 1,700pt, never a thin bar).
@@ -1197,23 +1204,13 @@ public struct TransactionsView: View {
             // the text column (row padding 14 + icon 40 + gap 10).
             // Lazy (speed, Dec 1, 2026 — the search-typing lag;
             // restored Dec 16, 2026 — see the note above): only
-            // visible rows build, and the last row's onAppear
-            // fires only as it nears the viewport, which is what
-            // makes infinite scroll mean "hit the bottom".
+            // visible rows build. NO onAppear on any row: rows
+            // appearing must never append more rows (owner,
+            // Dec 16, 2026 — manual Load More only).
             LazyVStack(spacing: 0) {
                 ForEach(shown) { transaction in
                     transactionRow(transaction, isFirst: shown.first?.id == transaction.id,
                                    duplicateIds: duplicateIds, refundedIds: refundedIds)
-                        .onAppear {
-                            // Infinite scroll (owner, Dec 15,
-                            // 2026): hitting the bottom loads
-                            // the next 25 automatically; the
-                            // Load More button stays as the
-                            // fallback if this never fires.
-                            if transaction.id == shown.last?.id, viewModel.showsLoadMore, !viewModel.isLoadingMore {
-                                Task { await viewModel.loadMore() }
-                            }
-                        }
                     if transaction.id != shown.last?.id {
                         Divider()
                             .padding(.leading, 64)
@@ -1382,12 +1379,21 @@ public struct TransactionsView: View {
         // exactly the same while loading, so a second tap silently
         // did nothing. The label is the feedback; the button is
         // never greyed out (PrimaryButtonStyle has no disabled
-        // treatment), so it reads as busy, not dead.
+        // treatment), so it reads as busy, not dead. Owner,
+        // Dec 16, 2026: this button is the ONLY way the list
+        // grows (no auto-load), so its slot is height-stable —
+        // the idle and loading labels occupy the same fixed
+        // minimum height in the same place below the list, the
+        // existing rows never move while it loads, and the
+        // appended rows land above it, pushing it down by
+        // exactly their height. It hides entirely when no more
+        // rows remain (`showsLoadMore` false).
         if viewModel.showsLoadMore {
             Button(viewModel.isLoadingMore || viewModel.isSearchingAllHistory ? "Loading…" : "Load More") {
                 Task { await viewModel.loadMore() }
             }
             .buttonStyle(PrimaryButtonStyle())
+            .frame(minHeight: 44)
             .disabled(viewModel.isLoadingMore || viewModel.isSearchingAllHistory)
             .accessibilityLabel(viewModel.isLoadingMore || viewModel.isSearchingAllHistory ? "Loading more transactions" : "Load more transactions")
         }

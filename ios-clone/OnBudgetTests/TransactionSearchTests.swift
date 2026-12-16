@@ -363,7 +363,12 @@ final class TransactionSearchTests: XCTestCase {
     @MainActor
     private func makeViewModel() -> TransactionsViewModel {
         let client = SupabaseClient(store: InMemorySessionStore(), transport: SearchStubTransport())
-        return TransactionsViewModel(client: client, householdId: UUID(), isAdmin: true)
+        let viewModel = TransactionsViewModel(client: client, householdId: UUID(), isAdmin: true)
+        // Deterministic start: no persisted sort/month/card
+        // filters, no shared whole-history cache from other tests.
+        viewModel.filters = TransactionFilters()
+        viewModel.historyCache = TransactionHistoryCache()
+        return viewModel
     }
 
     @MainActor
@@ -386,9 +391,10 @@ final class TransactionSearchTests: XCTestCase {
 
     @MainActor
     func testMatchesBeyondPageMaximumShowLoadMore() async throws {
-        // 60 matches: first page of 50 shows, Load More
-        // appears, count/total already cover all 60, and one
-        // tap reveals the rest.
+        // 60 matches across the whole history: exactly the
+        // first 25 render, Load More appears, count/total
+        // already cover all 60, and each manual tap reveals
+        // the next 25 (then the button hides).
         let matches = try (0..<60).map { _ in
             try txn(merchant: "AVRAHAM FRIEDMAN", amount: 1000, kind: "charge")
         }
@@ -454,7 +460,7 @@ final class TransactionSearchTests: XCTestCase {
         // 15000 - 300000 - 2000 + 100
         XCTAssertEqual(TransactionFilters.shownTotal(for: mixed), -286900)
     }
-    // MARK: - Owner, Dec 15, 2026: 25-row cap + infinite scroll
+    // MARK: - Owner, Dec 15–16, 2026: 25-row cap, manual Load More only
 
     /// The real list view over a stub-backed view model, so a
     /// test can build the row view for every shown transaction
@@ -499,12 +505,12 @@ final class TransactionSearchTests: XCTestCase {
     @MainActor
     func testAccumulatedPagesRenderCappedAt25() async throws {
         // 214 accumulated rows render the FIRST 25 (no offset);
-        // count/total cover all 214 in hand; Load More — the
-        // same call the last rendered row's onAppear makes for
-        // infinite scroll — reveals the next 25 from cache, no
-        // fetch; a tab-switch return (capVisibleRows, the
-        // onAppear call) re-caps to a still-visible 25 and Load
-        // More works again from there.
+        // count/total cover all 214 in hand; a manual Load More
+        // tap (the only way the list grows — no auto-load)
+        // reveals the next 25 from cache, no fetch; a tab-switch
+        // return (capVisibleRows, the view's onAppear call)
+        // re-caps to a still-visible 25 and Load More works
+        // again from there.
         let rows = try (0..<214).map { _ in
             try txn(merchant: "WALMART", amount: 100, kind: "charge")
         }
@@ -576,9 +582,9 @@ final class TransactionSearchTests: XCTestCase {
     /// collapses (EmptyView rows, a zero-height stack, a
     /// branch that builds nothing).
     @MainActor
-    private func hostedListContentHeight(_ view: TransactionsView) -> CGFloat {
+    private func hostedListContentHeight(_ view: TransactionsView, windowHeight: CGFloat = 844) -> CGFloat {
         let host = UIHostingController(rootView: ScrollView { view.listContent.padding() })
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: windowHeight))
         window.rootViewController = host
         window.makeKeyAndVisible()
         host.view.frame = window.bounds
@@ -617,33 +623,145 @@ final class TransactionSearchTests: XCTestCase {
         XCTAssertEqual(viewModel.shownTransactions.count, 25)
         XCTAssertTrue(viewModel.showsLoadMore)
 
-        // The list must stay a LAZY stack: infinite-scroll
-        // onAppear only means "near the bottom" when off-screen
-        // rows are deferred. In the eager VStack build 167
-        // shipped, every row's onAppear fired on tab entry and
-        // the last row's loadMore grew the cap 25→50→75→…
-        // (and fetched pages) without the user scrolling.
+        // The list must stay a LAZY stack (build 165's
+        // container): off-screen rows are deferred, so the
+        // first render builds one page, not the whole history.
         let listType = String(describing: type(of: view.listContent))
         XCTAssertTrue(listType.contains("LazyVStack"),
-                      "listContent built \(listType), not a LazyVStack — infinite-scroll onAppear would fire for every row at once")
+                      "listContent built \(listType), not a LazyVStack")
 
         let cappedHeight = hostedListContentHeight(view)
         XCTAssertGreaterThan(cappedHeight, 1200,
                              "25 shown rows rendered \(cappedHeight)pt of scroll content — the build 166/167 thin bar")
+        XCTAssertLessThan(cappedHeight, 2300,
+                          "initial render is \(cappedHeight)pt — more than the first 25 rows rendered (50 would be ~3,400pt)")
 
-        // Hosting alone must not grow the cap: the last row is
-        // far below the viewport, so its infinite-scroll
-        // onAppear must not have fired. Give any (wrongly)
-        // scheduled loadMore task a beat to land first.
+        // No auto-append (owner, Dec 16, 2026): host the list
+        // in a window tall enough that EVERY rendered row —
+        // including the last — is on screen. With the removed
+        // infinite-scroll onAppear this grew the cap
+        // 25→50→75… on entry; now hosting/scrolling to the
+        // bottom changes nothing. Give any (wrongly) scheduled
+        // loadMore task a beat to land first.
+        _ = hostedListContentHeight(view, windowHeight: 5000)
         try await Task.sleep(nanoseconds: 200_000_000)
-        XCTAssertEqual(viewModel.shownTransactions.count, 25,
-                       "hosting the list grew the cap — last-row onAppear fired off-screen (eager stack)")
+        XCTAssertEqual(viewModel.matchLimit, 25,
+                       "hosting the full list grew the cap — an auto-load trigger is back")
+        XCTAssertEqual(viewModel.shownTransactions.count, 25)
+
+        // Manual Load More appends exactly the next 25, and
+        // hosting that grown list fully on screen still does
+        // not auto-append a third page.
+        await viewModel.loadMore()
+        XCTAssertEqual(viewModel.matchLimit, 50)
+        XCTAssertEqual(viewModel.shownTransactions.count, 50)
+        let grownHeight = hostedListContentHeight(view, windowHeight: 5000)
+        XCTAssertGreaterThan(grownHeight, cappedHeight + 1000,
+                             "50 shown rows rendered \(grownHeight)pt vs \(cappedHeight)pt at 25 — Load More rows are not rendering")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(viewModel.shownTransactions.count, 50,
+                       "hosting the grown list auto-appended — manual Load More only")
+    }
+
+    @MainActor
+    func testFilterMatchesWholeHistoryButRenders25ThenManualPages() async throws {
+        // Owner, Dec 16, 2026: search/filter matching still
+        // covers the WHOLE history, but the render is capped
+        // at exactly 25 first; each manual Load More appends
+        // exactly 25; the button hides when nothing remains.
+        let rows = try (0..<60).map { _ in
+            try txn(merchant: "WALMART", amount: 100, kind: "charge")
+        }
+        let viewModel = makeViewModel()
+        viewModel.adoptLoadedPageForTesting(Array(rows.prefix(25)), hasMore: true)
+        viewModel.adoptSearchCorpus(rows)
+        viewModel.filters.status = .spending
+        XCTAssertEqual(viewModel.allMatches.count, 60,
+                       "filter must match across the whole history, not just the loaded page")
+        XCTAssertEqual(viewModel.shownTransactions.count, 25)
+        XCTAssertEqual(viewModel.matchLimit, 25)
+        XCTAssertTrue(viewModel.showsLoadMore)
 
         await viewModel.loadMore()
         XCTAssertEqual(viewModel.shownTransactions.count, 50)
-        let grownHeight = hostedListContentHeight(view)
-        XCTAssertGreaterThan(grownHeight, cappedHeight + 1000,
-                             "50 shown rows rendered \(grownHeight)pt vs \(cappedHeight)pt at 25 — Load More rows are not rendering")
+        XCTAssertTrue(viewModel.showsLoadMore)
+
+        await viewModel.loadMore()
+        XCTAssertEqual(viewModel.shownTransactions.count, 60)
+        XCTAssertFalse(viewModel.showsLoadMore,
+                       "Load More must hide once every match is rendered")
+
+        await viewModel.loadMore()
+        XCTAssertEqual(viewModel.shownTransactions.count, 60,
+                       "Load More with nothing left is a no-op")
+    }
+
+    @MainActor
+    func testLoadMoreHiddenWhenNothingToExtend() throws {
+        let viewModel = makeViewModel()
+        // Empty result: never offers Load More, even with
+        // older rows unloaded (owner, Dec 5, 2026).
+        viewModel.adoptLoadedPageForTesting([], hasMore: true)
+        XCTAssertFalse(viewModel.showsLoadMore)
+        // Everything already rendered and no older rows.
+        let rows = try (0..<10).map { _ in
+            try txn(merchant: "WALMART", amount: 100, kind: "charge")
+        }
+        viewModel.adoptLoadedPageForTesting(rows, hasMore: false)
+        XCTAssertEqual(viewModel.shownTransactions.count, 10)
+        XCTAssertFalse(viewModel.showsLoadMore)
+    }
+
+    /// Grow a view model's render cap to 75 the manual way, as
+    /// a user paging deep into a list would.
+    @MainActor
+    private func growCapTo75(_ viewModel: TransactionsViewModel) async throws {
+        let rows = try (0..<214).map { _ in
+            try txn(merchant: "WALMART", amount: 100, kind: "charge")
+        }
+        viewModel.adoptLoadedPageForTesting(rows, hasMore: true)
+        await viewModel.loadMore()
+        await viewModel.loadMore()
+        XCTAssertEqual(viewModel.matchLimit, 75)
+        XCTAssertEqual(viewModel.shownTransactions.count, 75)
+    }
+
+    @MainActor
+    func testWeekTzedakaAndFundHandoffsResetCapTo25() async throws {
+        // Owner, Dec 16, 2026 ("starts with too many rows"):
+        // entering a week / Tzedaka / fund list after paging
+        // deep in the plain list used to carry the grown cap
+        // into the new list's first render — those handoffs
+        // never reset it. Each must start at exactly 25.
+        let weekViewModel = makeViewModel()
+        try await growCapTo75(weekViewModel)
+        await weekViewModel.applyWeekFilter(weekStart: "2026-12-13")
+        XCTAssertEqual(weekViewModel.matchLimit, 25,
+                       "week list must render 25 first")
+
+        let tzedakaViewModel = makeViewModel()
+        try await growCapTo75(tzedakaViewModel)
+        await tzedakaViewModel.applyTzedakaFilter()
+        XCTAssertEqual(tzedakaViewModel.matchLimit, 25,
+                       "Tzedaka list must render 25 first")
+
+        let fundViewModel = makeViewModel()
+        try await growCapTo75(fundViewModel)
+        await fundViewModel.applyFundFilter(.spending)
+        XCTAssertEqual(fundViewModel.matchLimit, 25,
+                       "fund list must render 25 first")
+    }
+
+    @MainActor
+    func testRefreshInPlaceKeepsGrownCap() async throws {
+        // The deliberate exception: a refresh over a loaded
+        // list (pull-to-refresh, auto-sync trailing load,
+        // post-mutation reload) must not collapse a list the
+        // user paged deep into — only initial entries re-cap.
+        let viewModel = makeViewModel()
+        try await growCapTo75(viewModel)
+        await viewModel.load()
+        XCTAssertEqual(viewModel.matchLimit, 75)
     }
 }
 
