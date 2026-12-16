@@ -129,7 +129,8 @@ final class RefundSuggestionTests: XCTestCase {
 
     func testPickerForRefundWithNoExactMatch() throws {
         // The $9.56 refund has no exact match: its picker lists every
-        // same-merchant charge equal to or more than it, newest first —
+        // same-merchant charge equal to or more than it, closest
+        // amount first (owner, Dec 16, 2026) —
         // including the same-day $20.00 purchase.
         let (refunds, purchases) = try liveShape()
         let group956 = compute(refunds: refunds, purchases: purchases)
@@ -138,7 +139,7 @@ final class RefundSuggestionTests: XCTestCase {
         XCTAssertEqual(group956.pickerCandidates.count, 9)
         XCTAssertEqual(
             group956.pickerCandidates.map { $0.date },
-            ["2026-12-01", "2026-11-30", "2026-11-29", "2026-11-25", "2026-11-22", "2026-11-20", "2026-11-10", "2026-11-03", "2026-11-01"]
+            ["2026-11-22", "2026-11-03", "2026-11-20", "2026-11-10", "2026-12-01", "2026-11-01", "2026-11-29", "2026-11-25", "2026-11-30"]
         )
     }
 
