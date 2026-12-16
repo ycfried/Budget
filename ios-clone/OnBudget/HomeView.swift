@@ -2023,9 +2023,31 @@ private struct TourWeeklySheetScrollContent<SheetContent: View>: View {
     }
 }
 
+private struct PopupSheetSizing: ViewModifier {
+    var useStandardDetents: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if useStandardDetents {
+            content.presentationDetents([.medium, .large])
+        } else {
+            content.presentationSizing(.fitted)
+        }
+    }
+}
+
 private struct FittedSheetOnIPad<SheetContent: View>: ViewModifier {
     @Binding var isPresented: Bool
     var isIPad: Bool
+    /// ScrollView-root popups (money-move / unlinked-refund,
+    /// owner Dec 16, 2026): `.presentationSizing(.fitted)`
+    /// measures the ScrollView's ideal size, which collapses
+    /// to a tiny strip on iPad — and a width pin keyed on the
+    /// regular size class never fires because the presented
+    /// sheet itself is compact. Those popups use standard
+    /// medium/large detents instead; the system sizes the
+    /// sheet and the ScrollView fills it. VStack-root sheets
+    /// (Weekly / Tzedaka) keep fitted — they report a real
+    /// intrinsic size and are device-proven.
+    var useStandardDetents: Bool = false
     /// Runs when the sheet/cover is fully dismissed (owner, Nov 26,
     /// 2026 — the Tzedaka sheet lingered over the Transactions tab
     /// because "Show Transactions" switched tabs while the sheet
@@ -2068,7 +2090,7 @@ private struct FittedSheetOnIPad<SheetContent: View>: ViewModifier {
                     .overlayPreferenceValue(TourAnchorKey.self) { anchors in
                         tourOverlay(anchors: anchors)
                     }
-                    .presentationSizing(.fitted)
+                    .modifier(PopupSheetSizing(useStandardDetents: useStandardDetents))
                     .presentationBackground(DesignTokens.surface)
                     .presentationDragIndicator(.visible)
             }
@@ -2375,7 +2397,7 @@ public struct HomeView: View {
         // that control future occurrences, and Dismiss. Same
         // presentation as the Weekly sheet. A rule action
         // navigates only after the popup is fully gone.
-        .modifier(FittedSheetOnIPad(isPresented: $showMoneyMovePopup, isIPad: isIPad, onDismiss: {
+        .modifier(FittedSheetOnIPad(isPresented: $showMoneyMovePopup, isIPad: isIPad, useStandardDetents: true, onDismiss: {
             if let action = pendingMoneyMoveAction, let group = pendingMoneyMoveGroup {
                 pendingMoneyMoveAction = nil
                 pendingMoneyMoveGroup = nil
@@ -2401,7 +2423,7 @@ public struct HomeView: View {
         // Purchase, Choose Where It Goes, or Later. Link jumps to
         // the refund on Transactions (Actions → Link Refund, the
         // searchable picker) only after the popup is fully gone.
-        .modifier(FittedSheetOnIPad(isPresented: $showUnlinkedRefundPopup, isIPad: isIPad, onDismiss: {
+        .modifier(FittedSheetOnIPad(isPresented: $showUnlinkedRefundPopup, isIPad: isIPad, useStandardDetents: true, onDismiss: {
             if let refundId = pendingRefundLinkJump {
                 pendingRefundLinkJump = nil
                 appState.jumpToTransaction(refundId)
@@ -6309,7 +6331,6 @@ public struct TzedakaSheet: View {
 /// for good. Changing a rule applies going forward — it never
 /// undoes a move that already happened, and the popup says so.
 public struct MoneyMovePopup: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     public let group: MoneyMoveGroup
     public let onAction: (MoneyMoveAction) -> Void
     public let onDismissGroup: () -> Void
@@ -6427,10 +6448,10 @@ public struct MoneyMovePopup: View {
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        // Fitted iPad sheet + ScrollView root collapses to a
-        // tiny vertical strip (owner, Dec 16, 2026): pin the
-        // regular width like the other fitted sheets.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        // Standard medium/large detents size the iPad sheet
+        // (see FittedSheetOnIPad.useStandardDetents); the
+        // ScrollView fills whatever width the system gives.
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -6442,7 +6463,6 @@ public struct MoneyMovePopup: View {
 /// card stays). Buttons same size, one line, adjacent colours
 /// always differ (standing button rule).
 public struct UnlinkedRefundPopup: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     public let refund: Transaction
     public let totalCount: Int
     public let activeEventFunds: [EventFund]
@@ -6536,7 +6556,7 @@ public struct UnlinkedRefundPopup: View {
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .frame(maxWidth: .infinity)
         .sheet(isPresented: $showDestinationPicker) {
             RefundDestinationPickerSheet(
                 refund: refund,

@@ -89,18 +89,29 @@ final class MoneyMoveNoticeAppTests: XCTestCase {
     }
 
     /// Owner Dec 16, 2026: tapping the banner rendered the popup
-    /// as a tiny collapsed vertical strip center screen — a
-    /// ScrollView root inside the fitted iPad sheet reports no
-    /// intrinsic width. Hosted at regular width, the popup must
-    /// fit at the pinned 600pt, never a strip.
-    func testPopupHostedFittingWidthRegular() {
+    /// as a tiny collapsed strip center screen, twice. Root
+    /// cause: `.presentationSizing(.fitted)` measures a
+    /// ScrollView root's ideal size (near zero), and the build-171
+    /// width pin keyed on the regular size class never fired
+    /// because the presented iPad sheet is compact — this test
+    /// forced `.regular`, so it passed while the device failed.
+    /// The popups now present at standard medium/large detents;
+    /// hosted at real sheet widths in BOTH size classes, the
+    /// content must fill the proposed width, never a strip.
+    func testPopupHostedFillsSheetWidthBothSizeClasses() {
         let (viewModel, _, _) = makeHomeViewModel()
         let group = seedGroup(viewModel)
-        let host = UIHostingController(rootView: MoneyMovePopup(
-            group: group, onAction: { _ in }, onDismissGroup: {}, onClose: {}))
-        host.traitOverrides.horizontalSizeClass = .regular
-        let size = host.sizeThatFits(in: CGSize(width: 1024, height: 1366))
-        XCTAssertGreaterThanOrEqual(size.width, 560, "popup collapsed to \(size.width)pt wide")
+        for (sizeClass, proposed) in [(UIUserInterfaceSizeClass.compact, CGSize(width: 540, height: 700)),
+                                      (.regular, CGSize(width: 600, height: 800)),
+                                      (.compact, CGSize(width: 390, height: 700))] {
+            let host = UIHostingController(rootView: MoneyMovePopup(
+                group: group, onAction: { _ in }, onDismissGroup: {}, onClose: {}))
+            host.traitOverrides.horizontalSizeClass = sizeClass
+            let size = host.sizeThatFits(in: proposed)
+            XCTAssertGreaterThanOrEqual(size.width, proposed.width - 1,
+                "popup collapsed to \(size.width)pt at \(sizeClass) / \(proposed.width)pt")
+            XCTAssertGreaterThan(size.height, 300, "popup height collapsed to \(size.height)pt")
+        }
     }
 }
 
