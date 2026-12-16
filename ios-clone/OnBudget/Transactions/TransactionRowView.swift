@@ -412,6 +412,7 @@ public struct TransactionRowView: View {
                     hasActions: hasActions,
                     isRefunded: isRefunded,
                     splitParts: splitParts,
+                    refundDestinationLabel: refundDestinationLabel,
                     searchQuery: searchQuery,
                     onActions: onActions
                 )
@@ -455,7 +456,7 @@ public struct TransactionDetailView: View {
     let searchQuery: String
     let onActions: () -> Void
 
-    public init(transaction: Transaction, hasActions: Bool, isRefunded: Bool = false, splitParts: [SplitAllocation]? = nil, searchQuery: String = "", onActions: @escaping () -> Void) {
+    public init(transaction: Transaction, hasActions: Bool, isRefunded: Bool = false, splitParts: [SplitAllocation]? = nil, refundDestinationLabel: String? = nil, searchQuery: String = "", onActions: @escaping () -> Void) {
         self.transaction = transaction
         self.hasActions = hasActions
         self.isRefunded = isRefunded
