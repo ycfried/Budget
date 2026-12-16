@@ -71,7 +71,11 @@ public enum PostgrestFilter: Equatable, Sendable {
         case .ilike(let column, let value):
             return URLQueryItem(name: column, value: "ilike.\(value)")
         case .isNull(let column, let isNull):
-            return URLQueryItem(name: column, value: "is.\(isNull ? "null" : "not.null")")
+            // PostgREST negation is a prefix: `not.is.null`.
+            // `is.not.null` is a 400 parse error (verified live
+            // Dec 16, 2026 — it silently zeroed Home's linked
+            // charity-refund reductions in build 170).
+            return URLQueryItem(name: column, value: isNull ? "is.null" : "not.is.null")
         case .or(let filters):
             return URLQueryItem(name: "or", value: "(\(filters.compactMap(\.orOperand).joined(separator: ",")))")
         }

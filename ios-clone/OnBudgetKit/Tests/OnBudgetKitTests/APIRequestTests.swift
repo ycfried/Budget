@@ -557,6 +557,59 @@ final class HouseholdReadsTests: XCTestCase {
         let selected = (items["select"] ?? "").split(separator: ",").map(String.init)
         XCTAssertTrue(selected.contains("household_id"), "select must include household_id or the row cannot decode: \(items["select"] ?? "")")
     }
+
+    func testCharityRefundReductionsFetchAndNetOwnerDec16() async throws {
+        // Build 170 device fail: Home stayed -$85.27 / $1,820.35
+        // while Funds read $130.57 / $1,604.51. The refund fetch
+        // filtered `original_purchase_id=is.not.null`, which
+        // PostgREST rejects (400 parse error, verified live);
+        // Home's best-effort read swallowed it as (0, 0). The
+        // negation must render `not.is.null`, and the two linked
+        // Amazon refunds must net $215.84 through the real
+        // request path.
+        let householdId = UUID()
+        let gift1 = UUID(), gift2 = UUID()
+        func row(id: UUID, kind: String, amount: Int, date: String, purchase: UUID?) -> [String: Any] {
+            [
+                "id": id.uuidString, "household_id": householdId.uuidString,
+                "date": date, "merchant": "AMAZON", "amount_cents": amount,
+                "card_suffix": "1005", "source": "plaid", "state": "verified",
+                "kind": kind, "fund_allocation_cents": 0, "excluded": false,
+                "exclude_reason": "", "late": false, "external_id": NSNull(),
+                "dedupe_hash": "h",
+                "original_purchase_id": purchase?.uuidString ?? NSNull(),
+                "pre_exclusion_state": NSNull(),
+                "created_at": "2026-12-16T00:00:00Z",
+            ]
+        }
+        let gifts = [
+            row(id: gift1, kind: "charity", amount: 6756, date: "2026-11-25", purchase: nil),
+            row(id: gift2, kind: "charity", amount: 44484, date: "2026-11-22", purchase: nil),
+        ]
+        let refunds = [
+            row(id: UUID(), kind: "refund", amount: -6756, date: "2026-12-15", purchase: gift1),
+            row(id: UUID(), kind: "refund", amount: -14828, date: "2026-12-14", purchase: gift2),
+        ]
+        let transport = StubTransport(handler: { request in
+            let query = request.url?.query ?? ""
+            return StubTransport.json(query.contains("kind=eq.charity") ? gifts : refunds)
+        })
+        let client = PostgrestClient(
+            configuration: testConfiguration(),
+            tokenProvider: testTokenProvider(),
+            transport: transport
+        )
+        let reductions = try await client.charityRefundReductions(householdId: householdId)
+        XCTAssertEqual(reductions.givenCents, 21584)
+        XCTAssertEqual(reductions.pendingCents, 0)
+        let refundRequest = try XCTUnwrap(transport.requests.first {
+            ($0.url?.query ?? "").contains("kind=eq.refund")
+        })
+        XCTAssertEqual(queryItems(of: refundRequest)["original_purchase_id"], "not.is.null")
+        let selected = (queryItems(of: refundRequest)["select"] ?? "").split(separator: ",").map(String.init)
+        XCTAssertTrue(selected.contains("original_purchase_id"))
+        XCTAssertTrue(selected.contains("kind"))
+    }
 }
 
 // MARK: - Edge Function request construction
