@@ -229,17 +229,15 @@ private final class PagingStubTransport: HTTPTransport, @unchecked Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let offset = Int(items.first(where: { $0.name == "offset" })?.value ?? "0") ?? 0
-        lock.lock()
-        offsets.append(offset)
-        if request.value(forHTTPHeaderField: "Prefer") == "count=exact" { countRequests += 1 }
-        active += 1
-        peakActive = max(peakActive, active)
-        lock.unlock()
+        lock.withLock {
+            offsets.append(offset)
+            if request.value(forHTTPHeaderField: "Prefer") == "count=exact" { countRequests += 1 }
+            active += 1
+            peakActive = max(peakActive, active)
+        }
         // Hold each page briefly so concurrent pages overlap.
         try await Task.sleep(nanoseconds: 50_000_000)
-        lock.lock()
-        active -= 1
-        lock.unlock()
+        lock.withLock { active -= 1 }
         if offset == failOffset {
             let response = HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: nil)!
             return (Data("{}".utf8), response)

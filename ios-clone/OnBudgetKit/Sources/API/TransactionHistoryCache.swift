@@ -58,7 +58,7 @@ public final class TransactionHistoryCache {
     /// One stored copy: rows plus the stamp identifying the fetch
     /// that produced them, so a screen holding an older copy can
     /// tell it apart from the current one without comparing rows.
-    public struct Entry {
+    public struct Entry: Sendable {
         public let householdId: UUID
         public let rows: [Transaction]
         public let stamp: UUID
