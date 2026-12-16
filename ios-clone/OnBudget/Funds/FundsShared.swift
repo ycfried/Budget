@@ -1321,7 +1321,7 @@ public struct FundsExpandableCard<Expanded: View>: View {
         showHomeVisibility: Bool = false,
         isHiddenFromHome: Bool = false,
         onSetHiddenFromHome: ((Bool) -> Void)? = nil,
-        @ViewBuilder expanded: () -> Expanded
+        @ViewBuilder expanded: @escaping () -> Expanded
     ) {
         self.title = title
         self.amountText = amountText
