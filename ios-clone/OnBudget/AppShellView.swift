@@ -178,15 +178,23 @@ public struct AppShellView: View {
                 // 100; again Dec 15, 2026 — build 166 video: the
                 // previous page ghosted/overlapped the new one
                 // and the bottom slider sat between tabs): the
-                // switch is INSTANT and total. PageSelectControl
-                // no longer animates its indicator at all, this
-                // content carries no switch animation, and
-                // the per-tab identity below forces SwiftUI to
-                // tear the old tab's hierarchy down instead of
-                // diffing/reusing it into the new tab — one page
-                // on screen, the slider already on its tab, in
-                // the same frame.
-                .id(appState.selectedTab)
+                // switch is INSTANT. PageSelectControl no longer
+                // animates its indicator at all (no
+                // matchedGeometry glide to strand between tabs)
+                // and this content carries no switch animation,
+                // so content and slider change in the same frame.
+                // The Dec 15 per-tab `.id(selectedTab)` teardown
+                // is REMOVED (Dec 16, 2026 — build 167 still
+                // showed zero Transactions rows): it was
+                // redundant for identity (the switch already
+                // changes the content's view type per tab) and
+                // it forced the Transactions NavigationStack +
+                // ScrollView hierarchy to be torn down and
+                // rebuilt on every entry, resetting the page's
+                // @State (reviewReady) each time — a container
+                // delta from build 165, the last build whose
+                // list rendered, that the empty-list hunt does
+                // not need. Build 165's shell shape is restored.
                 .animation(nil, value: appState.selectedTab)
             pageSelectRow
         }

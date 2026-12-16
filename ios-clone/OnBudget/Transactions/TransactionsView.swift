@@ -1081,8 +1081,12 @@ public struct TransactionsView: View {
         .accessibilityLabel("Loading transactions")
     }
 
+    /// Internal (not private) so TransactionSearchTests can
+    /// HOST the real list and assert its rendered height —
+    /// the build 166/167 empty list passed every view-model
+    /// and row-type pin while rendering a thin bar on device.
     @ViewBuilder
-    private var listContent: some View {
+    var listContent: some View {
         switch viewModel.loadState {
         case .idle, .loading:
             loadingSkeleton
@@ -1117,62 +1121,91 @@ public struct TransactionsView: View {
         case .loaded:
             // Owner, Dec 15, 2026: reveal as soon as rows land;
             // the Review banner fills in behind the list.
-            do {
-                let shown = viewModel.shownTransactions
-                // Speed (owner, Dec 15, 2026): these sets were
-                // rebuilt inside every row (25x per render).
-                // Hoisted once per list pass.
-                let duplicateIds = pendingDuplicateIds
-                let refundedIds = viewModel.isWeekMode ? viewModel.refundedChargeIds : []
-                if shown.isEmpty {
-                    emptyState
-                } else {
-                // ONE continuous list (owner, Nov 11, 2026): a single
-                // white card with a divider between rows — not a
-                // separate card per transaction. The divider insets to
-                // the text column (row padding 14 + icon 40 + gap 10).
-                // Eager (owner, Dec 15, 2026 — build 166 video: the
-                // list collapsed to a thin bar with Load More above
-                // a black page, 108 transactions in the count line).
-                // This was a lazy stack nested inside the page's
-                // plain VStack: a lazy stack there is sized from
-                // estimated row heights, and when the Review banner
-                // inserted above it after first reveal (Dec 15: the
-                // banner no longer gates the reveal) the stack kept
-                // a stale, near-zero height and clipped every row.
-                // The Dec 15 render cap bounds this list to one
-                // page (25 rows, +25 per Load More), so eager layout
-                // is cheap and always exact — the card background /
-                // dividers / shadow stay on the container, so the
-                // look is unchanged.
-                VStack(spacing: 0) {
-                    ForEach(shown) { transaction in
-                        transactionRow(transaction, isFirst: shown.first?.id == transaction.id,
-                                       duplicateIds: duplicateIds, refundedIds: refundedIds)
-                            .onAppear {
-                                // Infinite scroll (owner, Dec 15,
-                                // 2026): hitting the bottom loads
-                                // the next 25 automatically; the
-                                // Load More button stays as the
-                                // fallback if this never fires.
-                                if transaction.id == shown.last?.id, viewModel.showsLoadMore, !viewModel.isLoadingMore {
-                                    Task { await viewModel.loadMore() }
-                                }
+            loadedListContent
+        }
+    }
+
+    /// The loaded list, in the exact container shape build 165
+    /// rendered rows in (the last build whose list showed on
+    /// device): a `@ViewBuilder` body whose `let`s feed an
+    /// if/else, and a `LazyVStack` card. Builds 166/167
+    /// (owner screenshots Dec 15–16, 2026: "108 transactions",
+    /// Review banner and Load More on screen, ZERO rows, the
+    /// list a thin bar) changed three things here at once and
+    /// the row-builder fix alone (8946f6d) did not restore
+    /// rows on device:
+    ///   1. the if/else branch became a `do {}` block;
+    ///   2. the `LazyVStack` became an eager `VStack` (the
+    ///      0aaee76 "lazy stack collapsed" diagnosis — wrong:
+    ///      the thin bar was the dividers-only card left by
+    ///      the EmptyView row builder, and LazyVStack had
+    ///      rendered this list since Dec 1, 2026);
+    ///   3. each row gained an infinite-scroll `.onAppear`.
+    /// (2)+(3) together are a definite defect on their own:
+    /// in an eager VStack every row's onAppear fires at once,
+    /// on-screen or not, so the last row's onAppear called
+    /// loadMore immediately on tab entry, the cap grew
+    /// 25→50→75→… and pages fetched until the whole history
+    /// was in hand — mutating matchLimit and invalidating
+    /// the observed shown/allMatches caches on every cycle,
+    /// a render storm on entry that defeats the 25-row cap.
+    /// Infinite-scroll onAppear only means "near the bottom"
+    /// in a LAZY stack, which defers off-screen rows.
+    /// So: LazyVStack restored, no `do {}` wrapper, onAppear
+    /// kept (correct under lazy semantics). The Dec 15 data
+    /// behaviour is untouched: 25-row cap, Load More, banner
+    /// no longer gating the reveal. clipShape, the tour
+    /// `.id`, ForEach transaction identity and the row body
+    /// are byte-identical to build 165 and stay.
+    /// Regression: TransactionSearchTests hosts this list in
+    /// a ScrollView and asserts its rendered content height
+    /// (25 rows ≈ 1,700pt, never a thin bar).
+    @ViewBuilder
+    private var loadedListContent: some View {
+        let shown = viewModel.shownTransactions
+        // Speed (owner, Dec 15, 2026): these sets were
+        // rebuilt inside every row (25x per render).
+        // Hoisted once per list pass.
+        let duplicateIds = pendingDuplicateIds
+        let refundedIds = viewModel.isWeekMode ? viewModel.refundedChargeIds : []
+        if shown.isEmpty {
+            emptyState
+        } else {
+            // ONE continuous list (owner, Nov 11, 2026): a single
+            // white card with a divider between rows — not a
+            // separate card per transaction. The divider insets to
+            // the text column (row padding 14 + icon 40 + gap 10).
+            // Lazy (speed, Dec 1, 2026 — the search-typing lag;
+            // restored Dec 16, 2026 — see the note above): only
+            // visible rows build, and the last row's onAppear
+            // fires only as it nears the viewport, which is what
+            // makes infinite scroll mean "hit the bottom".
+            LazyVStack(spacing: 0) {
+                ForEach(shown) { transaction in
+                    transactionRow(transaction, isFirst: shown.first?.id == transaction.id,
+                                   duplicateIds: duplicateIds, refundedIds: refundedIds)
+                        .onAppear {
+                            // Infinite scroll (owner, Dec 15,
+                            // 2026): hitting the bottom loads
+                            // the next 25 automatically; the
+                            // Load More button stays as the
+                            // fallback if this never fires.
+                            if transaction.id == shown.last?.id, viewModel.showsLoadMore, !viewModel.isLoadingMore {
+                                Task { await viewModel.loadMore() }
                             }
-                        if transaction.id != shown.last?.id {
-                            Divider()
-                                .padding(.leading, 64)
                         }
+                    if transaction.id != shown.last?.id {
+                        Divider()
+                            .padding(.leading, 64)
                     }
                 }
-                .background(DesignTokens.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 20))
-                .shadow(color: Color.black.opacity(0.05), radius: 2, x: 0, y: 1)
-                // Walkthrough anchor (build 48): the list itself.
-                .tourAnchor(.transactionsList, tour: appState.tour)
-                .id(TourAnchor.transactionsList)
-                }
             }
+            .background(DesignTokens.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .shadow(color: Color.black.opacity(0.05), radius: 2, x: 0, y: 1)
+            // Walkthrough anchor (build 48): the list itself.
+            .tourAnchor(.transactionsList, tour: appState.tour)
+            .id(TourAnchor.transactionsList)
         }
     }
 

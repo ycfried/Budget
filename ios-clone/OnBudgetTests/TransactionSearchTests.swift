@@ -1,4 +1,6 @@
 import XCTest
+import SwiftUI
+import UIKit
 @testable import OnBudget
 import OnBudgetKit
 
@@ -563,6 +565,85 @@ final class TransactionSearchTests: XCTestCase {
         XCTAssertEqual(viewModel.shownTransactions.count, 50)
         XCTAssertEqual(viewModel.countLine, "108 transactions · Total +$6,496.49")
         assertShownRowsRenderRealRowViews(view, viewModel)
+    }
+
+    /// Host the REAL list content in a ScrollView, exactly as
+    /// the page does, and return the scroll view's rendered
+    /// content height. This is the pin builds 166/167 lacked:
+    /// every view-model count and row-type assertion above
+    /// passed while the device rendered a thin bar with zero
+    /// rows. Only a laid-out height catches a container that
+    /// collapses (EmptyView rows, a zero-height stack, a
+    /// branch that builds nothing).
+    @MainActor
+    private func hostedListContentHeight(_ view: TransactionsView) -> CGFloat {
+        let host = UIHostingController(rootView: ScrollView { view.listContent.padding() })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        func findScrollView(_ candidate: UIView) -> UIScrollView? {
+            if let scrollView = candidate as? UIScrollView { return scrollView }
+            for subview in candidate.subviews {
+                if let found = findScrollView(subview) { return found }
+            }
+            return nil
+        }
+        let height = findScrollView(host.view)?.contentSize.height ?? 0
+        window.isHidden = true
+        window.rootViewController = nil
+        return height
+    }
+
+    @MainActor
+    func testHostedListRendersFullRowHeight() async throws {
+        // Build 167 owner screenshot (Dec 16, 2026): "108
+        // transactions · Total +$6,240.28", 6-things-review
+        // banner, Load More — and zero rows, the list a thin
+        // bar. The row-builder fix (8946f6d) was in the build
+        // and the row-type pin above passed; the container
+        // still collapsed on device. Pin the rendered height:
+        // 25 capped rows at ~68pt each (40pt icon/text column
+        // + 28pt vertical padding) plus dividers is ~1,700pt
+        // of scroll content — never a thin bar (~24pt of
+        // dividers, the build 166/167 shape).
+        let rows = try (0..<108).map { _ in
+            try txn(merchant: "CHEDER", amount: -6000, kind: "income")
+        }
+        let viewModel = makeViewModel()
+        let view = makeTransactionsView(viewModel: viewModel)
+        viewModel.adoptLoadedPageForTesting(rows, hasMore: true)
+        XCTAssertEqual(viewModel.shownTransactions.count, 25)
+        XCTAssertTrue(viewModel.showsLoadMore)
+
+        // The list must stay a LAZY stack: infinite-scroll
+        // onAppear only means "near the bottom" when off-screen
+        // rows are deferred. In the eager VStack build 167
+        // shipped, every row's onAppear fired on tab entry and
+        // the last row's loadMore grew the cap 25→50→75→…
+        // (and fetched pages) without the user scrolling.
+        let listType = String(describing: type(of: view.listContent))
+        XCTAssertTrue(listType.contains("LazyVStack"),
+                      "listContent built \(listType), not a LazyVStack — infinite-scroll onAppear would fire for every row at once")
+
+        let cappedHeight = hostedListContentHeight(view)
+        XCTAssertGreaterThan(cappedHeight, 1200,
+                             "25 shown rows rendered \(cappedHeight)pt of scroll content — the build 166/167 thin bar")
+
+        // Hosting alone must not grow the cap: the last row is
+        // far below the viewport, so its infinite-scroll
+        // onAppear must not have fired. Give any (wrongly)
+        // scheduled loadMore task a beat to land first.
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(viewModel.shownTransactions.count, 25,
+                       "hosting the list grew the cap — last-row onAppear fired off-screen (eager stack)")
+
+        await viewModel.loadMore()
+        XCTAssertEqual(viewModel.shownTransactions.count, 50)
+        let grownHeight = hostedListContentHeight(view)
+        XCTAssertGreaterThan(grownHeight, cappedHeight + 1000,
+                             "50 shown rows rendered \(grownHeight)pt vs \(cappedHeight)pt at 25 — Load More rows are not rendering")
     }
 }
 
