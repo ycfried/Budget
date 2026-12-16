@@ -1181,10 +1181,25 @@ public struct TransactionsView: View {
     /// landed on a row that no longer matched what was drawn.
     /// Every row keeps the ForEach's own (transaction) identity,
     /// unique per row; the tour reads the frame anchor only.
-    @ViewBuilder
-    private func transactionRow(_ transaction: Transaction, isFirst: Bool,
-                                duplicateIds: Set<UUID>, refundedIds: Set<UUID>) -> some View {
-        let row = TransactionRowView(
+    ///
+    /// Build 166 regression (owner video, Dec 15, 2026 — header
+    /// "108 transactions", Review banner and Load More on screen,
+    /// NO rows): the Dec 15 identity fix deleted the
+    /// `if isFirst { row.id(...) } else { row }` tail but left
+    /// `let row = TransactionRowView(...)` as the body's only
+    /// statement. Under `@ViewBuilder` a body holding only a
+    /// declaration builds `EmptyView`, so every row rendered
+    /// empty while the count/total (from `allMatches`) and Load
+    /// More (from non-empty `shownTransactions`) stayed correct —
+    /// and it compiled green. This is therefore deliberately NOT
+    /// `@ViewBuilder` and NOT bound to a `let`: the row is the
+    /// single returned expression, so removing it is a compile
+    /// error, never a silently empty list. Internal (not
+    /// private) so TransactionSearchTests can pin that each
+    /// shown transaction builds a real `TransactionRowView`.
+    func transactionRow(_ transaction: Transaction, isFirst: Bool,
+                        duplicateIds: Set<UUID>, refundedIds: Set<UUID>) -> some View {
+        TransactionRowView(
             transaction: transaction,
             institutionName: transaction.cardSuffix == "0000"
                 ? nil : viewModel.institutionBySuffix[transaction.cardSuffix],

@@ -454,23 +454,115 @@ final class TransactionSearchTests: XCTestCase {
     }
     // MARK: - Owner, Dec 15, 2026: 25-row cap + infinite scroll
 
+    /// The real list view over a stub-backed view model, so a
+    /// test can build the row view for every shown transaction
+    /// exactly as `listContent`'s ForEach does.
+    @MainActor
+    private func makeTransactionsView(viewModel: TransactionsViewModel) -> TransactionsView {
+        let client = SupabaseClient(store: InMemorySessionStore(), transport: SearchStubTransport())
+        return TransactionsView(
+            viewModel: viewModel,
+            appState: AppViewModel(client: client),
+            reviewViewModel: FundsViewModel(context: FundsContext(
+                client: client, householdId: UUID(), role: .admin, userId: UUID())))
+    }
+
+    /// Build 166 regression pin: every shown transaction must
+    /// build a REAL row view. The Dec 15 first-row-identity fix
+    /// left `let row = TransactionRowView(...)` as the only
+    /// statement of an `@ViewBuilder` body, which builds
+    /// `EmptyView` — header, Review banner and Load More all
+    /// correct, zero rows on screen, compile green. A view-model
+    /// count assertion alone cannot catch that; the row type can.
+    @MainActor
+    private func assertShownRowsRenderRealRowViews(
+        _ view: TransactionsView, _ viewModel: TransactionsViewModel,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertFalse(viewModel.shownTransactions.isEmpty,
+                       "a loaded list must show rows", file: file, line: line)
+        for (index, transaction) in viewModel.shownTransactions.enumerated() {
+            let rowType = String(describing: type(of: view.transactionRow(
+                transaction, isFirst: index == 0,
+                duplicateIds: [], refundedIds: [])))
+            XCTAssertTrue(rowType.contains("TransactionRowView"),
+                          "row \(index) built \(rowType), not a TransactionRowView",
+                          file: file, line: line)
+            XCTAssertFalse(rowType.contains("EmptyView"),
+                           "row \(index) built EmptyView — the build 166 empty list",
+                           file: file, line: line)
+        }
+    }
+
     @MainActor
     func testAccumulatedPagesRenderCappedAt25() async throws {
-        // 214 accumulated rows render 25; count/total cover
-        // all in hand; Load More (or bottom-hit) reveals the
-        // next 25 from cache, no fetch.
+        // 214 accumulated rows render the FIRST 25 (no offset);
+        // count/total cover all 214 in hand; Load More — the
+        // same call the last rendered row's onAppear makes for
+        // infinite scroll — reveals the next 25 from cache, no
+        // fetch; a tab-switch return (capVisibleRows, the
+        // onAppear call) re-caps to a still-visible 25 and Load
+        // More works again from there.
         let rows = try (0..<214).map { _ in
             try txn(merchant: "WALMART", amount: 100, kind: "charge")
         }
         let viewModel = makeViewModel()
+        let view = makeTransactionsView(viewModel: viewModel)
         viewModel.adoptLoadedPageForTesting(rows, hasMore: true)
-        XCTAssertEqual(viewModel.shownTransactions.count, 25)
+        XCTAssertEqual(viewModel.allMatches.count, 214)
+        XCTAssertEqual(viewModel.shownTransactions.map(\.id),
+                       Array(rows.prefix(25)).map(\.id))
         XCTAssertEqual(viewModel.countLine, "214 transactions · Total $214.00")
         XCTAssertTrue(viewModel.showsLoadMore)
+        assertShownRowsRenderRealRowViews(view, viewModel)
+
+        await viewModel.loadMore()
+        XCTAssertEqual(viewModel.shownTransactions.map(\.id),
+                       Array(rows.prefix(50)).map(\.id))
+        XCTAssertEqual(viewModel.countLine, "214 transactions · Total $214.00")
+        XCTAssertTrue(viewModel.showsLoadMore)
+        assertShownRowsRenderRealRowViews(view, viewModel)
+
+        // Tab return: rows visible again at the cap, never empty.
+        viewModel.capVisibleRows()
+        XCTAssertEqual(viewModel.shownTransactions.map(\.id),
+                       Array(rows.prefix(25)).map(\.id))
+        XCTAssertEqual(viewModel.countLine, "214 transactions · Total $214.00")
+        XCTAssertTrue(viewModel.showsLoadMore)
+        assertShownRowsRenderRealRowViews(view, viewModel)
+
         await viewModel.loadMore()
         XCTAssertEqual(viewModel.shownTransactions.count, 50)
-        viewModel.capVisibleRows()
+        assertShownRowsRenderRealRowViews(view, viewModel)
+    }
+
+    @MainActor
+    func testOwnerVideo108HeaderStillRendersRows() async throws {
+        // Build 166 owner video (Dec 15, 2026): header "108
+        // transactions · Total +$6,496.49", "4 things need
+        // review" banner and a Load More button at the top —
+        // and NO rows. The header/banner/button read
+        // allMatches/shownTransactions, which were correct; the
+        // row builder returned EmptyView. Pin the whole state:
+        // full-set header, Load More offered, and 25 real rows
+        // rendered (50 after Load More).
+        var rows = try (0..<107).map { _ in
+            try txn(merchant: "CHEDER", amount: -6000, kind: "income")
+        }
+        rows.append(try txn(merchant: "CHEDER", amount: -7649, kind: "income"))
+        let viewModel = makeViewModel()
+        let view = makeTransactionsView(viewModel: viewModel)
+        viewModel.adoptLoadedPageForTesting(rows, hasMore: true)
+        XCTAssertEqual(viewModel.allMatches.count, 108)
+        XCTAssertEqual(viewModel.countLine, "108 transactions · Total +$6,496.49")
         XCTAssertEqual(viewModel.shownTransactions.count, 25)
+        XCTAssertTrue(viewModel.showsLoadMore)
+        assertShownRowsRenderRealRowViews(view, viewModel)
+
+        await viewModel.loadMore()
+        XCTAssertEqual(viewModel.shownTransactions.count, 50)
+        XCTAssertEqual(viewModel.countLine, "108 transactions · Total +$6,496.49")
+        assertShownRowsRenderRealRowViews(view, viewModel)
     }
 }
 
