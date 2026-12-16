@@ -245,7 +245,7 @@ public struct TransactionExportView: View {
                     // the file built. The slot stays (clear) when
                     // idle, so the bar never changes height.
                     if isGenerating {
-                        SkeletonTextBar(fraction: 0.52, height: 16)
+                        SkeletonBlock(width: 160, height: 13)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .accessibilityLabel("Preparing your file")
                     } else {
@@ -536,8 +536,12 @@ public struct TransactionExportView: View {
             // block was taller than what replaces it and the
             // section shrank on arrival. No spinner, no
             // "Loading..." text (owner loading language).
-            SkeletonTextBar(fraction: 0.74, height: 16)
-                .frame(maxWidth: .infinity, alignment: .center)
+            // Dec 15, 2026: fixed width mirroring the loaded
+            // count line, truly centred — a screen fraction
+            // left-aligned inside its container read as one
+            // long broken bar (same fix as Transactions).
+            SkeletonBlock(width: 180, height: 13)
+                .frame(maxWidth: .infinity, minHeight: 16, alignment: .center)
                 .accessibilityLabel("Loading transactions")
         } else if rowsForScope.isEmpty {
             // Build 64 (F-21): "no match" is a normal state, not

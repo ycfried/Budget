@@ -171,4 +171,5 @@ jobs:
             -only-testing:OnBudgetTests/DeleteAccountProfileTests \
             -only-testing:OnBudgetTests/RefundLinkPickerTests \
             -only-testing:OnBudgetTests/UnlinkedRefundHomeTests \
+            -only-testing:OnBudgetTests/TransactionsHeaderSkeletonTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building
