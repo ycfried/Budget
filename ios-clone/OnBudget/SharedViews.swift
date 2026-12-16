@@ -20,6 +20,47 @@ import ObjectiveC
 #endif
 import OnBudgetKit
 
+
+// MARK: - Search field
+
+/// Shared search field (owner, Dec 16, 2026 — Review link
+/// search was an ugly black roundedBorder rectangle):
+/// magnifier, rounded surface fill, clear X, placeholder —
+/// the Transactions search look everywhere.
+public struct SharedSearchField: View {
+    let placeholder: String
+    @Binding var text: String
+    public init(_ placeholder: String, text: Binding<String>) {
+        self.placeholder = placeholder
+        self._text = text
+    }
+    public var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(DesignTokens.muted)
+            TextField(placeholder, text: $text)
+                .font(.system(size: 17))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(hex: "#9ca3af"))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 48)
+        .background(Color(.systemGray6))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
 // MARK: - Buttons
 
 /// Primary: #2f6bff fill, white text. Build 64 (P-3): full-width

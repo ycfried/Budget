@@ -1552,9 +1552,7 @@ private struct RefundLinkGroupCard: View {
             Text("Link to a Purchase")
                 .font(.system(size: 14, weight: .semibold))
             FundsMuted("Same place first, closest amount first. Search to link any purchase in your history.")
-            TextField("Search purchases", text: $pickerSearch)
-                .textFieldStyle(.roundedBorder)
-                .autocorrectionDisabled()
+            SharedSearchField("Search purchases", text: $pickerSearch)
             // Dec 6, 2026 — the picker had no way to leave the
             // refund unlinked: the only Leave Unlinked lived in
             // the exact-candidates section, which is empty when
@@ -1573,15 +1571,20 @@ private struct RefundLinkGroupCard: View {
                         && $0.amountCents > 0 && $0.date <= group.refund.date
                         && SearchMatch.matches(query: pickerSearch, fields: [$0.merchant, $0.date, String($0.amountCents), MoneyFormat.formatCents($0.amountCents)])
                 }.sorted {
+                    // Search (owner, Dec 16, 2026): exact amount
+                    // first, then newest — closeness sorting buried
+                    // the $444.84 Amazon gift beyond the first page
+                    // when searching "Amazon" for a $148.28 refund.
                     let ra = abs(group.refund.amountCents)
-                    let da = abs($0.amountCents - ra); let db = abs($1.amountCents - ra)
-                    if da != db { return da < db }
-                    return $0.date > $1.date
+                    let ea = $0.amountCents == ra; let eb = $1.amountCents == ra
+                    if ea != eb { return ea }
+                    if $0.date != $1.date { return $0.date > $1.date }
+                    return $0.id.uuidString > $1.id.uuidString
                 }
             if filtered.isEmpty {
                 FundsMuted(pickerSearch.isEmpty ? "No same-place purchase matches. Search above, or choose where the money goes." : "No purchase matches that search.")
             }
-            let shown = Array(filtered.prefix(pickerShownCount))
+            let shown = Array(filtered.prefix(pickerSearch.isEmpty ? pickerShownCount : max(pickerShownCount, 100)))
             ForEach(shown) { purchase in
                 RefundLinkPickerRow(
                     refund: group.refund,
@@ -1594,8 +1597,8 @@ private struct RefundLinkGroupCard: View {
                 }
             }
             if filtered.count > shown.count {
-                FundsSmallTertiaryButton("Show More") {
-                    pickerShownCount += 20
+                FundsSmallTertiaryButton("Show More (\(filtered.count - shown.count) more)") {
+                    pickerShownCount += 100
                 }
             }
         }
