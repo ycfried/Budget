@@ -416,6 +416,51 @@ public final class HomeViewModel: ObservableObject {
     /// at the top, and the cards keep their last-known figures.
     @Published public var loadIssue: String?
 
+    /// True once a refresh's best-effort tail (Gmail banner,
+    /// notice banners, event funds — the three groups after the
+    /// core reveal) has landed at least once this session
+    /// (owner, Dec 16, 2026 — banners bumped the page down as
+    /// each group arrived). Until then the banner slot reserves
+    /// its last settled height as a skeleton (`BannerSlot`), so
+    /// the hero below never moves when the banners swap in;
+    /// after then the real banners show and later refreshes
+    /// update them in place. Never unset: a refresh keeps the
+    /// banners already on screen, like the cards keep their
+    /// last-known figures.
+    @Published public private(set) var bannerStateSettled = false
+
+    /// The banner stack's height at its last settle, persisted
+    /// per household (nil = never recorded, 0 = settled with no
+    /// banner). Read once at init; written through by
+    /// `recordBannerSlotHeight`. Deliberately not @Published:
+    /// recording the settled height must not re-render Home —
+    /// the reserve only matters before the next cold load.
+    public private(set) var cachedBannerSlotHeight: CGFloat?
+
+    private var bannerSlotHeightKey: String {
+        "hb-home-banner-slot-height-\(householdId.uuidString)"
+    }
+
+    /// Record the banner stack's laid-out height (measured by
+    /// the view) as the next load's reserve. Ignored until the
+    /// banner state has settled — the reserved skeleton's own
+    /// height must never overwrite the cached decision — and
+    /// written only on a real change, so dismissals and
+    /// rotation update it without UserDefaults churn per render.
+    public func recordBannerSlotHeight(_ height: CGFloat) {
+        guard bannerStateSettled,
+              let sanitized = BannerSlot.sanitized(Double(height)) else { return }
+        if let cached = cachedBannerSlotHeight, abs(cached - sanitized) <= 0.5 { return }
+        cachedBannerSlotHeight = sanitized
+        BannerSlotCache.save(key: bannerSlotHeightKey, height: sanitized)
+    }
+
+    /// The tail has landed (or the session is over): the banner
+    /// slot may swap its reserve for the real banners.
+    private func settleBannerState() {
+        if !bannerStateSettled { bannerStateSettled = true }
+    }
+
     /// The in-flight refresh, if any — so a second caller (Home
     /// appearing while the boot preload is still running) awaits
     /// the same load instead of starting a second one. Cleared
@@ -463,6 +508,11 @@ public final class HomeViewModel: ObservableObject {
         self.client = client
         self.appState = appState
         self.householdId = householdId
+        // Banner slot reserve (Dec 16, 2026): the last settled
+        // banner-stack height, so the first reveal already holds
+        // the banners' space instead of bumping when they land.
+        self.cachedBannerSlotHeight = BannerSlotCache.load(
+            key: "hb-home-banner-slot-height-\(householdId.uuidString)")
         // Stale-while-revalidate (Dec 14, 2026): last loaded
         // figures show immediately on reopen; the boot preload
         // refreshes behind them. No cache = first-ever load =
@@ -1213,7 +1263,7 @@ public final class HomeViewModel: ObservableObject {
         do {
             weekResult = try await weekTask.value
         } catch let error as OnBudgetError {
-            if error == .sessionExpired { appState.showSessionExpired(); return false }
+            if error == .sessionExpired { appState.showSessionExpired(); settleBannerState(); return false }
             weekError = error
         } catch {
             weekError = .unknown("Could not load this week's numbers.")
@@ -1231,7 +1281,7 @@ public final class HomeViewModel: ObservableObject {
         do {
             allowanceValue = try await allowanceTask.value
         } catch let error as OnBudgetError {
-            if error == .sessionExpired { appState.showSessionExpired(); return false }
+            if error == .sessionExpired { appState.showSessionExpired(); settleBannerState(); return false }
             allowanceErrorValue = error
         } catch {
             allowanceErrorValue = .unknown("Could not load your allowance setting.")
@@ -1256,7 +1306,7 @@ public final class HomeViewModel: ObservableObject {
             // too (marked Excluded); only merged shells hide.
             txRows = Self.recentRows(from: rows)
         } catch let error as OnBudgetError {
-            if error == .sessionExpired { appState.showSessionExpired(); return false }
+            if error == .sessionExpired { appState.showSessionExpired(); settleBannerState(); return false }
             txError = error
         } catch {
             txError = .unknown("Could not load recent transactions.")
@@ -1305,7 +1355,7 @@ public final class HomeViewModel: ObservableObject {
                     refundCreditCents: splitCharity.refundCredit,
                     surplusCreditCents: splitCharity.surplusCredit)
             } catch let error as OnBudgetError {
-                if error == .sessionExpired { appState.showSessionExpired(); return false }
+                if error == .sessionExpired { appState.showSessionExpired(); settleBannerState(); return false }
                 charityError = error
         } catch {
             charityError = .unknown("Could not load charity.")
@@ -1321,7 +1371,7 @@ public final class HomeViewModel: ObservableObject {
                 releases: try await fundReleasesTask.value,
                 shortfallCents: try await fundShortfallTask.value)
         } catch let error as OnBudgetError {
-            if error == .sessionExpired { appState.showSessionExpired(); return false }
+            if error == .sessionExpired { appState.showSessionExpired(); settleBannerState(); return false }
             fundError = error
         } catch {
             // Build 43 (owner, Nov 17, 2026 — item 16): the fund's
@@ -1562,6 +1612,13 @@ public final class HomeViewModel: ObservableObject {
         // with a partial one. The widget reloads its timeline from this write; a bank sync
         // refreshes Home too, so a sync updates the widget as well.
         writeWidgetSnapshotIfLoaded()
+        // Banner slot (Dec 16, 2026): every tail group has
+        // landed, so the banner state is known — the slot swaps
+        // its reserved skeleton for the real banners (or
+        // collapses) in this one step, never group by group.
+        // The retry path above deliberately does not settle:
+        // the reserve holds through the retry.
+        settleBannerState()
         Self.logReady("revealed", loadStart: loadStart)
         return false
     }
@@ -4723,6 +4780,31 @@ private struct HomeCardSkeletonBody: View {
         // across the queue conditions in a single render).
         let refundBanner = viewModel.unlinkedRefundBanner
         let moneyMoveGroups = viewModel.moneyMoveGroups
+        let overCapBanner = viewModel.overCapBannerFund
+        let gmailError = viewModel.gmailErrorMessage
+        // Banner slot (owner, Dec 16, 2026 — banners arriving
+        // after the page loaded bumped the hero down): the tail
+        // banners below (refund / money-move / late / over-cap /
+        // surplus / Gmail) render as ONE slot. Until the tail
+        // settles the slot reserves its last settled height as a
+        // skeleton; then the real stack swaps into that height
+        // in one step. The load banner above stays outside the
+        // slot: it lands with the core reveal itself, so it
+        // never arrives after the page. Any queued notice means
+        // the stack is non-empty — the queue shows exactly one
+        // of refund / money-move / late / surplus, plus the
+        // independent over-cap and Gmail banners.
+        let hasTailBanner = refundBanner != nil
+            || !moneyMoveGroups.isEmpty
+            || !viewModel.lateChargeNotices.isEmpty
+            || overCapBanner != nil
+            || !viewModel.surplusNotices.isEmpty
+            || gmailError != nil
+        let bannerSlotContent = BannerSlot.content(
+            isSettled: viewModel.bannerStateSettled,
+            hasBanner: hasTailBanner,
+            cachedHeight: viewModel.cachedBannerSlotHeight,
+            standardHeight: BannerSlot.homeStandardHeight)
         return VStack(alignment: .leading, spacing: 16) {
             // Build 65: the page select lives in the shell
             // (AppShellView) now — one control for all tabs,
@@ -4771,360 +4853,370 @@ private struct HomeCardSkeletonBody: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .accessibilityIdentifier("home.loadIssueBanner")
             }
-            // Owner, Dec 15, 2026 — no silent automatic money
-            // moves: ONE banner per week for every automatic move
-            // (surplus, shortfall cover, debt payment, set-aside,
-            // fund return, late adjustment). Tap opens the popup
-            // listing each move with its amount, from/to, week,
-            // and the rule settings; X dismisses the whole week
-            // (persisted, never resurrects) and reveals the next
-            // week. Same shape as the banners below: tappable
-            // text + chevron, X, matched 28×28 frames, info blue.
-            // While a group shows, the older surplus/late banners
-            // stay hidden — the group already contains those
-            // moves; they remain only as the fallback when the
-            // unified fetch has nothing (e.g. server not landed).
-            // Owner, Dec 15, 2026 (9:51 PM) — an unlinked refund
-            // covering the week's spending gets a Home banner and
-            // popup, not silence: amount + merchant, tap to link
-            // it or choose where it goes, X snoozes a week (Later,
-            // never permanent — Review keeps the card). It queues
-            // AHEAD of the money-move banner: one notice banner at
-            // a time, the rest wait their turn, nothing duplicated.
-            if let refund = refundBanner {
-                HStack(alignment: .center, spacing: 8) {
-                    Button {
-                        unlinkedRefundPopupRefund = refund
-                        showUnlinkedRefundPopup = true
-                    } label: {
+            switch bannerSlotContent {
+            case .none:
+                EmptyView()
+            case .reserved(let reservedHeight):
+                BannerSlotSkeleton(height: reservedHeight)
+            case .banner:
+                VStack(alignment: .leading, spacing: 16) {
+                    // Owner, Dec 15, 2026 — no silent automatic money
+                    // moves: ONE banner per week for every automatic move
+                    // (surplus, shortfall cover, debt payment, set-aside,
+                    // fund return, late adjustment). Tap opens the popup
+                    // listing each move with its amount, from/to, week,
+                    // and the rule settings; X dismisses the whole week
+                    // (persisted, never resurrects) and reveals the next
+                    // week. Same shape as the banners below: tappable
+                    // text + chevron, X, matched 28×28 frames, info blue.
+                    // While a group shows, the older surplus/late banners
+                    // stay hidden — the group already contains those
+                    // moves; they remain only as the fallback when the
+                    // unified fetch has nothing (e.g. server not landed).
+                    // Owner, Dec 15, 2026 (9:51 PM) — an unlinked refund
+                    // covering the week's spending gets a Home banner and
+                    // popup, not silence: amount + merchant, tap to link
+                    // it or choose where it goes, X snoozes a week (Later,
+                    // never permanent — Review keeps the card). It queues
+                    // AHEAD of the money-move banner: one notice banner at
+                    // a time, the rest wait their turn, nothing duplicated.
+                    if let refund = refundBanner {
                         HStack(alignment: .center, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(UnlinkedRefundHome.bannerTitle(refund: refund, totalCount: viewModel.unlinkedRefunds.count))
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(DesignTokens.primary)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Text(UnlinkedRefundHome.bannerDetail)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(DesignTokens.ink)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                unlinkedRefundPopupRefund = refund
+                                showUnlinkedRefundPopup = true
+                            } label: {
+                                HStack(alignment: .center, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(UnlinkedRefundHome.bannerTitle(refund: refund, totalCount: viewModel.unlinkedRefunds.count))
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(DesignTokens.primary)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Text(UnlinkedRefundHome.bannerDetail)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(DesignTokens.ink)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.muted)
+                                        .frame(width: 28, height: 28)
+                                }
                             }
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(DesignTokens.muted)
-                                .frame(width: 28, height: 28)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(UnlinkedRefundHome.bannerTitle(refund: refund, totalCount: viewModel.unlinkedRefunds.count)). \(UnlinkedRefundHome.bannerDetail)")
-                    .accessibilityIdentifier("home.unlinkedRefundBanner")
-                    Button {
-                        viewModel.snoozeUnlinkedRefund(refund)
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(DesignTokens.muted)
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Later. Hide this notice for a week.")
-                }
-                .padding(12)
-                .background(DesignTokens.infoBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            }
-            if refundBanner == nil, let group = moneyMoveGroups.first {
-                HStack(alignment: .center, spacing: 8) {
-                    Button {
-                        moneyMovePopupGroup = group
-                        showMoneyMovePopup = true
-                    } label: {
-                        HStack(alignment: .center, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(group.bannerTitle)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(DesignTokens.primary)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Text(group.bannerDetail)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(DesignTokens.ink)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(UnlinkedRefundHome.bannerTitle(refund: refund, totalCount: viewModel.unlinkedRefunds.count)). \(UnlinkedRefundHome.bannerDetail)")
+                            .accessibilityIdentifier("home.unlinkedRefundBanner")
+                            Button {
+                                viewModel.snoozeUnlinkedRefund(refund)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.muted)
+                                    .frame(width: 28, height: 28)
                             }
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(DesignTokens.muted)
-                                .frame(width: 28, height: 28)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Later. Hide this notice for a week.")
                         }
+                        .padding(12)
+                        .background(DesignTokens.infoBackground)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(group.bannerTitle). \(group.bannerDetail). Tap to see what moved.")
-                    .accessibilityIdentifier("home.moneyMoveBanner")
-                    Button {
-                        Task { await viewModel.dismissMoneyMoveGroup(group) }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(DesignTokens.muted)
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Dismiss this notice.")
-                }
-                .padding(12)
-                .background(DesignTokens.infoBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            }
-            // Dec 6, 2026 (the McKenzie charge): when a charge
-            // arrived after its week closed and moved the past
-            // overspend and this week's allowance, Home says so
-            // out loud too — what arrived, where it landed, and
-            // how the numbers moved. Brand-blue info style, not
-            // error red: nothing failed, a charge just arrived
-            // late. Tap jumps to the charge (so it can be
-            // excluded if it is a mistake); X dismisses the
-            // notice. Only the newest undismissed notice shows;
-            // one notice per late-charge event, never one per
-            // transaction. Dec 7, 2026 (owner): the tap was not
-            // obvious, so a chevron now says the banner opens
-            // the charge; a banner never tapped or dismissed
-            // disappears on its own after 7 days.
-            if refundBanner == nil, moneyMoveGroups.isEmpty, let notice = viewModel.lateChargeNotices.first {
-                let currentAvailable: Int? = {
-                    if case .loaded(let result) = viewModel.week { return result.availableCents }
-                    return nil
-                }()
-                // Dec 9, 2026 (owner): the X sat higher than the
-                // chevron — the outer stack was top-aligned, so
-                // the X pinned to the top edge while the chevron
-                // centered on the two-line text. Center-aligned,
-                // both 28x28 controls share one vertical center.
-                HStack(alignment: .center, spacing: 8) {
-                    Button {
-                        if let charge = notice.firstCharge {
-                            appState.jumpToTransaction(charge.id)
-                        }
-                    } label: {
-                        // Dec 7, 2026 (owner): the banner reads
-                        // as plain text, so it did not look
-                        // tappable — the chevron says it opens
-                        // the late charge.
+                    if refundBanner == nil, let group = moneyMoveGroups.first {
                         HStack(alignment: .center, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(notice.bannerTitle)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(DesignTokens.primary)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Text(notice.bannerDetail(currentAvailableCents: currentAvailable))
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(DesignTokens.ink)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                moneyMovePopupGroup = group
+                                showMoneyMovePopup = true
+                            } label: {
+                                HStack(alignment: .center, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(group.bannerTitle)
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(DesignTokens.primary)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Text(group.bannerDetail)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(DesignTokens.ink)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.muted)
+                                        .frame(width: 28, height: 28)
+                                }
                             }
-                            // Dec 8, 2026 (owner): the chevron and
-                            // the X are a matched pair — same glyph
-                            // size, same 28x28 frame — so the two
-                            // controls at the banner's right end
-                            // occupy the same visual footprint.
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(DesignTokens.muted)
-                                .frame(width: 28, height: 28)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(group.bannerTitle). \(group.bannerDetail). Tap to see what moved.")
+                            .accessibilityIdentifier("home.moneyMoveBanner")
+                            Button {
+                                Task { await viewModel.dismissMoneyMoveGroup(group) }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.muted)
+                                    .frame(width: 28, height: 28)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Dismiss this notice.")
                         }
+                        .padding(12)
+                        .background(DesignTokens.infoBackground)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(notice.bannerTitle). \(notice.bannerDetail(currentAvailableCents: currentAvailable)). Tap to view the transaction.")
-                    Button {
-                        Task { await viewModel.dismissLateChargeNotice(notice) }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(DesignTokens.muted)
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Dismiss this notice.")
-                }
-                .padding(12)
-                .background(DesignTokens.infoBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            }
-            // Dec 9, 2026 (owner — the Chanuka card hid a $104.08
-            // overspend, and "there's no indication on it that
-            // I'm in the negatives"): when an event fund is over
-            // its cap, Home says so out loud at the top — the
-            // fund name and the plain negative amount in red
-            // (owner, Dec 14, 2026: no "over by" wording). The
-            // popup may stay for a week after the fund's time is
-            // up, even though its card is gone. Error-red style (unlike
-            // the late-charge banner's info blue): the fund IS in
-            // the negatives. Tap opens the fund's transactions
-            // (the same action as tapping its card); X dismisses
-            // the banner at the current overage — it returns only
-            // if the fund goes further over, or goes under and
-            // over again. Driven from the fund state, so it shows
-            // while a fund is over and can never be missed the
-            // way a one-time tagging alert could. At most one
-            // banner (the first over fund in card order);
-            // dismissing it reveals the next over fund, if any.
-            // The outer stack is centre-aligned, so the X and the
-            // chevron sit on the same line (the late-charge
-            // banner's top-aligned X is a separate Dec 9 fix).
-            if let over = viewModel.overCapBannerFund {
-                HStack(alignment: .center, spacing: 8) {
-                    Button {
-                        // An ended fund's card is gone from Home;
-                        // its banner lands on Funds with Previous
-                        // Funds expanded and the fund open. An
-                        // active fund keeps the transactions tap.
-                        if over.fund.isPrevious(asOf: TransactionFormatting.nyTodayString()) {
-                            appState.openPreviousFund(id: over.fund.id)
-                        } else {
-                            appState.showFundTransactions(.eventFund(id: over.fund.id, name: over.fund.name))
-                        }
-                    } label: {
+                    // Dec 6, 2026 (the McKenzie charge): when a charge
+                    // arrived after its week closed and moved the past
+                    // overspend and this week's allowance, Home says so
+                    // out loud too — what arrived, where it landed, and
+                    // how the numbers moved. Brand-blue info style, not
+                    // error red: nothing failed, a charge just arrived
+                    // late. Tap jumps to the charge (so it can be
+                    // excluded if it is a mistake); X dismisses the
+                    // notice. Only the newest undismissed notice shows;
+                    // one notice per late-charge event, never one per
+                    // transaction. Dec 7, 2026 (owner): the tap was not
+                    // obvious, so a chevron now says the banner opens
+                    // the charge; a banner never tapped or dismissed
+                    // disappears on its own after 7 days.
+                    if refundBanner == nil, moneyMoveGroups.isEmpty, let notice = viewModel.lateChargeNotices.first {
+                        let currentAvailable: Int? = {
+                            if case .loaded(let result) = viewModel.week { return result.availableCents }
+                            return nil
+                        }()
+                        // Dec 9, 2026 (owner): the X sat higher than the
+                        // chevron — the outer stack was top-aligned, so
+                        // the X pinned to the top edge while the chevron
+                        // centered on the two-line text. Center-aligned,
+                        // both 28x28 controls share one vertical center.
                         HStack(alignment: .center, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(over.fund.overCapBannerTitle(spent: over.spent))
+                            Button {
+                                if let charge = notice.firstCharge {
+                                    appState.jumpToTransaction(charge.id)
+                                }
+                            } label: {
+                                // Dec 7, 2026 (owner): the banner reads
+                                // as plain text, so it did not look
+                                // tappable — the chevron says it opens
+                                // the late charge.
+                                HStack(alignment: .center, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(notice.bannerTitle)
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(DesignTokens.primary)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Text(notice.bannerDetail(currentAvailableCents: currentAvailable))
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(DesignTokens.ink)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    // Dec 8, 2026 (owner): the chevron and
+                                    // the X are a matched pair — same glyph
+                                    // size, same 28x28 frame — so the two
+                                    // controls at the banner's right end
+                                    // occupy the same visual footprint.
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.muted)
+                                        .frame(width: 28, height: 28)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(notice.bannerTitle). \(notice.bannerDetail(currentAvailableCents: currentAvailable)). Tap to view the transaction.")
+                            Button {
+                                Task { await viewModel.dismissLateChargeNotice(notice) }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.muted)
+                                    .frame(width: 28, height: 28)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Dismiss this notice.")
+                        }
+                        .padding(12)
+                        .background(DesignTokens.infoBackground)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    // Dec 9, 2026 (owner — the Chanuka card hid a $104.08
+                    // overspend, and "there's no indication on it that
+                    // I'm in the negatives"): when an event fund is over
+                    // its cap, Home says so out loud at the top — the
+                    // fund name and the plain negative amount in red
+                    // (owner, Dec 14, 2026: no "over by" wording). The
+                    // popup may stay for a week after the fund's time is
+                    // up, even though its card is gone. Error-red style (unlike
+                    // the late-charge banner's info blue): the fund IS in
+                    // the negatives. Tap opens the fund's transactions
+                    // (the same action as tapping its card); X dismisses
+                    // the banner at the current overage — it returns only
+                    // if the fund goes further over, or goes under and
+                    // over again. Driven from the fund state, so it shows
+                    // while a fund is over and can never be missed the
+                    // way a one-time tagging alert could. At most one
+                    // banner (the first over fund in card order);
+                    // dismissing it reveals the next over fund, if any.
+                    // The outer stack is centre-aligned, so the X and the
+                    // chevron sit on the same line (the late-charge
+                    // banner's top-aligned X is a separate Dec 9 fix).
+                    if let over = overCapBanner {
+                        HStack(alignment: .center, spacing: 8) {
+                            Button {
+                                // An ended fund's card is gone from Home;
+                                // its banner lands on Funds with Previous
+                                // Funds expanded and the fund open. An
+                                // active fund keeps the transactions tap.
+                                if over.fund.isPrevious(asOf: TransactionFormatting.nyTodayString()) {
+                                    appState.openPreviousFund(id: over.fund.id)
+                                } else {
+                                    appState.showFundTransactions(.eventFund(id: over.fund.id, name: over.fund.name))
+                                }
+                            } label: {
+                                HStack(alignment: .center, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(over.fund.overCapBannerTitle(spent: over.spent))
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(DesignTokens.errorText)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Text(over.fund.overCapBannerDetail(spent: over.spent))
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(DesignTokens.ink)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.muted)
+                                        .frame(width: 28, height: 28)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(over.fund.overCapBannerTitle(spent: over.spent)). \(over.fund.overCapBannerDetail(spent: over.spent)). Tap to view the fund.")
+                            Button {
+                                viewModel.dismissOverCapBanner(fund: over.fund, overspend: over.overspend)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.muted)
+                                    .frame(width: 28, height: 28)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Dismiss this notice.")
+                        }
+                        .padding(12)
+                        .background(DesignTokens.errorBackground)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(DesignTokens.errorBorder, lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    // Dec 9, 2026 (owner — surplus destination): when a
+                    // week-close surplus releases, Home says where it went
+                    // — the amount and the destination, never silently.
+                    // Only the newest undismissed notice shows; dismissing
+                    // it reveals the next. Same shape as the late-charge
+                    // banner above: tappable text + chevron, X, matched
+                    // 28×28 frames, brand-blue info style. Tap opens the
+                    // destination fund — the Funds tab on that fund, or the
+                    // event fund's transactions, like tapping that fund's
+                    // card. There is no over-cap banner in this base (it
+                    // lands with build 160); when it does, it sits between
+                    // the late-charge banner and this one.
+                    if refundBanner == nil, moneyMoveGroups.isEmpty, let notice = viewModel.surplusNotices.first {
+                        HStack(alignment: .top, spacing: 8) {
+                            Button {
+                                switch notice.destination {
+                                case .debt:
+                                    appState.openFund(.debt)
+                                case .extraSpending:
+                                    appState.openFund(.fund)
+                                case .tzedaka:
+                                    appState.openFund(.charity)
+                                case .eventFund:
+                                    if let fundId = notice.destinationFundId {
+                                        appState.showFundTransactions(.eventFund(id: fundId, name: notice.destinationName))
+                                    } else {
+                                        appState.openFund(.fund)
+                                    }
+                                }
+                            } label: {
+                                HStack(alignment: .center, spacing: 8) {
+                                    Text(notice.bannerText)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.primary)
+                                        .multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.muted)
+                                        .frame(width: 28, height: 28)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(notice.bannerText) Tap to view the fund.")
+                            Button {
+                                Task { await viewModel.dismissSurplusNotice(notice) }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.muted)
+                                    .frame(width: 28, height: 28)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Dismiss this notice.")
+                        }
+                        .padding(12)
+                        .background(DesignTokens.infoBackground)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    if let gmailError {
+                        Button {
+                            appState.showSettings = true
+                        } label: {
+                            HStack(alignment: .top, spacing: 8) {
+                                Text(gmailError)
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(DesignTokens.errorText)
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                Text(over.fund.overCapBannerDetail(spent: over.spent))
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(DesignTokens.ink)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text("Settings")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.primary)
                             }
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(DesignTokens.muted)
-                                .frame(width: 28, height: 28)
+                            .padding(12)
+                            .background(DesignTokens.errorBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(DesignTokens.errorBorder, lineWidth: 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(gmailError) Open Settings to reconnect.")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(over.fund.overCapBannerTitle(spent: over.spent)). \(over.fund.overCapBannerDetail(spent: over.spent)). Tap to view the fund.")
-                    Button {
-                        viewModel.dismissOverCapBanner(fund: over.fund, overspend: over.overspend)
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(DesignTokens.muted)
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Dismiss this notice.")
                 }
-                .padding(12)
-                .background(DesignTokens.errorBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(DesignTokens.errorBorder, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            }
-            // Dec 9, 2026 (owner — surplus destination): when a
-            // week-close surplus releases, Home says where it went
-            // — the amount and the destination, never silently.
-            // Only the newest undismissed notice shows; dismissing
-            // it reveals the next. Same shape as the late-charge
-            // banner above: tappable text + chevron, X, matched
-            // 28×28 frames, brand-blue info style. Tap opens the
-            // destination fund — the Funds tab on that fund, or the
-            // event fund's transactions, like tapping that fund's
-            // card. There is no over-cap banner in this base (it
-            // lands with build 160); when it does, it sits between
-            // the late-charge banner and this one.
-            if refundBanner == nil, moneyMoveGroups.isEmpty, let notice = viewModel.surplusNotices.first {
-                HStack(alignment: .top, spacing: 8) {
-                    Button {
-                        switch notice.destination {
-                        case .debt:
-                            appState.openFund(.debt)
-                        case .extraSpending:
-                            appState.openFund(.fund)
-                        case .tzedaka:
-                            appState.openFund(.charity)
-                        case .eventFund:
-                            if let fundId = notice.destinationFundId {
-                                appState.showFundTransactions(.eventFund(id: fundId, name: notice.destinationName))
-                            } else {
-                                appState.openFund(.fund)
-                            }
-                        }
-                    } label: {
-                        HStack(alignment: .center, spacing: 8) {
-                            Text(notice.bannerText)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(DesignTokens.primary)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(DesignTokens.muted)
-                                .frame(width: 28, height: 28)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(notice.bannerText) Tap to view the fund.")
-                    Button {
-                        Task { await viewModel.dismissSurplusNotice(notice) }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(DesignTokens.muted)
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Dismiss this notice.")
-                }
-                .padding(12)
-                .background(DesignTokens.infoBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            }
-            if let gmailError = viewModel.gmailErrorMessage {
-                Button {
-                    appState.showSettings = true
-                } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        Text(gmailError)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(DesignTokens.errorText)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Settings")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(DesignTokens.primary)
-                    }
-                    .padding(12)
-                    .background(DesignTokens.errorBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(DesignTokens.errorBorder, lineWidth: 1)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(gmailError) Open Settings to reconnect.")
+                .background(bannerSlotHeightProbe)
             }
             // Build 64 (F-40 follow-up): Simple is the Home —
             // the stored `homeLayout` is ignored, so nobody is
@@ -5147,6 +5239,17 @@ private struct HomeCardSkeletonBody: View {
             // closed weeks are one tap away from Home.
             pastWeeksButton
             recentHeader
+        }
+        // Banner slot (Dec 16, 2026): the settle swap animates
+        // only when the slot decision changes — a same-height
+        // skeleton→banner swap does not move at all, and a
+        // collapse (banner resolved since last load) or a
+        // genuinely new banner glides instead of bumping. The
+        // measured stack height is recorded once settled, as
+        // the next cold load's reserve.
+        .animation(.easeInOut(duration: 0.25), value: bannerSlotContent)
+        .onPreferenceChange(BannerSlotHeightKey.self) { height in
+            viewModel.recordBannerSlotHeight(height)
         }
     }
 
@@ -5228,6 +5331,17 @@ private struct HomeCardSkeletonBody: View {
     private var aboveHeightProbe: some View {
         GeometryReader { proxy in
             Color.clear.preference(key: HomeAboveHeightKey.self, value: proxy.size.height)
+        }
+    }
+
+    /// The banner stack's height probe (Dec 16, 2026 — see
+    /// `BannerSlot`): the settled stack reports its laid-out
+    /// height, recorded as the next cold load's reserve so the
+    /// banners swap in without moving the hero. Same pattern as
+    /// aboveHeightProbe.
+    private var bannerSlotHeightProbe: some View {
+        GeometryReader { proxy in
+            Color.clear.preference(key: BannerSlotHeightKey.self, value: proxy.size.height)
         }
     }
 

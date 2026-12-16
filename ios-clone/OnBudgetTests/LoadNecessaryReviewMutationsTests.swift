@@ -59,6 +59,19 @@ final class LoadNecessaryReviewMutationsTests: XCTestCase {
         XCTAssertEqual(viewModel.reviewCount, 0)
     }
 
+    /// Banner slot (owner, Dec 16, 2026): the Transactions
+    /// Needs Review banner settles from this flag, which lives
+    /// in the shell view model and survives the per-entry view
+    /// rebuild — false until the first successful Review load,
+    /// true from then on, so re-entry shows the banner at once
+    /// instead of inserting it above the revealed list.
+    func testReviewHasLoadedOnceAfterFirstSuccessfulLoad() async {
+        let (viewModel, _) = makeViewModel()
+        XCTAssertFalse(viewModel.reviewHasLoadedOnce)
+        await viewModel.refreshReview(force: true)
+        XCTAssertTrue(viewModel.reviewHasLoadedOnce)
+    }
+
     /// The Decided history loads on first open only; after
     /// that, plain calls are free and a forced review refresh
     /// keeps it fresh alongside pending.

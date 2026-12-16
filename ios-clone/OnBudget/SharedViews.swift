@@ -2501,6 +2501,137 @@ public enum StatCardTheme {
     }
 }
 
+/// Notice-banner slot (owner, Dec 16, 2026 — banners arrived
+/// after the page loaded and bumped everything below them down,
+/// "ugly/unprofessional"): Home's tail banners (unlinked refund,
+/// money-move, late-charge, over-cap, surplus, Gmail) and the
+/// Transactions Needs Review banner all depend on best-effort
+/// fetches that deliberately do NOT gate the page reveal (speed,
+/// Dec 15, 2026), so each one used to insert itself above
+/// already-visible content when its fetch landed.
+///
+/// The slot fixes the layout, not the timing — nothing waits:
+/// while the banner state for this load is still unknown, the
+/// slot reserves the height the banner stack had when it last
+/// settled (persisted per household, `BannerSlotCache`), drawn
+/// as a banner-shaped skeleton. When the state settles, the real
+/// banner swaps into the same height (no movement), or the slot
+/// collapses in one short animation. A household known to have
+/// no banner reserves nothing, so the common no-banner page is
+/// byte-identical to before; a genuinely new banner then
+/// animates in smoothly instead of bumping. Only a first-ever
+/// load (no cached decision) reserves the standard one-banner
+/// height, and only until that first settle records the truth.
+public enum BannerSlot {
+
+    /// What the slot draws right now.
+    public enum Content: Equatable {
+        /// No slot at all — no height, no stack spacing.
+        case none
+        /// Banner-shaped skeleton at exactly this height.
+        case reserved(height: CGFloat)
+        /// The real banner(s), at their natural height.
+        case banner
+    }
+
+    /// One Home notice banner: 12pt padding top/bottom, a 14pt
+    /// semibold title line, 4pt gap, and the 13pt detail wrapping
+    /// to two lines (24 + 17 + 4 + 32 ≈ 77). The first-load
+    /// reserve only; the settled height is measured and cached.
+    public static let homeStandardHeight: CGFloat = 78
+
+    /// The Transactions Needs Review banner: 12pt padding
+    /// top/bottom, a 15pt bold title line, 1pt gap, one 13pt
+    /// subtitle line (24 + 18 + 1 + 16 = 59). The first-load
+    /// reserve only; the settled height is measured and cached.
+    public static let transactionsStandardHeight: CGFloat = 59
+
+    /// The slot decision. `isSettled` — the banner state for
+    /// this load is known (Home's tail groups have all landed,
+    /// or Review has loaded once). `cachedHeight` — the last
+    /// settled height: nil = never recorded, 0 = settled with
+    /// no banner, > 0 = settled with a banner stack that tall.
+    public static func content(
+        isSettled: Bool,
+        hasBanner: Bool,
+        cachedHeight: CGFloat?,
+        standardHeight: CGFloat
+    ) -> Content {
+        if isSettled {
+            return hasBanner ? .banner : .none
+        }
+        guard let cachedHeight else {
+            return .reserved(height: standardHeight)
+        }
+        return cachedHeight > 0 ? .reserved(height: cachedHeight) : .none
+    }
+
+    /// A persisted height is trusted only inside a sane range:
+    /// a corrupt or stale value must never reserve a screenful
+    /// of skeleton. nil stays nil (unknown), 0 stays 0 (known
+    /// no banner) — the two must never collapse into each other.
+    public static func sanitized(_ raw: Double?) -> CGFloat? {
+        guard let raw, raw.isFinite, raw >= 0 else { return nil }
+        return CGFloat(min(raw, 480))
+    }
+}
+
+/// The last settled banner-slot height, persisted per household
+/// in UserDefaults (like Home's last-known fund count): the
+/// next cold load reserves exactly the space the banner stack
+/// took last time, so the swap to the real banner moves
+/// nothing. Absent key = unknown; stored 0 = known no banner.
+public enum BannerSlotCache {
+    public static func load(key: String) -> CGFloat? {
+        guard UserDefaults.standard.object(forKey: key) != nil else { return nil }
+        return BannerSlot.sanitized(UserDefaults.standard.double(forKey: key))
+    }
+
+    public static func save(key: String, height: CGFloat) {
+        guard let sanitized = BannerSlot.sanitized(Double(height)) else { return }
+        UserDefaults.standard.set(Double(sanitized), forKey: key)
+    }
+}
+
+/// Reports the real banner stack's laid-out height so the
+/// settled height can be cached for the next load's reserve
+/// (see `BannerSlot`). Default 0 = no banner in the slot.
+public struct BannerSlotHeightKey: PreferenceKey {
+    public static var defaultValue: CGFloat = 0
+    public static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// The reserved slot while banner state loads: a banner-shaped
+/// skeleton (info fill, title + detail bars) at EXACTLY the
+/// reserved height, so the content below sits where it will sit
+/// when the real banner swaps in. Not tappable — it is loading
+/// language, and it leaves the moment the state settles.
+public struct BannerSlotSkeleton: View {
+    public let height: CGFloat
+
+    public init(height: CGFloat) {
+        self.height = height
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SkeletonTextBar(fraction: 0.55, height: 14)
+            SkeletonTextBar(fraction: 0.85, height: 12)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
+        .background(DesignTokens.infoBackground)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(DesignTokens.primary.opacity(0.35), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .accessibilityHidden(true)
+    }
+}
+
 /// One shimmer skeleton block: a muted grey rounded rectangle with
 /// a soft white sweep travelling across it. Size it to the loaded
 /// content it stands in for (same width/height), so the card holds

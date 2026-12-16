@@ -105,11 +105,23 @@ public struct TransactionsView: View {
     @State private var showingAdd: Bool = false
     @State private var showingTrash: Bool = false
     /// Build 99 (loading audit, owner Nov 26, 2026): the Review
-    /// count is not known until `refreshReview` returns — the page
-    /// must not reveal (list, count line, banner, Load More)
-    /// until it is, or the banner pops in above the list and
-    /// pushes it down after first paint.
+    /// count is not known until `refreshReview` returns. Dec 15,
+    /// 2026 the list stopped waiting on it (Review never gates
+    /// the reveal), which brought the pop-in back: the banner
+    /// inserted itself above the revealed list. Dec 16, 2026
+    /// (owner): the banner is a reserved slot instead
+    /// (`BannerSlot`) — this flag now only marks that THIS
+    /// entry's refresh attempt has finished, one of the two
+    /// ways the slot settles (the other is
+    /// `reviewViewModel.reviewHasLoadedOnce`, which survives
+    /// the per-entry view rebuild this flag does not).
     @State private var reviewReady = false
+    /// The Needs Review banner's height at its last settle,
+    /// persisted per household (Dec 16, 2026 — see `BannerSlot`):
+    /// nil = never recorded, 0 = settled with no banner. Read
+    /// once per view creation; the reserve holds the list still
+    /// while the first Review load of the session runs.
+    @State private var cachedReviewBannerSlotHeight: CGFloat?
     /// Build 99 (loading audit): snapshot of the ⋯ menu's
     /// data-dependent rows, taken when the menu opens — see
     /// `captureMenuSnapshot`. While the menu is open its rows
@@ -141,6 +153,8 @@ public struct TransactionsView: View {
         self.viewModel = viewModel
         self.appState = appState
         self.reviewViewModel = reviewViewModel
+        self._cachedReviewBannerSlotHeight = State(initialValue: BannerSlotCache.load(
+            key: "hb-transactions-review-banner-slot-height-\(viewModel.householdId.uuidString)"))
         self.onShowPastWeeks = onShowPastWeeks
         self.onShowActivity = onShowActivity
         self.onShowReview = onShowReview
@@ -291,6 +305,17 @@ public struct TransactionsView: View {
                 listContent
                 loadMoreButton
             }
+            // Banner slot (Dec 16, 2026): the settle swap
+            // animates only when the slot decision changes — a
+            // same-height skeleton→banner swap does not move
+            // the list at all, and a collapse or a genuinely
+            // new banner glides instead of bumping. The
+            // measured banner height is recorded once settled,
+            // as the next cold entry's reserve.
+            .animation(.easeInOut(duration: 0.25), value: reviewBannerSlotContent)
+            .onPreferenceChange(BannerSlotHeightKey.self) { height in
+                recordReviewBannerSlotHeight(height)
+            }
             .padding()
             // Owner, Nov 27, 2026 (item 1 — the bottom transaction
             // was sliced by the page-select bar): bottom content
@@ -359,9 +384,12 @@ public struct TransactionsView: View {
         // behind the list: a cold entry reveals rows as fast
         // as the one essential fetch allows, and the banner /
         // menu fill in right after (the Dec 15 rule — Review
-        // never gates the reveal; `reviewReady` still gates
-        // only the banner itself, so it never shows a stale
-        // count). The usual entry is warm — the shell preloaded
+        // never gates the reveal). The banner fills in inside
+        // its reserved slot (Dec 16, 2026 — `BannerSlot`), so
+        // filling in no longer bumps the list; `reviewReady`
+        // marks this entry's attempt finished, settling the
+        // slot even when the refresh failed. The usual entry
+        // is warm — the shell preloaded
         // the page (and, given a Home dwell, Review + Trash)
         // during Home idle — so nothing here waits at all: the
         // Review refresh hits its 60s guard and the banner is
@@ -976,13 +1004,48 @@ public struct TransactionsView: View {
     /// destination as the "···" menu's Review entry, with the
     /// same admin gate, so it never leads nowhere for a member.
     /// Title Case, short and plain.
-    /// Build 99 (loading audit): gated on `reviewReady` — the
-    /// count is not known until the review fetch returns, and a
-    /// banner popping in above the list after first paint pushes
-    /// the whole list down.
+    /// Banner slot (owner, Dec 16, 2026 — the banner arrived
+    /// after the list and bumped it down): while the Review
+    /// state is unknown the slot reserves the banner's last
+    /// settled height as a skeleton, so the list below never
+    /// moves; once settled the real banner swaps into that
+    /// height, or the slot collapses smoothly. Settled means
+    /// Review has loaded once this session (the queues survive
+    /// tab switches in the shell view model, so re-entry shows
+    /// the banner at once) or this entry's refresh attempt has
+    /// finished. Members never reserve: the banner is
+    /// admin-only, so for them there is no slot at all.
+    private var reviewBannerSlotContent: BannerSlot.Content {
+        guard viewModel.isAdmin else { return .none }
+        return BannerSlot.content(
+            isSettled: reviewViewModel.reviewHasLoadedOnce || reviewReady,
+            hasBanner: reviewViewModel.reviewCount > 0,
+            cachedHeight: cachedReviewBannerSlotHeight,
+            standardHeight: BannerSlot.transactionsStandardHeight)
+    }
+
+    /// Record the banner's laid-out height as the next cold
+    /// entry's reserve. Ignored until settled — the reserved
+    /// skeleton's own height must never overwrite the cached
+    /// decision — and written only on a real change.
+    private func recordReviewBannerSlotHeight(_ height: CGFloat) {
+        guard reviewViewModel.reviewHasLoadedOnce || reviewReady,
+              let sanitized = BannerSlot.sanitized(Double(height)) else { return }
+        if let cached = cachedReviewBannerSlotHeight, abs(cached - sanitized) <= 0.5 { return }
+        cachedReviewBannerSlotHeight = sanitized
+        BannerSlotCache.save(
+            key: "hb-transactions-review-banner-slot-height-\(viewModel.householdId.uuidString)",
+            height: sanitized)
+    }
+
     @ViewBuilder
     private var needsReviewBanner: some View {
-        if reviewReady, viewModel.isAdmin, reviewViewModel.reviewCount > 0 {
+        switch reviewBannerSlotContent {
+        case .none:
+            EmptyView()
+        case .reserved(let reservedHeight):
+            BannerSlotSkeleton(height: reservedHeight)
+        case .banner:
             Button {
                 onShowReview?()
             } label: {
@@ -1026,6 +1089,15 @@ public struct TransactionsView: View {
             // nothing to review (see isSkippable).
             .tourAnchor(.needsReviewBanner, tour: appState.tour)
             .id(TourAnchor.needsReviewBanner)
+            // Measured for the next cold entry's reserve (see
+            // `BannerSlot`): the settled banner reports its
+            // laid-out height; no banner reports the key's 0.
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: BannerSlotHeightKey.self, value: proxy.size.height)
+                }
+            )
         }
     }
 
@@ -1081,10 +1153,10 @@ public struct TransactionsView: View {
     /// Shimmer skeletons shaped like the loaded list — one white
     /// card with skeleton rows and dividers, no spinner (owner
     /// loading language, Nov 12, 2026). Shown for `.idle` /
-    /// `.loading` AND for `.loaded` while the Review count is
-    /// still unknown (`reviewReady` — build 99, loading audit):
-    /// the page reveals only once, with banner, count, and list
-    /// all settled, so nothing below first paint ever moves.
+    /// `.loading` only: the list reveals as soon as rows land
+    /// (Dec 15, 2026), and the Review banner holds its own
+    /// reserved slot above it (Dec 16, 2026 — `BannerSlot`), so
+    /// nothing below first paint ever moves.
     private var loadingSkeleton: some View {
         VStack(spacing: 0) {
             ForEach(0..<loadingSkeletonCount, id: \.self) { index in
