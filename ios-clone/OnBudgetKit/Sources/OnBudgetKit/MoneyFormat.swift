@@ -44,12 +44,12 @@ public enum MoneyFormat {
     private static let nyDateTimeFormatter = makeFormatter(
         "MMM d, h:mm a", locale: "en_US",
         timeZone: TimeZone(identifier: "America/New_York"))
-    private static let isoFractionalFormatter: ISO8601DateFormatter = {
+    private nonisolated(unsafe) static let isoFractionalFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
-    private static let isoFormatter = ISO8601DateFormatter()
+    private nonisolated(unsafe) static let isoFormatter = ISO8601DateFormatter()
 
     /// Plain `$1,234.56`; negative renders as `-$X` (engine.mjs:350).
     /// A confirmed zero is `$0.00`, never a dash.

@@ -375,7 +375,7 @@ public struct PostgrestClient: Sendable {
     /// page cancels the rest and throws.
     private func fetchPageBodiesConcurrently(
         offsets: [Int],
-        pageQuery: @Sendable (Int) -> PostgrestQuery
+        pageQuery: @escaping @Sendable (Int) -> PostgrestQuery
     ) async throws -> [Data] {
         let maxConcurrentPages = 4
         var bodies: [Int: Data] = [:]
