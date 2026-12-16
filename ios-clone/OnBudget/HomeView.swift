@@ -77,6 +77,12 @@ public enum HomeSectionState<Value> {
     }
 }
 
+/// Speed (Dec 15, 2026): lets the refresh reveal skip
+/// re-assigning a section whose figures did not change —
+/// @Published fires (and Home re-renders whole) even for an
+/// identical value.
+extension HomeSectionState: Equatable where Value: Equatable {}
+
 /// Home load resilience (owner, Dec 14, 2026 — one slow load
 /// painted three red boxes on Home): the pure decisions behind
 /// the single banner, the one automatic retry, and keeping
@@ -124,7 +130,7 @@ public enum HomeLoadResilience {
 /// (stale-while-revalidate). Only a first-ever load with no
 /// cache shows skeletons. A failed refresh keeps these on
 /// screen under the one banner instead of blanking the cards.
-private struct HomeCache: Codable {
+private struct HomeCache: Codable, Equatable {
     var week: WeekResult?
     var charity: CharitySummary?
     var fund: FundSummary?
@@ -263,8 +269,20 @@ public final class HomeViewModel: ObservableObject {
 
     /// The week's groups, newest week first. The banner shows
     /// the first; dismissing it reveals the next week.
+    /// Memoized (speed, Dec 15, 2026): the banner stack read
+    /// this three times per Home render, re-grouping and
+    /// re-sorting the notices each time. The cache keys on
+    /// the notices themselves, so a dismissal or a fresh
+    /// fetch regroups exactly once.
+    private var moneyMoveGroupsCache: (notices: [MoneyMoveNotice], groups: [MoneyMoveGroup])?
+
     public var moneyMoveGroups: [MoneyMoveGroup] {
-        MoneyMoveGroup.groups(from: moneyMoveNotices)
+        if let cache = moneyMoveGroupsCache, cache.notices == moneyMoveNotices {
+            return cache.groups
+        }
+        let groups = MoneyMoveGroup.groups(from: moneyMoveNotices)
+        moneyMoveGroupsCache = (moneyMoveNotices, groups)
+        return groups
     }
     /// Unlinked, undecided refunds (owner, Dec 15, 2026): the
     /// Home banner + popup queue. Best-effort like the notices
@@ -286,8 +304,16 @@ public final class HomeViewModel: ObservableObject {
         "hb-home-unlinked-refund-snoozed-\(householdId.uuidString)"
     }
 
+    /// In-memory copy, parsed from UserDefaults once and
+    /// written through on snooze (speed, Dec 15, 2026): the
+    /// banner stack read `unlinkedRefundBanner` four times
+    /// per render, and each read re-read and re-parsed this
+    /// UserDefaults string.
+    private var refundSnoozedUntilCache: [UUID: Date]?
+
     public var refundSnoozedUntil: [UUID: Date] {
         get {
+            if let cached = refundSnoozedUntilCache { return cached }
             let raw = UserDefaults.standard.string(forKey: refundSnoozeKey) ?? ""
             var map: [UUID: Date] = [:]
             for pair in raw.split(separator: ",") {
@@ -297,9 +323,11 @@ public final class HomeViewModel: ObservableObject {
                     map[id] = Date(timeIntervalSince1970: epoch)
                 }
             }
+            refundSnoozedUntilCache = map
             return map
         }
         set {
+            refundSnoozedUntilCache = newValue
             let raw = newValue.map { "\($0.key.uuidString):\(Int($0.value.timeIntervalSince1970))" }
                 .sorted().joined(separator: ",")
             UserDefaults.standard.set(raw, forKey: refundSnoozeKey)
@@ -440,6 +468,7 @@ public final class HomeViewModel: ObservableObject {
         // refreshes behind them. No cache = first-ever load =
         // skeletons, as before.
         if let cache = Self.readCache(householdId: householdId) {
+            persistedCache = cache
             if let week = cache.week { self.week = .loaded(week) }
             if let charity = cache.charity { self.charity = .loaded(charity) }
             if let fund = cache.fund { self.fund = .loaded(fund) }
@@ -459,11 +488,21 @@ public final class HomeViewModel: ObservableObject {
         return try? JSONDecoder().decode(HomeCache.self, from: data)
     }
 
+    /// The cache as last persisted, held in memory (speed,
+    /// Dec 15, 2026): `writeCache` used to re-read and
+    /// JSON-decode the whole cache from UserDefaults on every
+    /// refresh (twice on the retry path), then re-encode and
+    /// rewrite it even when nothing had changed — main-actor
+    /// work in the middle of the reveal.
+    private var persistedCache: HomeCache?
+
     /// Persist the figures now on screen, merging with the
     /// previous cache so a section that failed this load keeps
-    /// its older cached value instead of being erased.
+    /// its older cached value instead of being erased. Merges
+    /// into the in-memory copy and writes only on a real
+    /// change.
     private func writeCache() {
-        var cache = Self.readCache(householdId: householdId) ?? HomeCache()
+        var cache = persistedCache ?? HomeCache()
         if case .loaded(let value) = week { cache.week = value }
         if case .loaded(let value) = charity { cache.charity = value }
         if case .loaded(let value) = fund { cache.fund = value }
@@ -471,6 +510,8 @@ public final class HomeViewModel: ObservableObject {
         if allowanceSet != nil { cache.allowanceSet = allowanceSet }
         if allowanceCents != nil { cache.allowanceCents = allowanceCents }
         if purchasesThisWeek != nil { cache.purchasesThisWeek = purchasesThisWeek }
+        guard cache != persistedCache else { return }
+        persistedCache = cache
         if let data = try? JSONEncoder().encode(cache) {
             UserDefaults.standard.set(data, forKey: Self.cacheKey(householdId: householdId))
         }
@@ -492,11 +533,23 @@ public final class HomeViewModel: ObservableObject {
         "hb-home-spending-fund-count-\(householdId.uuidString)"
     }
 
+    /// In-memory copy (speed, Dec 15, 2026): read per render
+    /// by the loading skeleton; the refresh tail writes it
+    /// through `recordActiveEventFundCount`.
+    private var lastKnownActiveEventFundCountCache: Int?
+
     public var lastKnownActiveEventFundCount: Int {
-        if UserDefaults.standard.object(forKey: activeEventFundCountKey) == nil {
-            return 1
-        }
-        return UserDefaults.standard.integer(forKey: activeEventFundCountKey)
+        if let cached = lastKnownActiveEventFundCountCache { return cached }
+        let value = UserDefaults.standard.object(forKey: activeEventFundCountKey) == nil
+            ? 1
+            : UserDefaults.standard.integer(forKey: activeEventFundCountKey)
+        lastKnownActiveEventFundCountCache = value
+        return value
+    }
+
+    private func recordActiveEventFundCount(_ count: Int) {
+        lastKnownActiveEventFundCountCache = count
+        UserDefaults.standard.set(count, forKey: activeEventFundCountKey)
     }
 
     /// The over-cap banner dismissal, per household — the
@@ -516,8 +569,15 @@ public final class HomeViewModel: ObservableObject {
         "hb-home-over-cap-banner-dismissed-\(householdId.uuidString)"
     }
 
+    /// In-memory copy, parsed once and written through
+    /// (speed, Dec 15, 2026): `overCapBannerFund` read this
+    /// per render, re-parsing the UserDefaults string each
+    /// time.
+    private var overCapBannerDismissedCache: [UUID: Int]?
+
     private var overCapBannerDismissed: [UUID: Int] {
         get {
+            if let cached = overCapBannerDismissedCache { return cached }
             let raw = UserDefaults.standard.string(forKey: overCapBannerDismissedKey) ?? ""
             var out: [UUID: Int] = [:]
             for pair in raw.split(separator: ";") {
@@ -525,9 +585,11 @@ public final class HomeViewModel: ObservableObject {
                 guard parts.count == 2, let id = UUID(uuidString: String(parts[0])), let cents = Int(parts[1]) else { continue }
                 out[id] = cents
             }
+            overCapBannerDismissedCache = out
             return out
         }
         set {
+            overCapBannerDismissedCache = newValue
             let raw = newValue.map { "\($0.key.uuidString):\($0.value)" }.sorted().joined(separator: ";")
             UserDefaults.standard.set(raw, forKey: overCapBannerDismissedKey)
         }
@@ -1288,28 +1350,40 @@ public final class HomeViewModel: ObservableObject {
         if !revealFailures, coreErrors.contains(where: HomeLoadResilience.isRetryable) {
             // Still apply the sections that DID load, so the
             // retry only has to heal the rest.
-            if let weekResult { week = .loaded(weekResult) }
+            if let weekResult, week != .loaded(weekResult) { week = .loaded(weekResult) }
             if let allowanceValue {
-                allowanceSet = allowanceValue.allowanceExplicitlySet
-                allowanceCents = allowanceValue.baseAllowanceCents
-                allowanceError = nil
+                if allowanceSet != allowanceValue.allowanceExplicitlySet {
+                    allowanceSet = allowanceValue.allowanceExplicitlySet
+                }
+                if allowanceCents != allowanceValue.baseAllowanceCents {
+                    allowanceCents = allowanceValue.baseAllowanceCents
+                }
+                if allowanceError != nil { allowanceError = nil }
             }
-            if txError == nil { recent = .loaded(txRows) }
-            if let charitySummary { charity = .loaded(charitySummary) }
-            if let fundSummary { fund = .loaded(fundSummary) }
+            if txError == nil, recent != .loaded(txRows) { recent = .loaded(txRows) }
+            if let charitySummary, charity != .loaded(charitySummary) { charity = .loaded(charitySummary) }
+            if let fundSummary, fund != .loaded(fundSummary) { fund = .loaded(fundSummary) }
             writeCache()
             return true
         }
+        // Equality-guarded (speed, Dec 15, 2026): a refresh
+        // that changed nothing assigns nothing, so Home does
+        // not re-render whole for identical figures. The
+        // values on screen are the same either way.
         if let weekResult {
-            week = .loaded(weekResult)
-        } else if let weekError, !week.isLoaded {
+            if week != .loaded(weekResult) { week = .loaded(weekResult) }
+        } else if let weekError, !week.isLoaded, week != .failed(weekError) {
             week = .failed(weekError)
         }
         if let allowanceValue {
-            allowanceSet = allowanceValue.allowanceExplicitlySet
-            allowanceCents = allowanceValue.baseAllowanceCents
-            allowanceError = nil
-        } else {
+            if allowanceSet != allowanceValue.allowanceExplicitlySet {
+                allowanceSet = allowanceValue.allowanceExplicitlySet
+            }
+            if allowanceCents != allowanceValue.baseAllowanceCents {
+                allowanceCents = allowanceValue.baseAllowanceCents
+            }
+            if allowanceError != nil { allowanceError = nil }
+        } else if allowanceError != allowanceErrorValue {
             // Keep the last-known allowance; the banner carries
             // the failure now, not a red box inside the card.
             allowanceError = allowanceErrorValue
@@ -1317,7 +1391,7 @@ public final class HomeViewModel: ObservableObject {
         if txError == nil {
             // The whole fetched page — the view takes the
             // fitted prefix (see fittedRowCount).
-            recent = .loaded(txRows)
+            if recent != .loaded(txRows) { recent = .loaded(txRows) }
             if let weekStart {
                 // Purchases/empty-week math still excludes Trash
                 // rows — they only became VISIBLE above, they
@@ -1329,95 +1403,125 @@ public final class HomeViewModel: ObservableObject {
                 // figure comes from compute-week, which excludes
                 // kind='transfer' the same way (engine.mjs
                 // isExcludedFromMath), so the two numbers agree.
-                purchasesThisWeek = weekRows.filter(\.countsAsPurchase).count
-                hasWeekTransactions = !weekRows.isEmpty
-            } else {
+                let purchases = weekRows.filter(\.countsAsPurchase).count
+                if purchasesThisWeek != purchases { purchasesThisWeek = purchases }
+                if hasWeekTransactions != !weekRows.isEmpty {
+                    hasWeekTransactions = !weekRows.isEmpty
+                }
+            } else if purchasesThisWeek != nil {
                 purchasesThisWeek = nil
             }
         } else if let txError, !recent.isLoaded {
-            recent = .failed(txError)
-            purchasesThisWeek = nil
+            if recent != .failed(txError) { recent = .failed(txError) }
+            if purchasesThisWeek != nil { purchasesThisWeek = nil }
         }
         if let charitySummary {
-            charity = .loaded(charitySummary)
-        } else if let charityError, !charity.isLoaded {
+            if charity != .loaded(charitySummary) { charity = .loaded(charitySummary) }
+        } else if let charityError, !charity.isLoaded, charity != .failed(charityError) {
             charity = .failed(charityError)
         }
         if let fundSummary {
-            fund = .loaded(fundSummary)
-        } else if let fundError, !fund.isLoaded {
+            if fund != .loaded(fundSummary) { fund = .loaded(fundSummary) }
+        } else if let fundError, !fund.isLoaded, fund != .failed(fundError) {
             fund = .failed(fundError)
         }
         // The ONE banner (Dec 14, 2026): any core failure after
         // the retry is a single slim line at the top — never a
         // red box per card. Cleared by a clean load.
         let showingLastKnown = week.isLoaded || charity.isLoaded || fund.isLoaded || recent.isLoaded
-        loadIssue = HomeLoadResilience.bannerMessage(errors: coreErrors, showingLastKnown: showingLastKnown)
+        let newLoadIssue = HomeLoadResilience.bannerMessage(errors: coreErrors, showingLastKnown: showingLastKnown)
+        if loadIssue != newLoadIssue { loadIssue = newLoadIssue }
         hasCompletedLoad = true
         writeCache()
-        // Pending top-ups (build 43): best-effort — a failed fetch
-        // leaves 0 and never fails the fund card (the ledger-based
-        // figures above are unaffected).
-        do {
-            pendingTopupsCents = try await fundTopupsTask.value
-        } catch {
-            pendingTopupsCents = 0
-        }
+        // Tail (speed, Dec 15, 2026 — render storm): the
+        // best-effort sections used to assign one by one,
+        // each assignment separated by an await — every
+        // @Published write re-rendered the whole Home page
+        // (rows, icons, banners), so one refresh paid ~15
+        // full renders after the reveal. The tail now
+        // collects each group first and assigns in ONE
+        // synchronous, equality-guarded block: three render
+        // passes at most, and a refresh that changed nothing
+        // assigns nothing at all. Group order and failure
+        // semantics are unchanged — a failed fetch still
+        // leaves the previous value, never fails Home.
+        //
+        // Group 1: pending top-ups, institution map, Gmail
+        // banner.
+        // Pending top-ups (build 43): best-effort — a failed
+        // fetch leaves 0 and never fails the fund card (the
+        // ledger-based figures above are unaffected).
+        let newPendingTopups = (try? await fundTopupsTask.value) ?? 0
         Self.logReady("fundTopups", loadStart: loadStart)
-        if let institutionMap = try? await plaidTask.value {
+        let institutionMap = try? await plaidTask.value
+        Self.logReady("plaid", loadStart: loadStart)
+        // Gmail error banner (build 49): nil when nothing is
+        // broken (or the fetch failed) — the banner only ever
+        // appears on a real error connection, never on a load
+        // failure.
+        let gmailConnections = try? await emailTask.value
+        let newGmailError = GmailErrorBanner.message(for: gmailConnections ?? [])
+        Self.logReady("email", loadStart: loadStart)
+        if pendingTopupsCents != newPendingTopups { pendingTopupsCents = newPendingTopups }
+        if let institutionMap, institutionBySuffix != institutionMap {
             institutionBySuffix = institutionMap
         }
-        Self.logReady("plaid", loadStart: loadStart)
-        // Gmail error banner (build 49): nil when nothing is broken
-        // (or the fetch failed) — the banner only ever appears on a
-        // real error connection, never on a load failure.
-        let gmailConnections = try? await emailTask.value
-        gmailErrorMessage = GmailErrorBanner.message(for: gmailConnections ?? [])
-        Self.logReady("email", loadStart: loadStart)
+        if gmailErrorMessage != newGmailError { gmailErrorMessage = newGmailError }
 
-        // Late-charge notices (Dec 6, 2026): best-effort — a
-        // failed fetch leaves the previous list, never fails Home.
-        // The banner only ever appears on a real notice, never on
-        // a load failure. Dec 7, 2026 (owner): a banner that is
-        // never tapped or dismissed disappears on its own after
-        // 7 days — expired notices are hidden here so a stale
+        // Group 2: the notice banners. Late-charge notices
+        // (Dec 6, 2026): best-effort — a failed fetch leaves
+        // the previous list, never fails Home. The banner only
+        // ever appears on a real notice, never on a load
+        // failure. Dec 7, 2026 (owner): a banner that is never
+        // tapped or dismissed disappears on its own after 7
+        // days — expired notices are hidden here so a stale
         // one does not sit on Home (client-side; no server
-        // change).
-        if let notices = await lateChargeNoticesTask.value {
-            lateChargeNotices = notices.filter { !$0.isExpired }
+        // change). Surplus (Dec 9), money-move and unlinked
+        // refunds (Dec 15) follow the same rule.
+        let newLateChargeNotices = await lateChargeNoticesTask.value?.filter { !$0.isExpired }
+        let newSurplusNotices = await surplusNoticesTask.value
+        let newMoneyMoveNotices = await moneyMoveNoticesTask.value
+        let newUnlinkedRefunds = await unlinkedRefundsTask.value
+        if let newLateChargeNotices, lateChargeNotices != newLateChargeNotices {
+            lateChargeNotices = newLateChargeNotices
+        }
+        if let newSurplusNotices, surplusNotices != newSurplusNotices {
+            surplusNotices = newSurplusNotices
+        }
+        if let newMoneyMoveNotices, moneyMoveNotices != newMoneyMoveNotices {
+            moneyMoveNotices = newMoneyMoveNotices
+        }
+        if let newUnlinkedRefunds, unlinkedRefunds != newUnlinkedRefunds {
+            unlinkedRefunds = newUnlinkedRefunds
         }
 
-        // Surplus notices (owner, Dec 9, 2026): best-effort — a
-        // failed fetch leaves the previous list, never fails Home.
-        // The banner only ever appears on a real notice, never on
-        // a load failure.
-        if let notices = await surplusNoticesTask.value {
-            surplusNotices = notices
-        }
-
-        // Automatic money-move notices (owner, Dec 15, 2026):
-        // best-effort — a failed fetch leaves the previous list,
-        // never fails Home.
-        if let notices = await moneyMoveNoticesTask.value {
-            moneyMoveNotices = notices
-        }
-        if let refunds = await unlinkedRefundsTask.value {
-            unlinkedRefunds = refunds
-        }
-
-        // Active event funds (owner, Nov 29, 2026): best-effort —
-        // a failed fetch leaves the previous list, never fails
-        // Home. A fund that ended (or passed its end date) drops
-        // out of the list here, so its Home row disappears with
-        // it. The names map keeps ALL funds, so a recent row
-        // tagged to an ended fund still names its fund (owner,
-        // Dec 1, 2026).
-        if let loaded = try? await eventFundsTask.value {
-            activeEventFunds = loaded.pairs.map(\.fund)
-            overCapBannerEventFunds = loaded.bannerPairs.map(\.fund)
-            eventFundSpentCents = Dictionary(uniqueKeysWithValues: loaded.bannerPairs.map { ($0.fund.id, $0.spentCents) })
-            eventFundNamesById = Dictionary(uniqueKeysWithValues: loaded.allFunds.map { ($0.id, $0.name) })
-            savingsSpentCents = loaded.savingsSpentCents
+        // Group 3: event funds, split parts, display names.
+        // Active event funds (owner, Nov 29, 2026): best-effort
+        // — a failed fetch leaves the previous list, never
+        // fails Home. A fund that ended (or passed its end
+        // date) drops out of the list here, so its Home row
+        // disappears with it. The names map keeps ALL funds, so
+        // a recent row tagged to an ended fund still names its
+        // fund (owner, Dec 1, 2026). Split parts (Dec 1) and
+        // display names (Dec 2) are best-effort the same way.
+        let loadedEventFunds = try? await eventFundsTask.value
+        let newSplitParts = await splitPartsTask.value
+        let newMerchantRules = await merchantRulesTask.value
+        let newMerchantAliases = await merchantAliasesTask.value
+        if let loaded = loadedEventFunds {
+            let newActive = loaded.pairs.map(\.fund)
+            if activeEventFunds != newActive { activeEventFunds = newActive }
+            let newBannerFunds = loaded.bannerPairs.map(\.fund)
+            if overCapBannerEventFunds != newBannerFunds {
+                overCapBannerEventFunds = newBannerFunds
+            }
+            let newSpent = Dictionary(uniqueKeysWithValues: loaded.bannerPairs.map { ($0.fund.id, $0.spentCents) })
+            if eventFundSpentCents != newSpent { eventFundSpentCents = newSpent }
+            let newNames = Dictionary(uniqueKeysWithValues: loaded.allFunds.map { ($0.id, $0.name) })
+            if eventFundNamesById != newNames { eventFundNamesById = newNames }
+            if savingsSpentCents != loaded.savingsSpentCents {
+                savingsSpentCents = loaded.savingsSpentCents
+            }
             // Remember how many VISIBLE active funds there are, so
             // the Home loading skeleton can show one card skeleton
             // per fund (owner, Nov 29, 2026 — the skeleton must
@@ -1427,7 +1531,7 @@ public final class HomeViewModel: ObservableObject {
             let visibleCount = loaded.pairs.filter {
                 !FundHomeVisibility.isEventFundHidden(fundId: $0.fund.id, hiddenMap: appState.fundHidden)
             }.count
-            UserDefaults.standard.set(visibleCount, forKey: activeEventFundCountKey)
+            recordActiveEventFundCount(visibleCount)
         }
         // Dec 9, 2026 (over-cap banner): a fund back under its
         // cap clears its banner dismissal, so the next over
@@ -1438,27 +1542,16 @@ public final class HomeViewModel: ObservableObject {
         // there is no fund). Set on every refresh, not only the
         // first, so a later refresh never re-shows the skeleton
         // while the previous cards are still on screen.
-        eventFundsLoaded = true
+        if !eventFundsLoaded { eventFundsLoaded = true }
+        if splitParts != newSplitParts { splitParts = newSplitParts }
+        if let newMerchantRules, merchantRules != newMerchantRules {
+            merchantRules = newMerchantRules
+        }
+        if let newMerchantAliases, merchantAliases != newMerchantAliases {
+            merchantAliases = newMerchantAliases
+        }
         Self.logReady("eventFunds", loadStart: loadStart)
-
-        // Split parts (owner, Dec 1, 2026): the recent rows' "·
-        // Split" labels resolve through this map. Best-effort
-        // like the active funds above — a failed fetch leaves
-        // the previous map, never fails Home.
-        splitParts = await splitPartsTask.value
         Self.logReady("splits", loadStart: loadStart)
-
-        // Display names (owner, Dec 2, 2026 — display follows
-        // aliases): the recent rows resolve their titles through
-        // these. Best-effort like the splits above — a failed
-        // fetch leaves the previous lists, so the rows show their
-        // direct-rule names, as before.
-        if let rules = await merchantRulesTask.value {
-            merchantRules = rules
-        }
-        if let aliases = await merchantAliasesTask.value {
-            merchantAliases = aliases
-        }
         Self.logReady("merchantNames", loadStart: loadStart)
 
         // Widget snapshot (build 17): the two numbers the Home-screen widget shows — the
@@ -4613,7 +4706,15 @@ private struct HomeCardSkeletonBody: View {
     /// height is reported via `HomeAboveHeightKey` (see
     /// aboveHeightProbe) and drives the fitted row count.
     private var aboveContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        // Banner derivations ONCE per render (speed, Dec 15,
+        // 2026): the stack below read unlinkedRefundBanner
+        // four times and moneyMoveGroups three times, each a
+        // recomputation (the view model memoizes them now
+        // too — this also guarantees one consistent answer
+        // across the queue conditions in a single render).
+        let refundBanner = viewModel.unlinkedRefundBanner
+        let moneyMoveGroups = viewModel.moneyMoveGroups
+        return VStack(alignment: .leading, spacing: 16) {
             // Build 65: the page select lives in the shell
             // (AppShellView) now — one control for all tabs,
             // so Home no longer renders its own.
@@ -4681,7 +4782,7 @@ private struct HomeCardSkeletonBody: View {
             // never permanent — Review keeps the card). It queues
             // AHEAD of the money-move banner: one notice banner at
             // a time, the rest wait their turn, nothing duplicated.
-            if let refund = viewModel.unlinkedRefundBanner {
+            if let refund = refundBanner {
                 HStack(alignment: .center, spacing: 8) {
                     Button {
                         unlinkedRefundPopupRefund = refund
@@ -4728,7 +4829,7 @@ private struct HomeCardSkeletonBody: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            if viewModel.unlinkedRefundBanner == nil, let group = viewModel.moneyMoveGroups.first {
+            if refundBanner == nil, let group = moneyMoveGroups.first {
                 HStack(alignment: .center, spacing: 8) {
                     Button {
                         moneyMovePopupGroup = group
@@ -4789,7 +4890,7 @@ private struct HomeCardSkeletonBody: View {
             // obvious, so a chevron now says the banner opens
             // the charge; a banner never tapped or dismissed
             // disappears on its own after 7 days.
-            if viewModel.unlinkedRefundBanner == nil, viewModel.moneyMoveGroups.isEmpty, let notice = viewModel.lateChargeNotices.first {
+            if refundBanner == nil, moneyMoveGroups.isEmpty, let notice = viewModel.lateChargeNotices.first {
                 let currentAvailable: Int? = {
                     if case .loaded(let result) = viewModel.week { return result.availableCents }
                     return nil
@@ -4940,7 +5041,7 @@ private struct HomeCardSkeletonBody: View {
             // card. There is no over-cap banner in this base (it
             // lands with build 160); when it does, it sits between
             // the late-charge banner and this one.
-            if viewModel.unlinkedRefundBanner == nil, viewModel.moneyMoveGroups.isEmpty, let notice = viewModel.surplusNotices.first {
+            if refundBanner == nil, moneyMoveGroups.isEmpty, let notice = viewModel.surplusNotices.first {
                 HStack(alignment: .top, spacing: 8) {
                     Button {
                         switch notice.destination {

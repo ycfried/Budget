@@ -104,7 +104,12 @@ final class TransactionIconLookupTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: "hb-merchant-removed-icon-domains")
         UserDefaults.standard.removeObject(forKey: "hb-merchant-confirmed-icon-domains")
         UserDefaults.standard.removeObject(forKey: "hb-merchant-custom-icon-domains")
+        UserDefaults.standard.removeObject(forKey: "hb-merchant-picked-icon-domains")
         UserDefaults.standard.removeObject(forKey: "hb-merchants-needing-icon")
+        // Speed (Dec 15, 2026): the owner-managed maps are
+        // cached in memory now — clearing UserDefaults alone
+        // would leave the caches holding the last test's state.
+        TransactionIconLookup.resetInMemoryIconCaches()
         super.tearDown()
     }
 
@@ -416,5 +421,74 @@ final class TransactionIconLookupTests: XCTestCase {
         await MainActor.run { }
         XCTAssertEqual(TransactionIconLookup.iconRefresh.version, baseline + 1)
         TransactionIconLookup.ruleIconRules = []
+    }
+
+    // MARK: - Speed (Dec 15, 2026) — resolution memoization
+
+    /// Resolution is memoized per merchant now; every
+    /// icon-state mutation must clear the memo so the NEXT
+    /// read sees the change (the Dec 6 icon-lag rule). Each
+    /// step below reads first (warming the memo), mutates,
+    /// and reads again.
+    func testMemoizedResolutionSeesMutations() {
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "Amazon"), "amazon.com")
+        // Pick wins over the curated map, memo notwithstanding.
+        TransactionIconLookup.recordPickedIconDomain("target.com", forMerchant: "Amazon")
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "Amazon"), "target.com")
+        TransactionIconLookup.clearPickedIconDomain(forMerchant: "Amazon")
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "Amazon"), "amazon.com")
+        // Removal suppresses, clearing restores.
+        TransactionIconLookup.recordRemovedIconDomain("amazon.com")
+        XCTAssertNil(TransactionIconLookup.merchantDomain(for: "Amazon"))
+        XCTAssertNil(TransactionIconLookup.iconURL(for: "Amazon"))
+        TransactionIconLookup.clearRemovedIconDomain("amazon.com")
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "Amazon"), "amazon.com")
+        // A custom slug resolves an unmapped merchant whose
+        // nil was memoized.
+        XCTAssertNil(TransactionIconLookup.merchantDomain(for: "NORIBAR"))
+        XCTAssertTrue(TransactionIconLookup.recordCustomIconDomain("noribar", forMerchant: "NORIBAR"))
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "NORIBAR"), "noribar")
+    }
+
+    func testMemoizedResolutionSeesRuleSetChange() {
+        // Warm the memo with no rules installed, then install
+        // a rule whose icon must win on the next read.
+        TransactionIconLookup.ruleIconRules = []
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "MACKENZIE"), "mackenzie-childs.com")
+        TransactionIconLookup.setRuleIconRules([mcKenzieRule()])
+        defer { TransactionIconLookup.ruleIconRules = [] }
+        XCTAssertEqual(
+            TransactionIconLookup.ruleIconDomain(for: "MACKENZIE", cardSuffix: "1005"),
+            "mackenzie-childs.com"
+        )
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "MACKENZIE", cardSuffix: "1005"), "mackenzie-childs.com")
+    }
+
+    /// The catch-up check runs once per merchant per session
+    /// now — but removing an icon clears the checked set, so
+    /// the editor's Remove path still records the merchant.
+    func testNeedsIconCheckedOnceUntilIconRemoved() {
+        TransactionIconLookup.recordNeedsIcon("Amazon")
+        XCTAssertFalse(TransactionIconLookup.needsIconMerchants().contains("Amazon"))
+        TransactionIconLookup.recordRemovedIconDomain("amazon.com")
+        TransactionIconLookup.recordNeedsIcon("Amazon")
+        XCTAssertTrue(TransactionIconLookup.needsIconMerchants().contains("Amazon"))
+        TransactionIconLookup.clearRemovedIconDomain("amazon.com")
+    }
+
+    func testBankLookupAndKnownIconsUnchanged() {
+        XCTAssertEqual(TransactionIconLookup.bankDomain(for: "American Express"), "americanexpress.com")
+        XCTAssertEqual(TransactionIconLookup.bankDomain(for: "Chase"), "chase.com")
+        XCTAssertNil(TransactionIconLookup.bankDomain(for: "Local Credit Union"))
+        XCTAssertEqual(TransactionIconLookup.bankBrandHex(for: "Chase"), "#117aca")
+        XCTAssertTrue(TransactionIconLookup.isKnownIconDomain("amazon.com"))
+        XCTAssertTrue(TransactionIconLookup.isKnownIconDomain("chase.com"))
+        XCTAssertTrue(TransactionIconLookup.isKnownIconDomain("zellepay.com"))
+        XCTAssertFalse(TransactionIconLookup.isKnownIconDomain("not-a-brand.example"))
+        XCTAssertFalse(TransactionIconLookup.knownIcons.isEmpty)
+        XCTAssertEqual(
+            TransactionIconLookup.faviconURL(forDomain: "chase.com")?.absoluteString,
+            "https://www.google.com/s2/favicons?sz=128&domain=chase.com"
+        )
     }
 }

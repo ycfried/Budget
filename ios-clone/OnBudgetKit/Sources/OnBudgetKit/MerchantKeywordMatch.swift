@@ -72,9 +72,58 @@ public enum MerchantKeywordMatch {
         var best: (keyword: String, value: String)?
         for entry in entries {
             if let current = best, entry.keyword.count <= current.keyword.count { continue }
-            guard matches(lowercasedKeyword: entry.keyword.lowercased(), inLowercasedName: lower) else { continue }
+            guard matches(lowercasedKeyword: lowercasedKeyword(entry.keyword), inLowercasedName: lower) else { continue }
             best = entry
         }
         return best?.value
+    }
+
+    /// `keyword.lowercased()` without the allocation when the
+    /// keyword is already lowercase — every curated icon-map
+    /// keyword is, and the scan runs per row render (speed,
+    /// Dec 15, 2026). A keyword with any uppercase letter takes
+    /// the exact old path, so matching is unchanged.
+    private static func lowercasedKeyword(_ keyword: String) -> String {
+        keyword.rangeOfCharacter(from: .uppercaseLetters) == nil
+            ? keyword
+            : keyword.lowercased()
+    }
+
+    /// The entries sorted longest-keyword-first, STABLY: equal
+    /// lengths keep their listed order. Sorting once (the icon
+    /// maps are static) lets `bestMatch(in:sortedByLengthDescending:)`
+    /// stop at the first match instead of scanning the whole map
+    /// per row (speed, Dec 15, 2026).
+    public static func sortedByLengthDescending(
+        _ entries: [(keyword: String, value: String)]
+    ) -> [(keyword: String, value: String)] {
+        entries.enumerated()
+            .sorted { lhs, rhs in
+                if lhs.element.keyword.count != rhs.element.keyword.count {
+                    return lhs.element.keyword.count > rhs.element.keyword.count
+                }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
+    }
+
+    /// `bestMatch` over entries pre-sorted by
+    /// `sortedByLengthDescending`: the FIRST match is the
+    /// longest, and among equal lengths the first listed — the
+    /// exact outcome `bestMatch(in:from:)` returns for the same
+    /// entries in listed order (pinned by tests). Callers must
+    /// pass the sorted form; passing listed order would return
+    /// the first match, not the longest.
+    public static func bestMatch(
+        in name: String,
+        sortedByLengthDescending entries: [(keyword: String, value: String)]
+    ) -> String? {
+        let lower = name.lowercased()
+        for entry in entries {
+            if matches(lowercasedKeyword: lowercasedKeyword(entry.keyword), inLowercasedName: lower) {
+                return entry.value
+            }
+        }
+        return nil
     }
 }
