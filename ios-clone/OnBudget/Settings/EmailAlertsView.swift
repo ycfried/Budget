@@ -375,6 +375,9 @@ final class EmailAlertsViewModel: ObservableObject {
             )
             resultMessage = text
             resultIsError = isError
+            // Email alerts may have landed as rows: drop the
+            // shared whole-history cache (speed, Dec 15, 2026).
+            TransactionHistoryCache.shared.invalidate()
             await load()
             // Build 49 (owner, Nov 19, 2026): a connection in error
             // state must never read as a successful check. The poll

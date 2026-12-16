@@ -198,7 +198,7 @@ public enum WidgetSnapshotRefresher {
                     let parents: [Transaction] = try await client.postgrest.fetch(
                         PostgrestQuery(
                             table: "transactions",
-                            columns: "*",
+                            columns: Transaction.selectColumns,
                             filters: [.in("id", ids.map { $0.uuidString })]
                         )
                     )

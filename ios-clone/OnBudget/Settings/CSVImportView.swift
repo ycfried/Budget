@@ -188,6 +188,10 @@ final class CSVImportViewModel: ObservableObject {
         }
         do {
             let insertedIds = try await context.client.postgrest.insertCSVTransactions(inserts)
+            // New rows landed: drop the shared whole-history
+            // cache so no screen reads pre-import rows as fresh
+            // (speed, Dec 15, 2026).
+            TransactionHistoryCache.shared.invalidate()
             let added = insertedIds.count
             // A blocked audit insert must not fail the import it logs.
             try? await context.client.postgrest.appendAudit(AuditLogInsert(

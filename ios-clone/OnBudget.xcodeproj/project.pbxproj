@@ -84,6 +84,7 @@
 		77F65B4FA0B84740915FC14E /* ReviewSkeletonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25D800E87C04FA0B81F17DE /* ReviewSkeletonTests.swift */; };
 		A1B2C3D4E5F60718293A4B5C /* TransactionsHeaderSkeletonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5D /* TransactionsHeaderSkeletonTests.swift */; };
 		B2C3D4E5F60718293A4B5C6D /* FundsTappableRevealTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B5C6E /* FundsTappableRevealTests.swift */; };
+		D15DEC1500000000000000C1 /* HistoryCacheSharingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15DEC1500000000000000C2 /* HistoryCacheSharingTests.swift */; };
 		9C9C9C9C9C9C9C9C9C9C9C9C /* OnBudgetUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A9A9A9A9A9A9A9A9A9A9A9A /* OnBudgetUITests.swift */; };
 		9C9C9C9C9C9C9C9C9C9C9C9D /* UITestSecrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A9A9A9A9A9A9A9A9A9A9A9C /* UITestSecrets.swift */; };
 		B6B6B6B6B6B6B6B6B6B6B6B6 /* OnBudgetKit in Frameworks */ = {isa = PBXBuildFile; productRef = E3E3E3E3E3E3E3E3E3E3E3E3 /* OnBudgetKit */; };
@@ -233,6 +234,7 @@
 		E25D800E87C04FA0B81F17DE /* ReviewSkeletonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewSkeletonTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B5D /* TransactionsHeaderSkeletonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionsHeaderSkeletonTests.swift; sourceTree = "<group>"; };
 		B2C3D4E5F60718293A4B5C6E /* FundsTappableRevealTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundsTappableRevealTests.swift; sourceTree = "<group>"; };
+		D15DEC1500000000000000C2 /* HistoryCacheSharingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryCacheSharingTests.swift; sourceTree = "<group>"; };
 		A6A6A6A6A6A6A6A6A6A6A6A6 /* OnBudgetTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OnBudgetTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9A9A9A9A9A9A9A9A9A9A9A9A /* OnBudgetUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnBudgetUITests.swift; sourceTree = "<group>"; };
 		9A9A9A9A9A9A9A9A9A9A9A9C /* UITestSecrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSecrets.swift; sourceTree = "<group>"; };
@@ -459,6 +461,7 @@
 				E25D800E87C04FA0B81F17DE /* ReviewSkeletonTests.swift */,
 				A1B2C3D4E5F60718293A4B5D /* TransactionsHeaderSkeletonTests.swift */,
 				B2C3D4E5F60718293A4B5C6E /* FundsTappableRevealTests.swift */,
+				D15DEC1500000000000000C2 /* HistoryCacheSharingTests.swift */,
 			);
 			path = OnBudgetTests;
 			sourceTree = "<group>";
@@ -770,6 +773,7 @@
 				77F65B4FA0B84740915FC14E /* ReviewSkeletonTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4B5C /* TransactionsHeaderSkeletonTests.swift in Sources */,
 				B2C3D4E5F60718293A4B5C6D /* FundsTappableRevealTests.swift in Sources */,
+				D15DEC1500000000000000C1 /* HistoryCacheSharingTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -5,7 +5,7 @@ import OnBudgetKit
 /// Supabase client plus the household the signed-in user belongs to.
 /// Screens never re-derive the household or the role; the coordinator
 /// (Auth/Home workstream) supplies them from `loadMembership`.
-public struct FundsContext {
+public struct FundsContext: Sendable {
     public let client: SupabaseClient
     public let householdId: UUID
     public let role: HouseholdRole

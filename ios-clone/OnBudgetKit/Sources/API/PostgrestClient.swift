@@ -12,9 +12,11 @@
 //     proves whether older rows exist ("Load More" shows only when
 //     the probe row came back). `fetchPage` returns `(rows, hasMore)`.
 //   * Whole-history reads (CSV dedupe, charity/savings aggregates)
-//     page through in 1000-row pages ordered by `created_at` asc
-//     (`fetchAllPages`) — a bare `.limit(1000)` silently truncates
-//     any sum past 1000 rows (live.js:413-426).
+//     page through in 1000-row pages (`fetchAllPages`) — a bare
+//     `.limit(1000)` silently truncates any sum past 1000 rows
+//     (live.js:413-426). The first page asks for the exact count,
+//     so the remaining pages fetch concurrently instead of one
+//     round trip at a time (speed, Dec 15, 2026).
 //
 // A failed page is an error, never a partial result presented as real
 // numbers. An empty result is valid data, not an error.
@@ -29,7 +31,7 @@ import FoundationNetworking
 /// A PostgREST filter. Values are rendered exactly as PostgREST
 /// expects: `eq.2026-11-01`, `in.(charge,fund_charge)`,
 /// `ilike.%stem%`, `is.null`.
-public enum PostgrestFilter: Equatable {
+public enum PostgrestFilter: Equatable, Sendable {
     case equal(String, String)
     case notEqual(String, String)
     case greaterThan(String, String)
@@ -109,7 +111,7 @@ public enum PostgrestFilter: Equatable {
 }
 
 /// A PostgREST ordering term: `order=date.desc` / `order=created_at.asc`.
-public struct PostgrestOrder: Equatable {
+public struct PostgrestOrder: Equatable, Sendable {
     public let column: String
     public let ascending: Bool
 
@@ -123,7 +125,7 @@ public struct PostgrestOrder: Equatable {
 
 /// A complete read query. `buildRequest` is pure so tests can assert
 /// on the URL it produces without touching the network.
-public struct PostgrestQuery: Equatable {
+public struct PostgrestQuery: Equatable, Sendable {
     public let table: String
     public let columns: String
     public let filters: [PostgrestFilter]
@@ -199,14 +201,20 @@ public struct PostgrestQuery: Equatable {
 
 /// Typed PostgREST access. Constructed by `SupabaseClient` (which
 /// supplies the token provider); screens never build one directly.
-public struct PostgrestClient {
+/// `Sendable` (speed, Dec 15, 2026): `fetchAllPages` fetches its
+/// pages concurrently, so the client crosses task boundaries.
+/// The configuration is a value type, the token provider is
+/// `@Sendable` (the real one reads the session through
+/// `SupabaseClient`'s lock), and the transport is thread-safe
+/// (`URLSession` in production).
+public struct PostgrestClient: Sendable {
     public let configuration: SupabaseConfiguration
-    public let tokenProvider: () async throws -> String
+    public let tokenProvider: @Sendable () async throws -> String
     private let transport: HTTPTransport
 
     public init(
         configuration: SupabaseConfiguration,
-        tokenProvider: @escaping () async throws -> String,
+        tokenProvider: @escaping @Sendable () async throws -> String,
         transport: HTTPTransport
     ) {
         self.configuration = configuration
@@ -216,38 +224,44 @@ public struct PostgrestClient {
 
     // MARK: Generic operations
 
-    /// Run a read query and decode the rows. A non-2xx status throws
-    /// `OnBudgetError` (a 401 becomes `.sessionExpired`).
-    public func fetch<T: Decodable>(_ query: PostgrestQuery) async throws -> [T] {
+    /// Run a read query and return the raw body + response. A
+    /// non-2xx status throws `OnBudgetError` (a 401 becomes
+    /// `.sessionExpired`). Split from decoding so
+    /// `fetchAllPages` can fetch page bodies concurrently and
+    /// decode them in offset order afterwards — the row type
+    /// itself never has to cross a task boundary.
+    private func fetchData(_ query: PostgrestQuery) async throws -> (Data, HTTPURLResponse) {
         let token = try await tokenProvider()
         let request = query.buildRequest(configuration: configuration, accessToken: token)
         let (data, response) = try await transport.send(request)
         guard (200...299).contains(response.statusCode) else {
             throw OnBudgetError.fromHTTPResponse(status: response.statusCode, data: data)
         }
+        return (data, response)
+    }
+
+    private func decodeRows<T: Decodable>(_ data: Data, table: String) throws -> [T] {
         do {
             return try JSONDecoder().decode([T].self, from: data)
         } catch {
-            throw OnBudgetError.decodingError("Could not read \(query.table).")
+            throw OnBudgetError.decodingError("Could not read \(table).")
         }
+    }
+
+    /// Run a read query and decode the rows. A non-2xx status throws
+    /// `OnBudgetError` (a 401 becomes `.sessionExpired`).
+    public func fetch<T: Decodable>(_ query: PostgrestQuery) async throws -> [T] {
+        let (data, _) = try await fetchData(query)
+        return try decodeRows(data, table: query.table)
     }
 
     /// Run a read query and also return the exact total when the
     /// query asked for `countExact` (parsed from `Content-Range`:
-    /// `0-49/123`). Used for the Activity count line (live.js:2247).
+    /// `0-49/123`). Used for the Activity count line (live.js:2247)
+    /// and by `fetchAllPages` to size its concurrent page walk.
     public func fetchWithCount<T: Decodable>(_ query: PostgrestQuery) async throws -> ([T], Int?) {
-        let token = try await tokenProvider()
-        let request = query.buildRequest(configuration: configuration, accessToken: token)
-        let (data, response) = try await transport.send(request)
-        guard (200...299).contains(response.statusCode) else {
-            throw OnBudgetError.fromHTTPResponse(status: response.statusCode, data: data)
-        }
-        let rows: [T]
-        do {
-            rows = try JSONDecoder().decode([T].self, from: data)
-        } catch {
-            throw OnBudgetError.decodingError("Could not read \(query.table).")
-        }
+        let (data, response) = try await fetchData(query)
+        let rows: [T] = try decodeRows(data, table: query.table)
         var total: Int?
         if let contentRange = response.value(forHTTPHeaderField: "Content-Range"),
            let slash = contentRange.lastIndex(of: "/") {
@@ -288,20 +302,101 @@ public struct PostgrestClient {
     /// stable (live.js:413-426 `fetchAllPages`). Used for CSV dedupe
     /// and for the charity/savings sums. A failed page throws — the
     /// caller must never present a partial sum as real numbers.
+    ///
+    /// Speed (Dec 15, 2026): the pages used to walk one round trip
+    /// at a time, so a 3-page history cost 3 sequential waits on
+    /// every screen that read it. The first page now asks for the
+    /// exact count (`Prefer: count=exact`, parsed from
+    /// `Content-Range`); with the total known, the remaining page
+    /// offsets are independent, so their bodies fetch concurrently
+    /// (at most `maxConcurrentPages` at once) and decode in offset
+    /// order — exactly the rows the sequential walk returned, in
+    /// exactly its order. Without a count header the walk falls
+    /// back to the old sequential shape. Two accuracy guards keep
+    /// the concurrent walk at least as complete as the sequential
+    /// one: when the last fetched page is full (rows landed while
+    /// the walk ran, or the total was an exact page multiple), the
+    /// walk continues sequentially until a short page, so a row
+    /// inserted mid-walk is never silently dropped; and any page
+    /// failure throws, never a partial history.
     public func fetchAllPages<T: Decodable>(_ query: PostgrestQuery) async throws -> [T] {
-        var all: [T] = []
-        var offset = 0
         let pageSize = 1000
-        while true {
-            let page = PostgrestQuery(
+        func pageQuery(offset: Int, countExact: Bool) -> PostgrestQuery {
+            PostgrestQuery(
                 table: query.table, columns: query.columns, filters: query.filters,
-                orders: query.orders, limit: pageSize, offset: offset, countExact: false
+                orders: query.orders, limit: pageSize, offset: offset, countExact: countExact
             )
-            let rows: [T] = try await fetch(page)
-            all += rows
-            if rows.count < pageSize { return all }
-            offset += pageSize
         }
+        // First page + exact total, one request.
+        let (firstPage, total): ([T], Int?) = try await fetchWithCount(pageQuery(offset: 0, countExact: true))
+        var all = firstPage
+        if firstPage.count < pageSize { return all }
+
+        var lastPageCount = firstPage.count
+        var nextOffset = pageSize
+        if let total, total > pageSize {
+            // Remaining offsets, fetched concurrently in a
+            // sliding window; bodies land in offset order.
+            let offsets = Array(stride(from: pageSize, to: total, by: pageSize))
+            let baseQuery = query
+            let bodies = try await fetchPageBodiesConcurrently(offsets: offsets, pageQuery: { offset in
+                PostgrestQuery(
+                    table: baseQuery.table, columns: baseQuery.columns, filters: baseQuery.filters,
+                    orders: baseQuery.orders, limit: pageSize, offset: offset, countExact: false
+                )
+            })
+            for body in bodies {
+                let rows: [T] = try decodeRows(body, table: query.table)
+                all += rows
+                lastPageCount = rows.count
+            }
+            nextOffset = (offsets.last ?? 0) + pageSize
+        }
+        // Sequential tail: no count header (the old walk, from
+        // page two), or a full last page (mid-walk inserts / an
+        // exact page multiple — one probe page, exactly what the
+        // old walk fetched in that case too). Offsets stay
+        // page-aligned, never derived from the row count, so a
+        // mid-walk deletion cannot shift the tail into rows
+        // already returned.
+        while lastPageCount == pageSize {
+            let rows: [T] = try await fetch(pageQuery(offset: nextOffset, countExact: false))
+            all += rows
+            lastPageCount = rows.count
+            nextOffset += pageSize
+        }
+        return all
+    }
+
+    /// Fetch page bodies for `offsets` concurrently (at most 4 in
+    /// flight — enough to hide round-trip latency without turning
+    /// one screen load into a request burst), returned in the
+    /// offsets' order regardless of completion order. A failed
+    /// page cancels the rest and throws.
+    private func fetchPageBodiesConcurrently(
+        offsets: [Int],
+        pageQuery: @Sendable (Int) -> PostgrestQuery
+    ) async throws -> [Data] {
+        let maxConcurrentPages = 4
+        var bodies: [Int: Data] = [:]
+        var nextIndex = 0
+        try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+            func addNext() {
+                guard nextIndex < offsets.count else { return }
+                let offset = offsets[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    let (data, _) = try await self.fetchData(pageQuery(offset))
+                    return (offset, data)
+                }
+            }
+            for _ in 0..<min(maxConcurrentPages, offsets.count) { addNext() }
+            while let (offset, data) = try await group.next() {
+                bodies[offset] = data
+                addNext()
+            }
+        }
+        return offsets.map { bodies[$0]! }
     }
 
     /// Insert rows and return the inserted rows (`Prefer:
@@ -656,7 +751,8 @@ public struct PostgrestClient {
 
     // MARK: Transactions
 
-    /// One page of the Transactions list (live.js:751-756): `*`,
+    /// One page of the Transactions list (live.js:751-756): the
+    /// model's columns (`Transaction.selectColumns`, no `*`),
     /// household-scoped, `date >= 2026-11-01`, date desc, with the
     /// probe row. Callers filter client-side by state/kind/search —
     /// the server list is the whole household history page.
@@ -679,7 +775,7 @@ public struct PostgrestClient {
         try await fetchPage(
             PostgrestQuery(
                 table: "transactions",
-                columns: "*",
+                columns: Transaction.selectColumns,
                 filters: [.householdId(householdId), .onOrAfterNov1()] + serverFilters,
                 // Build 48 (owner, Nov 19, 2026 — newest first):
                 // the tie-break is created_at, not id. `id` is a
@@ -706,7 +802,7 @@ public struct PostgrestClient {
     public func trashedTransactions(householdId: UUID) async throws -> [Transaction] {
         try await fetchAllPages(PostgrestQuery(
             table: "transactions",
-            columns: "*",
+            columns: Transaction.selectColumns,
             filters: [.householdId(householdId), .onOrAfterNov1(), .or([
                 .equal("excluded", "true"),
                 .equal("state", "excluded"),
@@ -737,7 +833,7 @@ public struct PostgrestClient {
         if let kind { filters.append(.equal("kind", kind.rawValue)) }
         return try await fetchAllPages(PostgrestQuery(
             table: "transactions",
-            columns: "*",
+            columns: Transaction.selectColumns,
             filters: filters,
             orders: [PostgrestOrder("date", ascending: false), PostgrestOrder("created_at", ascending: false)]
         ))
@@ -775,7 +871,7 @@ public struct PostgrestClient {
     public func transactionsInDateRange(householdId: UUID, fromDate: String, toDate: String) async throws -> [Transaction] {
         try await fetchAllPages(PostgrestQuery(
             table: "transactions",
-            columns: "*",
+            columns: Transaction.selectColumns,
             filters: [
                 .householdId(householdId), .onOrAfterNov1(),
                 .greaterThanOrEqual("date", fromDate), .lessThanOrEqual("date", toDate),
@@ -795,7 +891,7 @@ public struct PostgrestClient {
     public func refundsFromDate(householdId: UUID, fromDate: String) async throws -> [Transaction] {
         try await fetchAllPages(PostgrestQuery(
             table: "transactions",
-            columns: "*",
+            columns: Transaction.selectColumns,
             filters: [
                 .householdId(householdId), .equal("kind", "refund"),
                 .greaterThanOrEqual("date", fromDate),
@@ -911,26 +1007,26 @@ public struct PostgrestClient {
     }
 
     /// Refund rows for the Refund Links review (live.js:2053-2055):
-    /// refunds on/after Nov 1. Selects `*`: `Transaction` has
-    /// non-optional fields (state, kind, excluded, dedupe_hash, …)
-    /// that a narrow column list cannot decode — see the funds
-    /// workstream note, Nov 9, 2026. The caller pairs them with
+    /// refunds on/after Nov 1. Selects `Transaction.selectColumns`
+    /// — every field the model decodes (a list missing a
+    /// non-optional field cannot decode at all, Nov 9, 2026), and
+    /// nothing it does not read. The caller pairs them with
     /// purchases and filters client-side.
     public func refundRows(householdId: UUID) async throws -> [Transaction] {
         try await fetch(PostgrestQuery(
             table: "transactions",
-            columns: "*",
+            columns: Transaction.selectColumns,
             filters: [.householdId(householdId), .equal("kind", "refund"), .onOrAfterNov1()],
             orders: [PostgrestOrder("date", ascending: false), PostgrestOrder("id", ascending: false)]
         ))
     }
 
     /// Purchase rows for the Refund Links review (live.js:2077-2079).
-    /// Selects `*` for the same decode reason as `refundRows` above.
+    /// Same select list as `refundRows` above.
     public func purchaseRowsForRefundReview(householdId: UUID) async throws -> [Transaction] {
         try await fetch(PostgrestQuery(
             table: "transactions",
-            columns: "*",
+            columns: Transaction.selectColumns,
             filters: [.householdId(householdId), .in("kind", ["charge", "fund_charge"]), .onOrAfterNov1()],
             orders: [PostgrestOrder("date", ascending: false), PostgrestOrder("id", ascending: false)]
         ))
@@ -964,7 +1060,7 @@ public struct PostgrestClient {
     public func fundRequests(householdId: UUID) async throws -> [FundRequest] {
         try await fetch(PostgrestQuery(
             table: "fund_requests",
-            columns: "*",
+            columns: FundRequest.selectColumns,
             filters: [.householdId(householdId)],
             orders: [PostgrestOrder("created_at", ascending: false)],
             limit: 50
@@ -1035,7 +1131,7 @@ public struct PostgrestClient {
     public func eventFundTransactions(fundId: UUID) async throws -> [Transaction] {
         try await fetchAllPages(PostgrestQuery(
             table: "transactions",
-            columns: "*",
+            columns: Transaction.selectColumns,
             filters: [.equal("event_fund_id", fundId.uuidString)],
             orders: [PostgrestOrder("date", ascending: false), PostgrestOrder("created_at", ascending: false)]
         ))
@@ -1118,7 +1214,7 @@ public struct PostgrestClient {
     public func savingsLedger(householdId: UUID) async throws -> [SavingsLedgerEntry] {
         try await fetchAllPages(PostgrestQuery(
             table: "savings_ledger",
-            columns: "*",
+            columns: SavingsLedgerEntry.selectColumns,
             filters: [.householdId(householdId)],
             orders: [PostgrestOrder("created_at", ascending: false), PostgrestOrder("id", ascending: false)]
         ))
@@ -1839,7 +1935,7 @@ public struct PostgrestClient {
         if let toDate { filters.append(.lessThanOrEqual("created_at", toDate)) }
         return try await fetchWithCount(PostgrestQuery(
             table: "audit_log",
-            columns: "*",
+            columns: AuditLogEntry.selectColumns,
             filters: filters,
             // `id desc` tiebreaker: Load More grows `limit` and
             // re-reads from the top, so a non-unique `created_at`

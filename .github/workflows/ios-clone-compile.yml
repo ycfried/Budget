@@ -132,6 +132,9 @@ jobs:
       # LeanDesignTests (Dec 14, 2026 — shared segmented-bar
       # height tokens, so neighbouring bars match in thickness)
       # rides it too — pure token pins, no network, no UI.
+      # HistoryCacheSharingTests (Dec 15, 2026 — Funds/Review/
+      # Transactions share one whole-history cache) rides it
+      # too — stubbed transport, no network, no UI.
       - name: App unit tests - RefundSuggestionTests, LinkedRefundsTests, TransactionIconLookupTests, MerchantEditorFaviconTests, TransactionExportFilterTests, MerchantEditorUnsavedGuardTests, TransactionActionsSheetTests, WidgetPaletteTests, MerchantListSkeletonTests, CalculatorBankTotalTests, SessionExpiredRoutingTests, FundsSpendingBreakdownTests, ReclassifyToastTests, CalculatorDraftPersistenceTests, SetAsideStatusLineTests, SetAsideSwitchTests, RowInfoPopupTests, ExcludedRowsInListTests, SpendingStyleHoldbackTests, SurplusDestinationAppTests, MoneyMoveNoticeAppTests, InfoIconPlacementTests, RestoreActionExcludedTests, TransactionSearchTests, LeanDesignTests and ReviewSkeletonTests
         run: |
           xcodebuild -project ios-clone/OnBudget.xcodeproj -scheme OnBudget -configuration Debug \
@@ -173,4 +176,5 @@ jobs:
             -only-testing:OnBudgetTests/UnlinkedRefundHomeTests \
             -only-testing:OnBudgetTests/TransactionsHeaderSkeletonTests \
             -only-testing:OnBudgetTests/FundsTappableRevealTests \
+            -only-testing:OnBudgetTests/HistoryCacheSharingTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building

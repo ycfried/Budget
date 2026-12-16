@@ -339,7 +339,7 @@ public struct AddTransactionView: View {
         .task {
             if !didLoadFunds {
                 didLoadFunds = true
-                await fundsViewModel.refresh()
+                await fundsViewModel.refresh(forceHistory: false)
             }
         }
         // A failed save raises an alert on the funds view model

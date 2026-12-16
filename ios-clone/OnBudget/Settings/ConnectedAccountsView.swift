@@ -386,6 +386,10 @@ final class ConnectedAccountsViewModel: ObservableObject {
                     } else {
                         toast.show("Connected. Tap \"Sync\" to pull transactions.", kind: .success)
                     }
+                    // The exchange may have imported history:
+                    // drop the shared whole-history cache
+                    // (speed, Dec 15, 2026).
+                    TransactionHistoryCache.shared.invalidate()
                     await load()
                 } else if exchanged.duplicate {
                     toast.show("This bank is already connected.")
@@ -434,6 +438,9 @@ final class ConnectedAccountsViewModel: ObservableObject {
                 )
             }
             toast.show(text, kind: isError ? .error : .success)
+            // Bank rows may have landed: drop the shared
+            // whole-history cache (speed, Dec 15, 2026).
+            TransactionHistoryCache.shared.invalidate()
             await load()
         } catch {
             toast.showError("Sync failed: \(settingsErrorMessage(error))")

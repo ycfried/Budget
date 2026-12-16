@@ -349,14 +349,18 @@ public final class InMemorySessionStore: SessionStore {
 /// A single HTTP round-trip. `URLSessionTransport` below is the real
 /// implementation; tests assert on the `URLRequest` builders instead
 /// of going through the network.
-public protocol HTTPTransport: AnyObject {
+/// `Sendable`: `fetchAllPages` fetches pages concurrently
+/// through the one transport (speed, Dec 15, 2026).
+/// `URLSessionTransport` is thread-safe by construction; test
+/// stubs declare `@unchecked Sendable` and guard their state.
+public protocol HTTPTransport: AnyObject, Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
 }
 
 /// `URLSession` transport built on a completion-handler data task
 /// (deliberately not `URLSession.data(for:)` — the continuation form
 /// compiles identically on Linux and Apple platforms).
-public final class URLSessionTransport: HTTPTransport {
+public final class URLSessionTransport: HTTPTransport, @unchecked Sendable {
     private let session: URLSession
 
     public init(session: URLSession = .shared) {

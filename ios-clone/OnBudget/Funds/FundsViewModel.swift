@@ -36,6 +36,14 @@ public enum FundReturnDestination: Hashable {
 public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     public let context: FundsContext
 
+    /// The shared whole-history cache (speed, Dec 15, 2026): the
+    /// Funds tab, the Review page and the Transactions tab read
+    /// the same history through this one copy instead of each
+    /// fetching it. Injectable for tests; the app shares
+    /// `TransactionHistoryCache.shared` across every instance,
+    /// including throwaway sheet instances.
+    public var historyCache: TransactionHistoryCache = .shared
+
     /// Called after a mutation that can change week math succeeds
     /// (duplicate merge, refund link/release, split-refund
     /// decision, expense tag/remove, fund delete, restore, debt
@@ -741,18 +749,42 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// two loads and every caller still sees its own change.
     private var refreshTask: Task<Void, Never>?
     private var refreshRerunRequested = false
+    private var refreshRerunAfterMutation = false
+    private var refreshRerunForceHistory = false
 
-    public func refresh() async {
+    /// Full refresh. `afterMutation` (speed, Dec 15, 2026): the
+    /// caller just changed transactions, so the shared history
+    /// cache is invalidated before reloading — no screen may
+    /// read pre-mutation rows as fresh, and this refresh's
+    /// history fetch starts a new flight other screens join
+    /// instead of joining a pre-mutation one. A plain refresh
+    /// (pull-to-refresh, re-entry, week recompute) forces a
+    /// fresh history fetch too, but joins one already in flight.
+    /// Passive entries (tab re-entry past the 60s guard, a sheet
+    /// opening for its figures) pass `forceHistory: false`: a
+    /// shared copy younger than the TTL — fetched by Review or
+    /// Transactions moments ago — is as fresh as this screen's
+    /// own re-entry guard already allows, so re-fetching it
+    /// would be the duplicate this cache exists to remove.
+    public func refresh(afterMutation: Bool = false, forceHistory: Bool = true) async {
         if let task = refreshTask {
             refreshRerunRequested = true
+            refreshRerunAfterMutation = refreshRerunAfterMutation || afterMutation
+            refreshRerunForceHistory = refreshRerunForceHistory || forceHistory || afterMutation
             await task.value
             return
         }
         let task = Task { [weak self] in
             guard let self else { return }
+            var nextAfterMutation = afterMutation
+            var nextForceHistory = forceHistory || afterMutation
             repeat {
                 self.refreshRerunRequested = false
-                await self.performRefresh()
+                self.refreshRerunAfterMutation = false
+                self.refreshRerunForceHistory = false
+                await self.performRefresh(afterMutation: nextAfterMutation, forceHistory: nextForceHistory)
+                nextAfterMutation = self.refreshRerunAfterMutation
+                nextForceHistory = self.refreshRerunForceHistory
             } while self.refreshRerunRequested
             // Cleared inside the task, with no await between
             // the loop check and here (MainActor), so a caller
@@ -764,7 +796,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         await task.value
     }
 
-    private func performRefresh() async {
+    private func performRefresh(afterMutation: Bool, forceHistory: Bool) async {
         isLoading = true
         defer { isLoading = false }
         // Speed (Nov 30, 2026): the whole-history transactions
@@ -774,7 +806,8 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // history lands; every other load starts alongside it, so
         // the history fetch no longer sits on the critical path
         // before the cards can even start.
-        async let transactionsLoad: Void = loadTransactions()
+        if afterMutation { historyCache.invalidate() }
+        async let transactionsLoad: Void = loadTransactions(forceRefresh: forceHistory)
         // The four card loads + the supporting loads, all at once.
         async let fundLoad: Void = loadFund()
         async let topupsLoad: Void = loadTopups()
@@ -873,7 +906,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             cardsReady = false
             eventFundsReady = false
         }
-        await refresh()
+        await refresh(forceHistory: false)
     }
 
     /// When the Funds page was last fully refreshed with a good
@@ -942,7 +975,13 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         if !force, reviewLoaded, let last = lastReviewRefreshAt, Date().timeIntervalSince(last) < 60 {
             return
         }
-        async let transactionsLoad: Void = loadTransactions()
+        // A forced review refresh follows a resolve that changed
+        // transactions: invalidate the shared history first, so
+        // neither this load nor a passive reader on another tab
+        // sees pre-resolve rows. A passive entry reuses the
+        // shared copy inside its TTL.
+        if force { historyCache.invalidate() }
+        async let transactionsLoad: Void = loadTransactions(forceRefresh: force)
         async let rulesLoad: Void = loadMerchantRules()
         async let coreLoad: Void = loadReviewCore()
         await transactionsLoad
@@ -1061,12 +1100,13 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             duplicatesError = nil
             let ids = Array(Set(candidates.flatMap { [$0.canonicalTransactionId, $0.duplicateTransactionId] }))
             if !ids.isEmpty {
-                // `*`: Transaction has non-optional fields a narrow
-                // column list cannot decode (same reason as refundRows).
+                // The model's full column list: a list missing a
+                // non-optional field cannot decode (same reason
+                // as refundRows).
                 let rows: [Transaction] = try await context.client.postgrest.fetch(
                     PostgrestQuery(
                         table: "transactions",
-                        columns: "*",
+                        columns: Transaction.selectColumns,
                         filters: [.in("id", ids.map { $0.uuidString })]
                     )
                 )
@@ -1227,6 +1267,11 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// staying on screen (no skeleton flash). Week math still
     /// recomputes through `onWeekMathChanged` where wired.
     private func refreshAfterFundChange(expensesChanged: Bool = false) async {
+        // Expense tags reclassify rows and fund tags retag them:
+        // this screen keeps its last-known copy (as before), but
+        // the shared history must not serve pre-change rows to
+        // the other tabs.
+        historyCache.invalidate()
         async let funds: Void = loadEventFunds()
         async let allowance: Void = loadAllowance()
         async let debt: Void = loadDebt()
@@ -1261,20 +1306,25 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         }
     }
 
-    private func loadTransactions() async {
+    /// Whole history through the shared cache (speed, Dec 15,
+    /// 2026): one fetch serves Funds, Review and Transactions.
+    /// The cache's canonical order is date desc / created_at
+    /// desc; this screen historically read date desc / id desc,
+    /// so its copy is re-sorted to that exact order — visible
+    /// list order (Trash, charity gifts) never changes, and
+    /// sorting a few hundred rows is free next to the fetch it
+    /// replaces.
+    private func loadTransactions(forceRefresh: Bool) async {
         do {
-            allTransactions = try await context.client.postgrest.fetchAllPages(
-                PostgrestQuery(
-                    table: "transactions",
-                    columns: "*",
-                    filters: [.householdId(context.householdId), .onOrAfterNov1()],
-                    // `id desc` tiebreaker (Nov 18, 2026 — same fix as
-                    // transactionsPage): `date` alone is nondeterministic
-                    // and `fetchAllPages` walks by offset, so pages
-                    // would shift rows between fetches.
-                    orders: [PostgrestOrder("date", ascending: false), PostgrestOrder("id", ascending: false)]
-                )
-            )
+            let entry = try await historyCache.history(
+                householdId: context.householdId,
+                forceRefresh: forceRefresh
+            ) { [context] in
+                try await context.client.postgrest.allTransactions(householdId: context.householdId)
+            }
+            allTransactions = entry.rows.sorted {
+                ($0.date, $0.id.uuidString) > ($1.date, $1.id.uuidString)
+            }
             transactionsError = nil
         } catch {
             allTransactions = []
@@ -1498,7 +1548,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// queue, layer 2): payments that look like person-to-person
     /// transfers, flagged once at ingest for a human tap. The
     /// items carry only the transaction id — the rows are fetched
-    /// by id with `*`, the same way loadDuplicates fetches its
+    /// by id with the model's column list, the same way loadDuplicates fetches its
     /// sides. Silent when empty: an empty queue is not an error.
     private func loadP2PReview() async {
         do {
@@ -1510,7 +1560,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 let rows: [Transaction] = try await context.client.postgrest.fetch(
                     PostgrestQuery(
                         table: "transactions",
-                        columns: "*",
+                        columns: Transaction.selectColumns,
                         filters: [.in("id", ids.map { $0.uuidString })]
                     )
                 )
@@ -1540,7 +1590,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 let rows: [Transaction] = try await context.client.postgrest.fetch(
                     PostgrestQuery(
                         table: "transactions",
-                        columns: "*",
+                        columns: Transaction.selectColumns,
                         filters: [.in("id", ids.map { $0.uuidString })]
                     )
                 )
@@ -1591,7 +1641,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 let rows: [Transaction] = try await context.client.postgrest.fetch(
                     PostgrestQuery(
                         table: "transactions",
-                        columns: "*",
+                        columns: Transaction.selectColumns,
                         filters: [.in("id", ids.map { $0.uuidString })]
                     )
                 )
@@ -1619,7 +1669,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 let rows: [Transaction] = try await context.client.postgrest.fetch(
                     PostgrestQuery(
                         table: "transactions",
-                        columns: "*",
+                        columns: Transaction.selectColumns,
                         filters: [.in("id", ids.map { $0.uuidString })]
                     )
                 )
@@ -1649,7 +1699,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 let rows: [Transaction] = try await context.client.postgrest.fetch(
                     PostgrestQuery(
                         table: "transactions",
-                        columns: "*",
+                        columns: Transaction.selectColumns,
                         filters: [.in("id", ids.map { $0.uuidString })]
                     )
                 )
@@ -2013,7 +2063,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             } else {
                 succeed("Top-up saved: \(MoneyFormat.formatCents(result.fundAddedCents)) added to fund.")
             }
-            await refresh()
+            await refresh(afterMutation: true)
             return true
         } catch {
             fail(title: "Could Not Save Top-Up", error: error)
@@ -2031,7 +2081,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         do {
             let result = try await context.client.rpcs.confirmFundTopup(pTopupId: id)
             succeed("Top-up confirmed: \(MoneyFormat.formatCents(result.fundAddedCents)) added to fund.")
-            await refresh()
+            await refresh(afterMutation: true)
             return true
         } catch {
             fail(title: "Could Not Confirm Top-Up", error: error)
@@ -2083,7 +2133,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             } else {
                 succeed("Top-up reversed: \(MoneyFormat.formatCents(result.fundAddedCents)) taken out of the fund.")
             }
-            await refresh()
+            await refresh(afterMutation: true)
             return true
         } catch let error as OnBudgetError {
             // The RPC's own Available guard can still fire (a
@@ -2092,7 +2142,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             if case .insufficientFund = error {
                 alertTitle = "Could Not Reverse Top-Up"
                 alertMessage = "Only \(MoneyFormat.formatCents(savingsRemainingCents)) is left in \(fundName)."
-                await refresh()
+                await refresh(afterMutation: true)
                 return false
             }
             fail(title: "Could Not Reverse Top-Up", error: error)
@@ -2230,12 +2280,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             } else {
                 alertMessage = userMessage(for: error)
             }
-            await refresh()
+            await refresh(afterMutation: true)
             return false
         } catch {
             alertTitle = "Could Not Remove From \(fundName)"
             alertMessage = userMessage(for: error)
-            await refresh()
+            await refresh(afterMutation: true)
             return false
         }
         switch destination {
@@ -2248,7 +2298,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // this week's Available; Debt lowers the debt and, under
         // rule ALL, this week's payment), so the week recomputes.
         onWeekMathChanged?()
-        await refresh()
+        await refresh(afterMutation: true)
         return true
     }
 
@@ -2260,7 +2310,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 pHouseholdId: context.householdId, pRateBp: basisPoints
             )
             succeed("Default charity rate saved: \(MoneyFormat.formatRateBp(basisPoints))%.")
-            await refresh()
+            await refresh(afterMutation: true)
         }
     }
 
@@ -2310,7 +2360,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // a past date, the stored close of that week), so it
             // recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
         }
         return succeeded
     }
@@ -2351,7 +2401,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // A manual add commits to charity at once, so it
             // recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
         }
         return succeeded
     }
@@ -2376,7 +2426,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 pGiftDate: MoneyFormat.todayNY(),
                 pNote: note
             )
-            await refresh()
+            await refresh(afterMutation: true)
             // Audit (funds, Dec 1, 2026): the toast carries no
             // "left to give" figure — the old code computed it
             // from the refreshed summary but never used it (the
@@ -2410,7 +2460,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         var succeeded = false
         await guarded("delete-cash-gift", title: "Could Not Delete Donation") {
             let result = try await context.client.rpcs.reverseCharityCashGift(pGiftId: gift.id)
-            await refresh()
+            await refresh(afterMutation: true)
             // Same as the record toast above (build 60): the
             // card's Available is committed − given − pending,
             // so the toast uses the refreshed client summary,
@@ -2446,7 +2496,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // past-dated row, the stored close of that week), so it
             // recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
         }
         return succeeded
     }
@@ -2478,7 +2528,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 pExpenseId: expense.id, pName: displayName, pAmountCents: amountCents, pFrequency: frequency)
             succeed("Expense saved.")
             succeeded = true
-            await refresh()
+            await refresh(afterMutation: true)
         }
         return succeeded
     }
@@ -2495,7 +2545,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             succeed("Expense removed.")
             succeeded = true
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
         }
         return succeeded
     }
@@ -2869,7 +2919,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             await ensureCalculatorIncomeLoaded()
             return
         }
-        async let transactionsLoad: Void = loadTransactions()
+        async let transactionsLoad: Void = loadTransactions(forceRefresh: false)
         async let expensesLoad: Void = loadExpenses()
         async let incomeLoad: Void = loadCalculatorIncome()
         await transactionsLoad
@@ -3008,7 +3058,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             guard applied else { return }
             succeeded = true
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
         }
         return succeeded
     }
@@ -3031,7 +3081,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // The override set this week's total, so removing it
             // moves Available — it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
         }
     }
 
@@ -3061,7 +3111,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             succeed("Allowance saved.")
             // The base sets this week's Available, so it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
         }
     }
 
@@ -3073,7 +3123,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             try await context.client.rpcs.setLargePurchaseThreshold(pHouseholdId: context.householdId, pThresholdCents: cents)
             largePurchaseThresholdCents = cents
             succeed("Large purchase threshold saved.")
-            await refresh()
+            await refresh(afterMutation: true)
         }
     }
 
@@ -3108,7 +3158,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // top-up is inside the override the sheet rows read —
             // so the Added Allowance row updates without a manual
             // refresh. No separate reload call needed here.
-            await refresh()
+            await refresh(afterMutation: true)
         }
         return succeeded
     }
@@ -3123,7 +3173,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // The rule sets this week's debt payment, so Home's
             // Available moves — it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
         }
     }
 
@@ -3156,7 +3206,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // A debt payment moves the stored closes (the walk nets
         // payments against the debt chain), so it recomputes.
         onWeekMathChanged?()
-        await refresh()
+        await refresh(afterMutation: true)
         return remaining
     }
 
@@ -3192,7 +3242,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // A debt payment moves the stored closes (the walk nets
         // payments against the debt chain), so it recomputes.
         onWeekMathChanged?()
-        await refresh()
+        await refresh(afterMutation: true)
         return remaining
     }
 
@@ -3222,7 +3272,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // Moving allowance out of the week changes what the week
         // close counts as unspent, so it recomputes.
         onWeekMathChanged?()
-        await refresh()
+        await refresh(afterMutation: true)
         return remainingAvailable
     }
 
@@ -3251,7 +3301,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // Clearing debt moves the stored closes, so it
             // recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
             return true
         } catch {
             fail(title: "Could Not Clear \(debtName)", error: error)
@@ -3276,7 +3326,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // (the walk nets adjustments into the debt chain), so
             // it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
             return true
         } catch {
             fail(title: "Could Not Add \(debtName)", error: error)
@@ -3302,7 +3352,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // (the walk nets adjustments into the debt chain), so
             // it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
             return true
         } catch {
             fail(title: "Could Not Set \(debtName)", error: error)
@@ -4291,7 +4341,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // The override sets this week's total, so Available
             // moves — it recomputes.
             onWeekMathChanged?()
-            await refresh()
+            await refresh(afterMutation: true)
         }
         return succeeded
     }

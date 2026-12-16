@@ -920,7 +920,7 @@ public final class HomeViewModel: ObservableObject {
         let unlinkedRefundsTask = Task<[Transaction]?, Never> {
             do {
                 async let refundsLoad: [Transaction] = client.postgrest.fetch(PostgrestQuery(
-                    table: "transactions", columns: "*",
+                    table: "transactions", columns: Transaction.selectColumns,
                     filters: [.householdId(householdId), .equal("kind", "refund"),
                               .isNull("original_purchase_id", true), .equal("excluded", "false")],
                     orders: [PostgrestOrder("date", ascending: false)],
@@ -952,7 +952,7 @@ public final class HomeViewModel: ObservableObject {
                         let refundRows: [Transaction] = try await client.postgrest.fetch(
                             PostgrestQuery(
                                 table: "transactions",
-                                columns: "*",
+                                columns: Transaction.selectColumns,
                                 filters: [.in("id", tzedakaRefundIds.map { $0.uuidString })]
                             )
                         )
@@ -985,7 +985,7 @@ public final class HomeViewModel: ObservableObject {
                 let parents: [Transaction] = try await client.postgrest.fetch(
                     PostgrestQuery(
                         table: "transactions",
-                        columns: "*",
+                        columns: Transaction.selectColumns,
                         filters: [.in("id", ids.map { $0.uuidString })]
                     )
                 )
@@ -1609,6 +1609,11 @@ public final class HomeViewModel: ObservableObject {
             let changed = bankResult.added + bankResult.updated + bankResult.reversed > 0
                 || (email?.stored ?? 0) > 0
             if changed {
+                // Bank/email rows landed: drop the shared
+                // whole-history cache so Funds/Review/
+                // Transactions never read pre-sync rows as
+                // fresh (speed, Dec 15, 2026).
+                TransactionHistoryCache.shared.invalidate()
                 await refresh()
             } else {
                 await refreshIfStale()
@@ -1738,6 +1743,10 @@ public final class HomeViewModel: ObservableObject {
         } else {
             appState.showToast(bankText, kind: bankKind)
         }
+        // The sync may have landed rows: drop the shared
+        // whole-history cache before refreshing (speed,
+        // Dec 15, 2026).
+        TransactionHistoryCache.shared.invalidate()
         await refresh()
     }
 
@@ -5589,7 +5598,7 @@ public struct WeeklySheet: View {
         // the forms' toasts to the one root toast, like FundsView.
         .task {
             if let viewModel = ensureFundsViewModel() {
-                await viewModel.refresh()
+                await viewModel.refresh(forceHistory: false)
             }
         }
         .onChange(of: fundsViewModel?.toast) { _, newValue in
@@ -5983,7 +5992,7 @@ public struct TzedakaSheet: View {
         // like FundsView.
         .task {
             if let viewModel = ensureFundsViewModel() {
-                await viewModel.refresh()
+                await viewModel.refresh(forceHistory: false)
             }
         }
         .onChange(of: fundsViewModel?.toast) { _, newValue in

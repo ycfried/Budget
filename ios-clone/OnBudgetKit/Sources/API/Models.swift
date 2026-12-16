@@ -153,7 +153,7 @@ public enum TransactionSource: String, Equatable, Codable, Sendable {
 /// The server never returns 'owner' as a role value, so decoding never
 /// produces it — it is only ever assigned by the client when the
 /// member's id matches the household's owner id.
-public enum HouseholdRole: String, Equatable, Codable {
+public enum HouseholdRole: String, Equatable, Codable, Sendable {
     case owner
     case admin
     case member
@@ -429,6 +429,26 @@ public struct Transaction: Equatable, Codable, Identifiable, Sendable {
         case logoUrl = "logo_url"
         case createdAt = "created_at"
     }
+
+    /// Every column this model decodes, as a PostgREST select list
+    /// (speed, Dec 15, 2026 — narrow selects): reads used to ask
+    /// for `*`, which also ships columns no model reads
+    /// (`client_key` today, whatever is added tomorrow) on every
+    /// row of every page. The list is exactly the CodingKeys
+    /// above — every non-optional field (a missing one is a
+    /// decoding error, the Nov 9, 2026 lesson) plus every
+    /// optional the app actually reads (`original_purchase_id`
+    /// for refund links, `event_fund_id` for fund tags,
+    /// `pre_exclusion_state` for restore, the Plaid ids +
+    /// `external_id` for dedupe identity, `p2p_method` /
+    /// `logo_url` for row icons). Dropping any of those would
+    /// decode as nil and silently change behaviour, so the list
+    /// is all-or-nothing: add a model field, add its column here.
+    public static let selectColumns =
+        "id,household_id,date,merchant,amount_cents,card_suffix,source,state,kind,"
+        + "fund_allocation_cents,excluded,exclude_reason,late,external_id,dedupe_hash,"
+        + "original_purchase_id,event_fund_id,pre_exclusion_state,"
+        + "plaid_pending_transaction_id,plaid_transaction_id,p2p_method,logo_url,created_at"
 }
 
 /// The narrow row used for CSV-dedupe whole-history reads
@@ -1718,6 +1738,12 @@ public struct FundRequest: Equatable, Codable, Identifiable {
         case decidedAt = "decided_at"
         case createdAt = "created_at"
     }
+
+    /// Exactly the columns this model decodes (see
+    /// `Transaction.selectColumns` — no `*` reads).
+    public static let selectColumns =
+        "id,household_id,transaction_id,requested_by,amount_cents,note,status,"
+        + "remainder_cents,decided_by,decided_at,created_at"
 }
 
 /// One row of `fund_ledger`. Kinds: release, allocation,
@@ -1899,6 +1925,11 @@ public struct SavingsLedgerEntry: Equatable, Codable {
         case note
         case createdAt = "created_at"
     }
+
+    /// Exactly the columns this model decodes (see
+    /// `Transaction.selectColumns` — no `*` reads).
+    public static let selectColumns =
+        "id,household_id,kind,amount_cents,actual_balance_cents,attested_by,note,created_at"
 }
 
 // MARK: - Charity
@@ -3604,6 +3635,11 @@ public struct AuditLogEntry: Equatable, Codable, Identifiable {
         case action, detail
         case createdAt = "created_at"
     }
+
+    /// Exactly the columns this model decodes (see
+    /// `Transaction.selectColumns` — no `*` reads).
+    public static let selectColumns =
+        "id,household_id,actor,actor_name,action,detail,created_at"
 }
 
 /// A new audit row to append (live.js:396-401). The insert goes

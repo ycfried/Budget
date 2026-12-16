@@ -58,6 +58,23 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     public let householdId: UUID
     public let isAdmin: Bool
     public let currentUserId: UUID?
+
+    /// The shared whole-history cache (speed, Dec 15, 2026): the
+    /// search corpus, filter-card list, Tzedaka list, Trash and
+    /// export read the same history the Funds/Review screens
+    /// already fetched, instead of each fetching it again.
+    /// Injectable for tests; the app shares
+    /// `TransactionHistoryCache.shared`.
+    public var historyCache: TransactionHistoryCache = .shared
+
+    /// Whole history through the shared cache, in the canonical
+    /// `allTransactions` order every consumer here already used.
+    private func wholeHistory(forceRefresh: Bool = false) async throws -> TransactionHistoryCache.Entry {
+        try await historyCache.history(householdId: householdId, forceRefresh: forceRefresh) { [client, householdId] in
+            try await client.postgrest.allTransactions(householdId: householdId)
+        }
+    }
+
     /// Called when the list load fails with a dead session — the shell
     /// signs the user out to the sign-in panel ("Sign In Again").
     public var onSignInAgain: (() -> Void)?
@@ -194,7 +211,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             // A row leaving the loaded page (delete / trash
             // purge) must not linger in the search corpus and
             // resurrect in search results.
-            if loadedPage.count < oldValue.count { searchCorpus = nil }
+            if loadedPage.count < oldValue.count {
+                searchCorpus = nil
+                searchCorpusStamp = nil
+            }
         }
     }
     private var shownCache: [Transaction]? = nil
@@ -288,14 +308,26 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// fallback (and raw Load More) in place and retries on
     /// the next search/filter change.
     private func ensureSearchCorpus() {
-        guard isSearchOrFilterMatching, searchCorpus == nil, searchCorpusTask == nil else { return }
+        guard isSearchOrFilterMatching, searchCorpusTask == nil else { return }
+        // Already holding the cache's current copy: nothing to do.
+        if searchCorpus != nil,
+           let fresh = historyCache.freshEntry(householdId: householdId),
+           fresh.stamp == searchCorpusStamp {
+            return
+        }
+        // Warm cache, stale local copy (another screen fetched
+        // after a mutation): adopt synchronously, no spinner.
+        if let fresh = historyCache.freshEntry(householdId: householdId) {
+            adoptSearchCorpus(fresh.rows, stamp: fresh.stamp)
+            return
+        }
         isSearchingAllHistory = true
         searchCorpusTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let all = try await self.client.postgrest.allTransactions(householdId: self.householdId)
+                let entry = try await self.wholeHistory()
                 guard !Task.isCancelled else { return }
-                self.adoptSearchCorpus(all)
+                self.adoptSearchCorpus(entry.rows, stamp: entry.stamp)
             } catch {
                 guard !Task.isCancelled else { return }
                 // Fallback stays: loaded page + raw Load More.
@@ -308,8 +340,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// Install whole-history rows as the search corpus
     /// (internal so tests can drive the pagination rules
     /// without a network stub).
-    func adoptSearchCorpus(_ rows: [Transaction]) {
+    func adoptSearchCorpus(_ rows: [Transaction], stamp: UUID? = nil) {
         searchCorpus = rows
+        searchCorpusStamp = stamp
         invalidateShownCaches()
     }
 
@@ -528,6 +561,12 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// the fetch fails. Week/tzedaka modes never use it —
     /// their lists are already whole.
     private var searchCorpus: [Transaction]?
+    /// Which shared-cache fetch `searchCorpus` came from (speed,
+    /// Dec 15, 2026): a mutation/sync invalidates the cache, so
+    /// a corpus whose stamp no longer matches the cache's fresh
+    /// entry is re-adopted instead of serving pre-mutation rows
+    /// for the rest of the search session.
+    private var searchCorpusStamp: UUID?
     private var searchCorpusTask: Task<Void, Never>?
     /// True while the whole-history fetch is out — the Load
     /// More button reads "Loading…" and disables, so the
@@ -863,6 +902,17 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// `trashedRows` nil and the sheet keeps the loaded-page
     /// subset, never an error state.
     public func loadTrash() async {
+        // Speed (Dec 15, 2026): a warm shared history already
+        // holds every trashed row (same Nov 1 floor, same
+        // date/created_at-desc order as the dedicated query, and
+        // `isInTrash` is exactly its excluded-OR-state filter) —
+        // no request at all. Cold, the dedicated trash-only query
+        // stays: it is far smaller than the whole history, and
+        // opening Trash alone should not pay for every row.
+        if let fresh = historyCache.freshEntry(householdId: householdId) {
+            trashedRows = fresh.rows.filter(\.isInTrash)
+            return
+        }
         do {
             trashedRows = try await client.postgrest.trashedTransactions(householdId: householdId)
         } catch {
@@ -902,12 +952,15 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     public func loadCardsInHistory() async {
         guard !cardsInHistoryLoaded else { return }
         do {
-            let all = try await client.postgrest.allTransactions(householdId: householdId)
+            // Through the shared cache: on a cold start the Funds
+            // or Review fetch usually beats this extras load, so
+            // the card list costs no history fetch of its own.
+            let entry = try await wholeHistory()
             // The same whole-history read doubles as the
             // search corpus, so the first search usually
             // needs no fetch of its own.
-            if searchCorpus == nil { adoptSearchCorpus(all) }
-            cardsInHistory = TransactionFilters.cards(in: all)
+            if searchCorpus == nil { adoptSearchCorpus(entry.rows, stamp: entry.stamp) }
+            cardsInHistory = TransactionFilters.cards(in: entry.rows)
             cardsInHistoryLoaded = true
         } catch {
             // Best-effort — the picker falls back to cardsPresent.
@@ -1108,6 +1161,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         let taskWeekMode = key.weekMode
         let taskTzedakaMode = key.tzedakaMode
         let taskFilters = key.filters
+        let taskForce = force
         loadGeneration += 1
         let generation = loadGeneration
         let task = Task { [weak self] in
@@ -1183,14 +1237,22 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     // at once (all time, no Load More) — the
                     // Tzedaka rows span the whole history, and a
                     // first page could miss older income/gifts.
-                    // Speed (Nov 30, 2026): the server filters to
-                    // kind=charity, so the fetch carries gifts only
-                    // instead of the whole history — the caller
-                    // still re-filters client-side, so the set is
-                    // exactly what it was.
-                    let all = try await self.client.postgrest.allTransactions(
-                        householdId: self.householdId, kind: .charity
-                    )
+                    // Speed (Dec 15, 2026): the gifts are filtered
+                    // out of the shared whole-history cache — the
+                    // same set and order the old kind=charity
+                    // server filter returned (same Nov 1 floor,
+                    // same date/created_at-desc order), with no
+                    // request when Funds/Review already fetched
+                    // the history. A forced load (pull-to-refresh,
+                    // post-mutation) forces the history fetch, so
+                    // the list is never staler than the reload
+                    // that asked for it; a passive entry inside
+                    // the cache TTL matches the Funds/Review
+                    // re-entry guards. Cold, this pays the whole
+                    // history instead of gifts only — and warms
+                    // the cache for every other screen.
+                    let entry = try await self.wholeHistory(forceRefresh: taskForce)
+                    let all = entry.rows.filter { $0.kind == .charity }
                     guard !Task.isCancelled else { return }
                     self.loadedPage = all
                     self.hasMore = false
@@ -1453,6 +1515,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                 // the corpus so the next search reads fresh
                 // history, and stop any fetch still out.
                 self.searchCorpus = nil
+                self.searchCorpusStamp = nil
                 self.searchCorpusTask?.cancel()
                 self.searchCorpusTask = nil
                 self.isSearchingAllHistory = false
@@ -1479,6 +1542,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // by it again. Cancel it here, so a clear is final.
         searchTask?.cancel()
         searchCorpus = nil
+        searchCorpusStamp = nil
         searchCorpusTask?.cancel()
         searchCorpusTask = nil
         isSearchingAllHistory = false
@@ -1880,7 +1944,11 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// transactions. A failed fetch throws: a partial export must
     /// never present itself as the whole history.
     public func fetchExportRows(scope: TransactionExportScope) async throws -> [Transaction] {
-        let all = try await client.postgrest.allTransactions(householdId: householdId)
+        // Forced (speed, Dec 15, 2026): an export must cover the
+        // history as it stands now, never a TTL copy — but the
+        // fetch still joins one already in flight and its result
+        // becomes the shared copy for the other screens.
+        let all = try await wholeHistory(forceRefresh: true).rows
         switch scope {
         case .all:
             return all
@@ -1950,9 +2018,12 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     confirmError(error.displayMessage)
                 }
             }
+            // The email half may still have imported alerts.
+            historyCache.invalidate()
             return
         } catch {
             if !quiet { confirmError(OnBudgetError.displayMessage(for: error)) }
+            historyCache.invalidate()
             return
         }
         // Email half: the parallel poll started above. A throw
@@ -2005,6 +2076,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                 confirm(bankText, kind: bankKind)
             }
         }
+        // New bank/email rows may have landed: the shared
+        // history drops before the reload, so no screen reads
+        // pre-sync rows as fresh (speed, Dec 15, 2026).
+        historyCache.invalidate()
         await load()
         // A sync can land rows in past (unlocked) weeks — late
         // postings, backfilled credits — so the stored closes
@@ -2120,6 +2195,12 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// join an in-flight load whose snapshot predates the mutation
     /// (the Xfinity rename, Dec 2, 2026). See load(force:).
     private func reloadAfterMutation() async {
+        // The mutation changed transactions: drop the shared
+        // history before reloading, so Funds/Review/search can
+        // never read pre-mutation rows as fresh (speed, Dec 15,
+        // 2026). The search corpus revalidates by stamp on the
+        // load below.
+        historyCache.invalidate()
         await load(force: true)
         // Dec 3, 2026 — T-11: a restore (or any mutation that
         // moves a row in or out of Trash) refreshes the dedicated
