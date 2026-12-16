@@ -216,6 +216,56 @@ extension HomeLoadResilienceTests {
     }
 }
 
+/// Banner slot (owner, Dec 16, 2026 — Home banners arrived
+/// after the page loaded and bumped the hero down): the slot
+/// reserves its last settled height until the refresh tail
+/// lands, then swaps in one step. Pinned here: the settle
+/// flag's lifecycle and the height cache's write rules.
+extension HomeLoadResilienceTests {
+
+    /// Unsettled at birth (the slot reserves), settled once a
+    /// refresh's tail has landed — even a failed refresh, whose
+    /// best-effort tail still runs, so the reserve never sticks
+    /// on screen as a permanent skeleton.
+    func testBannerStateSettlesAfterRefresh() async {
+        let viewModel = makeViewModel(
+            transport: HomeFailingTransport(error: .networkOffline))
+        XCTAssertFalse(viewModel.bannerStateSettled)
+        await viewModel.refresh()
+        XCTAssertTrue(viewModel.bannerStateSettled)
+    }
+
+    /// The reserved skeleton's height must never overwrite the
+    /// cached decision: recording is ignored before the settle,
+    /// then persists for the next cold load — including 0,
+    /// known no-banner, which a fresh view model reads back as
+    /// 0, not unknown.
+    func testBannerSlotHeightRecordsOnlyAfterSettleAndPersists() async {
+        let householdId = UUID()
+        let transport = HomeFailingTransport(error: .networkOffline)
+        let first = makeViewModel(transport: transport, householdId: householdId)
+        XCTAssertNil(first.cachedBannerSlotHeight)
+        first.recordBannerSlotHeight(78)
+        XCTAssertNil(first.cachedBannerSlotHeight,
+                     "pre-settle recording would cache the skeleton, not the banner")
+        await first.refresh()
+        XCTAssertTrue(first.bannerStateSettled)
+        first.recordBannerSlotHeight(94)
+        XCTAssertEqual(first.cachedBannerSlotHeight, 94)
+
+        let reopened = makeViewModel(transport: transport, householdId: householdId)
+        XCTAssertEqual(reopened.cachedBannerSlotHeight, 94)
+        XCTAssertFalse(reopened.bannerStateSettled,
+                       "a cold load reserves again until its own tail lands")
+
+        await reopened.refresh()
+        reopened.recordBannerSlotHeight(0)
+        let settledNone = makeViewModel(transport: transport, householdId: householdId)
+        XCTAssertEqual(settledNone.cachedBannerSlotHeight, 0,
+                       "known no-banner must read back as 0, never unknown")
+    }
+}
+
 /// Failing transport: every request throws the configured error.
 /// Counts requests so the retry tests can see the second attempt.
 private final class HomeFailingTransport: HTTPTransport, @unchecked Sendable {

@@ -1212,6 +1212,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         await decidedLoad
         lastReviewRefreshAt = Date()
         reviewLoaded = transactionsError == nil
+        if reviewLoaded, !reviewHasLoadedOnce {
+            reviewHasLoadedOnce = true
+        }
     }
 
     /// When the review queues were last fully refreshed, and whether
@@ -1219,6 +1222,20 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// re-entry guard in `refreshReview()` above.
     private var lastReviewRefreshAt: Date?
     private var reviewLoaded = false
+
+    /// True once the review queues have loaded successfully at
+    /// least once this session (owner, Dec 16, 2026 — the Needs
+    /// Review banner bumped the Transactions list down on every
+    /// entry): the queues live here in the shell-owned view
+    /// model and survive tab switches, but the Transactions
+    /// view is rebuilt per entry and its local ready flag reset
+    /// with it, so the banner hid until the refresh returned
+    /// and then inserted itself above the list. With this flag
+    /// the banner renders at once from the known queues
+    /// (stale-while-revalidate, like Home's figures) and the
+    /// refresh updates it in place. Never unset by a later
+    /// failed refresh — the last-known queues stay on screen.
+    @Published public private(set) var reviewHasLoadedOnce = false
 
     /// Whether the Decided history has been loaded in this
     /// session (owner, Dec 15, 2026): false until the Decided
