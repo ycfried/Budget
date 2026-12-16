@@ -113,6 +113,20 @@ public enum AppDates {
         return dayFormatter.string(from: sunday)
     }
 
+    /// "2026-12-06" + 7 -> "2026-12-13"; nil when the input is
+    /// malformed. The string form lets callers range-check
+    /// YYYY-MM-DD dates lexicographically (chronological for
+    /// that format) instead of date-parsing every row — the
+    /// Funds Purchases count does this over the whole history
+    /// (Dec 16, 2026, Spending card expand lag).
+    public static func addingDays(_ days: Int, to yyyyMMdd: String) -> String? {
+        guard let day = date(from: yyyyMMdd) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = newYork
+        guard let shifted = calendar.date(byAdding: .day, value: days, to: day) else { return nil }
+        return dayFormatter.string(from: shifted)
+    }
+
     /// True when `yyyyMMdd` falls in the week starting `weekStart`.
     public static func isInWeek(_ yyyyMMdd: String, weekStart: String) -> Bool {
         guard let day = date(from: yyyyMMdd), let start = date(from: weekStart) else { return false }

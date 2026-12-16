@@ -448,11 +448,10 @@ public struct TransactionIconView: View {
         // each a scan of the ~200-entry keyword maps plus
         // UserDefaults reads, per row, per render (and every
         // logo arrival re-renders the visible rows).
-        let method = TransactionIconLookup.p2pMethod(for: merchant, marker: p2pMethod)
-        let removed = TransactionIconLookup.removedIconDomains()
-        let bundledZelle = method == "zelle" && !removed.contains("zellepay.com")
-        let bundledCashApp = method == "cash_app" && !removed.contains("cash.app")
-        let url = (bundledZelle || bundledCashApp) ? nil : faviconURL
+        let bundled = bundledTileMethod
+        let bundledZelle = bundled == "zelle"
+        let bundledCashApp = bundled == "cash_app"
+        let url = bundled == nil ? faviconURL : nil
         let loadedImage = url.flatMap { faviconLoader.image(for: $0) }
         let fitted = loadedImage.map { Self.fittedSize(imageSize: $0.size, tileSize: size) }
             ?? CGSize(width: size, height: size)
@@ -559,6 +558,22 @@ public struct TransactionIconView: View {
         // guessed domain is ever fetched or remembered — an
         // unmapped merchant keeps the monogram.)
         .task(id: merchant) { TransactionIconLookup.recordNeedsIcon(merchant, marker: p2pMethod, logoURL: plaidLogoURL, cardSuffix: cardSuffix) }
+    }
+
+    /// The bundled-tile P2P method for this row — "zelle" /
+    /// "cash_app" when the bundled mark renders, nil when the
+    /// favicon / monogram path does (including a removed icon,
+    /// which falls back to the favicon path exactly as the body
+    /// always did). One definition for the body and the idle
+    /// icon preload below, so the preload never warms a favicon
+    /// a bundled tile makes unnecessary — and never skips one
+    /// the row will actually request.
+    private var bundledTileMethod: String? {
+        let method = TransactionIconLookup.p2pMethod(for: merchant, marker: p2pMethod)
+        let removed = TransactionIconLookup.removedIconDomains()
+        if method == "zelle", !removed.contains("zellepay.com") { return "zelle" }
+        if method == "cash_app", !removed.contains("cash.app") { return "cash_app" }
+        return nil
     }
 
     /// Merchant icon first — a curated higher-resolution
@@ -747,6 +762,65 @@ public struct TransactionIconView: View {
     /// removed the Zelle icon, instead of the neutral tile.
     private var brandHex: String? {
         TransactionIconLookup.merchantBrandHex(for: merchant, marker: p2pMethod)
+    }
+}
+
+extension TransactionIconView {
+    /// One icon the idle preload should warm: the exact URL the
+    /// row will request, keyed by the same Storage domain the
+    /// row's load would pass.
+    struct IconPreloadTarget: Equatable {
+        let url: URL
+        let domain: String?
+    }
+
+    /// The deduped icon loads for a page of rows (owner, Dec 16,
+    /// 2026 — first-switch lag): resolved through a throwaway
+    /// `TransactionIconView` per row, so the URL, the Storage
+    /// domain and the bundled-tile skip are the row's own
+    /// resolution, never a second copy of the rules. The
+    /// institution rule mirrors the list's row builder (suffix
+    /// "0000" is no institution). Rows that resolve to a
+    /// monogram contribute nothing. Pure resolution only — no
+    /// load starts here, so tests can pin the target set
+    /// without touching the network.
+    static func iconPreloadTargets(
+        for rows: [Transaction],
+        institutionBySuffix: [String: String]
+    ) -> [IconPreloadTarget] {
+        var seen: Set<URL> = []
+        var targets: [IconPreloadTarget] = []
+        for row in rows {
+            let view = TransactionIconView(
+                merchant: row.merchant,
+                institutionName: row.cardSuffix == "0000"
+                    ? nil : institutionBySuffix[row.cardSuffix],
+                isBankRow: row.kind == .transfer || row.kind == .payment,
+                p2pMethod: row.p2pMethod,
+                plaidLogoURL: row.plaidLogoURL,
+                cardSuffix: row.cardSuffix
+            )
+            guard view.bundledTileMethod == nil,
+                  let url = view.faviconURL,
+                  seen.insert(url).inserted else { continue }
+            targets.append(IconPreloadTarget(url: url, domain: view.logoDomain(for: url)))
+        }
+        return targets
+    }
+
+    /// Warm the shared favicon loader for a page of rows during
+    /// Home idle (Dec 16, 2026): before this, every first-page
+    /// logo started its disk / Storage / Google load only when
+    /// the row first rendered on the first tab switch, and the
+    /// batched publish then re-rendered the list in that same
+    /// first second. The loader dedupes in-flight and cached
+    /// URLs itself, so warming a logo Home already showed is a
+    /// no-op. Fire-and-forget, like the row's own load trigger.
+    @MainActor
+    static func preloadIcons(for rows: [Transaction], institutionBySuffix: [String: String]) {
+        for target in iconPreloadTargets(for: rows, institutionBySuffix: institutionBySuffix) {
+            FaviconImageLoader.shared.load(target.url, domain: target.domain)
+        }
     }
 }
 

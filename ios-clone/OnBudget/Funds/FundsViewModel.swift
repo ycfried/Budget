@@ -429,7 +429,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// The current week's figures from compute-week: D is
     /// `carriedDebtCents`, P is `debtPaymentCents` (nil on the old
     /// server — then the old display).
-    @Published public var debtWeek: WeekResult?
+    @Published public var debtWeek: WeekResult? {
+        didSet { recomputePurchasesThisWeek() }
+    }
     /// Closed weeks, newest first — "Where it came from".
     @Published public var debtHistory: [WeekClose] = []
     /// The set-aside target + mode in effect when each week opened
@@ -564,7 +566,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
 
     // MARK: - Transactions (whole history, for Trash / charity / suggestions)
 
-    @Published public var allTransactions: [Transaction] = []
+    @Published public var allTransactions: [Transaction] = [] {
+        didSet { recomputePurchasesThisWeek() }
+    }
     @Published public var transactionsError: String?
 
     /// Merchant rename rules for this household (build 41 — owner,
@@ -715,9 +719,28 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// shows a stale count. The whole-history transactions are
     /// already loaded before `cardsReady`, so the count is ready
     /// when the breakdown renders.
-    public var purchasesThisWeek: Int? {
-        guard let week = debtWeek else { return nil }
-        return FundsPurchasesCount.count(transactions: allTransactions, weekStart: week.weekStart)
+    ///
+    /// Precomputed (owner, Dec 16, 2026 — the Spending card did
+    /// not dropdown instantly while the other fund cards did):
+    /// this used to be a computed property scanning the WHOLE
+    /// history on every read, and the breakdown read it once
+    /// per row (the ForEach re-evaluated `spendingBreakdownRows`
+    /// for every index) — each scan date-parsing every
+    /// transaction — all on the main thread inside the tap's
+    /// render, before the card could open. The other cards'
+    /// breakdowns are plain literals off published figures, so
+    /// they opened at once. Like Home's `purchasesThisWeek`,
+    /// the count is now computed when its inputs land
+    /// (`allTransactions` / `debtWeek` didSet) and read as a
+    /// stored value at render — expanding the card does no
+    /// history scan and no fetch.
+    @Published public private(set) var purchasesThisWeek: Int?
+
+    private func recomputePurchasesThisWeek() {
+        let next = debtWeek.map {
+            FundsPurchasesCount.count(transactions: allTransactions, weekStart: $0.weekStart)
+        }
+        if purchasesThisWeek != next { purchasesThisWeek = next }
     }
     @Published public var allowanceExplicitlySet = false
     /// Non-nil when the base allowance failed to load, so the
@@ -4981,10 +5004,19 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
 /// FundsSpendingBreakdownTests.
 enum FundsPurchasesCount {
     static func count(transactions: [Transaction], weekStart: String) -> Int {
-        transactions.filter {
+        // Dec 16, 2026 (Spending card expand lag): the week test
+        // is a lexicographic range compare on the YYYY-MM-DD
+        // strings — chronological order for that format — with
+        // the week end computed ONCE. The old shape called
+        // `AppDates.isInWeek` per transaction, which ran two
+        // DateFormatter parses and a Calendar allocation for
+        // every row of the whole history, on every read.
+        guard let weekEnd = AppDates.addingDays(7, to: weekStart) else { return 0 }
+        return transactions.filter {
             !$0.isInTrash
-                && AppDates.isInWeek($0.date, weekStart: weekStart)
                 && $0.countsAsPurchase
+                && $0.date >= weekStart
+                && $0.date < weekEnd
         }.count
     }
 }
