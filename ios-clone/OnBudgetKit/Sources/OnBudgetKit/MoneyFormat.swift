@@ -18,6 +18,39 @@ public enum MoneyFormat {
         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ]
 
+    // Speed (owner, Dec 15, 2026 — no lagging): cached
+    // formatters. These helpers run per row / per week-math
+    // call; allocating a DateFormatter each time is the
+    // classic main-thread tax. Configured once, thread-safe
+    // for parse/format thereafter.
+    private static func makeFormatter(
+        _ format: String, locale: String, timeZone: TimeZone?
+    ) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: locale)
+        formatter.dateFormat = format
+        formatter.timeZone = timeZone
+        return formatter
+    }
+    private static let utcDayFormatter = makeFormatter(
+        "yyyy-MM-dd", locale: "en_US_POSIX",
+        timeZone: TimeZone(secondsFromGMT: 0))
+    private static let nyDayFormatter = makeFormatter(
+        "yyyy-MM-dd", locale: "en_US_POSIX",
+        timeZone: TimeZone(identifier: "America/New_York"))
+    private static let utcMonthFormatter = makeFormatter(
+        "MMM", locale: "en_US_POSIX",
+        timeZone: TimeZone(secondsFromGMT: 0))
+    private static let nyDateTimeFormatter = makeFormatter(
+        "MMM d, h:mm a", locale: "en_US",
+        timeZone: TimeZone(identifier: "America/New_York"))
+    private static let isoFractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let isoFormatter = ISO8601DateFormatter()
+
     /// Plain `$1,234.56`; negative renders as `-$X` (engine.mjs:350).
     /// A confirmed zero is `$0.00`, never a dash.
     public static func formatCents(_ cents: Int) -> String {
@@ -167,29 +200,17 @@ public enum MoneyFormat {
 
     /// Parse a `YYYY-MM-DD` date as UTC noon (no timezone shift).
     public static func date(from dateString: String) -> Date? {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.date(from: dateString)
+        utcDayFormatter.date(from: dateString)
     }
 
     /// `YYYY-MM-DD` for a date (UTC calendar, no shift).
     public static func dateString(from date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: date)
+        utcDayFormatter.string(from: date)
     }
 
     /// Today's date in America/New_York, `YYYY-MM-DD`.
     public static func todayNY() -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone(identifier: "America/New_York")
-        return formatter.string(from: Date())
+        nyDayFormatter.string(from: Date())
     }
 
     /// The Sunday starting the current week, in America/New_York.
@@ -241,10 +262,7 @@ public enum MoneyFormat {
     /// week start does not parse.
     public static func weekRangeLabel(weekStart: String) -> String? {
         guard let start = date(from: weekStart), let end = weekEnd(for: weekStart), let endDate = date(from: end) else { return nil }
-        let monthFormatter = DateFormatter()
-        monthFormatter.locale = Locale(identifier: "en_US_POSIX")
-        monthFormatter.dateFormat = "MMM"
-        monthFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+        let monthFormatter = utcMonthFormatter
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
         let startMonth = monthFormatter.string(from: start)
@@ -302,30 +320,18 @@ public enum MoneyFormat {
     /// ISO timestamp -> `Mon D, h:mm AM` in America/New_York
     /// (live.js `fmtDateTime`). Unparseable input is returned unchanged.
     public static func fmtDateTime(_ isoString: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = formatter.date(from: isoString)
-            ?? ISO8601DateFormatter().date(from: isoString)
+        let date = isoFractionalFormatter.date(from: isoString)
+            ?? isoFormatter.date(from: isoString)
         guard let date else { return isoString }
-        let output = DateFormatter()
-        output.locale = Locale(identifier: "en_US")
-        output.timeZone = TimeZone(identifier: "America/New_York")
-        output.dateFormat = "MMM d, h:mm a"
-        return output.string(from: date)
+        return nyDateTimeFormatter.string(from: date)
     }
 
     /// The `YYYY-MM-DD` of the day part of an ISO timestamp, in
     /// America/New_York (used to group Activity entries by day).
     public static func newYorkDayString(_ isoString: String) -> String? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = formatter.date(from: isoString)
-            ?? ISO8601DateFormatter().date(from: isoString) else { return nil }
-        let output = DateFormatter()
-        output.locale = Locale(identifier: "en_US_POSIX")
-        output.timeZone = TimeZone(identifier: "America/New_York")
-        output.dateFormat = "yyyy-MM-dd"
-        return output.string(from: date)
+        guard let date = isoFractionalFormatter.date(from: isoString)
+            ?? isoFormatter.date(from: isoString) else { return nil }
+        return nyDayFormatter.string(from: date)
     }
 
     /// Sunday `weekStart` (`YYYY-MM-DD`) + 6 days, as `YYYY-MM-DD`.

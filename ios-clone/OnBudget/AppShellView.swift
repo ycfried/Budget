@@ -309,7 +309,14 @@ public struct AppShellView: View {
             // keeps last-known values on screen until the new ones
             // land).
             if newTab == .home {
-                Task { await appState.homeViewModel?.refresh() }
+                // Speed (owner, Dec 15, 2026 — no lagging): a
+                // full Home refresh is ~30 fetches; bouncing
+                // tabs seconds apart re-ran all of them.
+                // Mutations already refresh Home through the
+                // week-recompute path, so a tab return only
+                // re-reads when figures are 15s+ old.
+                // Pull-to-refresh stays forced.
+                Task { await appState.homeViewModel?.refreshIfStale(maxAge: 15) }
             }
         }
         .task { ensureTransactionsViewModel(); ensureReviewViewModel(); ensureFundsViewModel() }

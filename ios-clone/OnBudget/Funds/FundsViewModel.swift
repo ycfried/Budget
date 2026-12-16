@@ -783,7 +783,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // two start once the history lands.
         await transactionsLoad
         async let charityLoad: Void = loadCharity()
-        async let reviewLoad: Void = loadReview()
+        // Speed (owner, Dec 15, 2026 — no lagging): the full
+        // Review queue (~20-25 requests) used to load here too,
+        // but the Funds tab never displays it — Review lives on
+        // Transactions with its own shell-owned view model.
+        // Dropping it halves a Funds refresh. Review entry /
+        // badge / resolves load it through refreshReview().
         // The four cards reveal together once their four loads have
         // resolved (success or failure — a failed card shows its
         // error state, never a lingering skeleton). The top-ups
@@ -794,11 +799,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         await charityLoad
         await allowanceLoad
         await debtLoad
-        await calculatorIncomeLoad
         cardsReady = true
         // The supporting loads finish in their own time.
+        // Calculator income no longer gates the cards either —
+        // it only feeds the Calculator sheet.
+        await calculatorIncomeLoad
         await savingsLoad
-        await reviewLoad
         await merchantRulesLoad
         await expensesLoad
         await eventFundsLoad
@@ -847,7 +853,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// suggestions are computed from them) plus the review queues —
     /// not the fund/charity/debt loads. The review actions keep
     /// calling the full `refresh()` above, which still includes
-    /// `loadReview()`, so counts stay fresh after every resolve.
+    /// the review load, so counts stay fresh after every resolve.
     ///
     /// Speed (Nov 30, 2026): the three independent reads run
     /// together — the old sequence (transactions, then rules, then
@@ -929,7 +935,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// together; each sets its own list or its own error, never
     /// throws. For non-admins the queues clear (members never see
     /// review data) and the suggestions must NOT be recomputed —
-    /// `refreshReview()` / `loadReview()` only run them for admins.
+    /// `refreshReview()` only runs them for admins.
     private func loadReviewCore() async {
         guard context.isAdmin else {
             restorations = []; heldRefunds = []; pendingDuplicates = []
@@ -978,16 +984,6 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         await decidedSplitRefundLoad
         await decidedRefundDestinationLoad
         await splitsLoad
-    }
-
-    /// The review queues plus their suggestions, for the full
-    /// `refresh()` (the transactions are already loaded by then,
-    /// so the suggestions can run right after the core).
-    private func loadReview() async {
-        await loadReviewCore()
-        if context.isAdmin {
-            await loadRefundSuggestions()
-        }
     }
 
     private func loadRestorations() async {

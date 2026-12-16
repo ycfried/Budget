@@ -128,6 +128,23 @@ public enum SearchMatch {
 }
 
 public enum TransactionFormatting {
+    // Speed (owner, Dec 15, 2026 — no lagging): DateFormatter
+    // creation is expensive and these helpers run per row per
+    // render (displayDay alone allocated 2-3 formatters a row).
+    // Cached statics, configured once. DateFormatter is
+    // thread-safe for formatting/parsing once configured.
+    private static func makeFormatter(_ format: String, locale: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: locale)
+        formatter.dateFormat = format
+        formatter.timeZone = TimeZone(identifier: "America/New_York")
+        return formatter
+    }
+    private static let dayFormatter = makeFormatter("yyyy-MM-dd", locale: "en_US_POSIX")
+    private static let dayNoonFormatter = makeFormatter("yyyy-MM-dd HH:mm:ss", locale: "en_US_POSIX")
+    private static let shortFormatter = makeFormatter("MMM d", locale: "en-US")
+    private static let longFormatter = makeFormatter("MMM d, yyyy", locale: "en-US")
+    private static let monthFormatter = makeFormatter("MMMM yyyy", locale: "en-US")
 
     /// The app's data floor (live.js:231, 756).
     public static let dataFloorDate = "2026-11-01"
@@ -310,11 +327,7 @@ public enum TransactionFormatting {
 
     /// Today's date as `YYYY-MM-DD` in New York (live.js `nyTodayString`).
     public static func nyTodayString(date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.string(from: date)
+        dayFormatter.string(from: date)
     }
 
     /// The current Sunday–Saturday week in New York, as `YYYY-MM-DD` bounds.
@@ -370,21 +383,13 @@ public enum TransactionFormatting {
 
     /// `YYYY-MM-DD` for a Date, in New York.
     public static func string(from date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.string(from: date)
+        dayFormatter.string(from: date)
     }
 
     /// Parse a `YYYY-MM-DD` string as a New York noon date (noon
     /// avoids DST midnight shifts — live.js uses `T12:00:00` too).
     public static func dateFromString(_ string: String) -> Date? {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.date(from: "\(string) 12:00:00")
+        dayNoonFormatter.date(from: "\(string) 12:00:00")
     }
 
     /// `displayDay` (live.js:41): Today / Yesterday (NY date), else
@@ -403,21 +408,13 @@ public enum TransactionFormatting {
     /// `fmtShort`: `Mon D` (live.js `fmtShort`).
     public static func fmtShort(_ dateString: String) -> String {
         guard let date = dateFromString(dateString) else { return dateString }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en-US")
-        formatter.dateFormat = "MMM d"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.string(from: date)
+        return shortFormatter.string(from: date)
     }
 
     /// `fmtLong`: `Mon D, YYYY` (live.js `fmtLong`).
     public static func fmtLong(_ dateString: String) -> String {
         guard let date = dateFromString(dateString) else { return dateString }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en-US")
-        formatter.dateFormat = "MMM d, yyyy"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.string(from: date)
+        return longFormatter.string(from: date)
     }
 
     /// `weekRangeOf` (live.js:4076): `Mon D – Mon D, YYYY` (Sun–Sat).
@@ -436,11 +433,7 @@ public enum TransactionFormatting {
     /// `Month YYYY` for a `YYYY-MM` value (filter month options).
     public static func monthLabel(_ yearMonth: String) -> String {
         guard let date = dateFromString("\(yearMonth)-02") else { return yearMonth }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en-US")
-        formatter.dateFormat = "MMMM yyyy"
-        formatter.timeZone = newYorkTimeZone
-        return formatter.string(from: date)
+        return monthFormatter.string(from: date)
     }
 
     // MARK: - Row labels
@@ -1071,7 +1064,9 @@ public struct TransactionFilters: Equatable {
     public func apply(to transactions: [Transaction], displayNames: [UUID: String] = [:], fundNames: [UUID: String] = [:]) -> [Transaction] {
         if amountRangeInvalid { return [] }
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        let week = TransactionFormatting.currentWeekBounds()
+        // Speed (Dec 15, 2026): week bounds (Calendar +
+        // formatters) only when the week filter is on.
+        let week = weekOnly ? TransactionFormatting.currentWeekBounds() : (start: "", end: "")
         let filtered = transactions.filter { tx in
             // Auto-merged email shells (owner, Dec 14, 2026) are
             // backend only: hidden from Transactions entirely —
@@ -1093,7 +1088,9 @@ public struct TransactionFilters: Equatable {
             // so a clean-name Zelle row ("CHONI MARASOW", marker
             // 'zelle') matches the filter; a nil marker falls
             // back to the name match exactly as before.
-            let isP2PRow = TransactionIconLookup.isP2P(merchant: tx.merchant, marker: tx.p2pMethod)
+            // Speed (Dec 15, 2026): the P2P keyword scan only
+            // runs when the P2P filter is actually on.
+            let isP2PRow = p2pOnly && TransactionIconLookup.isP2P(merchant: tx.merchant, marker: tx.p2pMethod)
             if status == .excluded {
                 // A1 (audit, Dec 14, 2026): the Excluded status
                 // requires trash regardless of the P2P toggle —

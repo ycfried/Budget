@@ -268,10 +268,15 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         } else {
             source = loadedPage
         }
+        // Speed (Dec 15, 2026): the display/fund maps cost a
+        // merchant-rule scan per source row and are only read
+        // when search text is present — skip building them
+        // for plain filter/week/tzedaka lists.
+        let searching = !filters.search.trimmingCharacters(in: .whitespaces).isEmpty
         let result = TransactionDedupe.byHash(filters.apply(
             to: source,
-            displayNames: displayNameMap(for: source),
-            fundNames: fundNameMap(for: source)))
+            displayNames: searching ? displayNameMap(for: source) : [:],
+            fundNames: searching ? fundNameMap(for: source) : [:]))
         allMatchesCache = result
         return result
     }

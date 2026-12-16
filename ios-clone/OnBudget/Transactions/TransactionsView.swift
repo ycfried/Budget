@@ -1119,6 +1119,11 @@ public struct TransactionsView: View {
             // the Review banner fills in behind the list.
             do {
                 let shown = viewModel.shownTransactions
+                // Speed (owner, Dec 15, 2026): these sets were
+                // rebuilt inside every row (25x per render).
+                // Hoisted once per list pass.
+                let duplicateIds = pendingDuplicateIds
+                let refundedIds = viewModel.isWeekMode ? viewModel.refundedChargeIds : []
                 if shown.isEmpty {
                     emptyState
                 } else {
@@ -1135,7 +1140,8 @@ public struct TransactionsView: View {
                 // container, so the look is unchanged.
                 LazyVStack(spacing: 0) {
                     ForEach(shown) { transaction in
-                        transactionRow(transaction, isFirst: shown.first?.id == transaction.id)
+                        transactionRow(transaction, isFirst: shown.first?.id == transaction.id,
+                                       duplicateIds: duplicateIds, refundedIds: refundedIds)
                             .onAppear {
                                 // Infinite scroll (owner, Dec 15,
                                 // 2026): hitting the bottom loads
@@ -1176,7 +1182,8 @@ public struct TransactionsView: View {
     /// Every row keeps the ForEach's own (transaction) identity,
     /// unique per row; the tour reads the frame anchor only.
     @ViewBuilder
-    private func transactionRow(_ transaction: Transaction, isFirst: Bool) -> some View {
+    private func transactionRow(_ transaction: Transaction, isFirst: Bool,
+                                duplicateIds: Set<UUID>, refundedIds: Set<UUID>) -> some View {
         let row = TransactionRowView(
             transaction: transaction,
             institutionName: transaction.cardSuffix == "0000"
@@ -1193,11 +1200,11 @@ public struct TransactionsView: View {
             // week start onward are loaded, so the
             // mark is exact (build 53: the fetch is
             // date-range filtered, not whole-history).
-            isRefunded: viewModel.isWeekMode && viewModel.refundedChargeIds.contains(transaction.id),
+            isRefunded: refundedIds.contains(transaction.id),
             // Owner, Nov 26, 2026 (Needs Review):
             // a row in a pending duplicate pair
             // carries a blue dot on its icon.
-            isPendingDuplicate: pendingDuplicateIds.contains(transaction.id),
+            isPendingDuplicate: duplicateIds.contains(transaction.id),
             // Event funds (owner, Nov 28, 2026 —
             // core): the small label for which fund
             // the row is on, resolved from the

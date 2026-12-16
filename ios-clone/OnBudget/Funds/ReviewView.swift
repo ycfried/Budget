@@ -166,8 +166,12 @@ public struct ReviewView: View {
                 fromTransaction: false,
                 targetRuleId: rule.id,
                 showToast: { message, kind in viewModel.toast = Toast(message: message, kind: kind) },
-                onSaved: { Task { await viewModel.refresh() } },
-                onRemoved: { Task { await viewModel.refresh() } },
+                // Speed (Dec 15, 2026): a merchant-rule edit only
+                // changes Review data — the full Funds refresh
+                // (whole history + every card) behind it froze
+                // the page after the toast.
+                onSaved: { Task { await viewModel.refreshReview(force: true) } },
+                onRemoved: { Task { await viewModel.refreshReview(force: true) } },
                 onWeekMathChanged: { viewModel.onWeekMathChanged?() }
             ))
         }
