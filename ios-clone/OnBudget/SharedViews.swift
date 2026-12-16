@@ -572,9 +572,32 @@ public enum RowInfo {
                 lines: [RowInfoLine(label: label, value: value)]
             )
         case "Spent":
+            // Owner, Dec 15, 2026: when a refund covered some
+            // spending this row is the GROSS figure; the Refund
+            // Applied and Net Spent rows below it carry the rest.
             return RowInfoContent(
                 title: label,
-                explanation: "What you spent this week.",
+                explanation: week?.spentBreakdown != nil
+                    ? "What you spent this week, before refunds."
+                    : "What you spent this week.",
+                lines: [RowInfoLine(label: label, value: value)]
+            )
+        case "Refund Applied":
+            return RowInfoContent(
+                title: label,
+                explanation: "Refund money counted against this week's spending.",
+                lines: [RowInfoLine(label: label, value: value)]
+            )
+        case "Net Spent":
+            return RowInfoContent(
+                title: label,
+                explanation: "Spending after refunds. This is what comes off your allowance.",
+                lines: [RowInfoLine(label: label, value: value)]
+            )
+        case "Refund Held":
+            return RowInfoContent(
+                title: label,
+                explanation: "Refund money above this week's spending. It is not counted yet — link it to a purchase or choose where it goes in Review.",
                 lines: [RowInfoLine(label: label, value: value)]
             )
         case "Balance":

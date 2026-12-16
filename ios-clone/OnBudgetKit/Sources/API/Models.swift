@@ -723,6 +723,18 @@ public struct WeekResult: Equatable, Codable {
     public let weekLocked: Bool
     public let pendingRefundExcludedCents: Int
     public let unlinkedExcessCents: Int
+    /// Gross spending before refunds netted against it, in cents
+    /// (owner, Dec 15, 2026): compute-week sends it as
+    /// `gross_charges_cents`. `chargesCents` is NET — an unlinked
+    /// $148.28 refund covering $61.74 of charges reads Spent $0,
+    /// hiding that anything was bought. Nil on older servers.
+    public let grossChargesCents: Int?
+    /// Refund money actually applied against this week's charges
+    /// (linked portions + unlinked netted), in cents:
+    /// `refund_applied_cents`. Gross − applied = net charges.
+    /// The unapplied remainder of an oversized unlinked refund
+    /// stays in `unlinkedExcessCents` (held). Nil on older servers.
+    public let refundAppliedCents: Int?
 
     enum CodingKeys: String, CodingKey {
         case weekStart = "week_start"
@@ -743,6 +755,8 @@ public struct WeekResult: Equatable, Codable {
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
+        case grossChargesCents = "gross_charges_cents"
+        case refundAppliedCents = "refund_applied_cents"
     }
 
     /// Envelope keys: the flat fields plus the optional `result` wrapper.
@@ -766,6 +780,8 @@ public struct WeekResult: Equatable, Codable {
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
+        case grossChargesCents = "gross_charges_cents"
+        case refundAppliedCents = "refund_applied_cents"
     }
 
     public init(from decoder: Decoder) throws {
@@ -798,6 +814,8 @@ public struct WeekResult: Equatable, Codable {
         self.weekLocked = flat.weekLocked
         self.pendingRefundExcludedCents = flat.pendingRefundExcludedCents
         self.unlinkedExcessCents = flat.unlinkedExcessCents
+        self.grossChargesCents = flat.grossChargesCents
+        self.refundAppliedCents = flat.refundAppliedCents
     }
 
     public init(
@@ -806,7 +824,8 @@ public struct WeekResult: Equatable, Codable {
         weekLocked: Bool, pendingRefundExcludedCents: Int, unlinkedExcessCents: Int,
         overrideCents: Int? = nil, debtPaymentCents: Int? = nil, weeklySetAsideCents: Int = 0, allowanceOutCents: Int = 0,
         allowanceToFundCents: Int? = nil, setAsideRemainingCents: Int? = nil, setAsideCreditedCents: Int? = nil,
-        fundReturnsCents: Int = 0, baseCents: Int? = nil
+        fundReturnsCents: Int = 0, baseCents: Int? = nil,
+        grossChargesCents: Int? = nil, refundAppliedCents: Int? = nil
     ) {
         self.weekStart = weekStart
         self.baseCents = baseCents
@@ -826,6 +845,8 @@ public struct WeekResult: Equatable, Codable {
         self.weekLocked = weekLocked
         self.pendingRefundExcludedCents = pendingRefundExcludedCents
         self.unlinkedExcessCents = unlinkedExcessCents
+        self.grossChargesCents = grossChargesCents
+        self.refundAppliedCents = refundAppliedCents
     }
 
     /// The week's ORIGINAL allowance: the effective base the
@@ -849,6 +870,46 @@ public struct WeekResult: Equatable, Codable {
         }
     }
 
+
+    /// Gross spent / refund applied / net, when a refund actually
+    /// covered some of this week's spending (owner, Dec 15, 2026:
+    /// "why does my account say zero spend so far"). Net alone
+    /// hides the charges — $61.74 spent with a $148.28 unlinked
+    /// refund netted against it read "Spent $0.00". Nil when no
+    /// refund applied (the plain Spent line is the whole story)
+    /// or on an older server that sends neither gross nor
+    /// applied. Held excess rides along so every surface can
+    /// name the remainder that is not counted yet.
+    public var spentBreakdown: SpentBreakdown? {
+        let applied: Int
+        if let refundAppliedCents {
+            applied = refundAppliedCents
+        } else if let grossChargesCents {
+            applied = grossChargesCents - chargesCents
+        } else {
+            return nil
+        }
+        guard applied > 0 else { return nil }
+        // Gross is derived from net + applied so the three
+        // figures always reconcile on sight, even if a server
+        // gross ever disagreed by a late-charge cent.
+        return SpentBreakdown(
+            grossCents: chargesCents + applied,
+            refundAppliedCents: applied,
+            netCents: chargesCents,
+            heldExcessCents: max(0, unlinkedExcessCents)
+        )
+    }
+
+    /// The one-line spent summary for the Home card (owner,
+    /// Dec 15, 2026): "Spent $61.74 · Refund −$61.74 · Net
+    /// $0.00" when a refund covered spending, never a bare
+    /// "$0.00 spent so far" over real charges. Nil when no
+    /// refund applied — callers keep their plain spent line.
+    public var spentBreakdownLine: String? {
+        guard let b = spentBreakdown else { return nil }
+        return "Spent \(MoneyFormat.string(cents: b.grossCents)) · Refund −\(MoneyFormat.string(cents: b.refundAppliedCents)) · Net \(MoneyFormat.string(cents: b.netCents))"
+    }
 
     /// The Weekly Allowance sheet's rows — rebuilt again (owner,
     /// Dec 14, 2026): SEVEN rows that reconcile top-to-bottom from
@@ -910,9 +971,28 @@ public struct WeekResult: Equatable, Codable {
         // ALL it can be deeply negative; the views render negative
         // figures red.
         rows.append(WeekSheetRow(label: "Available to Spend", cents: availableCents + chargesCents, isSubtotal: true))
-        // 5. Spent, 6. Balance — the server's charges and available.
-        rows.append(WeekSheetRow(label: "Spent", cents: chargesCents))
+        // 5. Spent — gross, refund applied, net when a refund
+        // covered spending (owner, Dec 15, 2026): a bare net
+        // "$0.00" hid $61.74 of real charges under a $148.28
+        // unlinked refund. The three rows reconcile:
+        // Available to Spend − Net Spent = Balance.
+        if let b = spentBreakdown {
+            rows.append(WeekSheetRow(label: "Spent", cents: b.grossCents))
+            rows.append(WeekSheetRow(label: "Refund Applied", cents: b.refundAppliedCents, isDeduction: true))
+            rows.append(WeekSheetRow(label: "Net Spent", cents: b.netCents))
+        } else {
+            rows.append(WeekSheetRow(label: "Spent", cents: chargesCents))
+        }
+        // 6. Balance — the server's available.
         rows.append(WeekSheetRow(label: "Balance", cents: availableCents))
+        // Refund Held — the part of an unlinked refund above
+        // this week's spending, not counted yet (owner, Dec 15,
+        // 2026: name the $86.54 remainder, never drop it
+        // silently). After Balance because it is not part of
+        // the calculation above it.
+        if unlinkedExcessCents > 0 {
+            rows.append(WeekSheetRow(label: "Refund Held", cents: unlinkedExcessCents))
+        }
         return rows
     }
 
@@ -1054,6 +1134,24 @@ public struct WeekResult: Equatable, Codable {
     }
 }
 
+/// Gross / refund-applied / net spent for one week (owner,
+/// Dec 15, 2026). See `WeekResult.spentBreakdown`.
+public struct SpentBreakdown: Equatable, Sendable {
+    public let grossCents: Int
+    public let refundAppliedCents: Int
+    public let netCents: Int
+    /// Unlinked refund money above the week's spending, held
+    /// and not counted yet.
+    public let heldExcessCents: Int
+
+    public init(grossCents: Int, refundAppliedCents: Int, netCents: Int, heldExcessCents: Int) {
+        self.grossCents = grossCents
+        self.refundAppliedCents = refundAppliedCents
+        self.netCents = netCents
+        self.heldExcessCents = heldExcessCents
+    }
+}
+
 /// See `WeekResult.adjustAllowanceFigures` (owner, Dec 14, 2026).
 public struct AdjustAllowanceFigures: Equatable, Sendable {
     /// The weekly allowance the user set.
@@ -1178,6 +1276,8 @@ private struct WeekResultFlat: Decodable {
     let weekLocked: Bool
     let pendingRefundExcludedCents: Int
     let unlinkedExcessCents: Int
+    let grossChargesCents: Int?
+    let refundAppliedCents: Int?
 
     enum CodingKeys: String, CodingKey {
         case weekStart = "week_start"
@@ -1198,6 +1298,8 @@ private struct WeekResultFlat: Decodable {
         case weekLocked = "week_locked"
         case pendingRefundExcludedCents = "pending_refund_excluded_cents"
         case unlinkedExcessCents = "unlinked_excess_cents"
+        case grossChargesCents = "gross_charges_cents"
+        case refundAppliedCents = "refund_applied_cents"
     }
 
     /// Custom decoder (not synthesized): the wrapped path decodes
@@ -1227,6 +1329,8 @@ private struct WeekResultFlat: Decodable {
         self.weekLocked = try container.decodeIfPresent(Bool.self, forKey: .weekLocked) ?? false
         self.pendingRefundExcludedCents = try container.decodeIfPresent(Int.self, forKey: .pendingRefundExcludedCents) ?? 0
         self.unlinkedExcessCents = try container.decodeIfPresent(Int.self, forKey: .unlinkedExcessCents) ?? 0
+        self.grossChargesCents = try container.decodeIfPresent(Int.self, forKey: .grossChargesCents)
+        self.refundAppliedCents = try container.decodeIfPresent(Int.self, forKey: .refundAppliedCents)
     }
 
     /// Decode the flat fields out of an envelope container (same raw
@@ -1250,6 +1354,8 @@ private struct WeekResultFlat: Decodable {
         self.weekLocked = try container.decodeIfPresent(Bool.self, forKey: .weekLocked) ?? false
         self.pendingRefundExcludedCents = try container.decodeIfPresent(Int.self, forKey: .pendingRefundExcludedCents) ?? 0
         self.unlinkedExcessCents = try container.decodeIfPresent(Int.self, forKey: .unlinkedExcessCents) ?? 0
+        self.grossChargesCents = try container.decodeIfPresent(Int.self, forKey: .grossChargesCents)
+        self.refundAppliedCents = try container.decodeIfPresent(Int.self, forKey: .refundAppliedCents)
     }
 }
 
@@ -1470,6 +1576,8 @@ public struct WeekUnlinkedExcess: Equatable, Codable {
     enum CodingKeys: String, CodingKey {
         case weekStart = "week_start"
         case unlinkedExcessCents = "unlinked_excess_cents"
+        case grossChargesCents = "gross_charges_cents"
+        case refundAppliedCents = "refund_applied_cents"
     }
 }
 

@@ -2870,15 +2870,29 @@ private struct HomeCardSkeletonBody: View {
                     // genuinely unset value, never a bare dash
                     // (owner loading/empty language, Nov 12, 2026).
                     if viewModel.allowanceSet != false {
-                        HStack(spacing: 0) {
-                            Text(MoneyFormat.string(cents: result.chargesCents))
+                        // Owner, Dec 15, 2026: a refund covering
+                        // the week's charges must not read as a
+                        // bare "$0.00 spent so far" over real
+                        // purchases — gross, refund, net on the
+                        // one line, shrinking to fit (one-line
+                        // rule, never wrapping or clipping).
+                        if let breakdownLine = result.spentBreakdownLine {
+                            Text(breakdownLine)
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(DesignTokens.fundDeep)
-                            Text(" spent so far")
-                                .font(.system(size: 14))
-                                .foregroundStyle(DesignTokens.fundDeep)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        } else {
+                            HStack(spacing: 0) {
+                                Text(MoneyFormat.string(cents: result.chargesCents))
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.fundDeep)
+                                Text(" spent so far")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(DesignTokens.fundDeep)
+                            }
+                            .lineLimit(1)
                         }
-                        .lineLimit(1)
                     } else {
                         Text("Not set")
                             .font(.system(size: 14))
@@ -2903,7 +2917,19 @@ private struct HomeCardSkeletonBody: View {
                     // The set-aside line shrinks to fit rather
                     // than clipping (ONE-LINE HARD RULE); the debt
                     // line keeps its existing behaviour.
-                    if let mathLine = result.debtMathLine(baseAllowanceCents: viewModel.allowanceCents) {
+                    if result.unlinkedExcessCents > 0 {
+                        // Owner, Dec 15, 2026: name the held
+                        // remainder on the card — the part of an
+                        // unlinked refund above this week's
+                        // spending is not counted yet, and a
+                        // silent $86.54 reads as lost money. The
+                        // Weekly sheet carries the full rows.
+                        Text("Refund held \(MoneyFormat.string(cents: result.unlinkedExcessCents)) — not counted yet")
+                            .font(.system(size: 14))
+                            .foregroundStyle(DesignTokens.muted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    } else if let mathLine = result.debtMathLine(baseAllowanceCents: viewModel.allowanceCents) {
                         Text(mathLine)
                             .font(.system(size: 14))
                             .foregroundStyle(DesignTokens.muted)
@@ -2956,7 +2982,9 @@ private struct HomeCardSkeletonBody: View {
                 // set the line reads "Not set".
                 HStack(spacing: 8) {
                     if viewModel.allowanceSet != false {
-                        Text("\(MoneyFormat.string(cents: result.chargesCents)) spent")
+                        Text(result.spentBreakdownLine ?? "\(MoneyFormat.string(cents: result.chargesCents)) spent")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                         Text("·")
                         Text(leftPercentText(result: result))
                     } else {
@@ -3064,7 +3092,8 @@ private struct HomeCardSkeletonBody: View {
                 // same word the Savings card already uses.
                 label: "Available",
                 amountText: MoneyFormat.amountText(cents: result.availableCents, isMoneyIn: false),
-                subText: "\(MoneyFormat.string(cents: result.chargesCents)) spent · \(leftPercentText(result: result))",
+                subText: result.spentBreakdownLine.map { "\($0) · \(leftPercentText(result: result))" }
+                    ?? "\(MoneyFormat.string(cents: result.chargesCents)) spent · \(leftPercentText(result: result))",
                 givenCents: nil,
                 isNegative: result.availableCents < 0
             )
@@ -3281,6 +3310,8 @@ private struct HomeCardSkeletonBody: View {
                             Text(subText)
                                 .font(.system(size: 14))
                                 .foregroundStyle(DesignTokens.muted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                         }
                         if !hero {
                             HStack {
@@ -5268,7 +5299,7 @@ public struct WeeklySheet: View {
             // week's spending, so it survives here at the bottom,
             // small and muted, only when it applies.
             if week.unlinkedExcessCents != 0 {
-                Text("Unlinked refunds above this week's spending are not counted here.")
+                Text("Refund held \(MoneyFormat.string(cents: week.unlinkedExcessCents)): unlinked refund money above this week's spending, not counted yet. Link it to a purchase or choose where it goes in Review.")
                     .font(.system(size: 12))
                     .foregroundStyle(DesignTokens.muted)
             }
