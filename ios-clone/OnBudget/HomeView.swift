@@ -5220,6 +5220,7 @@ private func makeFundsViewModel(appState: AppViewModel) -> FundsViewModel? {
           let userId = appState.client.currentSession?.user.id else { return nil }
     let viewModel = FundsViewModel(context: FundsContext(
         client: appState.client, householdId: householdId, role: role, userId: userId))
+    viewModel.loadsReviewOnRefresh = false
     viewModel.onWeekMathChanged = { [weak appState] in appState?.requestWeekRecompute() }
     viewModel.fundNames = appState.fundNames
     return viewModel
