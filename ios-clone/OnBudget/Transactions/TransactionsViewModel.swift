@@ -212,7 +212,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// going back 2 weeks is ~1 tap instead of 3–4; was 100 before
     /// that — loading everything at once felt slow). Load More
     /// appends the next 50; it never refetches what is already loaded.
-    public private(set) var pageSize: Int = 50
+    public private(set) var pageSize: Int = 25 // owner Dec 15, 2026: 25 + infinite scroll
     /// True exactly when the probe row came back on the latest fetch
     /// (older rows exist on the server).
     public private(set) var hasMore: Bool = false
@@ -230,16 +230,15 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     public var showsLoadMore: Bool {
         guard case .loaded = loadState else { return false }
         guard !shownTransactions.isEmpty else { return false }
+        // Owner, Dec 15, 2026: the list RENDERS one page (50)
+        // at a time in every mode. Rows already in hand beyond
+        // the cap (accumulated pages, week/tzedaka sets, search
+        // corpus) reveal from cache on Load More; only then
+        // does a tap fetch the next server page.
+        if allMatches.count > shownTransactions.count { return true }
         if isSearchOrFilterMatching {
-            // Matches still arriving from the whole history:
-            // show the button in its Loading state rather than
-            // offering a tap that does nothing new.
             if isSearchingAllHistory { return true }
-            // Corpus in hand: Load More only when more matches
-            // exist beyond the visible page maximum.
-            if searchCorpus != nil { return allMatches.count > shownTransactions.count }
-            // Corpus fetch failed (or not started yet):
-            // fall back to raw paging.
+            if searchCorpus != nil { return false }
             return hasMore
         }
         return hasMore
@@ -535,7 +534,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// matches have reached the page maximum and more remain
     /// (owner, Dec 14, 2026). The count/total always cover
     /// ALL matches, visible or not.
-    private var matchLimit: Int = 50
+    private var matchLimit: Int = 25
     /// Whether the $375 schema-default allowance was ever explicitly
     /// set — the sync button is primary blue only when it was set.
     /// Build 53 (owner, Nov 21, 2026 — the refresh-button flash):
@@ -822,16 +821,14 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// rows, so a duplicate cannot double-count on screen either.
     public var shownTransactions: [Transaction] {
         if let cached = shownCache { return cached }
-        let result: [Transaction]
-        if isSearchOrFilterMatching {
-            // Owner, Dec 14, 2026: every match up to the page
-            // maximum shows immediately — matches are no
-            // longer stranded behind Load More just because
-            // they sit beyond the first loaded raw page.
-            result = Array(allMatches.prefix(matchLimit))
-        } else {
-            result = TransactionDedupe.byHash(filters.apply(to: loadedPage, displayNames: displayNameMap(for: loadedPage), fundNames: fundNameMap(for: loadedPage)))
-        }
+        // Owner, Dec 15, 2026 ("214 transactions… I thought
+        // it's capped"): render at most one page (50) until
+        // Load More, in EVERY mode. The fetch was already
+        // capped at 50, but accumulated pages / week /
+        // tzedaka sets rendered whole (214 rows), and every
+        // re-render paid for all of them. Count/total still
+        // cover the full in-hand set (see countLine).
+        let result = Array(allMatches.prefix(matchLimit))
         shownCache = result
         return result
     }
@@ -931,7 +928,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // the whole history — never just the visible page
         // (the screenshot read "4 transactions" while more
         // matches sat behind Load More).
-        let shown = isSearchOrFilterMatching ? allMatches : shownTransactions
+        let shown = allMatches // full in-hand set; rows render capped at 50
         if shown.isEmpty, filters.isSearchOrFilterActive {
             // Dec 5, 2026 — audit P1: the count line and the empty
             // state say the same thing for the same state (the
@@ -1045,6 +1042,15 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// or an endless spinner (the web app has a live "Loading…"
     /// hang; the clone must not copy it). Requests time out at 30s
     /// server-side in the client.
+    /// Tab-switch return (owner, Dec 15, 2026): cached rows
+    /// show instantly, capped at one page — no skeleton, no
+    /// 214-row render. Load More re-reveals from cache.
+    public func capVisibleRows() {
+        guard matchLimit != pageSize else { return }
+        matchLimit = pageSize
+        invalidateShownCaches()
+    }
+
     public func load(force: Bool = false) async {
         // Same-content reload (speed, Nov 30, 2026 — the week-load
         // stall): when the requested list is exactly what is
@@ -1114,25 +1120,8 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                 self.loadState = .loading
             }
             do {
-                // Dec 3, 2026 — T-12: the row data (split parts,
-                // event funds, split-refund decisions) starts WITH
-                // the page fetch and lands WITH the rows — the
-                // Split badge, the fund tag and the count-line total
-                // all read it, so the list must never paint without
-                // it. The four fetches run in parallel with the
-                // page fetch (async let), so the load waits only for
-                // the slowest of them — never for a sequential chain
-                // (the build-38 spinner concern, which is why the
-                // DISPLAY-only extras stay detached below). Each
-                // branch awaits them just before it sets `.loaded`.
-                async let splitsFetch = self.client.postgrest.splitAllocations(householdId: self.householdId)
-                async let fundsFetch = self.client.postgrest.eventFunds(householdId: self.householdId)
-                async let pendingSplitRefundsFetch = self.client.postgrest.pendingSplitRefundReviewItems(householdId: self.householdId)
-                async let decidedSplitRefundsFetch = self.client.postgrest.decidedSplitRefundReviewItems(householdId: self.householdId)
-                // Refund destination decisions (owner, Dec 9, 2026):
-                // a refund decided to a fund other than Spending
-                // must not net against week charges here either.
-                async let refundDestinationDecisionsFetch = self.client.postgrest.refundDestinationDecisions(householdId: self.householdId)
+                // Row badge data loads detached after reveal
+                // (loadRowDataDetached) — never gates first paint.
                 if taskWeekMode {
                     let fromDate = taskFilters.fromDate
                     let toDate = taskFilters.toDate
@@ -1176,27 +1165,6 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                         }
                     }
                     guard !Task.isCancelled else { return }
-                    // Dec 3, 2026 — T-12: the row data lands with
-                    // the rows (see the async lets above). Best
-                    // effort — a failed read leaves the previous
-                    // map, which is for the same household, instead
-                    // of blanking the badges.
-                    // (The async lets are awaited here, not
-                    // passed to a helper — an async-let binding
-                    // cannot be a function argument.)
-                    if let rows = try? await splitsFetch { self.splitParts = Self.splitPartsMap(from: rows) }
-                    if let funds = try? await fundsFetch { self.eventFunds = funds }
-                    if let pending = try? await pendingSplitRefundsFetch,
-                       let decided = try? await decidedSplitRefundsFetch {
-                        let decisions = (try? await refundDestinationDecisionsFetch) ?? []
-                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided, decisions: decisions)
-                        self.spendingSplitRefundIds = Self.spendingSplitRefundIds(decided: decided)
-                    }
-                    // The `try?` awaits above swallow a cancellation
-                    // as well as a failure — a superseded load must
-                    // not assign its rows after the newer load took
-                    // over, so check again before assigning.
-                    guard !Task.isCancelled else { return }
                     self.loadedPage = merged
                     self.hasMore = false
                     self.loadedServerFilters = self.serverFilters(for: taskFilters)
@@ -1218,24 +1186,6 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     let all = try await self.client.postgrest.allTransactions(
                         householdId: self.householdId, kind: .charity
                     )
-                    guard !Task.isCancelled else { return }
-                    // Dec 3, 2026 — T-12: the row data lands with
-                    // the rows (see the async lets above).
-                    // (The async lets are awaited here, not
-                    // passed to a helper — an async-let binding
-                    // cannot be a function argument.)
-                    if let rows = try? await splitsFetch { self.splitParts = Self.splitPartsMap(from: rows) }
-                    if let funds = try? await fundsFetch { self.eventFunds = funds }
-                    if let pending = try? await pendingSplitRefundsFetch,
-                       let decided = try? await decidedSplitRefundsFetch {
-                        let decisions = (try? await refundDestinationDecisionsFetch) ?? []
-                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided, decisions: decisions)
-                        self.spendingSplitRefundIds = Self.spendingSplitRefundIds(decided: decided)
-                    }
-                    // The `try?` awaits above swallow a cancellation
-                    // as well as a failure — a superseded load must
-                    // not assign its rows after the newer load took
-                    // over, so check again before assigning.
                     guard !Task.isCancelled else { return }
                     self.loadedPage = all
                     self.hasMore = false
@@ -1277,24 +1227,6 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     // case, where the server cannot filter.
                     let (filled, filledHasMore) = await self.filledFilteredPage(rows: rows, hasMore: hasMore, serverFilters: serverFilters)
                     guard !Task.isCancelled else { return }
-                    // Dec 3, 2026 — T-12: the row data lands with
-                    // the rows (see the async lets above).
-                    // (The async lets are awaited here, not
-                    // passed to a helper — an async-let binding
-                    // cannot be a function argument.)
-                    if let rows = try? await splitsFetch { self.splitParts = Self.splitPartsMap(from: rows) }
-                    if let funds = try? await fundsFetch { self.eventFunds = funds }
-                    if let pending = try? await pendingSplitRefundsFetch,
-                       let decided = try? await decidedSplitRefundsFetch {
-                        let decisions = (try? await refundDestinationDecisionsFetch) ?? []
-                        self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided, decisions: decisions)
-                        self.spendingSplitRefundIds = Self.spendingSplitRefundIds(decided: decided)
-                    }
-                    // The `try?` awaits above swallow a cancellation
-                    // as well as a failure — a superseded load must
-                    // not assign its rows after the newer load took
-                    // over, so check again before assigning.
-                    guard !Task.isCancelled else { return }
                     self.loadedPage = filled
                     self.hasMore = filledHasMore
                     self.loadedServerFilters = serverFilters
@@ -1319,6 +1251,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                 // because the badges and the count-line total read it.
                 // A persisted search/filter needs the whole
                 // history for matching (owner, Dec 14, 2026).
+                self.loadRowDataDetached()
                 self.ensureSearchCorpus()
                 self.loadExtras()
             } catch let error as OnBudgetError {
@@ -1349,15 +1282,14 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// failed append keeps the rows and the button, so the user
     /// can retry. A double-tap while appending is ignored.
     public func loadMore() async {
-        // Search/filter mode with the corpus in hand: Load
-        // More reveals the next page of matches already
-        // fetched — no network, no raw-page paging.
-        if isSearchOrFilterMatching, searchCorpus != nil {
-            guard allMatches.count > shownTransactions.count else { return }
+        // Rows already in hand beyond the render cap reveal
+        // from cache — no network (owner, Dec 15, 2026).
+        if allMatches.count > shownTransactions.count {
             matchLimit += pageSize
             invalidateShownCaches()
             return
         }
+        if isSearchOrFilterMatching, searchCorpus != nil { return }
         guard !isLoadingMore, hasMore else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
@@ -1370,6 +1302,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             )
             loadedPage.append(contentsOf: rows)
             self.hasMore = hasMore
+            matchLimit += pageSize
             // Build 74: same auto-fill as the first load — a tap
             // must end with a full page of matching rows, not
             // another 1–2.
@@ -1690,6 +1623,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     @discardableResult
     private func tryExpandPendingJump() -> Bool {
         guard let id = pendingJumpId, loadedPage.contains(where: { $0.id == id }) else { return false }
+        if let index = allMatches.firstIndex(where: { $0.id == id }), index >= matchLimit {
+            matchLimit = index + 1
+            invalidateShownCaches()
+        }
         expandedTransactionId = id
         pendingJumpId = nil
         return true
@@ -2083,6 +2020,31 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     private var extrasTask: Task<Void, Never>?
     private var extrasRerunRequested = false
 
+    /// Split/fund/refund-decision row data (owner, Dec 15,
+    /// 2026 — speed): detached AFTER the rows reveal. It used
+    /// to gate `.loaded` (five parallel fetches, slowest
+    /// wins), so first paint waited on badge data. Badges
+    /// and the week total fill in when it lands; a failure
+    /// keeps the previous maps.
+    private func loadRowDataDetached() {
+        Task { [weak self] in
+            guard let self else { return }
+            async let splitsFetch = self.client.postgrest.splitAllocations(householdId: self.householdId)
+            async let fundsFetch = self.client.postgrest.eventFunds(householdId: self.householdId)
+            async let pendingFetch = self.client.postgrest.pendingSplitRefundReviewItems(householdId: self.householdId)
+            async let decidedFetch = self.client.postgrest.decidedSplitRefundReviewItems(householdId: self.householdId)
+            async let destinationsFetch = self.client.postgrest.refundDestinationDecisions(householdId: self.householdId)
+            if let rows = try? await splitsFetch { self.splitParts = Self.splitPartsMap(from: rows) }
+            if let funds = try? await fundsFetch { self.eventFunds = funds }
+            if let pending = try? await pendingFetch, let decided = try? await decidedFetch {
+                let decisions = (try? await destinationsFetch) ?? []
+                self.nonSpendingRefundIds = Self.nonSpendingRefundIds(pending: pending, decided: decided, decisions: decisions)
+                self.spendingSplitRefundIds = Self.spendingSplitRefundIds(decided: decided)
+            }
+            self.invalidateShownCaches()
+        }
+    }
+
     private func loadExtras() {
         if extrasTask != nil {
             extrasRerunRequested = true
@@ -2096,12 +2058,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                 async let institutions: Void = self.loadInstitutionMap()
                 async let aliases: Void = self.loadMerchantAliases()
                 async let icons: Void = self.refreshRuleIcons()
-                async let cards: Void = self.loadCardsInHistory()
                 await allowance
                 await institutions
                 await aliases
                 await icons
-                await cards
             } while self.extrasRerunRequested
             self.extrasTask = nil
         }

@@ -167,6 +167,7 @@ public struct TransactionsView: View {
             // `.onAppear` (not `boot`'s `.task`) so it also fires
             // on a tab switch back, not only the first open.
             .onAppear {
+                viewModel.capVisibleRows()
                 // Perf (Dec 14, 2026 — tab-switch freeze): the
                 // auto-sync waits for the in-flight first load
                 // to settle instead of firing Plaid + Gmail +
@@ -409,7 +410,12 @@ public struct TransactionsView: View {
     /// partial list with a wrong count line or a banner that pops
     /// in later.
     private var isListReady: Bool {
-        if case .loaded = viewModel.loadState, reviewReady { return true }
+        // Owner, Dec 15, 2026: cached rows show instantly on
+        // tab switch — the Review load never gates the reveal
+        // (it pulls the whole history + queues; gating on it
+        // re-skeletoned a cached list every switch). Skeleton
+        // only on a genuinely cold first load.
+        if case .loaded = viewModel.loadState { return true }
         return false
     }
 
@@ -679,7 +685,10 @@ public struct TransactionsView: View {
                 // Walkthrough anchor (build 48): the + Add button.
                 .tourAnchor(.addButton, tour: appState.tour)
                 .id(TourAnchor.addButton)
-            Button("Filters") { showingFilters = true }
+            Button("Filters") {
+                showingFilters = true
+                Task { await viewModel.loadCardsInHistory() }
+            }
                 .buttonStyle(SmallTertiaryButtonStyle())
             Menu {
                 // Build 99 (loading audit, owner Nov 26, 2026 —
@@ -1106,13 +1115,9 @@ public struct TransactionsView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 20))
         case .loaded:
-            // Build 99 (loading audit): the rows are here but the
-            // Review count is not yet — keep the skeleton until
-            // it is, so the banner's arrival cannot push the
-            // revealed list down.
-            if !reviewReady {
-                loadingSkeleton
-            } else {
+            // Owner, Dec 15, 2026: reveal as soon as rows land;
+            // the Review banner fills in behind the list.
+            do {
                 let shown = viewModel.shownTransactions
                 if shown.isEmpty {
                     emptyState
@@ -1131,6 +1136,16 @@ public struct TransactionsView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(shown) { transaction in
                         transactionRow(transaction, isFirst: shown.first?.id == transaction.id)
+                            .onAppear {
+                                // Infinite scroll (owner, Dec 15,
+                                // 2026): hitting the bottom loads
+                                // the next 25 automatically; the
+                                // Load More button stays as the
+                                // fallback if this never fires.
+                                if transaction.id == shown.last?.id, viewModel.showsLoadMore, !viewModel.isLoadingMore {
+                                    Task { await viewModel.loadMore() }
+                                }
+                            }
                         if transaction.id != shown.last?.id {
                             Divider()
                                 .padding(.leading, 64)
@@ -1286,7 +1301,7 @@ public struct TransactionsView: View {
         // did nothing. The label is the feedback; the button is
         // never greyed out (PrimaryButtonStyle has no disabled
         // treatment), so it reads as busy, not dead.
-        if viewModel.showsLoadMore, reviewReady {
+        if viewModel.showsLoadMore {
             Button(viewModel.isLoadingMore || viewModel.isSearchingAllHistory ? "Loading…" : "Load More") {
                 Task { await viewModel.loadMore() }
             }
