@@ -49,6 +49,17 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// (renames, icons, Keep Both, P2P answers) never call it.
     public var onWeekMathChanged: (() -> Void)?
 
+    /// Owner, Dec 15, 2026 — fund cards visible but not tappable
+    /// for seconds: the full refresh also loaded the Review
+    /// queues (~13 reads + suggestion compute over the whole
+    /// history) on the Funds-tab instance, whose page never shows
+    /// them. Every @Published assignment re-rendered the whole
+    /// Funds page on the main actor, so taps queued behind the
+    /// storm. The shell's Funds instance (and Home's sheet
+    /// instance) set this false; the Review instance keeps the
+    /// default, so post-resolve refreshes still reload its queues.
+    public var loadsReviewOnRefresh = true
+
     /// The household's custom fund names (build 43, owner Nov 17,
     /// 2026 — item 16, fund rename propagation): the `fund_names`
     /// map, synced from `appState.fundNames` by the owning view
@@ -783,12 +794,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // two start once the history lands.
         await transactionsLoad
         async let charityLoad: Void = loadCharity()
-        // Speed (owner, Dec 15, 2026 — no lagging): the full
-        // Review queue (~20-25 requests) used to load here too,
-        // but the Funds tab never displays it — Review lives on
-        // Transactions with its own shell-owned view model.
-        // Dropping it halves a Funds refresh. Review entry /
-        // badge / resolves load it through refreshReview().
+        // Review queues only on the instance that shows them
+        // (see loadsReviewOnRefresh) — never on the Funds page.
+        async let reviewLoad: Void = loadReviewIfNeeded()
         // The four cards reveal together once their four loads have
         // resolved (success or failure — a failed card shows its
         // error state, never a lingering skeleton). The top-ups
@@ -799,15 +807,22 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         await charityLoad
         await allowanceLoad
         await debtLoad
-        cardsReady = true
-        // The supporting loads finish in their own time.
-        // Calculator income no longer gates the cards either —
-        // it only feeds the Calculator sheet.
         await calculatorIncomeLoad
+        // Owner, Dec 15, 2026: cards must not appear before they
+        // are tappable. The supporting loads used to finish AFTER
+        // cardsReady flipped, and each assignment re-rendered the
+        // page — real cards on screen, taps dead for seconds.
+        // They are part of the reveal gate now: skeletons until
+        // every page-affecting load has resolved, then the cards
+        // swap in ready to tap. (Review is excluded above on the
+        // Funds instance; on the Review instance it still rides
+        // along after reveal, where its own page gates on it.)
         await savingsLoad
         await merchantRulesLoad
         await expensesLoad
         await eventFundsLoad
+        cardsReady = true
+        await reviewLoad
         // The Calculator's three inputs (transactions first,
         // income in the gate above, expenses just now) are all
         // known — the Calculator and the tag picker can reveal
@@ -836,9 +851,27 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// The all-cards-ready gate is unchanged: on a real reload
     /// the page still shows full skeletons until every card
     /// loads (owner rule — no progressive reveal).
+    /// Re-entry decision (owner, Dec 15, 2026): fresh cache
+    /// shows real cards at once; a stale cache skeletons until
+    /// the reload resolves — never visible-but-dead cards.
+    public static func reentryShowsSkeleton(cardsReady: Bool, lastRefreshAt: Date?, now: Date) -> Bool {
+        guard cardsReady, let lastRefreshAt else { return !cardsReady }
+        return now.timeIntervalSince(lastRefreshAt) >= 60
+    }
+
     public func refreshIfNeeded() async {
         if cardsReady, let last = lastFundsRefreshAt, Date().timeIntervalSince(last) < 60 {
             return
+        }
+        // Owner, Dec 15, 2026: a stale re-entry showed last-known
+        // real cards while the reload storm ran — visible but not
+        // tappable. Skeleton until the reload resolves and the
+        // cards are ready to tap. (Pull-to-refresh and post-action
+        // refreshes keep last-known cards: the user is already on
+        // the page interacting.)
+        if Self.reentryShowsSkeleton(cardsReady: cardsReady, lastRefreshAt: lastFundsRefreshAt, now: Date()), cardsReady {
+            cardsReady = false
+            eventFundsReady = false
         }
         await refresh()
     }
@@ -984,6 +1017,21 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         await decidedSplitRefundLoad
         await decidedRefundDestinationLoad
         await splitsLoad
+    }
+
+    /// The review queues plus their suggestions, for the full
+    /// `refresh()` (the transactions are already loaded by then,
+    /// so the suggestions can run right after the core).
+    private func loadReviewIfNeeded() async {
+        guard loadsReviewOnRefresh else { return }
+        await loadReview()
+    }
+
+    private func loadReview() async {
+        await loadReviewCore()
+        if context.isAdmin {
+            await loadRefundSuggestions()
+        }
     }
 
     private func loadRestorations() async {

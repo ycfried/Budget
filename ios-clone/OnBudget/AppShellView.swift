@@ -852,6 +852,7 @@ public struct AppShellView: View {
             role: role,
             userId: userId
         ))
+        funds.loadsReviewOnRefresh = false
         funds.onWeekMathChanged = { [weak appState] in appState?.requestWeekRecompute() }
         funds.fundNames = appState.fundNames
         fundsViewModel = funds
