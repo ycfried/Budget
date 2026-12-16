@@ -139,6 +139,12 @@ public struct AppShellView: View {
     /// touches it (the sync guards on the tour being active),
     /// and the popup's onDismiss resets it.
     @State private var settingsSection: SettingsSubpage? = nil
+    /// Hoisted Settings section view models (speed, Dec 15,
+    /// 2026): shell-owned like the tab view models above, so
+    /// reopening Settings serves warm sections inside their
+    /// TTL instead of skeleton + refetch. Keyed by household
+    /// + user + role inside the store.
+    @StateObject private var settingsSections = SettingsSectionStore()
     /// The Settings hub's measured content height (owner, Nov 30,
     /// 2026 — item 1): on iPhone the fitted sheet rendered tall
     /// with the hub content centred in dead space, while iPad
@@ -393,6 +399,7 @@ public struct AppShellView: View {
                 SettingsView(
                     context: context,
                     appState: appState,
+                    sections: settingsSections,
                     onBack: {
                         appState.dismissSettings()
                     },

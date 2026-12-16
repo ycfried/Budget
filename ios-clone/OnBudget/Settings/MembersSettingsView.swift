@@ -256,35 +256,45 @@ final class MembersSettingsViewModel: ObservableObject {
         member.userId == context.currentUserId
     }
 
+    /// Warm-TTL stamp (speed, Dec 15, 2026): hoisted with
+    /// the Household section — see ConnectedAccountsViewModel.
+    /// The appearance paths (.task + .onAppear, which used to
+    /// double-fire this load) go through `loadIfStale`; a
+    /// Profile rename (.displayNameDidChange), Retry, and
+    /// every mutation still force `load()`.
+    private(set) var lastLoadedAt: Date?
+
+    func loadIfStale(maxAge: TimeInterval = 30) async {
+        if hasLoaded, let lastLoadedAt,
+           Date().timeIntervalSince(lastLoadedAt) < maxAge {
+            return
+        }
+        await load()
+    }
+
     func load() async {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
-        do {
-            async let membersTask = context.client.rpcs.listHouseholdMembers()
-            async let ownerTask = context.client.postgrest.householdOwnerId(householdId: context.householdId)
-            async let nameTask = context.client.postgrest.householdName(householdId: context.householdId)
-            members = try await membersTask
-            // Fail soft: if the owner column is not there yet (the
-            // roles migration has not been applied), the list still
-            // loads — owner-only controls simply stay hidden until
-            // the next load after the migration lands.
-            ownerId = try? await ownerTask
-            householdName = try await nameTask ?? householdName
-            loadError = nil
-            loadFailed = false
-        } catch {
-            loadError = settingsErrorMessage(error)
-            loadFailed = true
-        }
+        // Speed (Dec 15, 2026): all five reads start together.
+        // Members/owner/name already fetched in parallel, but
+        // the auth-metadata name and the invite code then
+        // awaited IN SERIES behind them — two more round trips
+        // before the card could reveal. Neither depends on the
+        // members result, so both start now; every result is
+        // collected into locals and assigned in ONE
+        // synchronous block at the end (one render per load,
+        // not one per published write). Failure semantics are
+        // unchanged, per read, as noted below.
+        async let membersTask = context.client.rpcs.listHouseholdMembers()
+        async let ownerTask = context.client.postgrest.householdOwnerId(householdId: context.householdId)
+        async let nameTask = context.client.postgrest.householdName(householdId: context.householdId)
         // Build 43 (owner, Nov 17, 2026 — item 9): re-read the
         // signed-in user's auth-metadata name on every load, so a
         // Profile rename shows in the Members list without a cold
         // restart. Best-effort — a failure keeps the `context`
         // snapshot and never fails the members load.
-        if let user = try? await context.client.getUser() {
-            ownMetadataName = user.displayName
-        }
+        async let userLoad = try? await context.client.getUser()
         // The invite code is owner-only (owner decision, Nov 11,
         // 2026): only the owner fetches it. A failed read is
         // tracked separately — it must NOT fall through to the
@@ -293,7 +303,48 @@ final class MembersSettingsViewModel: ObservableObject {
         // even when the members fetch failed, so a members error
         // never leaves the invite section showing a false "not set
         // up" line either (audit S-P1-1).
-        //
+        let inviteTask = Task<Result<String?, Error>?, Never> { [context] in
+            guard context.isOwner else { return nil }
+            do {
+                return .success(try await context.client.postgrest.inviteCode(householdId: context.householdId))
+            } catch {
+                return .failure(error)
+            }
+        }
+        var newMembers: [MemberListRow]?
+        var newOwnerId: UUID??
+        var newHouseholdName: String?
+        var loadFailure: Error?
+        do {
+            newMembers = try await membersTask
+            // Fail soft: if the owner column is not there yet (the
+            // roles migration has not been applied), the list still
+            // loads — owner-only controls simply stay hidden until
+            // the next load after the migration lands.
+            newOwnerId = try? await ownerTask
+            newHouseholdName = try await nameTask
+        } catch {
+            loadFailure = error
+        }
+        let user = await userLoad
+        let invite = await inviteTask.value
+        // One synchronous assignment block. A name-fetch
+        // failure still lands the members/owner that already
+        // resolved, exactly as the sequential version did.
+        if let newMembers { members = newMembers }
+        if let newOwnerId { ownerId = newOwnerId }
+        if let loadFailure {
+            loadError = settingsErrorMessage(loadFailure)
+            loadFailed = true
+        } else {
+            householdName = newHouseholdName ?? householdName
+            loadError = nil
+            loadFailed = false
+            lastLoadedAt = Date()
+        }
+        if let user {
+            ownMetadataName = user.displayName
+        }
         // Loading-state (Nov 26, 2026): `inviteCodeLoaded` is NOT
         // reset here. The card is gated on `hasLoaded`, so the
         // section only renders once this fetch has resolved; on a
@@ -301,15 +352,14 @@ final class MembersSettingsViewModel: ObservableObject {
         // back to a loader and back to the chip. A success after
         // a failure clears the failure flag, so a reload that
         // recovers shows the code, not the stale error box.
-        if context.isOwner {
-            do {
-                inviteCode = try await context.client.postgrest.inviteCode(householdId: context.householdId)
-                inviteCodeLoadFailed = false
-            } catch {
-                inviteCode = nil
-                inviteCodeLoadFailed = true
-            }
-        } else {
+        switch invite {
+        case .success(let code)?:
+            inviteCode = code
+            inviteCodeLoadFailed = false
+        case .failure?:
+            inviteCode = nil
+            inviteCodeLoadFailed = true
+        case nil:
             inviteCode = nil
         }
         inviteCodeLoaded = true
@@ -496,8 +546,9 @@ private struct MemberActionButtonStyle: ButtonStyle {
 }
 
 struct MembersSettingsView: View {
-    @StateObject private var viewModel: MembersSettingsViewModel
-    private let context: SettingsContext
+    /// Hoisted to the shell (speed, Dec 15, 2026) — see
+    /// SettingsSectionStore. Observed, not owned, here.
+    @ObservedObject private var viewModel: MembersSettingsViewModel
     /// Build 43 (owner, Nov 17, 2026 — item 14): the two ⓘ alerts
     /// on this card. They live on inner stacks, not the card root —
     /// the card root already carries the single `.alert(item:)`
@@ -512,10 +563,9 @@ struct MembersSettingsView: View {
     /// false keeps the title everywhere else.
     private let hideCardTitle: Bool
 
-    init(context: SettingsContext, toast: ToastState, hideCardTitle: Bool = false) {
+    init(viewModel: MembersSettingsViewModel, hideCardTitle: Bool = false) {
         self.hideCardTitle = hideCardTitle
-        self.context = context
-        _viewModel = StateObject(wrappedValue: MembersSettingsViewModel(context: context, toast: toast))
+        self.viewModel = viewModel
     }
 
     var body: some View {
@@ -614,12 +664,16 @@ struct MembersSettingsView: View {
             deleteAccountSection
             }
         }
-        .task { await viewModel.load() }
+        .task { await viewModel.loadIfStale() }
         // Build 43 (owner, Nov 17, 2026 — item 9): re-read the list
         // whenever Settings appears, and whenever the signed-in user
         // saves a new name in Profile on this same screen — otherwise
-        // the rename only shows after a cold restart.
-        .onAppear { Task { await viewModel.load() } }
+        // the rename only shows after a cold restart. Appearance
+        // goes through the warm TTL (speed, Dec 15, 2026 — the
+        // .task + .onAppear pair used to fire two loads, and a
+        // warm revisit refetched everything); the rename
+        // notification below still forces a fresh load.
+        .onAppear { Task { await viewModel.loadIfStale() } }
         .onReceive(NotificationCenter.default.publisher(for: .displayNameDidChange)) { _ in
             Task { await viewModel.load() }
         }

@@ -770,28 +770,37 @@ struct BankLogoView: View {
     let institutionName: String?
     var size: CGFloat = 40
 
-    @State private var imageFailed = false
+    /// Speed (Dec 15, 2026): bank logos load through the
+    /// shared FaviconImageLoader — in-memory + disk + Storage
+    /// layers, deduped, retried — exactly like merchant rows.
+    /// The bare AsyncImage here re-fetched over the network on
+    /// every Settings open, never retried a failure, and its
+    /// URL spelled the favicon parameters in the other order
+    /// (BankBranding.faviconURL), so it could not even share
+    /// the disk cache with the bank rows that already had the
+    /// logo. The canonical TransactionIconLookup URL + domain
+    /// key make one cache entry serve both. A failed load
+    /// never publishes, so the monogram stays — the same
+    /// fallback as AsyncImage's failure phase — and a later
+    /// appearance retries through `.task(id:)`.
+    @ObservedObject private var faviconLoader = FaviconImageLoader.shared
 
     var body: some View {
-        Group {
-            if let url = BankBranding.faviconURL(for: institutionName), !imageFailed {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .interpolation(.high)
-                            .scaledToFill()
-                            .frame(width: size, height: size)
-                            .clipped()
-                            .background(DesignTokens.surface)
-                    default:
-                        monogram
-                            .onAppear {
-                                if case .failure = phase { imageFailed = true }
-                            }
-                    }
-                }
+        let domain = BankBranding.domain(for: institutionName)
+        let url = domain.flatMap { TransactionIconLookup.faviconURL(forDomain: $0) }
+        let loaded = url.flatMap { faviconLoader.image(for: $0) }
+        return Group {
+            if let url, let loaded {
+                Image(uiImage: loaded)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipped()
+                    .background(DesignTokens.surface)
+            } else if let url {
+                monogram
+                    .task(id: url) { faviconLoader.load(url, domain: domain) }
             } else {
                 monogram
             }
