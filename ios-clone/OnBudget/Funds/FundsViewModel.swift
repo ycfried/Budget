@@ -1171,6 +1171,27 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// load that failed the first time) would sit stale until a
     /// pull-to-refresh or restart. The section shows its
     /// skeleton while the reload runs.
+    /// Post-action refresh for event-fund / expense changes
+    /// (owner, Dec 15, 2026 — page froze after the delete-fund
+    /// success toast): the full `refresh()` (~40 requests,
+    /// whole transaction history, review queues) ran behind
+    /// every fund save/end/delete and expense tag/create, each
+    /// @Published assignment re-rendering the page on the main
+    /// actor while the toast was up. Only what the action can
+    /// have changed reloads now — event funds, allowance and
+    /// debt figures, expenses — concurrently, last-known values
+    /// staying on screen (no skeleton flash). Week math still
+    /// recomputes through `onWeekMathChanged` where wired.
+    private func refreshAfterFundChange(expensesChanged: Bool = false) async {
+        async let funds: Void = loadEventFunds()
+        async let allowance: Void = loadAllowance()
+        async let debt: Void = loadDebt()
+        if expensesChanged { await loadExpenses() }
+        await funds
+        await allowance
+        await debt
+    }
+
     public func refreshEventFunds() async {
         // Perf (Dec 14, 2026): a full refresh already loads the
         // event funds — the Funds tab's onAppear firing this
@@ -2500,7 +2521,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // Build 78: the refresh runs in the background — the
             // caller closes the editor at once, instead of waiting
             // on the full re-fetch.
-            Task { await refresh() }
+            Task { await refreshAfterFundChange(expensesChanged: true) }
         }
         return succeeded
     }
@@ -2535,7 +2556,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 id: expenseId, householdId: context.householdId, transactionId: nil,
                 name: name, amountCents: amountCents, frequency: frequency)
             succeed("Expense created.")
-            Task { await refresh() }
+            Task { await refreshAfterFundChange(expensesChanged: true) }
         }
         return created
     }
@@ -2579,7 +2600,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 saveEventFundOrder()
             }
             succeed("Spending fund created.")
-            Task { await refresh() }
+            Task { await refreshAfterFundChange() }
         }
         return created
     }
@@ -2601,7 +2622,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 pDurationDays: durationDays, pStartsOn: startsOn, pEndsOn: endsOn)
             succeed("Spending fund saved.")
             succeeded = true
-            Task { await refresh() }
+            Task { await refreshAfterFundChange() }
         }
         return succeeded
     }
@@ -2617,9 +2638,10 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 throw OnBudgetError.forbidden("Only the admin can end spending funds.")
             }
             try await context.client.rpcs.endEventFund(pFundId: fund.id)
+            eventFunds.removeAll { $0.id == fund.id }
             succeed("Spending fund ended.")
             succeeded = true
-            Task { await refresh() }
+            Task { await refreshAfterFundChange() }
         }
         return succeeded
     }
@@ -2660,10 +2682,12 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 }
                 throw error
             }
+            // Card leaves at once; the targeted reload confirms.
+            eventFunds.removeAll { $0.id == fund.id }
             succeed("Spending fund deleted — its purchases count as regular spending again.")
             succeeded = true
             onWeekMathChanged?()
-            Task { await refresh() }
+            Task { await refreshAfterFundChange() }
         }
         return succeeded
     }

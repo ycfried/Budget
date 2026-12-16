@@ -1693,12 +1693,6 @@ public struct FundsExpandableCard<Expanded: View>: View {
 public struct FundsToastOverlay: ViewModifier {
     @Binding public var toast: Toast?
     @State private var dismissTask: Task<Void, Never>?
-    /// The toast showing when the current touch began, if any.
-    /// A tap dismisses only THAT toast: the tap that creates a
-    /// toast (touch down with no toast showing) can never dismiss
-    /// the toast it just created, whatever order the button action
-    /// and the gesture callback run in.
-    @State private var toastIdAtPress: UUID?
 
     public init(toast: Binding<Toast?>) {
         self._toast = toast
@@ -1718,19 +1712,6 @@ public struct FundsToastOverlay: ViewModifier {
             // fires alongside the page's own gestures, so buttons
             // still fire and the page still scrolls underneath
             // the toast.
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if toastIdAtPress == nil { toastIdAtPress = toast?.id }
-                    }
-                    .onEnded { _ in
-                        defer { toastIdAtPress = nil }
-                        if let pressed = toastIdAtPress, toast?.id == pressed {
-                            dismissTask?.cancel()
-                            toast = nil
-                        }
-                    }
-            )
             .overlay(alignment: .top) {
                 if let toast {
                     GeometryReader { proxy in

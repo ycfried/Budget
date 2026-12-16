@@ -268,27 +268,9 @@ extension View {
 /// the press-time toast id — see the note on `toastIdAtPress`).
 struct SettingsToastOverlay: ViewModifier {
     @ObservedObject var toastState: ToastState
-    /// The toast showing when the current touch began, if any.
-    /// A tap dismisses only THAT toast: the tap that creates a
-    /// toast (touch down with no toast showing) can never dismiss
-    /// the toast it just created, whatever order the button action
-    /// and the gesture callback run in.
-    @State private var toastIdAtPress: UUID?
 
     func body(content: Content) -> some View {
         content
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if toastIdAtPress == nil { toastIdAtPress = toastState.current?.id }
-                    }
-                    .onEnded { _ in
-                        defer { toastIdAtPress = nil }
-                        if let pressed = toastIdAtPress, toastState.current?.id == pressed {
-                            toastState.dismiss()
-                        }
-                    }
-            )
             .overlay(alignment: .top) {
                 if let toast = toastState.current {
                     GeometryReader { proxy in

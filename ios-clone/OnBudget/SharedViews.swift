@@ -1836,6 +1836,12 @@ public struct ToastBanner: View {
         // otherwise sit over the header's back/X button and
         // swallow its taps for the toast's whole 4 seconds.
         .contentShape(RoundedRectangle(cornerRadius: 20))
+        // Tap the pill itself to dismiss (owner, Dec 15, 2026 —
+        // page froze after toasts): dismissal lives on the pill
+        // only. The old tap-anywhere simultaneous DragGesture
+        // (minimumDistance 0) sat on every page competing with
+        // scrolls and taps for the toast's whole life.
+        .onTapGesture { onDismiss() }
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
             onPillFrame?(frame)
         }
@@ -2014,46 +2020,12 @@ private struct ToastWindowRootView: View {
 public struct ToastOverlayModifier: ViewModifier {
     @Binding public var toast: Toast?
     public var enabled: Bool
-    /// The toast showing when the current touch began, if any.
-    /// A tap dismisses only THAT toast: the tap that creates a
-    /// toast (touch down with no toast showing) can never dismiss
-    /// the toast it just created, whatever order the button action
-    /// and the gesture callback run in.
-    @State private var toastIdAtPress: UUID?
-    /// Whether the current touch has snapshotted yet — separate
-    /// from the id itself. `toastIdAtPress == nil` conflates
-    /// "haven't snapshotted" with "snapshotted and there was no
-    /// toast", so a later onChanged during the SAME touch (any
-    /// finger movement after the Save tap created the toast)
-    /// recorded the new toast's id and onEnded dismissed the toast
-    /// the tap just made (~0.25s on screen, owner video Dec 3,
-    /// 2026 — FIX 8c). The snapshot happens exactly once per touch,
-    /// on the first onChanged; a creating tap can never dismiss
-    /// the toast it just made. The toast stays the full 4s unless
-    /// the user deliberately taps it — a tap that STARTED with the
-    /// toast already showing.
-    @State private var didSnapshotPress = false
     public init(toast: Binding<Toast?>, enabled: Bool = true) {
         self._toast = toast
         self.enabled = enabled
     }
     public func body(content: Content) -> some View {
         content
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if !didSnapshotPress {
-                            didSnapshotPress = true
-                            toastIdAtPress = toast?.id
-                        }
-                    }
-                    .onEnded { _ in
-                        defer { toastIdAtPress = nil; didSnapshotPress = false }
-                        if let pressed = toastIdAtPress, toast?.id == pressed {
-                            toast = nil
-                        }
-                    }
-            )
             .onAppear {
                 if enabled, let toast {
                     ToastWindowPresenter.shared.show(toast) { self.toast = nil }
