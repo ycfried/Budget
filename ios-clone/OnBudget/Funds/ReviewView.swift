@@ -1501,6 +1501,7 @@ private struct RefundLinkGroupCard: View {
     let onPickerLink: (Transaction, Transaction) -> Void
     @State private var showDestinationPicker = false
     let allPurchases: [Transaction]
+    @State private var expanded = false
     @State private var pickerShownCount = 20
     @State private var pickerSearch = ""
 
@@ -1523,7 +1524,31 @@ private struct RefundLinkGroupCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            refundLinkSide(label: "Refund", transaction: group.refund)
+            // Owner, Dec 16, 2026: compact pending rows — tap one
+            // refund to expand its options; never every refund's
+            // suggestions/search upfront.
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(TransactionFormatting.displayMerchant(group.refund.merchant))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink).lineLimit(1)
+                        Text("\(MoneyFormat.fmtLong(group.refund.date)) · ••\(group.refund.cardSuffix)")
+                            .font(.system(size: 13)).foregroundStyle(DesignTokens.muted)
+                    }
+                    Spacer()
+                    Text(TransactionFormatting.amountDisplay(for: group.refund).text)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(TransactionFormatting.amountDisplay(for: group.refund).color)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.primary)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if expanded {
             if !group.candidates.isEmpty {
                 Text(headerText)
                     .font(.system(size: 14, weight: .semibold))
@@ -1541,12 +1566,8 @@ private struct RefundLinkGroupCard: View {
                         Divider()
                     }
                 }
-                if group.candidates.count > 1 {
-                    leaveUnlinkedButton
-                }
             }
-            if group.candidates.isEmpty {
-                pickerSection
+            pickerSection
             }
         }
         .padding(12)
@@ -1590,7 +1611,10 @@ private struct RefundLinkGroupCard: View {
             Text("Link to a Purchase")
                 .font(.system(size: 14, weight: .semibold))
             FundsMuted("Same place first, closest amount first. Search to link any purchase in your history.")
-            SharedSearchField("Search purchases", text: $pickerSearch)
+            HStack(spacing: 8) {
+                SharedSearchField("Search purchases", text: $pickerSearch)
+                leaveUnlinkedButton
+            }
             // Dec 6, 2026 — the picker had no way to leave the
             // refund unlinked: the only Leave Unlinked lived in
             // the exact-candidates section, which is empty when
@@ -1598,9 +1622,6 @@ private struct RefundLinkGroupCard: View {
             // of the picker (before the long list, so it is seen
             // without scrolling), whenever the candidates section
             // does not already show it.
-            if group.candidates.count <= 1 {
-                leaveUnlinkedButton
-            }
             let filtered = pickerSearch.trimmingCharacters(in: .whitespaces).isEmpty
                 ? group.pickerCandidates
                 : allPurchases.filter {
