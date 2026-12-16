@@ -228,11 +228,16 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         allMatchesCache = nil
     }
     public private(set) var loadState: LoadState<[Transaction]> = .idle
-    /// Per-page fetch size: 50 (was 25 — raised Nov 25, 2026, so
-    /// going back 2 weeks is ~1 tap instead of 3–4; was 100 before
-    /// that — loading everything at once felt slow). Load More
-    /// appends the next 50; it never refetches what is already loaded.
-    public private(set) var pageSize: Int = 25 // owner Dec 15, 2026: 25 + infinite scroll
+    /// Per-page fetch AND render size: 25 (owner, Dec 15, 2026).
+    /// The list renders exactly one page at first in every mode;
+    /// only a manual Load More tap appends the next 25 (owner,
+    /// Dec 16, 2026 — the Dec 15 infinite-scroll auto-load at the
+    /// bottom looked laggy and could grow the list before the
+    /// user asked, so it is gone; Load More is the only way the
+    /// render cap grows, apart from a Home-row jump revealing its
+    /// target row). Load More never refetches what is already
+    /// loaded.
+    public private(set) var pageSize: Int = 25
     /// True exactly when the probe row came back on the latest fetch
     /// (older rows exist on the server).
     public private(set) var hasMore: Bool = false
@@ -250,7 +255,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     public var showsLoadMore: Bool {
         guard case .loaded = loadState else { return false }
         guard !shownTransactions.isEmpty else { return false }
-        // Owner, Dec 15, 2026: the list RENDERS one page (50)
+        // Owner, Dec 15, 2026: the list RENDERS one page (25)
         // at a time in every mode. Rows already in hand beyond
         // the cap (accumulated pages, week/tzedaka sets, search
         // corpus) reveal from cache on Load More; only then
@@ -352,6 +357,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         loadedPage = rows
         self.hasMore = hasMore
         loadState = .loaded(rows)
+        // A finished initial load renders exactly one page,
+        // however many rows it brought in hand.
+        matchLimit = pageSize
     }
     /// The server filters the currently loaded rows were fetched
     /// with. A filter change that moves this value must refetch —
@@ -572,13 +580,17 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// More button reads "Loading…" and disables, so the
     /// user never taps for matches that are already coming.
     public private(set) var isSearchingAllHistory: Bool = false
-    /// How many matches are visible while a search/filter is
-    /// active: one page (50) at first, +50 per Load More tap.
-    /// Load More therefore appears only when the visible
-    /// matches have reached the page maximum and more remain
-    /// (owner, Dec 14, 2026). The count/total always cover
-    /// ALL matches, visible or not.
-    private var matchLimit: Int = 25 {
+    /// How many matches RENDER, in every mode: exactly one page
+    /// (25) at first, +25 per manual Load More tap — nothing
+    /// else grows it (owner, Dec 16, 2026: no auto-load; the one
+    /// exception is a Home-row jump, which reveals its target
+    /// row). Every initial entry resets it to one page: tab
+    /// return (`capVisibleRows`), a cold/mode-change `load()`,
+    /// week/tzedaka/fund handoffs, a new search, a filter
+    /// change, and clearing search/filters. The count/total
+    /// always cover ALL matches, rendered or not. Internal-read
+    /// so tests can pin the cap directly.
+    private(set) var matchLimit: Int = 25 {
         // The shown list is `allMatches.prefix(matchLimit)`
         // behind a cache: changing the cap (tab re-entry
         // `capVisibleRows`, Load More, a new search) must drop
@@ -873,12 +885,12 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     public var shownTransactions: [Transaction] {
         if let cached = shownCache { return cached }
         // Owner, Dec 15, 2026 ("214 transactions… I thought
-        // it's capped"): render at most one page (50) until
-        // Load More, in EVERY mode. The fetch was already
-        // capped at 50, but accumulated pages / week /
-        // tzedaka sets rendered whole (214 rows), and every
-        // re-render paid for all of them. Count/total still
-        // cover the full in-hand set (see countLine).
+        // it's capped"): render at most one page (25) until a
+        // manual Load More tap, in EVERY mode — accumulated
+        // pages, week/tzedaka sets and the whole-history search
+        // corpus all render capped, however much is in hand.
+        // Count/total still cover the full in-hand set (see
+        // countLine).
         let result = Array(allMatches.prefix(matchLimit))
         shownCache = result
         return result
@@ -993,7 +1005,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // the whole history — never just the visible page
         // (the screenshot read "4 transactions" while more
         // matches sat behind Load More).
-        let shown = allMatches // full in-hand set; rows render capped at 50
+        let shown = allMatches // full in-hand set; rows render capped at matchLimit
         if shown.isEmpty, filters.isSearchOrFilterActive {
             // Dec 5, 2026 — audit P1: the count line and the empty
             // state say the same thing for the same state (the
@@ -1160,6 +1172,22 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             if case .loaded = self.loadState { return true }
             return false
         }()
+        // Initial render is exactly one page (owner, Dec 16,
+        // 2026 — "starts with too many rows"): a load that is
+        // NOT a refresh-in-place (cold entry, preload, a
+        // week/tzedaka/fund handoff that blanked to .loading, a
+        // retry after failure) resets the render cap, so a cap
+        // grown by Load More in a previous list can never carry
+        // into the new list's first render. A refresh-in-place
+        // (pull-to-refresh, auto-sync trailing load, post-
+        // mutation reload over a loaded list) keeps the cap —
+        // collapsing a list the user is reading deep in would
+        // lose their place; tab return re-caps via
+        // capVisibleRows. A pending Home-row jump re-reveals its
+        // target after the rows land (tryExpandPendingJump).
+        if !isRefresh {
+            matchLimit = pageSize
+        }
         // The task fetches exactly this key's content: the mode and
         // filters are captured here, not read live inside the body —
         // a filter change mid-flight used to make the running task
@@ -1299,7 +1327,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
                     // match, so the fill is usually a no-op — it
                     // stays as the safety net for the search-only
                     // case, where the server cannot filter.
-                    let (filled, filledHasMore) = await self.filledFilteredPage(rows: rows, hasMore: hasMore, serverFilters: serverFilters)
+                    let (filled, filledHasMore) = await self.filledFilteredPage(
+                        rows: rows, hasMore: hasMore, serverFilters: serverFilters,
+                        targetCount: max(self.pageSize, self.matchLimit))
                     guard !Task.isCancelled else { return }
                     self.loadedPage = filled
                     self.hasMore = filledHasMore
@@ -1356,6 +1386,11 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// failed append keeps the rows and the button, so the user
     /// can retry. A double-tap while appending is ignored.
     public func loadMore() async {
+        // One append at a time, cache reveal included: a tap
+        // landing while a network append is in flight must not
+        // also reveal a cached page, or one tap grows the list
+        // by two pages when the fetch lands.
+        guard !isLoadingMore else { return }
         // Rows already in hand beyond the render cap reveal
         // from cache — no network (owner, Dec 15, 2026).
         if allMatches.count > shownTransactions.count {
@@ -1364,7 +1399,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             return
         }
         if isSearchOrFilterMatching, searchCorpus != nil { return }
-        guard !isLoadingMore, hasMore else { return }
+        guard hasMore else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
         do {
@@ -1427,8 +1462,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// a filter is active, one raw page (25 rows of all kinds)
     /// may hold only 1–2 matching rows, so the visible list
     /// barely grows per tap. After a Load More, keep
-    /// fetching pages until the VISIBLE list reaches a full page
-    /// (`pageSize`) or there are no more rows. Bounded so a
+    /// fetching pages until the VISIBLE list reaches the grown
+    /// render cap (`matchLimit` — the tap must append a full 25
+    /// rendered rows, not stop at the first page's 25) or there
+    /// are no more rows. Bounded so a
     /// filter with almost no matches cannot hang the list by
     /// reading the whole history: at most 8 pages per user
     /// action, and it stops after 2 consecutive batches that add
@@ -1444,7 +1481,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     private func autoFillFilteredPage() async {
         var pagesFetched = 0
         var emptyBatches = 0
-        while shownTransactions.count < pageSize, hasMore, pagesFetched < 8, emptyBatches < 2 {
+        while shownTransactions.count < matchLimit, hasMore, pagesFetched < 8, emptyBatches < 2 {
             guard !Task.isCancelled else { return }
             let before = shownTransactions.count
             let batch = await fetchPageBatch(startOffset: loadedPage.count, batchSize: 4, serverFilters: serverFilters(for: filters))
@@ -1476,12 +1513,17 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// fetched so far, exactly like the live version. Pages
     /// arrive in batches (see `fetchPageBatch`), for the same
     /// reason as the live version.
-    private func filledFilteredPage(rows: [Transaction], hasMore: Bool, serverFilters: [PostgrestFilter]) async -> ([Transaction], Bool) {
+    private func filledFilteredPage(rows: [Transaction], hasMore: Bool, serverFilters: [PostgrestFilter], targetCount: Int) async -> ([Transaction], Bool) {
         var rows = rows
         var hasMore = hasMore
         var pagesFetched = 0
         var emptyBatches = 0
-        while TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows), fundNames: fundNameMap(for: rows))).count < pageSize, hasMore, pagesFetched < 8, emptyBatches < 2 {
+        // Fill to the render cap the list will show: one page on
+        // an initial load, the grown cap on a refresh-in-place
+        // (so a deep filtered list does not collapse to 25
+        // rendered rows just because the refresh re-fetched
+        // page 1).
+        while TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows), fundNames: fundNameMap(for: rows))).count < targetCount, hasMore, pagesFetched < 8, emptyBatches < 2 {
             guard !Task.isCancelled else { return (rows, hasMore) }
             let before = TransactionDedupe.byHash(filters.apply(to: rows, displayNames: displayNameMap(for: rows), fundNames: fundNameMap(for: rows))).count
             let batch = await fetchPageBatch(startOffset: rows.count, batchSize: 4, serverFilters: serverFilters)
@@ -1610,6 +1652,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         filters.status = .spending
         exitWeekOrTzedakaModeIfNeeded()
         isWeekMode = true
+        // A new list renders exactly one page first, however
+        // deep the previous list had been paged (Dec 16, 2026).
+        matchLimit = pageSize
         // Content change, not a refresh: the loaded rows are the
         // full list, not this week — blank to the skeleton while
         // the week's rows load (load() itself no longer blanks a
@@ -1639,6 +1684,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         filters.status = .tzedaka
         exitWeekOrTzedakaModeIfNeeded()
         isTzedakaMode = true
+        matchLimit = pageSize
         // Content change, not a refresh: the loaded rows are the
         // full list, not the gifts — blank to the skeleton while
         // the gifts load (load() itself no longer blanks a loaded
@@ -1677,6 +1723,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             filters.eventFundName = name
         }
         exitWeekOrTzedakaModeIfNeeded()
+        matchLimit = pageSize
         // Content change, not a refresh: the loaded rows are the
         // full list, not the fund's — blank to the skeleton while
         // the fund's rows load (load() itself no longer blanks a
@@ -2184,6 +2231,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// by first entry too. No auto-sync here: syncing stays an
     /// on-open action (Home's open-sync already ran at launch).
     public func preloadFirstPageIfNeeded() async {
+        // No cap reset here: the preload's load() is a
+        // non-refresh load and resets the render cap itself,
+        // and an already-loaded (possibly deep-paged) list is
+        // left alone — tab return re-caps via capVisibleRows.
         switch loadState {
         case .idle:
             await load()
