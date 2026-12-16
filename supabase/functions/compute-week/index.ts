@@ -86,6 +86,14 @@
 //     debt" is D — see S2_NOTES.md for the mapping and the open
 //     confirmation item),
 //   charges_cents: C (floored net eligible charges),
+//   gross_charges_cents / refund_applied_cents (owner, Dec 15,
+//     2026): gross spent before refunds and the refund money
+//     applied against it (linked portions + unlinked netted),
+//     so gross − applied = charges_cents. Net alone hid real
+//     purchases: $61.74 spent under a $148.28 unlinked refund
+//     read "Spent $0". The unapplied remainder stays in
+//     unlinked_excess_cents (held). Coordinated with the app
+//     agent, which decodes both optionally.
 //   fund_returns_cents: R — money returned from the Extra Spending
 //     fund to Spending this week (see above). It is inside
 //     available_cents (base + temp + returns − charges); its
@@ -698,6 +706,10 @@ Deno.serve(async (req) => {
     // provisional charges count; refunds/payments/cash-back do not
     // contribute here — see chargeContribution).
     let chargesNet = windowRows.reduce((s: number, t: any) => s + chargeContribution(t), 0);
+    // Refund money applied against this week's charges (owner,
+    // Dec 15, 2026) — linked portions plus unlinked netted,
+    // reported as refund_applied_cents with gross alongside.
+    let refundAppliedCents = 0;
 
     // Refunds (verified OR provisional — F-1, Nov 23, 2026: a pending
     // refund counts right away): linked to a purchase in this week
@@ -754,10 +766,12 @@ Deno.serve(async (req) => {
         // §2.4 defence in depth: an excluded purchase never reaches
         // this map, but a stale link must not throw here either.
         if (!purchase) continue;
-        chargesNet -= linkedRefundSpendingPortionCents(
+        const linkedPortion = linkedRefundSpendingPortionCents(
           purchase.kind, purchase.amount_cents, purchase.fund_allocation_cents, totalRefunded,
           purchase.event_fund_id != null,
         );
+        chargesNet -= linkedPortion;
+        refundAppliedCents += linkedPortion;
       }
     }
     // Defence in depth (Nov 5, 2026): unlinked refunds net only
@@ -791,6 +805,7 @@ Deno.serve(async (req) => {
       .reduce((s: number, t: any) => s + Math.abs(t.amount_cents ?? 0), 0);
     const unlinkedNetted = weekLocked ? 0 : Math.min(unlinkedRefundAbs, Math.max(0, chargesNet));
     chargesNet -= unlinkedNetted;
+    refundAppliedCents += unlinkedNetted;
     const unlinkedExcessCents = unlinkedRefundAbs - unlinkedNetted;
 
     // Late charges (P0-9): for the CURRENT week, add locked-week
@@ -901,6 +916,12 @@ Deno.serve(async (req) => {
       carried_debt_cents: result.D,
       debt_payment_cents: result.debtPayment,
       charges_cents: result.C,
+      // Gross spent + refund applied (owner, Dec 15, 2026):
+      // gross − applied = charges_cents by construction (late
+      // charges sit in both gross and net), so Home and the
+      // Weekly sheet can show Spent / Refund / Net reconciling.
+      gross_charges_cents: result.C + refundAppliedCents,
+      refund_applied_cents: refundAppliedCents,
       available_cents: result.available - totalAllowanceDeductionCents,
       weekly_set_aside_cents: setAsideCents,
       allowance_out_cents: allowanceOutCents,
