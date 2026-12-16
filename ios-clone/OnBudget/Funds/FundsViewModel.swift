@@ -1852,6 +1852,21 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // dismissal only hides the banner; the credit must
         // survive it.
         let surplusTzedakaCreditCents = SurplusNotice.tzedakaCreditCents(inputs.surplusNotices)
+        // Refund linked to a charity purchase (owner, Dec 16,
+        // 2026 — $67.56 Amazon): the gift came back, so Given
+        // (verified) / Pending (provisional) come down by the
+        // linked refund, capped at the gift amount.
+        var charityRefundGivenCents = 0
+        var charityRefundPendingCents = 0
+        var charityRefundByPurchase: [UUID: Int] = [:]
+        for row in allTransactions where row.kind == .refund && !row.excluded && row.state != .reversed {
+            if let pid = row.originalPurchaseId { charityRefundByPurchase[pid, default: 0] += abs(row.amountCents) }
+        }
+        for gift in charityRows {
+            let back = min(charityRefundByPurchase[gift.id] ?? 0, gift.amountCents)
+            if gift.state == .verified { charityRefundGivenCents += back }
+            else if gift.state == .provisional { charityRefundPendingCents += back }
+        }
         // Given counts only verified gifts; pending gifts count once
         // they post (live.js:3814-3820) — but they come off
         // Available immediately (owner, Nov 22, 2026 — build 60):
@@ -1861,8 +1876,8 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // here.
         return CharitySummary(
             committedCents: inputs.committedCents,
-            givenCents: inputs.givenAmountsCents + inputs.cashGiftRows.reduce(0) { $0 + $1.amountCents } + splitTotals.givenCents - decidedTzedakaGivenCents,
-            pendingGiftCents: charityRows.filter { $0.state == .provisional }.reduce(0) { $0 + $1.amountCents } + splitTotals.pendingCents - decidedTzedakaPendingCents,
+            givenCents: inputs.givenAmountsCents + inputs.cashGiftRows.reduce(0) { $0 + $1.amountCents } + splitTotals.givenCents - decidedTzedakaGivenCents - charityRefundGivenCents,
+            pendingGiftCents: charityRows.filter { $0.state == .provisional }.reduce(0) { $0 + $1.amountCents } + splitTotals.pendingCents - decidedTzedakaPendingCents - charityRefundPendingCents,
             defaultRateBp: inputs.defaultRateBp,
             cashGiftCents: inputs.cashGiftRows.reduce(0) { $0 + $1.amountCents },
             refundCreditCents: refundTzedakaCreditCents,
@@ -2323,7 +2338,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             }
             hasUnlinkedRefunds = !refunds.isEmpty
             let purchases = allTransactions.filter {
-                ($0.kind == .charge || $0.kind == .fundCharge) && !$0.excluded
+                ($0.kind == .charge || $0.kind == .fundCharge || $0.kind == .charity || $0.kind == .expense) && !$0.excluded
                     && $0.state != .excluded && $0.state != .reversed
             }
             // Aliases come from the Review load's one shared

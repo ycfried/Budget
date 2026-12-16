@@ -980,7 +980,7 @@ public struct PostgrestClient: Sendable {
     ) async throws -> [Transaction] {
         var filters: [PostgrestFilter] = [
             .householdId(householdId),
-            .in("kind", ["charge", "fund_charge"]),
+            .in("kind", ["charge", "fund_charge", "charity", "expense"]),
             .lessThanOrEqual("date", refundDate),
             .notEqual("excluded", "true"),
             .notEqual("state", "excluded"),
@@ -1027,7 +1027,7 @@ public struct PostgrestClient: Sendable {
         try await fetch(PostgrestQuery(
             table: "transactions",
             columns: Transaction.selectColumns,
-            filters: [.householdId(householdId), .in("kind", ["charge", "fund_charge"]), .onOrAfterNov1()],
+            filters: [.householdId(householdId), .in("kind", ["charge", "fund_charge", "charity", "expense"]), .onOrAfterNov1()],
             orders: [PostgrestOrder("date", ascending: false), PostgrestOrder("id", ascending: false)]
         ))
     }

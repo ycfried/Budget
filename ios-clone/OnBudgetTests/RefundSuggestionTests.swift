@@ -310,4 +310,36 @@ final class RefundSuggestionTests: XCTestCase {
         XCTAssertTrue(groups[0].candidates.isEmpty)
         XCTAssertTrue(groups[0].pickerCandidates.isEmpty)
     }
+
+    func testCharityPurchaseExactMatchSuggested() throws {
+        // Owner, Dec 16, 2026: $67.56 Amazon refund Dec 15; the
+        // exact $67.56 Amazon purchase Nov 25 is kind=charity and
+        // was invisible to suggestions and both pickers.
+        let refund = try txn(date: "2026-12-15", merchant: "AMAZON", amount: -6756, kind: "refund", source: "amex_alert", state: "provisional")
+        let gift = try txn(date: "2026-11-25", merchant: "AMAZON", amount: 6756, kind: "charity")
+        let bigger = try txn(date: "2026-12-10", merchant: "AMAZON", amount: 10599)
+        let groups = compute(refunds: [refund], purchases: [bigger, gift])
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].exactMatches.map { $0.purchase.id }, [gift.id])
+        XCTAssertTrue(groups[0].pickerCandidates.isEmpty)
+    }
+
+    func testNoUnrelatedBiggerFallback() throws {
+        // Owner, Dec 16, 2026: $148.28 Amazon refund must not list
+        // unrelated bigger same-card purchases as suggestions.
+        let refund = try txn(date: "2026-12-14", merchant: "AMAZON", amount: -14828, kind: "refund")
+        let unrelated = try txn(date: "2026-12-10", merchant: "MACKENZIE-CHILDS", amount: 23369)
+        let groups = compute(refunds: [refund], purchases: [unrelated])
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertTrue(groups[0].candidates.isEmpty)
+        XCTAssertTrue(groups[0].pickerCandidates.isEmpty)
+    }
+
+    func testPickerRankedByCloseness() throws {
+        let refund = try txn(date: "2026-12-15", merchant: "AMAZON", amount: -6756, kind: "refund")
+        let far = try txn(date: "2026-12-10", merchant: "AMAZON", amount: 10599)
+        let near = try txn(date: "2026-12-01", merchant: "AMAZON", amount: 7000)
+        let groups = compute(refunds: [refund], purchases: [far, near])
+        XCTAssertEqual(groups[0].pickerCandidates.map { $0.id }, [near.id, far.id])
+    }
 }

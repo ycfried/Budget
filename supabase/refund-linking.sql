@@ -13,7 +13,7 @@
 --
 -- AUTO-LINK RULES (auto_link_refund / link_refunds_to_purchase):
 -- A refund is auto-linked to a purchase ONLY when ALL of these hold:
---   * refund kind = 'refund', purchase kind in ('charge', 'fund_charge');
+--   * refund kind = 'refund', purchase kind in ('charge', 'fund_charge', 'charity', 'expense');
 --   * same household, same card suffix;
 --   * normalized merchant equal (UPPER, trimmed, whitespace collapsed —
 --     the same normalization as canonical.ts normalizeMerchant);
@@ -159,7 +159,7 @@ begin
   select count(*), (array_agg(c.id))[1] into v_cand_count, v_cand_id
   from transactions c
   where c.household_id = v_ref.household_id
-    and c.kind in ('charge', 'fund_charge')
+    and c.kind in ('charge', 'fund_charge', 'charity', 'expense')
     and c.excluded is not true
     and c.state not in ('excluded', 'reversed')
     and c.card_suffix = v_ref.card_suffix
@@ -199,7 +199,7 @@ begin
         select count(*), (array_agg(c.id))[1] into v_exc_count, v_exc_id
         from transactions c
         where c.household_id = v_ref.household_id
-          and c.kind in ('charge', 'fund_charge')
+          and c.kind in ('charge', 'fund_charge', 'charity', 'expense')
           and c.excluded is true
           and c.state = 'excluded'
           and c.card_suffix = v_ref.card_suffix
@@ -266,7 +266,7 @@ begin
   -- the same purchase blocks here instead of racing the count.
   select * into v_pur from transactions where id = p_purchase_id for update;
   if not found then return null; end if;
-  if v_pur.kind not in ('charge', 'fund_charge') then return null; end if;
+  if v_pur.kind not in ('charge', 'fund_charge', 'charity', 'expense') then return null; end if;
   if v_pur.excluded is true or v_pur.state in ('excluded', 'reversed') then return null; end if;
 
   -- BUG FIX (Nov 9, 2026): same max(uuid) 42883 bug as
@@ -340,7 +340,7 @@ begin
       raise exception 'repoint target is in a different household';
     end if;
     if not exists (select 1 from public.transactions
-                    where id = p_to_id and kind in ('charge', 'fund_charge')
+                    where id = p_to_id and kind in ('charge', 'fund_charge', 'charity', 'expense')
                       and excluded is not true and state not in ('excluded', 'reversed')) then
       raise exception 'repoint target is not a live purchase';
     end if;
@@ -386,7 +386,7 @@ begin
     raise exception 'admin only';
   end if;
   if v_ref.kind <> 'refund' then raise exception 'not a refund'; end if;
-  if v_pur.kind not in ('charge', 'fund_charge') then raise exception 'not a purchase'; end if;
+  if v_pur.kind not in ('charge', 'fund_charge', 'charity', 'expense') then raise exception 'not a purchase'; end if;
   if v_ref.excluded is true or v_ref.state in ('excluded', 'reversed') then raise exception 'refund is excluded or reversed'; end if;
   if v_pur.excluded is true or v_pur.state in ('excluded', 'reversed') then raise exception 'purchase is excluded or reversed'; end if;
   if v_ref.original_purchase_id is not null then

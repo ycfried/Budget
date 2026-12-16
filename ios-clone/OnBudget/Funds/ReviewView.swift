@@ -1089,7 +1089,8 @@ public struct ReviewView: View {
                         activeEventFunds: viewModel.activeEventFunds,
                         hasDebt: (viewModel.debtBalanceCents ?? 0) > 0,
                         isPickerLinkBusy: { viewModel.busyAction == "link-\(group.refund.id.uuidString)|\($0.id.uuidString)" },
-                        onPickerLink: { refund, purchase in Task { await viewModel.linkRefundToPurchase(refund: refund, purchase: purchase) } }
+                        onPickerLink: { refund, purchase in Task { await viewModel.linkRefundToPurchase(refund: refund, purchase: purchase) } },
+                        allPurchases: viewModel.allTransactions
                     )
                 }
                 if viewModel.refundSuggestions.count > shown.count {
@@ -1452,7 +1453,9 @@ private struct RefundLinkGroupCard: View {
     let isPickerLinkBusy: (Transaction) -> Bool
     let onPickerLink: (Transaction, Transaction) -> Void
     @State private var showDestinationPicker = false
+    let allPurchases: [Transaction]
     @State private var pickerShownCount = 20
+    @State private var pickerSearch = ""
 
     /// Header line for the group: the strongest match first, and an
     /// honest line when several identical purchases match. A group
@@ -1495,12 +1498,8 @@ private struct RefundLinkGroupCard: View {
                     leaveUnlinkedButton
                 }
             }
-            if !group.pickerCandidates.isEmpty {
+            if group.candidates.isEmpty {
                 pickerSection
-            }
-            if group.candidates.isEmpty && group.pickerCandidates.isEmpty {
-                FundsMuted("No purchase matches this refund. Choose where the money goes.")
-                leaveUnlinkedButton
             }
         }
         .padding(12)
@@ -1543,7 +1542,10 @@ private struct RefundLinkGroupCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Link to a Purchase")
                 .font(.system(size: 14, weight: .semibold))
-            FundsMuted("Same place, same card — pick the purchase this refund belongs to. A bigger purchase counts as a partial refund.")
+            FundsMuted("Same place first, closest amount first. Search to link any purchase in your history.")
+            TextField("Search purchases", text: $pickerSearch)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
             // Dec 6, 2026 — the picker had no way to leave the
             // refund unlinked: the only Leave Unlinked lived in
             // the exact-candidates section, which is empty when
@@ -1554,7 +1556,23 @@ private struct RefundLinkGroupCard: View {
             if group.candidates.count <= 1 {
                 leaveUnlinkedButton
             }
-            let shown = Array(group.pickerCandidates.prefix(pickerShownCount))
+            let filtered = pickerSearch.trimmingCharacters(in: .whitespaces).isEmpty
+                ? group.pickerCandidates
+                : allPurchases.filter {
+                    ($0.kind == .charge || $0.kind == .fundCharge || $0.kind == .charity || $0.kind == .expense)
+                        && !$0.excluded && $0.state != .excluded && $0.state != .reversed
+                        && $0.amountCents > 0 && $0.date <= group.refund.date
+                        && SearchMatch.matches(query: pickerSearch, fields: [$0.merchant, $0.date, String($0.amountCents), MoneyFormat.fmt($0.amountCents)])
+                }.sorted {
+                    let ra = abs(group.refund.amountCents)
+                    let da = abs($0.amountCents - ra); let db = abs($1.amountCents - ra)
+                    if da != db { return da < db }
+                    return $0.date > $1.date
+                }
+            if filtered.isEmpty {
+                FundsMuted(pickerSearch.isEmpty ? "No same-place purchase matches. Search above, or choose where the money goes." : "No purchase matches that search.")
+            }
+            let shown = Array(filtered.prefix(pickerShownCount))
             ForEach(shown) { purchase in
                 RefundLinkPickerRow(
                     refund: group.refund,
@@ -1566,7 +1584,7 @@ private struct RefundLinkGroupCard: View {
                     Divider()
                 }
             }
-            if group.pickerCandidates.count > shown.count {
+            if filtered.count > shown.count {
                 FundsSmallTertiaryButton("Show More") {
                     pickerShownCount += 20
                 }

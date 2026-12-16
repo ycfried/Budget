@@ -299,30 +299,25 @@ public enum RefundSuggestions {
             // The picker only appears when there is no same-merchant
             // exact match — including after every exact was dismissed.
             // A refund with an exact match has nothing to pick from.
-            var pickerCandidates = exact.isEmpty ? picker.sorted(by: newestFirst) : []
-            // Dec 15, 2026 ($148.28 Amazon): no exact match and no
-            // same-merchant purchase big enough meant NO group at
-            // all — the refund was silent in Review. Fall back to
-            // same-card purchases big enough to hold it (manual
-            // link), and surface the refund so the user can at
-            // least choose where the money goes. Dismissed pairs
-            // stay out of the fallback too, and when every option
-            // the refund ever had was dismissed, no group surfaces
-            // at all — dismissing everything was the user's
-            // decision, not silence to break.
-            if candidates.isEmpty && pickerCandidates.isEmpty {
-                let fallback = purchases.filter {
-                    $0.amountCents >= refundAbs && $0.cardSuffix == refund.cardSuffix
-                        && !$0.cardSuffix.isEmpty && $0.date <= refund.date && $0.date >= since
-                        && remainingRefundRoom(purchaseAmountCents: $0.amountCents, linkedTotalCents: linkedTotals[$0.id] ?? 0) >= refundAbs
-                }
-                pickerCandidates = fallback
-                    .filter { !dismissed.contains("\(refund.id.uuidString)|\($0.id.uuidString)") }
-                    .sorted(by: newestFirst)
-                if pickerCandidates.isEmpty,
-                   dismissedWouldBeOption || fallback.count != pickerCandidates.count {
-                    continue
-                }
+            // Same-merchant picker ranked by closeness to the
+            // refund amount first (owner, Dec 16, 2026), newest
+            // first within the same distance.
+            let pickerCandidates = exact.isEmpty ? picker.sorted {
+                let da = abs($0.amountCents - refundAbs)
+                let db = abs($1.amountCents - refundAbs)
+                if da != db { return da < db }
+                return newestFirst($0, $1)
+            } : []
+            // Dec 15, 2026: every unlinked refund surfaces. Dec 16,
+            // 2026 (owner, $148.28 Amazon): do NOT fill the card
+            // with unrelated bigger same-card purchases — they
+            // read as strange suggestions. No same-merchant
+            // candidate means a bare destination card plus the
+            // searchable all-purchases picker in Review. When
+            // every option was dismissed, no group surfaces —
+            // dismissing everything was the user's decision.
+            if candidates.isEmpty && pickerCandidates.isEmpty && dismissedWouldBeOption {
+                continue
             }
             groups.append(RefundSuggestionGroup(refund: refund, candidates: candidates, pickerCandidates: pickerCandidates))
         }
