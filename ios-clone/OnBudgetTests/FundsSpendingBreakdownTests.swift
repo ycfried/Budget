@@ -142,6 +142,53 @@ final class FundsSpendingBreakdownTests: XCTestCase {
         XCTAssertEqual(FundsPurchasesCount.count(transactions: transactions, weekStart: "2026-12-06"), 1)
     }
 
+    /// Dec 16, 2026 (Spending card expand lag): the count's
+    /// week test is a lexicographic YYYY-MM-DD range with the
+    /// week end computed once (`AppDates.addingDays`), not a
+    /// DateFormatter parse per transaction. Pin the range
+    /// across a month/year boundary so the string compare can
+    /// never drift from the old date-parsed week.
+    func testCountWeekRangeCrossesYearBoundary() {
+        // Week Sun 2026-12-27 to Sat 2027-01-02.
+        let transactions = [
+            txn(date: "2026-12-26", kind: .charge),
+            txn(date: "2026-12-27", kind: .charge),
+            txn(date: "2027-01-02", kind: .charge),
+            txn(date: "2027-01-03", kind: .charge),
+        ]
+        XCTAssertEqual(FundsPurchasesCount.count(transactions: transactions, weekStart: "2026-12-27"), 2)
+        XCTAssertEqual(AppDates.addingDays(7, to: "2026-12-27"), "2027-01-03")
+        XCTAssertNil(AppDates.addingDays(7, to: "not-a-date"))
+        XCTAssertEqual(FundsPurchasesCount.count(transactions: transactions, weekStart: "not-a-date"), 0)
+    }
+
+    /// Dec 16, 2026 (Spending card expand lag): the count is
+    /// precomputed when its inputs land, not scanned from the
+    /// whole history on every render read. Nil until the week
+    /// is known; recomputed when the transactions or the week
+    /// change; back to nil when the week clears — the exact
+    /// semantics the old computed property had, paid at load
+    /// time instead of inside the expand tap.
+    @MainActor
+    func testPurchasesThisWeekIsPrecomputedFromInputs() {
+        let client = SupabaseClient(store: InMemorySessionStore())
+        let viewModel = FundsViewModel(context: FundsContext(
+            client: client, householdId: UUID(), role: .admin, userId: UUID()))
+        XCTAssertNil(viewModel.purchasesThisWeek)
+
+        viewModel.allTransactions = [txn(kind: .charge), txn(kind: .charge)]
+        XCTAssertNil(viewModel.purchasesThisWeek, "no week yet — the row stays absent")
+
+        viewModel.debtWeek = ownersLiveWeek()
+        XCTAssertEqual(viewModel.purchasesThisWeek, 2)
+
+        viewModel.allTransactions = [txn(kind: .charge)]
+        XCTAssertEqual(viewModel.purchasesThisWeek, 1, "a transactions refresh recomputes")
+
+        viewModel.debtWeek = nil
+        XCTAssertNil(viewModel.purchasesThisWeek, "week cleared — never a stale count")
+    }
+
     func testNonPurchaseKindsDoNotCount() {
         let transactions = [
             txn(kind: .charge),

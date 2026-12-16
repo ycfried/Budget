@@ -1408,8 +1408,13 @@ public struct FundsView: View {
                     // Set Aside split lives in the ⓘ popup, not
                     // under the row — the same as the sheet.
                     VStack(alignment: .leading, spacing: 12) {
-                        ForEach(spendingBreakdownRows.indices, id: \.self) { index in
-                            let row = spendingBreakdownRows[index]
+                        // Enumerated, not indices-then-subscript
+                        // (Dec 16, 2026 — Spending card expand
+                        // lag): the old shape re-evaluated the
+                        // computed `spendingBreakdownRows` once
+                        // per row inside the tap's render. This
+                        // evaluates it once.
+                        ForEach(Array(spendingBreakdownRows.enumerated()), id: \.offset) { _, row in
                             // Owner, Dec 9, 2026: every row carries
                             // the same ⓘ, and the whole row is
                             // tappable — the icon signals it. The ⓘ
