@@ -2113,6 +2113,36 @@ private struct FittedSheetOnIPad<SheetContent: View>: ViewModifier {
     }
 }
 
+/// Item-based variant (owner, Dec 16, 2026 — Home popups came
+/// up BLANK on build 173): the bool form set the popup's data
+/// (`moneyMovePopupGroup = group`) and the presentation flag
+/// (`showMoneyMovePopup = true`) in the same tap, and SwiftUI
+/// can capture the sheet content with the OLD nil data —
+/// presenting a blank detent sheet. One optional item IS the
+/// presentation state, so data and presentation can never
+/// disagree. iPad: medium/large detent sheet. iPhone:
+/// full-screen cover, content in a ScrollView.
+private struct ItemSheetOnIPad<Item: Identifiable, SheetContent: View>: ViewModifier {
+    @Binding var item: Item?
+    var isIPad: Bool
+    var onDismiss: (() -> Void)? = nil
+    @ViewBuilder var sheetContent: (Item) -> SheetContent
+    func body(content: Content) -> some View {
+        if isIPad {
+            content.sheet(item: $item, onDismiss: onDismiss) { item in
+                sheetContent(item)
+                    .presentationDetents([.medium, .large])
+                    .presentationBackground(DesignTokens.surface)
+                    .presentationDragIndicator(.visible)
+            }
+        } else {
+            content.fullScreenCover(item: $item, onDismiss: onDismiss) { item in
+                ScrollView { sheetContent(item) }
+            }
+        }
+    }
+}
+
 public struct HomeView: View {
     @ObservedObject var appState: AppViewModel
     /// Owned by AppState (created at boot so the dashboard can be
@@ -2130,14 +2160,12 @@ public struct HomeView: View {
     /// group the banner opened, and the rule action waiting for
     /// the popup to finish dismissing before it navigates (the
     /// Weekly-sheet pattern — never switch tabs under a sheet).
-    @State private var showMoneyMovePopup = false
     @State private var moneyMovePopupGroup: MoneyMoveGroup?
     @State private var pendingMoneyMoveAction: MoneyMoveAction?
     @State private var pendingMoneyMoveGroup: MoneyMoveGroup?
     /// Unlinked-refund popup (owner, Dec 15, 2026): the refund
     /// the banner opened, and the Link navigation waiting for the
     /// popup to finish dismissing (never switch tabs under a sheet).
-    @State private var showUnlinkedRefundPopup = false
     @State private var unlinkedRefundPopupRefund: Transaction?
     @State private var pendingRefundLinkJump: UUID?
     /// Build 67 (owner, Nov 23, 2026 — the two cards still were
@@ -2397,62 +2425,58 @@ public struct HomeView: View {
         // that control future occurrences, and Dismiss. Same
         // presentation as the Weekly sheet. A rule action
         // navigates only after the popup is fully gone.
-        .modifier(FittedSheetOnIPad(isPresented: $showMoneyMovePopup, isIPad: isIPad, useStandardDetents: true, onDismiss: {
+        .modifier(ItemSheetOnIPad(item: $moneyMovePopupGroup, isIPad: isIPad, onDismiss: {
             if let action = pendingMoneyMoveAction, let group = pendingMoneyMoveGroup {
                 pendingMoneyMoveAction = nil
                 pendingMoneyMoveGroup = nil
                 openMoneyMoveAction(action, group: group)
             }
-        }, appState: appState) {
-            if let group = moneyMovePopupGroup {
-                MoneyMovePopup(
-                    group: group,
-                    onAction: { action in
-                        pendingMoneyMoveAction = action
-                        pendingMoneyMoveGroup = group
-                        showMoneyMovePopup = false
-                    },
-                    onDismissGroup: {
-                        showMoneyMovePopup = false
-                        Task { await viewModel.dismissMoneyMoveGroup(group) }
-                    },
-                    onClose: { showMoneyMovePopup = false })
-            }
+        }) { group in
+            MoneyMovePopup(
+                group: group,
+                onAction: { action in
+                    pendingMoneyMoveAction = action
+                    pendingMoneyMoveGroup = group
+                    moneyMovePopupGroup = nil
+                },
+                onDismissGroup: {
+                    moneyMovePopupGroup = nil
+                    Task { await viewModel.dismissMoneyMoveGroup(group) }
+                },
+                onClose: { moneyMovePopupGroup = nil })
         })
         // Unlinked-refund popup (owner, Dec 15, 2026): Link to
         // Purchase, Choose Where It Goes, or Later. Link jumps to
         // the refund on Transactions (Actions → Link Refund, the
         // searchable picker) only after the popup is fully gone.
-        .modifier(FittedSheetOnIPad(isPresented: $showUnlinkedRefundPopup, isIPad: isIPad, useStandardDetents: true, onDismiss: {
+        .modifier(ItemSheetOnIPad(item: $unlinkedRefundPopupRefund, isIPad: isIPad, onDismiss: {
             if let refundId = pendingRefundLinkJump {
                 pendingRefundLinkJump = nil
                 appState.jumpToTransaction(refundId)
             }
-        }, appState: appState) {
-            if let refund = unlinkedRefundPopupRefund {
-                UnlinkedRefundPopup(
-                    refund: refund,
-                    totalCount: viewModel.unlinkedRefunds.count,
-                    activeEventFunds: viewModel.activeEventFunds,
-                    hasDebt: {
-                        if case .loaded(let result) = viewModel.week { return result.carriedDebtCents > 0 }
-                        return false
-                    }(),
-                    onLink: {
-                        pendingRefundLinkJump = refund.id
-                        showUnlinkedRefundPopup = false
-                    },
-                    onDecideDestination: { destination, fundId in
-                        showUnlinkedRefundPopup = false
-                        Task { await viewModel.decideUnlinkedRefundDestination(
-                            refund: refund, destination: destination, fundId: fundId) }
-                    },
-                    onLater: {
-                        viewModel.snoozeUnlinkedRefund(refund)
-                        showUnlinkedRefundPopup = false
-                    },
-                    onClose: { showUnlinkedRefundPopup = false })
-            }
+        }) { refund in
+            UnlinkedRefundPopup(
+                refund: refund,
+                totalCount: viewModel.unlinkedRefunds.count,
+                activeEventFunds: viewModel.activeEventFunds,
+                hasDebt: {
+                    if case .loaded(let result) = viewModel.week { return result.carriedDebtCents > 0 }
+                    return false
+                }(),
+                onLink: {
+                    pendingRefundLinkJump = refund.id
+                    unlinkedRefundPopupRefund = nil
+                },
+                onDecideDestination: { destination, fundId in
+                    unlinkedRefundPopupRefund = nil
+                    Task { await viewModel.decideUnlinkedRefundDestination(
+                        refund: refund, destination: destination, fundId: fundId) }
+                },
+                onLater: {
+                    viewModel.snoozeUnlinkedRefund(refund)
+                    unlinkedRefundPopupRefund = nil
+                },
+                onClose: { unlinkedRefundPopupRefund = nil })
         })
         .alert(notLoadedAlertTitle, isPresented: $showNotLoadedAlert) {
             Button("Close", role: .cancel) {}
@@ -4922,7 +4946,6 @@ private struct HomeCardSkeletonBody: View {
                         HStack(alignment: .center, spacing: 8) {
                             Button {
                                 unlinkedRefundPopupRefund = refund
-                                showUnlinkedRefundPopup = true
                             } label: {
                                 HStack(alignment: .center, spacing: 8) {
                                     VStack(alignment: .leading, spacing: 4) {
@@ -4969,7 +4992,6 @@ private struct HomeCardSkeletonBody: View {
                         HStack(alignment: .center, spacing: 8) {
                             Button {
                                 moneyMovePopupGroup = group
-                                showMoneyMovePopup = true
                             } label: {
                                 HStack(alignment: .center, spacing: 8) {
                                     VStack(alignment: .leading, spacing: 4) {
