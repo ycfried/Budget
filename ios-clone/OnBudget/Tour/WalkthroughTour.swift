@@ -386,7 +386,7 @@ public enum TourStep: Int, CaseIterable {
             // (Purchase / Donation / Record Income — members see
             // Purchase only), it no longer adds a purchase
             // directly, so the line stays role-neutral.
-            return "Tap here to add something new."
+            return "Tap here to add something by hand — a purchase, a donation, or income."
         case .addPurchase:
             return "Add a purchase by hand — what you bought, and how much."
         case .addDonation:
