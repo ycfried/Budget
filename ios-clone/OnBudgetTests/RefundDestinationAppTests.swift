@@ -83,6 +83,6 @@ final class RefundDestinationAppTests: XCTestCase {
         // when there is debt. The enum is the fixed part of that
         // list (event funds are appended by name in the view).
         let fixed = RefundDestination.allCases.filter { $0 != .eventFund }
-        XCTAssertEqual(fixed.map { $0.label }, ["Spending", "Tzedaka", "Extra Spending", "Pay Off Debt"])
+        XCTAssertEqual(fixed.map { $0.label }, ["Spending", "Tzedaka", "Extra Spending", "Pay Overspent (Past)"])
     }
 }

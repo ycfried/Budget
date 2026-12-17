@@ -47,7 +47,7 @@ final class SurplusDestinationTests: XCTestCase {
     }
 
     func testDestinationLabels() {
-        XCTAssertEqual(SurplusDestination.debt.label, "Pay down debt")
+        XCTAssertEqual(SurplusDestination.debt.label, "Overspent (Past)")
         XCTAssertEqual(SurplusDestination.extraSpending.label, "Extra Spending")
         XCTAssertEqual(SurplusDestination.tzedaka.label, "Tzedaka")
         XCTAssertEqual(SurplusDestination.eventFund.label, "Event Fund")
@@ -87,7 +87,7 @@ final class SurplusDestinationTests: XCTestCase {
             "Chanuka")
         XCTAssertEqual(
             SurplusDestination.debt.displayName(fundId: nil, eventFunds: funds),
-            "Pay down debt")
+            "Overspent (Past)")
         // A choice whose fund is gone falls back to the plain label.
         XCTAssertEqual(
             SurplusDestination.eventFund.displayName(fundId: UUID(), eventFunds: funds),

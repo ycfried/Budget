@@ -70,7 +70,7 @@ final class SurplusDestinationAppTests: XCTestCase {
         let (viewModel, _, _) = makeFundsViewModel()
         XCTAssertEqual(viewModel.surplusDestination, .debt)
         XCTAssertNil(viewModel.surplusDestinationFundId)
-        XCTAssertEqual(viewModel.surplusDestinationDisplayName, "Pay down debt")
+        XCTAssertEqual(viewModel.surplusDestinationDisplayName, "Overspent (Past)")
     }
 
     // MARK: - Choosing Extra Spending
@@ -127,7 +127,7 @@ final class SurplusDestinationAppTests: XCTestCase {
         await viewModel.setSurplusDestination(.tzedaka)
         XCTAssertEqual(viewModel.surplusDestination, .debt)
         XCTAssertNil(viewModel.surplusDestinationFundId)
-        XCTAssertEqual(viewModel.surplusDestinationDisplayName, "Pay down debt")
+        XCTAssertEqual(viewModel.surplusDestinationDisplayName, "Overspent (Past)")
         XCTAssertEqual(viewModel.toast?.kind, .error)
         XCTAssertNotNil(transport.setSurplusDestinationCall)
     }

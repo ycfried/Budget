@@ -32,7 +32,7 @@ final class RefundDestinationTests: XCTestCase {
         XCTAssertEqual(RefundDestination.spending.label, "Spending")
         XCTAssertEqual(RefundDestination.tzedaka.label, "Tzedaka")
         XCTAssertEqual(RefundDestination.extraSpending.label, "Extra Spending")
-        XCTAssertEqual(RefundDestination.debt.label, "Pay Off Debt")
+        XCTAssertEqual(RefundDestination.debt.label, "Pay Overspent (Past)")
     }
 
     func testDestinationRawValuesMatchServer() {

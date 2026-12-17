@@ -141,7 +141,7 @@ final class MoneyMoveNoticeTests: XCTestCase {
         let groups = MoneyMoveGroup.groups(from: fullWeek())
         XCTAssertEqual(groups[0].actions, [.setAside, .extraSpending])
         XCTAssertEqual(groups[1].actions, [.debtRule, .surplusDestination, .lateCharge])
-        XCTAssertEqual(MoneyMoveAction.debtRule.buttonTitle, "Debt Rule")
+        XCTAssertEqual(MoneyMoveAction.debtRule.buttonTitle, "Overspent (Past) Rule")
         XCTAssertEqual(MoneyMoveAction.surplusDestination.buttonTitle, "Change Leftover")
         XCTAssertEqual(MoneyMoveAction.setAside.buttonTitle, "Set-Aside Setting")
     }
