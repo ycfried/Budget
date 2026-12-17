@@ -38,7 +38,15 @@ final class APIErrorMappingTests: XCTestCase {
         for (message, expected) in cases {
             let classified = OnBudgetError.classifyServerMessage(message)
             XCTAssertEqual(classified, expected, message)
-            XCTAssertEqual(classified.userMessage, message, message)
+            // Week-locked is the one refusal shown in plain words,
+            // never the raw server text (owner, Dec 17, 2026).
+            if case .weekLocked = expected {
+                XCTAssertEqual(classified.userMessage,
+                               "This is in a locked week (ended more than five weeks ago), so it can't be changed here.",
+                               message)
+            } else {
+                XCTAssertEqual(classified.userMessage, message, message)
+            }
         }
     }
 
