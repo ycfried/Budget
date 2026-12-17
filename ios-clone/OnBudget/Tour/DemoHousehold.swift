@@ -154,7 +154,7 @@ public struct DemoDataset {
             let logoURL: Any = logoDomains[merchant].map {
                 "https://www.google.com/s2/favicons?sz=128&domain=\($0)"
             } ?? NSNull()
-            [
+            return [
                 "id": DemoSeed.id(n), "household_id": hh, "date": date,
                 "merchant": merchant, "amount_cents": amount,
                 "card_suffix": suffix, "source": source, "state": state,
