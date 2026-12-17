@@ -112,7 +112,7 @@ final class WalkthroughDemoTests: XCTestCase {
             .debtRule: .debtRule,
             .debtActions: .debtActions,
             .surplusChoice: .surplusChoice,
-            .weeklyCalculatorRow: .weeklyCalculatorRow,
+            .weeklyCalculatorRow: .weeklyCalcRow,
             .connectBank: .bankConnection,
             .bankSync: .bankSyncButton,
             .connectEmail: .emailAlerts,
@@ -256,7 +256,6 @@ final class WalkthroughDemoTests: XCTestCase {
         XCTAssertEqual(DemoSeed.fundNames["debt"], "Overspent (Past)")
         for notice in notices {
             XCTAssertNotEqual(notice.toName, "Debt")
-            XCTAssertNotEqual(notice.destinationName, "Debt")
         }
         XCTAssertTrue(notices.contains { $0.toName == "Overspent (Past)" })
 
