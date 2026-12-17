@@ -338,7 +338,7 @@ Deno.serve(async (req) => {
     let closes: any[] = [];
     const closesRes = await supabase
       .from('week_closes')
-      .select('week_start, surplus_cents, outgoing_debt_cents, late_adjustment_cents, base_allowance_cents, temp_increase_cents, debt_payment_cents, created_at, updated_at')
+      .select('week_start, surplus_cents, outgoing_debt_cents, late_adjustment_cents, base_allowance_cents, temp_increase_cents, debt_payment_cents, created_at, updated_at, recompute_requested')
       .eq('household_id', householdId);
     if (closesRes.error) {
       const retry = await supabase
@@ -346,7 +346,7 @@ Deno.serve(async (req) => {
         .select('week_start, surplus_cents, outgoing_debt_cents, created_at')
         .eq('household_id', householdId);
       if (retry.error) return json({ error: 'week close read failed' }, 500);
-      closes = (retry.data ?? []).map((c: any) => ({ ...c, late_adjustment_cents: 0, base_allowance_cents: null, temp_increase_cents: null, debt_payment_cents: null }));
+      closes = (retry.data ?? []).map((c: any) => ({ ...c, late_adjustment_cents: 0, base_allowance_cents: null, temp_increase_cents: null, debt_payment_cents: null, recompute_requested: false }));
     } else {
       closes = closesRes.data ?? [];
     }
@@ -598,6 +598,18 @@ Deno.serve(async (req) => {
     closes = closes.filter((c: any) => c.week_start >= firstEligibleWeek);
     releases = releases.filter((r: any) => r.week_start >= firstEligibleWeek);
     const closeByWeek = new Map(closes.map((c: any) => [c.week_start, c]));
+    // Locked-week confirm (owner, Dec 17, 2026): a confirmed
+    // change to a locked week flags its close recompute_requested
+    // (guard_closed_week). Such a week recomputes like an open
+    // closed week — current transactions, linked/unlinked refund
+    // netting included — and the walk chains the corrected debt
+    // forward, adjusting any released surplus by delta. Every
+    // other locked week keeps chaining its stored values.
+    const recomputeWeeks = new Set(
+      closes.filter((c: any) => c.recompute_requested === true).map((c: any) => c.week_start)
+    );
+    const lockedForMath = (ws: string) =>
+      isWeekLocked(ws, currentWeekStart) && !recomputeWeeks.has(ws);
     const releaseByWeek = new Map(releases.map((r: any) => [r.week_start, r]));
     const tempSum = (ws: string) => (temps ?? [])
       .filter((t: any) => t.week_start === ws)
@@ -698,13 +710,13 @@ Deno.serve(async (req) => {
     // by restoration, never by re-netting. F-1: unlinked PROVISIONAL
     // refunds count here too (countableRefund, same as compute-week).
     const unlinkedPostedInWeek = (ws: string) => {
-      if (isWeekLocked(ws, currentWeekStart)) return 0;
+      if (lockedForMath(ws)) return 0;
       const cap = Math.max(0, ownCharges(ws) + linkedPostedToWeek(ws));
       return -Math.min(unlinkedAbsInWeek(ws), cap);
     };
     const unlinkedExcessInWeek = (ws: string) => {
       // Locked: nothing netted, so the whole unlinked amount is excess.
-      if (isWeekLocked(ws, currentWeekStart)) return unlinkedAbsInWeek(ws);
+      if (lockedForMath(ws)) return unlinkedAbsInWeek(ws);
       const cap = Math.max(0, ownCharges(ws) + linkedPostedToWeek(ws));
       return unlinkedAbsInWeek(ws) - Math.min(unlinkedAbsInWeek(ws), cap);
     };
@@ -715,7 +727,7 @@ Deno.serve(async (req) => {
     // open (P1-M1) — a locked week never re-nets them. Stored late
     // adjustments are part of the week.
     const weekCharges = (ws: string) => {
-      const locked = isWeekLocked(ws, currentWeekStart);
+      const locked = lockedForMath(ws);
       const storedLate = closeByWeek.get(ws)?.late_adjustment_cents ?? 0;
       return ownCharges(ws)
         + (locked ? 0 : linkedPostedToWeek(ws))
@@ -824,7 +836,14 @@ Deno.serve(async (req) => {
     // Dec 14, 2026: only charges that arrived after their locked
     // week's close was last recomputed count as late (see engine
     // lockedLateChargesTotal). Split-aware via chargeContribution.
-    const lockedLateTotal = lockedLateChargesTotal(txns, closes, currentWeekStart);
+    // A recompute_requested locked week counts its charges in
+    // its own recompute, so they are not also late adjustments
+    // for the absorbing week (Dec 17, 2026).
+    const lockedLateTotal = lockedLateChargesTotal(
+      txns,
+      closes.filter((c: any) => !recomputeWeeks.has(c.week_start)),
+      currentWeekStart
+    );
     const alreadyPostedLate = closes.reduce((s: number, c: any) => s + (c.late_adjustment_cents ?? 0), 0);
     const unpostedLate = Math.max(0, lockedLateTotal - alreadyPostedLate);
 
@@ -856,7 +875,8 @@ Deno.serve(async (req) => {
       // total (compute-week derives it on the fly for such weeks).
       const variants = [
         row,
-        (({ set_aside_cents: _s, ...rest }: any) => rest)(row),
+        (({ recompute_requested: _r, ...rest }: any) => rest)(row),
+        (({ set_aside_cents: _s, recompute_requested: _r, ...rest }: any) => rest)(row),
         { household_id: row.household_id, week_start: row.week_start, surplus_cents: row.surplus_cents, outgoing_debt_cents: row.outgoing_debt_cents, late_adjustment_cents: row.late_adjustment_cents, debt_payment_cents: row.debt_payment_cents },
         { household_id: row.household_id, week_start: row.week_start, surplus_cents: row.surplus_cents, outgoing_debt_cents: row.outgoing_debt_cents, late_adjustment_cents: row.late_adjustment_cents },
         { household_id: row.household_id, week_start: row.week_start, surplus_cents: row.surplus_cents, outgoing_debt_cents: row.outgoing_debt_cents },
@@ -1134,8 +1154,11 @@ Deno.serve(async (req) => {
     for (let ws = earliest; ws < currentWeekStart; ws = addDays(ws, 7)) {
       const locked = isWeekLocked(ws, currentWeekStart);
       const existingClose = closeByWeek.get(ws);
-      if (locked && existingClose) {
-        // Locked history never changes: chain from recorded values.
+      if (locked && existingClose && !recomputeWeeks.has(ws)) {
+        // Locked history never changes: chain from recorded
+        // values. A recompute_requested locked week (confirmed
+        // locked-week change, Dec 17, 2026) falls through and
+        // recomputes from current transactions instead.
         Dchain = existingClose.outgoing_debt_cents ?? 0;
         continue;
       }
@@ -1145,7 +1168,7 @@ Deno.serve(async (req) => {
       // C for this week: own + open-week linked refunds + unlinked
       // refunds + late. (weekCharges adds the STORED late; replace it
       // with lateWs for the absorbing week.)
-      const lockedNow = isWeekLocked(ws, currentWeekStart);
+      const lockedNow = lockedForMath(ws);
       const Cnet = ownCharges(ws)
         + (lockedNow ? 0 : linkedPostedToWeek(ws))
         + unlinkedPostedInWeek(ws)
@@ -1249,6 +1272,7 @@ Deno.serve(async (req) => {
         late_adjustment_cents: lateWs,
         debt_payment_cents: P,
         set_aside_cents: closeSetAsideTotal,
+        recompute_requested: false,
         updated_at: new Date().toISOString(),
       });
       closeByWeek.set(ws, {
