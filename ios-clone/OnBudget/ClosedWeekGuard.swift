@@ -9,8 +9,13 @@ import OnBudgetKit
 // guarded mutation on a closed week asks first instead of applying
 // silently. Confirm-first, NOT a hard block — legitimate fixes (the
 // Tidewater re-tag) stay possible. The open (current) week is never
-// guarded; locked weeks (35-day rule) keep their existing refused
-// behaviour — the guard never offers Continue on one.
+// guarded. Locked weeks (35-day rule) confirm the same way (owner,
+// Dec 17, 2026 — changing the Nov 2 Nordstrom rows hit the raw
+// server refusal "week is locked: a locked-week transaction cannot
+// be changed here", a dead end): the alert explains in plain words
+// that the week is locked and the change will recalculate debt and
+// spending, and Continue applies it — the server flags the locked
+// week for recompute so the debt chain actually moves.
 //
 // The flow, per mutation: the view model pre-checks the row's week
 // (a `week_closes` row exists for it) BEFORE any optimistic update
@@ -45,6 +50,9 @@ public struct ClosedWeek: Equatable {
     public let weekStart: String
     public let weekEnd: String
     public var label: String { MoneyFormat.weekRangeLabel(weekStart: weekStart) ?? weekStart }
+    /// Past the 35-day lock (owner, Dec 17, 2026): the confirm
+    /// copy says so plainly instead of the server's raw refusal.
+    public var isLocked: Bool { MoneyFormat.isWeekLocked(weekStart: weekStart) }
 
     public init(weekStart: String) {
         self.weekStart = weekStart
@@ -71,6 +79,23 @@ public struct ClosedWeek: Equatable {
                   MoneyFormat.sunday(for: text) == text else { continue }
             return ClosedWeek(weekStart: text)
         }
+        return nil
+    }
+}
+
+/// The server's closed/locked-week refusal message, whichever
+/// form it took (owner, Dec 17, 2026): `closed_week: week …`
+/// from the guard, or the older raw `week is locked: …` from an
+/// RPC's 35-day check when the pre-check missed (no close row
+/// read, race). Both mean the same thing to the user — confirm
+/// first, then Continue recalculates — so every backstop catch
+/// routes through here instead of toasting the raw refusal.
+public func closedWeekRefusalMessage(_ error: Error) -> String? {
+    guard let budgetError = error as? OnBudgetError else { return nil }
+    switch budgetError {
+    case .closedWeek(let message), .weekLocked(let message):
+        return message
+    default:
         return nil
     }
 }
@@ -132,9 +157,10 @@ public protocol ClosedWeekConfirming: AnyObject {
 
 /// The pre-check for one row's date (`YYYY-MM-DD`): the week the row
 /// belongs to is closed when it ENDED (its Sunday is before the
-/// current Sunday) AND a `week_closes` row exists for it — and it is
-/// NOT locked (the 35-day rule; locked weeks keep their refusal).
-/// Nil when the week is open, unclosed, or locked. Fault-tolerant:
+/// current Sunday) AND a `week_closes` row exists for it. Locked
+/// weeks (35-day rule) confirm too (owner, Dec 17, 2026) — the
+/// alert names the lock and Continue recalculates from that week.
+/// Nil when the week is open or unclosed. Fault-tolerant:
 /// a failed close-row read is "not closed" — the server's
 /// `closed_week` reply is the backstop.
 public func closedWeek(
@@ -144,7 +170,6 @@ public func closedWeek(
 ) async -> ClosedWeek? {
     guard let weekStart = MoneyFormat.sunday(for: dateString),
           weekStart < MoneyFormat.currentSundayNY(),
-          !MoneyFormat.isWeekLocked(weekStart: weekStart),
           await postgrest.weekCloseExists(householdId: householdId, weekStart: weekStart)
     else { return nil }
     return ClosedWeek(weekStart: weekStart)
@@ -232,7 +257,7 @@ extension View {
         isEnabled: Bool = true
     ) -> some View {
         alert(
-            "Closed Week",
+            confirming.pendingClosedWeek?.week.isLocked == true ? "Locked Week" : "Closed Week",
             isPresented: Binding(
                 get: { isEnabled && confirming.pendingClosedWeek != nil },
                 set: { if !$0 { confirming.pendingClosedWeek = nil } }
@@ -246,7 +271,11 @@ extension View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { confirm in
-            Text("This is in a closed week, \(confirm.week.label). Changing it will recalculate your debt and spending. Continue?")
+            if confirm.week.isLocked {
+                Text("This is in the week of \(confirm.week.label), which is locked because it ended more than five weeks ago. Changing it will recalculate your debt and spending from that week. Continue?")
+            } else {
+                Text("This is in a closed week, \(confirm.week.label). Changing it will recalculate your debt and spending. Continue?")
+            }
         }
     }
 }

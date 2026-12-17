@@ -322,13 +322,18 @@ public struct FundsInkOutlineButton: View {
     /// clearly a working button and clearly distinct from solid
     /// blue Link.
     public let isCompact: Bool
+    /// Fixed height (owner, Dec 17, 2026 — Leave Unlinked sits
+    /// beside the 48pt search field and must match it, not sit
+    /// as a short pill next to a tall field).
+    public let height: CGFloat?
     public let action: () -> Void
 
-    public init(_ label: String, isBusy: Bool = false, isLarge: Bool = false, isCompact: Bool = false, action: @escaping () -> Void) {
+    public init(_ label: String, isBusy: Bool = false, isLarge: Bool = false, isCompact: Bool = false, height: CGFloat? = nil, action: @escaping () -> Void) {
         self.label = label
         self.isBusy = isBusy
         self.isLarge = isLarge
         self.isCompact = isCompact
+        self.height = height
         self.action = action
     }
 
@@ -337,15 +342,16 @@ public struct FundsInkOutlineButton: View {
             Text(TitleCase.apply(to: label))
                 .font(.system(size: isLarge ? 17 : (isCompact ? 14 : 15), weight: .semibold))
                 .frame(maxWidth: isCompact ? nil : .infinity)
-                .padding(.vertical, isLarge ? 16 : (isCompact ? 8 : 13))
+                .frame(height: height)
+                .padding(.vertical, height == nil ? (isLarge ? 16 : (isCompact ? 8 : 13)) : 0)
                 .padding(.horizontal, isCompact ? 12 : 18)
                 .background(DesignTokens.surface)
                 .foregroundStyle(DesignTokens.ink)
                 .overlay(
-                    RoundedRectangle(cornerRadius: isCompact ? 8 : 10)
+                    RoundedRectangle(cornerRadius: height == nil ? (isCompact ? 8 : 10) : 12)
                         .stroke(DesignTokens.ink, lineWidth: 1.5)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: isCompact ? 8 : 10))
+                .clipShape(RoundedRectangle(cornerRadius: height == nil ? (isCompact ? 8 : 10) : 12))
         }
         .disabled(isBusy)
         .opacity(isBusy ? 0.6 : 1.0)

@@ -601,8 +601,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// row). Every initial entry resets it to one page: tab
     /// return (`capVisibleRows`), a cold/mode-change `load()`,
     /// week/tzedaka/fund handoffs, a new search, a filter
-    /// change, and clearing search/filters. The count/total
-    /// always cover ALL matches, rendered or not. Internal-read
+    /// change, and clearing search/filters. The header count
+    /// names rendered-of-all and its Total sums the rendered
+    /// rows only. Internal-read
     /// so tests can pin the cap directly.
     private(set) var matchLimit: Int = 25 {
         // The shown list is `allMatches.prefix(matchLimit)`
@@ -695,8 +696,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
 
     // MARK: - Closed-week guard (owner, Dec 3, 2026 — v1)
 
-    /// The pre-check for one row: its closed week, if any. Nil
-    /// when the week is open, unclosed, or locked.
+    /// The pre-check for one row: its closed week, if any
+    /// (locked weeks included — they confirm, Dec 17, 2026).
+    /// Nil when the week is open or unclosed.
     private func closedWeekFor(_ transaction: Transaction) async -> ClosedWeek? {
         await closedWeek(for: transaction.date, householdId: householdId, postgrest: client.postgrest)
     }
@@ -710,7 +712,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
     /// must NOT also fail() — the alert is the feedback); false
     /// for any other error.
     private func handleClosedWeek(_ error: Error, transaction: Transaction, mutation: ClosedWeekMutation) -> Bool {
-        guard let budgetError = error as? OnBudgetError, case .closedWeek(let message) = budgetError else { return false }
+        guard let message = closedWeekRefusalMessage(error) else { return false }
         let week = ClosedWeek.fromServerMessage(message)
             ?? MoneyFormat.sunday(for: transaction.date).map { ClosedWeek(weekStart: $0) }
         guard let week else { return false }
@@ -903,8 +905,8 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // manual Load More tap, in EVERY mode — accumulated
         // pages, week/tzedaka sets and the whole-history search
         // corpus all render capped, however much is in hand.
-        // Count/total still cover the full in-hand set (see
-        // countLine).
+        // The header names both numbers and its Total sums
+        // only these rendered rows (see countLine).
         let result = Array(allMatches.prefix(matchLimit))
         shownCache = result
         return result
@@ -1000,10 +1002,14 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         }
     }
 
-    /// The count line (live.js:863-886, wording per owner Nov 12,
-    /// 2026 — "Total", not "Total shown"): "`N` transactions ·
-    /// Total `$X`" (owner, Nov 16, 2026 — build 40: the older-rows
-    /// tail is gone; the line is just the count and the total).
+    /// The count line: "Showing `X` of `Y` transactions ·
+    /// Total `$Z`" while the render cap hides rows, else
+    /// "`Y` transactions · Total `$Z`" (owner, Dec 17, 2026 —
+    /// the header read "108 transactions · Total +$6,315.18"
+    /// over a page rendering only 25 rows, which read as
+    /// inaccurate: the count must say how many rows are on
+    /// the page, and the Total is the signed sum of exactly
+    /// those rendered rows, growing with each Load More tap).
     /// On failure the line is empty — the error box below
     /// already says it (T-P2-11: one failure message, not two
     /// stacked). The min>max text outranks a zero total.
@@ -1014,13 +1020,12 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         if filters.amountRangeInvalid {
             return "Minimum amount is above the maximum amount — change one of them to see transactions."
         }
-        // Owner, Dec 14, 2026: while a search/filter is
-        // active the count and total cover ALL matches in
-        // the whole history — never just the visible page
-        // (the screenshot read "4 transactions" while more
-        // matches sat behind Load More).
-        let shown = allMatches // full in-hand set; rows render capped at matchLimit
-        if shown.isEmpty, filters.isSearchOrFilterActive {
+        // `all` is the full in-hand match set (whole history
+        // under search/filter); `shown` is what actually
+        // renders, capped at matchLimit until Load More.
+        let all = allMatches
+        let shown = shownTransactions
+        if all.isEmpty, filters.isSearchOrFilterActive {
             // Dec 5, 2026 — audit P1: the count line and the empty
             // state say the same thing for the same state (the
             // count line used to say "No matching transactions —
@@ -1037,19 +1042,21 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             return "No matching transactions. Try a different search, or clear the search and filters."
         }
         // Owner, Dec 14, 2026: the header Total is the signed
-        // sum of ALL shown rows, excluded included ("6
+        // sum of the shown rows, excluded included ("6
         // transactions · Total $0.00" over +$5,100 of Avraham
-        // transfers, three excluded, was the bug). Week mode
-        // keeps its money-math meaning — the week's netted
-        // spending — under its own label, "Spent", so the two
-        // meanings never share the word Total. Tzedaka mode's
-        // shown rows are the gifts; their plain sum is the
-        // gifts total, so it stays "Total".
+        // transfers, three excluded, was the bug) — and Dec 17,
+        // 2026: "shown" means the rows actually rendered, so
+        // under the 25-row cap the Total sums those 25 and
+        // grows as Load More reveals more. Week mode keeps its
+        // money-math meaning — the whole week's netted
+        // spending, over every row in the week — under its own
+        // label, "Spent", so the two meanings never share the
+        // word Total.
         let total: Int
         let totalLabel: String
         if isWeekMode {
             total = WeekTransactionsNetting.spendingTotal(
-                shown: shown,
+                shown: all,
                 linkedRefundAmounts: hiddenLinkedRefundAmounts,
                 splitParts: splitParts,
                 nonSpendingRefundIds: nonSpendingRefundIds,
@@ -1061,12 +1068,16 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         }
         // A negative net total is money in overall, so it reads
         // "+$X" (MoneyFormat.netTotalText); the line stays muted —
-        // the total is a summary, not a row. Owner, Nov 16, 2026
-        // (build 40): the older-rows tail ("of loaded transactions
-        // — tap Load more for older ones") is gone — the line is
-        // just the count and the total, centered (see
-        // TransactionsView.countLine).
-        return "\(shown.count) transactions · \(totalLabel) \(MoneyFormat.netTotalText(cents: total))"
+        // the total is a summary, not a row. While rows sit
+        // behind Load More the count names both numbers —
+        // "Showing 25 of 108 transactions" — so the header can
+        // never claim more rows than the page renders (owner,
+        // Dec 17, 2026).
+        let noun = all.count == 1 ? "transaction" : "transactions"
+        let countText = shown.count < all.count
+            ? "Showing \(shown.count) of \(all.count) \(noun)"
+            : "\(all.count) \(noun)"
+        return "\(countText) · \(totalLabel) \(MoneyFormat.netTotalText(cents: total))"
     }
 
     /// The shown charges that have a linked refund (build 52 —

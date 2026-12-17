@@ -1505,25 +1505,8 @@ private struct RefundLinkGroupCard: View {
     @State private var pickerShownCount = 20
     @State private var pickerSearch = ""
 
-    /// Header line for the group: the strongest match first, and an
-    /// honest line when several identical purchases match. A group
-    /// with one exact plus a different-merchant row must not claim
-    /// "only one purchase matches" while listing more below it.
-    private var headerText: String {
-        if group.hasExactMulti {
-            return RefundSuggestionReason.exactMulti.text
-        }
-        if group.exactMatches.count == 1 {
-            if group.differentMerchantMatches.isEmpty {
-                return RefundSuggestionReason.onlyMatch.text
-            }
-            return "One purchase matches exactly — same amount, card, and place."
-        }
-        return RefundSuggestionReason.differentMerchant.text
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             // Owner, Dec 16, 2026: compact pending rows — tap one
             // refund to expand its options; never every refund's
             // suggestions/search upfront.
@@ -1549,12 +1532,8 @@ private struct RefundLinkGroupCard: View {
             }
             .buttonStyle(.plain)
             if expanded {
+            Divider()
             if !group.candidates.isEmpty {
-                Text(headerText)
-                    .font(.system(size: 14, weight: .semibold))
-                if group.hasExactMulti {
-                    FundsMuted("Leaving it unlinked loses nothing — it already counts against the week it is dated in.")
-                }
                 ForEach(group.candidates) { suggestion in
                     RefundLinkCandidateRow(
                         suggestion: suggestion,
@@ -1586,7 +1565,7 @@ private struct RefundLinkGroupCard: View {
     /// the big outlined button was too large and ugly for this
     /// secondary action.
     private var leaveUnlinkedButton: some View {
-        FundsInkOutlineButton("Leave Unlinked", isBusy: isLeaveUnlinkedBusy, isCompact: true) {
+        FundsInkOutlineButton("Leave Unlinked", isBusy: isLeaveUnlinkedBusy, isCompact: true, height: 48) {
             showDestinationPicker = true
         }
         .sheet(isPresented: $showDestinationPicker) {
@@ -1607,10 +1586,9 @@ private struct RefundLinkGroupCard: View {
     /// page's existing list pattern. A bigger purchase counts as a
     /// partial refund; the server fit check stays the guard.
     private var pickerSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("Link to a Purchase")
                 .font(.system(size: 14, weight: .semibold))
-            FundsMuted("Same place first, closest amount first. Search to link any purchase in your history.")
             HStack(spacing: 8) {
                 SharedSearchField("Search purchases", text: $pickerSearch)
                 leaveUnlinkedButton
@@ -1641,7 +1619,7 @@ private struct RefundLinkGroupCard: View {
                     return $0.id.uuidString > $1.id.uuidString
                 }
             if filtered.isEmpty {
-                FundsMuted(pickerSearch.isEmpty ? "No same-place purchase matches. Search above, or choose where the money goes." : "No purchase matches that search.")
+                FundsMuted("No matches.")
             }
             let shown = Array(filtered.prefix(pickerSearch.isEmpty ? pickerShownCount : max(pickerShownCount, 100)))
             ForEach(shown) { purchase in

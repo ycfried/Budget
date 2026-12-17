@@ -338,7 +338,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             try await work()
             return true
         } catch let error as OnBudgetError {
-            if case .closedWeek(let message) = error {
+            if let message = closedWeekRefusalMessage(error) {
                 let week = ClosedWeek.fromServerMessage(message) ?? ClosedWeek(weekStart: weekStart)
                 pendingClosedWeek = ClosedWeekConfirm(week: week, mutation: mutation)
                 return false
@@ -4268,7 +4268,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
                 // the red error toast replaces the green one, the
                 // card comes back at its old spot, no alert.
                 pendingDuplicates.insert(candidate, at: min(index, pendingDuplicates.count))
-                if let closedError = error as? OnBudgetError, case .closedWeek = closedError,
+                if closedWeekRefusalMessage(error) != nil,
                    let closed = await closedWeek(forTransactionIds: [candidate.canonicalTransactionId, candidate.duplicateTransactionId], householdId: context.householdId, postgrest: context.client.postgrest) {
                     pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .resolveDuplicate(candidate: candidate, action: action))
                 } else {
@@ -4811,7 +4811,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             // refused on (parsed from its message), not the
             // refund's week — the purchase's week may be the
             // closed one.
-            if let closedError = error as? OnBudgetError, case .closedWeek(let message) = closedError {
+            if let message = closedWeekRefusalMessage(error) {
                 let week = ClosedWeek.fromServerMessage(message)
                     ?? MoneyFormat.sunday(for: linked.refund.date).map { ClosedWeek(weekStart: $0) }
                 if let week {
@@ -4979,7 +4979,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             do {
                 try await context.client.rpcs.restoreTransaction(txnId: candidate.duplicateTransactionId, pConfirmClosedWeek: confirmClosedWeek)
             } catch let error as OnBudgetError {
-                if case .closedWeek = error,
+                if closedWeekRefusalMessage(error) != nil,
                    let closed = await closedWeek(forTransactionIds: [candidate.duplicateTransactionId], householdId: context.householdId, postgrest: context.client.postgrest) {
                     pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .restoreResolvedDuplicate(candidate: candidate))
                     return

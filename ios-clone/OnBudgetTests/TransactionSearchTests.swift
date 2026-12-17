@@ -392,9 +392,12 @@ final class TransactionSearchTests: XCTestCase {
     @MainActor
     func testMatchesBeyondPageMaximumShowLoadMore() async throws {
         // 60 matches across the whole history: exactly the
-        // first 25 render, Load More appears, count/total
-        // already cover all 60, and each manual tap reveals
-        // the next 25 (then the button hides).
+        // first 25 render, Load More appears, and the header
+        // says so — "Showing 25 of 60" with the Total summing
+        // only the rendered rows (owner, Dec 17, 2026: the
+        // header must never claim rows the page does not
+        // render). Each manual tap reveals the next 25 and
+        // the header grows with it (then the button hides).
         let matches = try (0..<60).map { _ in
             try txn(merchant: "AVRAHAM FRIEDMAN", amount: 1000, kind: "charge")
         }
@@ -404,11 +407,13 @@ final class TransactionSearchTests: XCTestCase {
         viewModel.filters.search = "avraham"
         XCTAssertEqual(viewModel.shownTransactions.count, 25)
         XCTAssertTrue(viewModel.showsLoadMore)
-        XCTAssertEqual(viewModel.countLine, "60 transactions · Total $600.00")
+        XCTAssertEqual(viewModel.countLine, "Showing 25 of 60 transactions · Total $250.00")
         await viewModel.loadMore()
         XCTAssertEqual(viewModel.shownTransactions.count, 50)
+        XCTAssertEqual(viewModel.countLine, "Showing 50 of 60 transactions · Total $500.00")
         await viewModel.loadMore()
         XCTAssertEqual(viewModel.shownTransactions.count, 60)
+        XCTAssertEqual(viewModel.countLine, "60 transactions · Total $600.00")
         XCTAssertFalse(viewModel.showsLoadMore)
     }
 
@@ -505,7 +510,8 @@ final class TransactionSearchTests: XCTestCase {
     @MainActor
     func testAccumulatedPagesRenderCappedAt25() async throws {
         // 214 accumulated rows render the FIRST 25 (no offset);
-        // count/total cover all 214 in hand; a manual Load More
+        // the header reads "Showing 25 of 214" and its Total
+        // sums only those 25 (owner, Dec 17, 2026); a manual Load More
         // tap (the only way the list grows — no auto-load)
         // reveals the next 25 from cache, no fetch; a tab-switch
         // return (capVisibleRows, the view's onAppear call)
@@ -520,14 +526,14 @@ final class TransactionSearchTests: XCTestCase {
         XCTAssertEqual(viewModel.allMatches.count, 214)
         XCTAssertEqual(viewModel.shownTransactions.map(\.id),
                        Array(rows.prefix(25)).map(\.id))
-        XCTAssertEqual(viewModel.countLine, "214 transactions · Total $214.00")
+        XCTAssertEqual(viewModel.countLine, "Showing 25 of 214 transactions · Total $25.00")
         XCTAssertTrue(viewModel.showsLoadMore)
         assertShownRowsRenderRealRowViews(view, viewModel)
 
         await viewModel.loadMore()
         XCTAssertEqual(viewModel.shownTransactions.map(\.id),
                        Array(rows.prefix(50)).map(\.id))
-        XCTAssertEqual(viewModel.countLine, "214 transactions · Total $214.00")
+        XCTAssertEqual(viewModel.countLine, "Showing 50 of 214 transactions · Total $50.00")
         XCTAssertTrue(viewModel.showsLoadMore)
         assertShownRowsRenderRealRowViews(view, viewModel)
 
@@ -535,7 +541,7 @@ final class TransactionSearchTests: XCTestCase {
         viewModel.capVisibleRows()
         XCTAssertEqual(viewModel.shownTransactions.map(\.id),
                        Array(rows.prefix(25)).map(\.id))
-        XCTAssertEqual(viewModel.countLine, "214 transactions · Total $214.00")
+        XCTAssertEqual(viewModel.countLine, "Showing 25 of 214 transactions · Total $25.00")
         XCTAssertTrue(viewModel.showsLoadMore)
         assertShownRowsRenderRealRowViews(view, viewModel)
 
@@ -547,13 +553,15 @@ final class TransactionSearchTests: XCTestCase {
     @MainActor
     func testOwnerVideo108HeaderStillRendersRows() async throws {
         // Build 166 owner video (Dec 15, 2026): header "108
-        // transactions · Total +$6,496.49", "4 things need
+        // transactions", "4 things need
         // review" banner and a Load More button at the top —
         // and NO rows. The header/banner/button read
         // allMatches/shownTransactions, which were correct; the
         // row builder returned EmptyView. Pin the whole state:
-        // full-set header, Load More offered, and 25 real rows
-        // rendered (50 after Load More).
+        // Load More offered, 25 real rows rendered (50 after
+        // Load More), and — owner, Dec 17, 2026 — a header
+        // that says "Showing 25 of 108" with the Total summing
+        // only the rendered rows, never the full set.
         var rows = try (0..<107).map { _ in
             try txn(merchant: "CHEDER", amount: -6000, kind: "income")
         }
@@ -562,14 +570,14 @@ final class TransactionSearchTests: XCTestCase {
         let view = makeTransactionsView(viewModel: viewModel)
         viewModel.adoptLoadedPageForTesting(rows, hasMore: true)
         XCTAssertEqual(viewModel.allMatches.count, 108)
-        XCTAssertEqual(viewModel.countLine, "108 transactions · Total +$6,496.49")
+        XCTAssertEqual(viewModel.countLine, "Showing 25 of 108 transactions · Total +$1,500.00")
         XCTAssertEqual(viewModel.shownTransactions.count, 25)
         XCTAssertTrue(viewModel.showsLoadMore)
         assertShownRowsRenderRealRowViews(view, viewModel)
 
         await viewModel.loadMore()
         XCTAssertEqual(viewModel.shownTransactions.count, 50)
-        XCTAssertEqual(viewModel.countLine, "108 transactions · Total +$6,496.49")
+        XCTAssertEqual(viewModel.countLine, "Showing 50 of 108 transactions · Total +$3,000.00")
         assertShownRowsRenderRealRowViews(view, viewModel)
     }
 

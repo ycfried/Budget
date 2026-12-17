@@ -14,7 +14,10 @@ import OnBudgetKit
 ///   item 12: the old page-links row (Review / Weeks / Export /
 ///   More pills + the circular sync icon) is gone — its actions
 ///   live only in the ⋯ menu now.
-/// - Count line: "`N` transactions · Total `$X`" — one quiet
+/// - Count line: "Showing `X` of `Y` transactions · Total
+///   `$Z`" while rows sit behind Load More (Total sums the
+///   rendered rows), else "`Y` transactions · Total `$Z`" —
+///   one quiet
 ///   muted line, CENTERED (owner, Nov 16, 2026 — build 40: the
 ///   older-rows tail is gone and the line is centered). Dec 7,
 ///   2026 (owner): it sits right under the title, above the

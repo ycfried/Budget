@@ -209,7 +209,7 @@ final class RolesAndSignInTests: XCTestCase {
 
     func testDisplayMessagePassesSpecificRefusalsThrough() {
         XCTAssertEqual(OnBudgetError.adminOnly("admin only").displayMessage, "admin only")
-        XCTAssertEqual(OnBudgetError.weekLocked("week is locked: test").displayMessage, "week is locked: test")
+        XCTAssertEqual(OnBudgetError.weekLocked("week is locked: test").displayMessage, "This is in a locked week (ended more than five weeks ago), so it can't be changed here.")
         XCTAssertEqual(OnBudgetError.rateLimited("too many failed join attempts, try again later").displayMessage,
                        "too many failed join attempts, try again later")
         XCTAssertEqual(OnBudgetError.validationFailed("Amount: enter a positive amount.").displayMessage,

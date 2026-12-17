@@ -109,8 +109,12 @@ public enum OnBudgetError: Error, Equatable, LocalizedError {
             return message
         case .adminOnly(let message):
             return message
-        case .weekLocked(let message):
-            return message
+        case .weekLocked:
+            // Plain words, never the raw server refusal (owner,
+            // Dec 17, 2026). Guarded mutations never reach this —
+            // they confirm first; this covers the unguarded paths.
+            return "This is in a locked week (ended more than five weeks ago), so it can't be changed here."
+
         case .closedWeek(let message):
             return message
         case .insufficientFund(let message):
