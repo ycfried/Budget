@@ -268,6 +268,37 @@ final class WalkthroughDemoTests: XCTestCase {
         XCTAssertTrue(members.contains { $0.role == .member })
     }
 
+    /// Recognized demo merchants (owner, Dec 17, 2026): every
+    /// demo transaction is a real brand with a curated logo
+    /// domain and a seeded logo_url — no generic Fresh Market /
+    /// Corner Cafe / Gas Station monograms anywhere in demo.
+    func testDemoMerchantsAreRecognizedWithRealLogos() {
+        let dataset = DemoDataset()
+        let rows = dataset.tables["transactions"] ?? []
+        XCTAssertFalse(rows.isEmpty)
+        let generic = ["FRESH MARKET", "CORNER CAFE", "CITY PHARMACY",
+                       "THE BOOKSTORE", "AIRLINE TICKETS", "HOME STORE",
+                       "GAS STATION", "WORK LUNCH", "LOCAL TZEDAKA FUND",
+                       "PAYCHECK — WORK", "RENT"]
+        for row in rows {
+            let merchant = row["merchant"] as? String ?? ""
+            XCTAssertFalse(generic.contains(merchant), "generic demo merchant: \(merchant)")
+            let domain = TransactionIconLookup.merchantDomain(for: merchant)
+            XCTAssertNotNil(domain, "no curated logo domain for demo merchant \(merchant)")
+            let logo = row["logo_url"] as? String ?? ""
+            XCTAssertTrue(logo.contains(domain ?? "\u{0}"),
+                          "demo logo_url for \(merchant) should carry \(domain ?? "nil")")
+        }
+        let rules = dataset.tables["merchant_rules"] ?? []
+        XCTAssertFalse(rules.isEmpty)
+        for rule in rules {
+            XCTAssertNotNil(rule["icon_domain"] as? String,
+                            "demo merchant rule without icon domain: \(rule)")
+        }
+        let institution = dataset.tables["plaid_items_public"]?.first?["institution_name"] as? String
+        XCTAssertEqual(institution, "Chase")
+    }
+
     /// Demo sync timestamps are relative to open time, so the
     /// stale-sync warning never shows (owner, Dec 17, 2026 —
     /// the seed used today 12:00Z, 7am EST, stale by 10am).

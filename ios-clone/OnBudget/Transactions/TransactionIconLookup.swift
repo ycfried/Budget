@@ -244,6 +244,15 @@ public enum TransactionIconLookup {
         // Utilities.
         ("bge", "bge.com"),
         ("pepco", "pepco.com"),
+        // Walkthrough demo merchants (owner, Dec 17, 2026):
+        // every demo row is a recognized name with a real
+        // curated logo — no generic Fresh Market / Corner
+        // Cafe monograms in the demo household.
+        ("delta air", "delta.com"),
+        ("chabad", "chabad.org"),
+        ("united way", "unitedway.org"),
+        ("adp", "adp.com"),
+        ("greystar", "greystar.com"),
     ]
 
     public static let merchantBrandColors: [(keyword: String, hex: String)] = [

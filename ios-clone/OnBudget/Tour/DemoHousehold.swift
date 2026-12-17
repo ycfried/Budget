@@ -131,6 +131,29 @@ public struct DemoDataset {
             originalPurchaseId: String? = nil, eventFundId: String? = nil,
             fundAllocation: Int = 0, excluded: Bool = false
         ) -> [String: Any] {
+            // Recognized merchants only (owner, Dec 17, 2026):
+            // each demo row carries its real curated logo
+            // domain, so no demo screen shows a generic
+            // monogram while a favicon lookup catches up.
+            let logoDomains = [
+                "WHOLE FOODS MARKET": "wholefoodsmarket.com",
+                "STARBUCKS": "starbucks.com",
+                "CVS PHARMACY": "cvs.com",
+                "BARNES & NOBLE": "barnesandnoble.com",
+                "AMAZON": "amazon.com",
+                "ADP PAYROLL": "adp.com",
+                "CHABAD": "chabad.org",
+                "UNITED WAY": "unitedway.org",
+                "TARGET": "target.com",
+                "DELTA AIR LINES": "delta.com",
+                "THE HOME DEPOT": "homedepot.com",
+                "GREYSTAR": "greystar.com",
+                "SHELL": "shell.com",
+                "CHIPOTLE": "chipotle.com",
+            ]
+            let logoURL: Any = logoDomains[merchant].map {
+                "https://www.google.com/s2/favicons?sz=128&domain=\($0)"
+            } ?? NSNull()
             [
                 "id": DemoSeed.id(n), "household_id": hh, "date": date,
                 "merchant": merchant, "amount_cents": amount,
@@ -143,7 +166,7 @@ public struct DemoDataset {
                 "pre_exclusion_state": NSNull(),
                 "plaid_pending_transaction_id": NSNull(),
                 "plaid_transaction_id": "demo-plaid-\(n)",
-                "p2p_method": NSNull(), "logo_url": NSNull(),
+                "p2p_method": NSNull(), "logo_url": logoURL,
                 "created_at": stamp(date),
             ]
         }
@@ -154,20 +177,20 @@ public struct DemoDataset {
 
         let transactions: [[String: Any]] = [
             // This week: the charges behind the Spending number.
-            txn(101, date: day(1), merchant: "FRESH MARKET", amount: 8240),
-            txn(102, date: day(2), merchant: "CORNER CAFE", amount: 1850),
-            txn(103, date: day(3), merchant: "CITY PHARMACY", amount: 3420),
-            txn(104, date: day(4), merchant: "THE BOOKSTORE", amount: 2599),
+            txn(101, date: day(1), merchant: "WHOLE FOODS MARKET", amount: 8240),
+            txn(102, date: day(2), merchant: "STARBUCKS", amount: 1850),
+            txn(103, date: day(3), merchant: "CVS PHARMACY", amount: 3420),
+            txn(104, date: day(4), merchant: "BARNES & NOBLE", amount: 2599),
             // The unlinked refund: Home banner + Review card.
             txn(105, date: day(4), merchant: "AMAZON", amount: -4200, kind: "refund"),
             // A pending charge, so Pending shows in the list.
-            txn(106, date: day(5), merchant: "FRESH MARKET", amount: 2315, state: "provisional"),
+            txn(106, date: day(5), merchant: "WHOLE FOODS MARKET", amount: 2315, state: "provisional"),
             // Paychecks (income sets aside Tzedaka automatically).
-            txn(107, date: daysAgo(6), merchant: "PAYCHECK — WORK", amount: -240000, kind: "income", suffix: "2001"),
-            txn(108, date: daysAgo(20), merchant: "PAYCHECK — WORK", amount: -240000, kind: "income", suffix: "2001"),
+            txn(107, date: daysAgo(6), merchant: "ADP PAYROLL", amount: -240000, kind: "income", suffix: "2001"),
+            txn(108, date: daysAgo(20), merchant: "ADP PAYROLL", amount: -240000, kind: "income", suffix: "2001"),
             // Tzedaka gifts: one posted, one pending.
             txn(109, date: daysAgo(3), merchant: "CHABAD", amount: 12000, kind: "charity"),
-            txn(110, date: day(2), merchant: "LOCAL TZEDAKA FUND", amount: 6000, kind: "charity", state: "provisional"),
+            txn(110, date: day(2), merchant: "UNITED WAY", amount: 6000, kind: "charity", state: "provisional"),
             // The possible duplicate pair Review asks about.
             txn(111, date: daysAgo(2), merchant: "TARGET", amount: 4599),
             txn(112, date: daysAgo(2), merchant: "TARGET", amount: 4599),
@@ -175,23 +198,23 @@ public struct DemoDataset {
             txn(113, date: daysAgo(9), merchant: "AMAZON", amount: 8640),
             txn(114, date: daysAgo(5), merchant: "AMAZON", amount: -3000, kind: "refund", originalPurchaseId: DemoSeed.id(113)),
             // An event-fund purchase (counts against the fund).
-            txn(115, date: day(2), merchant: "AIRLINE TICKETS", amount: 21000, kind: "fund_charge", eventFundId: eventFundId),
+            txn(115, date: day(2), merchant: "DELTA AIR LINES", amount: 21000, kind: "fund_charge", eventFundId: eventFundId),
             // An Extra Spending purchase (does not count this week).
-            txn(116, date: daysAgo(8), merchant: "HOME STORE", amount: 7500, kind: "fund_charge", eventFundId: savingsFundId),
+            txn(116, date: daysAgo(8), merchant: "THE HOME DEPOT", amount: 7500, kind: "fund_charge", eventFundId: savingsFundId),
             // A recurring expense (rent — disconnected from the week).
-            txn(117, date: daysAgo(4), merchant: "RENT", amount: 150000, kind: "expense", suffix: "2001"),
+            txn(117, date: daysAgo(4), merchant: "GREYSTAR", amount: 150000, kind: "expense", suffix: "2001"),
             // Older everyday rows so search / filters / Load More
             // have something to find.
-            txn(118, date: daysAgo(10), merchant: "FRESH MARKET", amount: 9130),
-            txn(119, date: daysAgo(12), merchant: "GAS STATION", amount: 4000),
-            txn(120, date: daysAgo(13), merchant: "CORNER CAFE", amount: 1275),
-            txn(121, date: daysAgo(15), merchant: "CITY PHARMACY", amount: 1890),
-            txn(122, date: daysAgo(17), merchant: "THE BOOKSTORE", amount: 3200),
-            txn(123, date: daysAgo(19), merchant: "FRESH MARKET", amount: 7645),
+            txn(118, date: daysAgo(10), merchant: "WHOLE FOODS MARKET", amount: 9130),
+            txn(119, date: daysAgo(12), merchant: "SHELL", amount: 4000),
+            txn(120, date: daysAgo(13), merchant: "STARBUCKS", amount: 1275),
+            txn(121, date: daysAgo(15), merchant: "CVS PHARMACY", amount: 1890),
+            txn(122, date: daysAgo(17), merchant: "BARNES & NOBLE", amount: 3200),
+            txn(123, date: daysAgo(19), merchant: "WHOLE FOODS MARKET", amount: 7645),
             txn(124, date: daysAgo(24), merchant: "TARGET", amount: 5210),
-            txn(125, date: daysAgo(27), merchant: "GAS STATION", amount: 3850),
+            txn(125, date: daysAgo(27), merchant: "SHELL", amount: 3850),
             // One excluded row, marked Excluded in the list.
-            txn(126, date: daysAgo(11), merchant: "WORK LUNCH", amount: 2400, excluded: true),
+            txn(126, date: daysAgo(11), merchant: "CHIPOTLE", amount: 2400, excluded: true),
         ]
 
         // MARK: Tables
@@ -283,7 +306,7 @@ public struct DemoDataset {
              "note": "Added by hand", "created_by": me, "created_at": stamp(daysAgo(9))],
             ["id": DemoSeed.id(233), "household_id": hh, "kind": "allocation",
              "amount_cents": -7500, "week_start": NSNull(), "request_id": NSNull(),
-             "note": "Home Store", "created_by": me, "created_at": stamp(daysAgo(8))],
+             "note": "The Home Depot", "created_by": me, "created_at": stamp(daysAgo(8))],
         ]
         tables["fund_topups"] = [[
             "id": DemoSeed.id(234), "household_id": hh, "client_key": "demo-topup-1",
@@ -345,21 +368,36 @@ public struct DemoDataset {
             "created_at": stamp(thisWeek),
         ]]
         tables["merchant_rules"] = [
-            ["id": DemoSeed.id(260), "household_id": hh, "pattern_text": "FRESH MARKET",
-             "match_type": "exact", "display_name": "Fresh Market",
+            ["id": DemoSeed.id(260), "household_id": hh, "pattern_text": "WHOLE FOODS MARKET",
+             "match_type": "exact", "display_name": "Whole Foods Market",
              "fixed_kind": NSNull(), "p2p_method": NSNull(),
-             "scope_suffixes": NSNull(), "icon_domain": NSNull(),
-             "created_at": stamp(daysAgo(30)), "source_merchant": "FRESH MARKET"],
+             "scope_suffixes": NSNull(), "icon_domain": "wholefoodsmarket.com",
+             "created_at": stamp(daysAgo(30)), "source_merchant": "WHOLE FOODS MARKET"],
             ["id": DemoSeed.id(261), "household_id": hh, "pattern_text": "CHABAD",
              "match_type": "exact", "display_name": "Chabad",
              "fixed_kind": "charity", "p2p_method": NSNull(),
-             "scope_suffixes": NSNull(), "icon_domain": NSNull(),
+             "scope_suffixes": NSNull(), "icon_domain": "chabad.org",
              "created_at": stamp(daysAgo(30)), "source_merchant": "CHABAD"],
             ["id": DemoSeed.id(262), "household_id": hh, "pattern_text": "AMAZON",
              "match_type": "exact", "display_name": "Amazon",
              "fixed_kind": NSNull(), "p2p_method": NSNull(),
-             "scope_suffixes": NSNull(), "icon_domain": NSNull(),
+             "scope_suffixes": NSNull(), "icon_domain": "amazon.com",
              "created_at": stamp(daysAgo(30)), "source_merchant": "AMAZON"],
+            ["id": DemoSeed.id(263), "household_id": hh, "pattern_text": "STARBUCKS",
+             "match_type": "exact", "display_name": "Starbucks",
+             "fixed_kind": NSNull(), "p2p_method": NSNull(),
+             "scope_suffixes": NSNull(), "icon_domain": "starbucks.com",
+             "created_at": stamp(daysAgo(30)), "source_merchant": "STARBUCKS"],
+            ["id": DemoSeed.id(264), "household_id": hh, "pattern_text": "TARGET",
+             "match_type": "exact", "display_name": "Target",
+             "fixed_kind": NSNull(), "p2p_method": NSNull(),
+             "scope_suffixes": NSNull(), "icon_domain": "target.com",
+             "created_at": stamp(daysAgo(30)), "source_merchant": "TARGET"],
+            ["id": DemoSeed.id(265), "household_id": hh, "pattern_text": "THE HOME DEPOT",
+             "match_type": "exact", "display_name": "The Home Depot",
+             "fixed_kind": NSNull(), "p2p_method": NSNull(),
+             "scope_suffixes": NSNull(), "icon_domain": "homedepot.com",
+             "created_at": stamp(daysAgo(30)), "source_merchant": "THE HOME DEPOT"],
         ]
         tables["recurring_expenses"] = [
             ["id": DemoSeed.id(270), "household_id": hh, "transaction_id": NSNull(),
@@ -382,8 +420,8 @@ public struct DemoDataset {
         ]
         tables["plaid_items_public"] = [[
             "id": DemoSeed.id(290), "household_id": hh,
-            "plaid_item_id": "demo-item-1", "institution_name": "Demo Bank",
-            "institution_id": "demo-bank", "status": "active",
+            "plaid_item_id": "demo-item-1", "institution_name": "Chase",
+            "institution_id": "chase", "status": "active",
             "last_sync_at": minutesAgo(10),
             "created_at": stamp(daysAgo(60)),
         ]]

@@ -1278,6 +1278,18 @@ public struct TourOverlayView: View {
             let cardMinX = size.width / 2 - cardWidth / 2
             let cardMaxX = size.width / 2 + cardWidth / 2
             ZStack(alignment: .topLeading) {
+                // Owner, Dec 17, 2026: the demo underneath is
+                // NOT tappable. This full-size clear layer sits
+                // below the explainer card and consumes every
+                // tap and drag, including inside the spotlight
+                // cutout, so only Back / Skip / Next / Close on
+                // the card receive touches. Programmatic
+                // ScrollViewProxy scrolling is unaffected.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0))
+                    .onTapGesture {}
+                    .accessibilityHidden(true)
                 if let target, step.dimsBackground {
                     // Spotlight step: dim ONLY outside the
                     // cutout (owner, Dec 17, 2026).
@@ -1290,14 +1302,12 @@ public struct TourOverlayView: View {
                 } else {
                     // Overview / no-anchor step (owner, Dec 17,
                     // 2026): the page stays BRIGHT — no scrim,
-                    // no dim, tooltip only. The clear layer
-                    // still blocks taps so the tour keeps
-                    // control of navigation; it draws nothing.
-                    // The same bright fallback covers an
-                    // anchored step whose target has not
-                    // reported yet.
+                    // no dim, tooltip only. The interaction
+                    // blocker above still consumes touches; it
+                    // draws nothing. The same bright fallback
+                    // covers an anchored step whose target has
+                    // not reported yet.
                     Color.clear
-                        .contentShape(Rectangle())
                 }
                 // Arrow on the card's edge, pointing at the target.
                 if let target {

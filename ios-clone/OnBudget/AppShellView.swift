@@ -293,6 +293,7 @@ public struct AppShellView: View {
             settingsSection = nil
         }) {
             settingsCover
+                .interactiveDismissDisabled(appState.tour.isActive)
         }
         // The tour's Settings section (Nov 26, 2026 — the Connect
         // steps live on the Connections section, not the hub):

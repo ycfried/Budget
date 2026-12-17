@@ -146,6 +146,13 @@ public struct TransactionsView: View {
     /// other popups on this page).
     @State private var showingExport: Bool = false
     @State private var actionsTransaction: Transaction?
+    /// Tour sheet transitions (owner, Dec 17, 2026): Actions
+    /// and Export are adjacent tour steps. Dismissing one and
+    /// presenting the other in the same state change can lose
+    /// the second presentation (the nested-sheet bug class),
+    /// so the incoming sheet waits for onDismiss.
+    @State private var pendingTourExport = false
+    @State private var pendingTourActions = false
     /// iPad content width (build 36): the tab reads as a centered
     /// 900pt column on the regular size class.
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -283,6 +290,8 @@ public struct TransactionsView: View {
                 showingTrash: $showingTrash,
                 showingExport: $showingExport,
                 actionsTransaction: $actionsTransaction,
+                pendingTourExport: $pendingTourExport,
+                pendingTourActions: $pendingTourActions,
                 taggedExpense: $viewModel.taggedExpense,
                 draftExpense: $viewModel.expenseDraft
             ))
@@ -384,13 +393,38 @@ public struct TransactionsView: View {
     /// manual Export / Actions use is untouched.
     private func syncExportAndActionsForTour() {
         guard appState.tour.isActive else { return }
-        showingExport = (appState.tourSheet == .export)
-        if appState.tourSheet == .actions {
-            if actionsTransaction == nil {
-                actionsTransaction = viewModel.shownTransactions.first(where: { $0.kind == .charge })
-                    ?? viewModel.shownTransactions.first
+        switch appState.tourSheet {
+        case .export:
+            pendingTourActions = false
+            if actionsTransaction != nil {
+                // Wait for Actions to finish dismissing;
+                // TransactionCovers presents Export in its
+                // onDismiss. Same-change dismiss+present can
+                // drop the incoming sheet and its overlay.
+                pendingTourExport = true
+                showingExport = false
+                actionsTransaction = nil
+            } else {
+                pendingTourExport = false
+                showingExport = true
             }
-        } else {
+        case .actions:
+            pendingTourExport = false
+            if showingExport {
+                pendingTourActions = true
+                actionsTransaction = nil
+                showingExport = false
+            } else {
+                pendingTourActions = false
+                if actionsTransaction == nil {
+                    actionsTransaction = viewModel.shownTransactions.first(where: { $0.kind == .charge })
+                        ?? viewModel.shownTransactions.first
+                }
+            }
+        default:
+            pendingTourExport = false
+            pendingTourActions = false
+            showingExport = false
             actionsTransaction = nil
         }
     }
@@ -521,6 +555,8 @@ public struct TransactionsView: View {
         @Binding var showingTrash: Bool
         @Binding var showingExport: Bool
         @Binding var actionsTransaction: Transaction?
+        @Binding var pendingTourExport: Bool
+        @Binding var pendingTourActions: Bool
         /// Build 67: the expense just tagged from the Actions sheet
         /// — passed as a binding (like `actionsTransaction`) because
         /// this modifier holds the view model as a plain property,
@@ -582,7 +618,13 @@ public struct TransactionsView: View {
                 // sheet — popups are always full size. The export popup
                 // fetches the whole history on open and opens the system
                 // share sheet on top of itself after generating.
-                .fullScreenCover(isPresented: $showingExport) {
+                .fullScreenCover(isPresented: $showingExport, onDismiss: {
+                    if pendingTourActions, appState.tour.isActive, appState.tourSheet == .actions {
+                        pendingTourActions = false
+                        actionsTransaction = viewModel.shownTransactions.first(where: { $0.kind == .charge })
+                            ?? viewModel.shownTransactions.first
+                    }
+                }) {
                     TransactionExportView(
                         viewModel: viewModel,
                         appState: appState,
@@ -603,6 +645,10 @@ public struct TransactionsView: View {
                 // (regular) via the frame inside the sheet content, so
                 // the sheet is a centred card on iPad, never full-width.
                 .sheet(item: $actionsTransaction, onDismiss: {
+                    if pendingTourExport, appState.tour.isActive, appState.tourSheet == .export {
+                        pendingTourExport = false
+                        showingExport = true
+                    }
                     // Owner, Nov 25, 2026 — same fix as build 78
                     // item 9: the editor opens once the Actions
                     // sheet has fully dismissed — a tagged expense
@@ -629,6 +675,7 @@ public struct TransactionsView: View {
                         appState: appState,
                         onDismiss: { actionsTransaction = nil }
                     )
+                    .interactiveDismissDisabled(appState.tour.isActive)
                     // Nov 27, 2026 (owner — TWO "Transaction
                     // reclassified." toasts at once): NO toast
                     // overlay here. This is a fitted / .medium

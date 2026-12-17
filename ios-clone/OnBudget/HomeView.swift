@@ -2100,14 +2100,25 @@ private struct FittedSheetOnIPad<SheetContent: View>: ViewModifier {
                     .overlayPreferenceValue(TourAnchorKey.self) { anchors in
                         tourOverlay(anchors: anchors)
                     }
-                    .modifier(PopupSheetSizing(useStandardDetents: useStandardDetents, tourLargeDetent: appState?.tour.isActive == true && appState?.tour.currentStep.sheet == .weekly))
+                    .modifier(PopupSheetSizing(useStandardDetents: useStandardDetents, tourLargeDetent: appState?.tour.isActive == true && (appState?.tour.currentStep.sheet == .weekly || appState?.tour.currentStep.sheet == .calculator)))
                     .presentationBackground(DesignTokens.surface)
                     .presentationDragIndicator(.visible)
+                    .interactiveDismissDisabled(appState?.tour.isActive == true)
             }
         } else {
             content.fullScreenCover(isPresented: $isPresented, onDismiss: onDismiss) {
                 Group {
-                    if let appState {
+                    if let appState, appState.tour.isActive, appState.tour.currentStep.sheet == .calculator {
+                        // Tour Calculator (owner, Dec 17, 2026):
+                        // the Calculator swaps INTO this same
+                        // presentation instead of presenting a
+                        // second cover from inside it — the nested
+                        // cover opened, dismissed itself, and left
+                        // Weekly Allowance with no tour overlay.
+                        // No outer ScrollView here: the Calculator
+                        // owns its scrolling.
+                        sheetContent()
+                    } else if let appState {
                         TourWeeklySheetScrollContent(tour: appState.tour, sheetContent: sheetContent)
                     } else {
                         ScrollView {
@@ -2657,10 +2668,10 @@ public struct HomeView: View {
         guard appState.tour.isActive else { return }
         // Owner final order (Dec 17, 2026): the Calculator
         // steps live in the Home section, opened from the
-        // Weekly sheet's Calculator row — the Weekly sheet
-        // stays presented UNDER the Calculator cover, so
-        // Back returns to it and Next past the Calculator
-        // closes both.
+        // Weekly sheet's Calculator row. The Calculator swaps
+        // into this same presentation (never a nested cover),
+        // so Back swaps back to Weekly Allowance and Next
+        // past the Calculator closes the presentation.
         showWeeklySheet = (appState.tourSheet == .weekly || appState.tourSheet == .calculator)
     }
 
@@ -5828,10 +5839,56 @@ public struct WeeklySheet: View {
 
     private func syncCalculatorForTour() {
         guard appState.tour.isActive else { return }
-        showCalculator = (appState.tourSheet == .calculator)
+        // Never present the manual nested cover during the
+        // tour: WeeklySheet.body swaps the Calculator into
+        // this presentation for Calculator steps. The nested
+        // cover was the Dec 17, 2026 bug — it opened, went
+        // back to Weekly Allowance, and the overlay was lost
+        // because no container owned the Calculator step.
+        showCalculator = false
+    }
+
+    private var tourCalculatorActive: Bool {
+        appState.tour.isActive && appState.tour.currentStep.sheet == .calculator
     }
 
     public var body: some View {
+        Group {
+            if tourCalculatorActive {
+                tourCalculatorContent
+            } else {
+                weeklyContent
+            }
+        }
+        .onChange(of: appState.tourSheet) { _, _ in syncCalculatorForTour() }
+        .onChange(of: appState.tour.stepIndex) { _, _ in syncCalculatorForTour() }
+    }
+
+    @ViewBuilder
+    private var tourCalculatorContent: some View {
+        Group {
+            if let householdId = appState.householdId, let fundsViewModel {
+                WeeklyBudgetCalculatorSheet(
+                    householdId: householdId,
+                    charityName: FundSectionID.charity.displayName(customNames: appState.fundNames),
+                    fundName: FundSectionID.fund.displayName(customNames: appState.fundNames),
+                    viewModel: fundsViewModel,
+                    appState: appState,
+                    // The explainer card owns Back / Skip /
+                    // Next; the Calculator X is under the
+                    // interaction blocker during the tour.
+                    onClose: {}
+                )
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(DesignTokens.background)
+            }
+        }
+        .task { _ = ensureFundsViewModel() }
+    }
+
+    private var weeklyContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             // Build 70, items 2+5 (owner, Nov 24, 2026): the
             // dismiss is the top-left X in the SheetHeader +
@@ -6024,11 +6081,9 @@ public struct WeeklySheet: View {
         // expenses (the sheet's Funds view model loads them) —
         // the LIVE ones only, so an expense in the Trash stops
         // counting at once.
-        // Tour (Dec 17, 2026): the Calculator steps are in
-        // the Home section — tourSheet drives this cover
-        // while the Weekly sheet stays underneath.
-        .onChange(of: appState.tourSheet) { _, _ in syncCalculatorForTour() }
-        .onChange(of: appState.tour.stepIndex) { _, _ in syncCalculatorForTour() }
+        // Manual use only: the tour swaps the Calculator
+        // into this presentation (see body above) and never
+        // drives this nested cover.
         .fullScreenCover(isPresented: $showCalculator) {
             // Build 69: the Calculator needs a view model (its
             // `@ObservedObject` cannot wrap an Optional), so the
