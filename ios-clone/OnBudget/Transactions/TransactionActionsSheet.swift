@@ -1005,6 +1005,37 @@ public struct TransactionActionsSheet: View {
         }
     }
 
+    /// The scrolling flow content, extracted so the body
+    /// expression stays type-checkable (Dec 17, 2026 — the
+    /// tour scroll wiring pushed it over the limit).
+    private var flowScrollView: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                switch flow {
+                case .list: listContent
+                case .charityConfirm: charityConfirmContent
+                case .linkCandidates: linkCandidatesContent
+                case .unlinkConfirm: unlinkConfirmContent
+                case .reclassifyReason(let kind): reclassifyReasonContent(kind: kind)
+                case .deleteConfirm: deleteConfirmContent
+                case .excludeConfirm: excludeConfirmContent
+                case .split: splitContent
+                }
+            }
+            .coordinateSpace(name: "actionsScroll")
+            .onChange(of: appState?.tour.stepIndex) { _, _ in
+                if let appState {
+                    scrollTourSheetAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .actions)
+                }
+            }
+            .onAppear {
+                if let appState {
+                    scrollTourSheetAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .actions)
+                }
+            }
+        }
+    }
+
     public var body: some View {
         // No NavigationStack root (owner, Nov 14, 2026): the
         // toolbar "Cancel" truncated to "Ca…", and a NavigationStack
@@ -1047,31 +1078,7 @@ public struct TransactionActionsSheet: View {
             // concealed until the user dragged up. The flows now
             // scroll under a pinned header; the trailing Spacer
             // is gone (a ScrollView top-anchors on its own).
-            ScrollViewReader { proxy in
-            ScrollView {
-                switch flow {
-                case .list: listContent
-                case .charityConfirm: charityConfirmContent
-                case .linkCandidates: linkCandidatesContent
-                case .unlinkConfirm: unlinkConfirmContent
-                case .reclassifyReason(let kind): reclassifyReasonContent(kind: kind)
-                case .deleteConfirm: deleteConfirmContent
-                case .excludeConfirm: excludeConfirmContent
-                case .split: splitContent
-                }
-            }
-            .coordinateSpace(name: "actionsScroll")
-            .onChange(of: appState?.tour.stepIndex) { _, _ in
-                if let appState {
-                    scrollTourAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .actions)
-                }
-            }
-            .onAppear {
-                if let appState {
-                    scrollTourAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .actions)
-                }
-            }
-            }
+            flowScrollView
             .background(
                 GeometryReader { proxy in
                     Color.clear.preference(key: ActionsViewportHeightKey.self, value: proxy.size.height)

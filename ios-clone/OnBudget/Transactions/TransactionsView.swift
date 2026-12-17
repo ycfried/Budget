@@ -387,7 +387,7 @@ public struct TransactionsView: View {
         showingExport = (appState.tourSheet == .export)
         if appState.tourSheet == .actions {
             if actionsTransaction == nil {
-                actionsTransaction = viewModel.shownTransactions.first(where: { $0.kind == "charge" })
+                actionsTransaction = viewModel.shownTransactions.first(where: { $0.kind == .charge })
                     ?? viewModel.shownTransactions.first
             }
         } else {

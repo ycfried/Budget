@@ -210,10 +210,10 @@ public struct TransactionExportView: View {
                     .padding()
                 }
                 .onChange(of: appState.tour.stepIndex) { _, _ in
-                    scrollTourAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .export)
+                    scrollTourSheetAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .export)
                 }
                 .onAppear {
-                    scrollTourAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .export)
+                    scrollTourSheetAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .export)
                 }
                 }
                 // Dragging the sheet dismisses the keyboard too —
