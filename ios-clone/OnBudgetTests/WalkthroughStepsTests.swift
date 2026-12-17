@@ -18,7 +18,7 @@ final class WalkthroughStepsTests: XCTestCase {
         let text = TourStep.allCases.map { $0.title + " " + $0.line }.joined(separator: " ")
         for topic in ["widget", "Extra Spending", "event fund", "Search", "Filters",
                       "duplicate", "Refund", "Merchant", "Weekly Allowance", "debt",
-                      "Set-Aside", "giving", "income", "Connect your bank", "Sync",
+                      "Set-Aside", "Tzedaka", "income", "Connect your bank", "Sync",
                       "Profile", "Delete Account", "Settings"] {
             XCTAssertTrue(text.localizedCaseInsensitiveContains(topic), "missing \(topic)")
         }
