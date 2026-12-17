@@ -1069,8 +1069,13 @@ public struct FundsView: View {
                 EmptyView()
             } else {
                 VStack(spacing: 24) {
-                    ForEach(viewModel.activeEventFunds) { fund in
+                    ForEach(Array(viewModel.activeEventFunds.enumerated()), id: \.element.id) { index, fund in
                         eventFundContainer(fund)
+                            // Walkthrough anchor (Dec 17, 2026):
+                            // the first event fund card (the demo
+                            // Family Trip fund).
+                            .tourAnchor(index == 0 ? .eventFundCard : nil, tour: appState.tour)
+                            .id(index == 0 ? TourAnchor.eventFundCard : nil)
                     }
                     // Owner, Dec 14, 2026: once a fund's time
                     // slot is closed it leaves the automatic
@@ -1805,6 +1810,10 @@ public struct FundsView: View {
                     // — the fund card is also where a tap on the
                     // Home Extra Spending card lands.
                     ExtraFundSetAsideSection(viewModel: viewModel, fundNames: appState.fundNames)
+                        // Walkthrough anchor (Dec 17, 2026): the
+                        // Weekly Set-Aside editor itself.
+                        .tourAnchor(.extraSetAside, tour: appState.tour)
+                        .id(TourAnchor.extraSetAside)
                     // Two buttons, full width, primary first,
                     // grey tertiary second (the two-button-row
                     // order, Nov 4, 2026 — no two adjacent share
@@ -1963,6 +1972,11 @@ public struct FundsView: View {
                         }
                         FundsBreakdownRow("Total", value: MoneyFormat.formatCents(summary.committedCents))
                     }
+                    // Walkthrough anchor (Dec 17, 2026): the
+                    // Available / Given / Pending / Total
+                    // breakdown the income step explains.
+                    .tourAnchor(.charityBreakdown, tour: appState.tour)
+                    .id(TourAnchor.charityBreakdown)
                     // Nov 26, 2026 (owner — Given did not match
                     // the Transactions Tzedaka filter total): Given
                     // includes off-card cash gifts, which have no
@@ -2000,6 +2014,7 @@ public struct FundsView: View {
                     // spacing 0 sizes exactly to the section, so
                     // the cutout lands on the same rect.
                     .tourFrame(.charityRules, tour: appState.tour)
+                    .tourAnchor(.charityRules, tour: appState.tour)
                     .id(TourAnchor.charityRules)
                     // Build 37 (owner, Nov 16, 2026): the grey
                     // "Close" button is gone — the card already
@@ -2199,6 +2214,7 @@ public struct FundsView: View {
                     // sizes exactly to the section, so the cutout
                     // lands on the same rect.
                     .tourFrame(.debtRule, tour: appState.tour)
+                    .tourAnchor(.debtRule, tour: appState.tour)
                     .id(TourAnchor.debtRule)
                     Divider()
                     // Leftover at week close (owner, Dec 9, 2026 —
@@ -2211,6 +2227,10 @@ public struct FundsView: View {
                     // week that closes, said plainly under the row.
                     if isAdmin {
                         surplusDestinationRow
+                            // Walkthrough anchor (Dec 17, 2026):
+                            // where leftover money goes.
+                            .tourAnchor(.surplusChoice, tour: appState.tour)
+                            .id(TourAnchor.surplusChoice)
                     }
                     Divider()
                     // Three actions cannot sit side by side on an

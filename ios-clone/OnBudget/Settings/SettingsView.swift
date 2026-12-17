@@ -284,6 +284,11 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 20) {
                             settingsSection(section)
                         }
+                        // Dec 17, 2026 (Connections sheet narrow
+                        // vertical text): the section content
+                        // fills the sheet width — cards never
+                        // shrink to their narrowest line.
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal)
                         .padding(.bottom)
                     }
@@ -322,6 +327,10 @@ struct SettingsView: View {
         switch page {
         case .profile:
             ProfileSettingsView(context: context, toast: toast, hideCardTitle: true)
+                // Walkthrough anchor (Dec 17, 2026): the
+                // profile card.
+                .tourAnchor(.profileCard, tour: appState.tour)
+                .id(TourAnchor.profileCard)
         case .household:
             MembersSettingsView(viewModel: sections.membersViewModel(context: context), hideCardTitle: true)
         case .connections:
@@ -342,6 +351,10 @@ struct SettingsView: View {
             NotificationsSettingsView(viewModel: sections.notificationsViewModel(context: context), hideCardTitle: true)
         case .app:
             ReplayTutorialSettingsCard(appState: appState, onBack: onBack)
+                // Walkthrough anchor (Dec 17, 2026): the App
+                // Walkthrough card.
+                .tourAnchor(.helpCard, tour: appState.tour)
+                .id(TourAnchor.helpCard)
             PrivacyTermsSettingsCard()
         case .appearance:
             AppearanceSettingsSection()
@@ -438,7 +451,7 @@ private struct ReplayTutorialSettingsCard: View {
 
     var body: some View {
         SettingsCard(title: "App Walkthrough") {
-            Text("A guided walkthrough of the whole app — Home, Transactions, Funds, Review, giving, and Settings. About five minutes, skip any time.")
+            Text("A guided walkthrough of the whole app — Home, Transactions, Funds, Review, Tzedaka, and Settings. It runs in a demo household with sample numbers, so your account is untouched. About five minutes, skip any time.")
                 .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.muted)
             Button("Start Walkthrough") {

@@ -127,6 +127,50 @@ public final class AppViewModel: ObservableObject {
     /// `pendingSheetShowTransactions` flag below is the
     /// precedent for AppState driving post-sheet navigation.
     @Published public var tourSheet: TourSheet? = nil
+    /// Whether the tour's current step lives on the Review
+    /// page (Dec 17, 2026): `goToStep` sets this on every step
+    /// change and the shell pushes/pops Review from it. It
+    /// lives on AppViewModel (not the nested TourState) so the
+    /// shell's onChange always fires — same reason tourSheet
+    /// is here.
+    @Published public var tourShowsReviewPage = false
+    /// Walkthrough demo mode (owner, Dec 17, 2026): while true,
+    /// the whole app renders the seeded LOCAL demo household
+    /// (DemoHousehold.swift) — banner, duplicate, unlinked
+    /// refund, event fund, debt, all present on every phone —
+    /// and every request goes to the local stub transport, never
+    /// the network. Entering saves the real household state
+    /// below; exiting restores it untouched. The tour overlay
+    /// blocks taps underneath, and the stub makes any mutation
+    /// that still fires a local no-op, so the real account
+    /// cannot be changed from demo.
+    @Published public var isDemoMode = false
+    /// The demo client (stub transport + seeded session), built
+    /// on entry and dropped on exit. Nil outside demo mode.
+    public private(set) var demoClient: SupabaseClient?
+    /// The client screens must use right now: the demo client
+    /// in demo mode, the real client otherwise. Every view
+    /// model / context built while demo is on gets the demo
+    /// client through here; boot / auth / sign-out keep using
+    /// `client` directly, so the real session is never swapped.
+    public var activeClient: SupabaseClient { demoClient ?? client }
+    /// The real household state saved on demo entry, restored
+    /// verbatim on exit (including the real Home view model,
+    /// so Home comes back exactly as it was, no reload).
+    struct SavedRealState {
+        var householdId: UUID?
+        var role: HouseholdRole?
+        var ownerId: UUID?
+        var householdName: String?
+        var fundNames: [String: String]
+        var fundIcons: [String: String]
+        var fundProminence: [String: String]
+        var fundHidden: [String: Bool]
+        var selectedTab: AppTab
+        var expandedCard: ExpandedCard?
+        var homeViewModel: HomeViewModel?
+    }
+    private(set) var savedRealState: SavedRealState?
     /// Forwards the nested `TourState`'s `isActive` changes to this
     /// object's observers (build 74, Nov 24, 2026 — the Skip fix,
     /// root cause): `AppShellView` observes `AppViewModel`, not the
@@ -156,14 +200,22 @@ public final class AppViewModel: ObservableObject {
     /// session-store swap — the flag was then read back under a
     /// different key and the tour showed on every open.
     public var tourSeen: Bool {
-        tour.hasSeen(householdId: householdId, userId: client.currentSession?.user.id)
+        // In demo mode the seen flag still belongs to the REAL
+        // household (Dec 17, 2026): finishing the demo tour must
+        // stop the auto-show on the user's own account, and the
+        // demo household must never collect a seen flag of its own.
+        tour.hasSeen(
+            householdId: savedRealState?.householdId ?? householdId,
+            userId: client.currentSession?.user.id)
     }
     /// Mark the walkthrough seen for this household on this
     /// device (build 50): under the stable key AND the legacy
     /// composite key. Called on ANY dismissal — Skip, Done, or
     /// finishing the last step.
     public func markTourSeen() {
-        tour.markSeen(householdId: householdId, userId: client.currentSession?.user.id)
+        tour.markSeen(
+            householdId: savedRealState?.householdId ?? householdId,
+            userId: client.currentSession?.user.id)
     }
 
     /// The snapshot the app last reloaded widget timelines for
@@ -349,7 +401,83 @@ public final class AppViewModel: ObservableObject {
     public func replayTutorial() {
         // Dec 16, 2026 (owner — Abi can't figure out the app):
         // Replay starts the full interactive walkthrough.
+        // Dec 17, 2026 (owner — elements missing on his own
+        // account): the walkthrough runs in the seeded demo
+        // household, so every step has its element on screen.
+        startWalkthroughInDemo()
+    }
+
+    /// Start the walkthrough in the demo household (owner,
+    /// Dec 17, 2026): first-run auto-show and Settings replay
+    /// both come through here. Demo data loads locally and
+    /// fast; the welcome step (no spotlight) covers the swap.
+    public func startWalkthroughInDemo() {
+        enterDemoMode()
+        selectedTab = .home
         tour.start()
+    }
+
+    /// Swap the app onto the seeded demo household. The real
+    /// state is saved first and restored by `exitDemoMode()`;
+    /// the real session, household and view models are never
+    /// mutated while demo is on. Idempotent.
+    public func enterDemoMode() {
+        guard !isDemoMode else { return }
+        savedRealState = SavedRealState(
+            householdId: householdId, role: role, ownerId: ownerId,
+            householdName: householdName, fundNames: fundNames,
+            fundIcons: fundIcons, fundProminence: fundProminence,
+            fundHidden: fundHidden, selectedTab: selectedTab,
+            expandedCard: expandedCard, homeViewModel: homeViewModel)
+        let (demo, _) = DemoHousehold.makeClient()
+        demoClient = demo
+        isDemoMode = true
+        householdId = DemoSeed.householdId
+        role = .admin
+        ownerId = DemoSeed.userId
+        householdName = DemoSeed.householdName
+        fundNames = [:]
+        fundIcons = [:]
+        fundProminence = [:]
+        fundHidden = [:]
+        expandedCard = nil
+        showSettings = false
+        tourSheet = nil
+        let home = HomeViewModel(
+            client: demo, appState: self, householdId: DemoSeed.householdId)
+        homeViewModel = home
+        Task { await home.refresh() }
+    }
+
+    /// Leave demo mode and restore the real household exactly
+    /// as it was on entry. Called when the tour finishes or is
+    /// skipped (TourOverlayView.finish). Idempotent.
+    public func exitDemoMode() {
+        guard isDemoMode, let saved = savedRealState else {
+            isDemoMode = false
+            demoClient = nil
+            savedRealState = nil
+            return
+        }
+        // Clear demo first so observers rebuilding view models
+        // for the restored household use the real client.
+        isDemoMode = false
+        demoClient = nil
+        savedRealState = nil
+        householdId = saved.householdId
+        role = saved.role
+        ownerId = saved.ownerId
+        householdName = saved.householdName
+        fundNames = saved.fundNames
+        fundIcons = saved.fundIcons
+        fundProminence = saved.fundProminence
+        fundHidden = saved.fundHidden
+        expandedCard = saved.expandedCard
+        homeViewModel = saved.homeViewModel
+        if selectedTab != saved.selectedTab {
+            suppressNextTabReset = true
+            selectedTab = saved.selectedTab
+        }
     }
 
     /// Watch the narrated video tutorial (Settings > App).
@@ -572,7 +700,7 @@ public final class AppViewModel: ObservableObject {
     /// (so every admin check keeps passing for the owner), and is
     /// identified by `ownerId` matching the signed-in user.
     public var isOwner: Bool {
-        guard let ownerId, let userId = client.currentSession?.user.id else { return false }
+        guard let ownerId, let userId = activeClient.currentSession?.user.id else { return false }
         return ownerId == userId
     }
 
@@ -588,7 +716,7 @@ public final class AppViewModel: ObservableObject {
     /// non-empty label use the member-list resolution (which falls
     /// back to the prefix) or "Household member".
     public var displayName: String? {
-        client.currentSession?.user.displayName
+        activeClient.currentSession?.user.displayName
     }
 
     // MARK: - Boot
@@ -761,7 +889,7 @@ public final class AppViewModel: ObservableObject {
     /// returns true so the caller reloads week figures. Failures are
     /// silent here — the next boot retries — and never block Home.
     public func runWeekCloseIfDue() async -> Bool {
-        guard isAdmin, let householdId, !weekCloseAttempted else { return false }
+        guard !isDemoMode, isAdmin, let householdId, !weekCloseAttempted else { return false }
         weekCloseAttempted = true
         do {
             let result = try await client.functions.weekClose(householdId: householdId)
@@ -802,7 +930,7 @@ public final class AppViewModel: ObservableObject {
     /// skip silently — the admin's next Home load recomputes.
     /// Fire-and-forget: returns at once, never awaits the walk.
     public func requestWeekRecompute() {
-        guard isAdmin, householdId != nil else { return }
+        guard !isDemoMode, isAdmin, householdId != nil else { return }
         recomputeScheduler.request()
     }
 
@@ -835,6 +963,9 @@ public final class AppViewModel: ObservableObject {
     /// network call fails, clears the auth fields' owner state, and
     /// lands on the sign-in panel (never stranded on the name step).
     public func signOut() async {
+        // Demo mode never signs the real account out (the tour
+        // overlay blocks the menu anyway; this is the backstop).
+        if isDemoMode { exitDemoMode(); return }
         await client.signOut()
         // The widget must never show the previous user's numbers.
         WidgetSnapshotStore.delete()

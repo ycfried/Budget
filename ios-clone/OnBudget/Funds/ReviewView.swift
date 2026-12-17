@@ -141,11 +141,21 @@ public struct ReviewView: View {
                     allClearCard
                 } else {
                     duplicatesSection
+                        // Walkthrough anchor (Dec 17, 2026): the
+                        // Possible Duplicates card. The tour
+                        // state is not threaded here; the anchor
+                        // preference reports unconditionally.
+                        .tourAnchor(.reviewDuplicates, tour: nil)
+                        .id(TourAnchor.reviewDuplicates)
                     merchantPairsSection
                     ruleConflictsSection
                     p2pReviewSection
                     splitRefundReviewSection
                     refundLinksSection
+                        // Walkthrough anchor (Dec 17, 2026): the
+                        // Refunds card.
+                        .tourAnchor(.reviewRefunds, tour: nil)
+                        .id(TourAnchor.reviewRefunds)
                     pendingHeldRefundsSection
                 }
             case .decided:

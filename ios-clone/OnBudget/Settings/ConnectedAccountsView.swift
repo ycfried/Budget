@@ -649,6 +649,10 @@ struct ConnectedAccountsView: View {
                     .lineLimit(1)
                     .accessibilityIdentifier("bank.sync")
                     .disabled(viewModel.isSyncing)
+                    // Walkthrough anchor (Dec 17, 2026): the
+                    // Syncing step points at this button.
+                    .tourAnchor(.bankSyncButton, tour: nil)
+                    .id(TourAnchor.bankSyncButton)
                 }
 
                 Toggle(isOn: Binding(

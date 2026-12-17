@@ -390,6 +390,11 @@ struct SettingsCard<Content: View>: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, verticalPadding)
+        // Dec 17, 2026: a Settings card always fills its
+        // container width. Without this, a fitted sheet could
+        // size to the card's narrowest ideal width and the
+        // text ran narrow and vertical (Connections).
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(DesignTokens.surface)
         .cornerRadius(20)
         .overlay(

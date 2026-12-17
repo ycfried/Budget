@@ -1391,6 +1391,7 @@ public struct TransactionsView: View {
             isFirst ? .firstRow : nil,
             tour: appState.tour
         )
+        .tourAnchor(isFirst ? .firstRow : nil, tour: appState.tour)
     }
 
     private var emptyState: some View {
