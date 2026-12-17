@@ -2444,6 +2444,7 @@ public struct HomeView: View {
         }) { group in
             MoneyMovePopup(
                 group: group,
+                fundNames: appState.fundNames,
                 onAction: { action in
                     pendingMoneyMoveAction = action
                     pendingMoneyMoveGroup = group
@@ -2466,6 +2467,7 @@ public struct HomeView: View {
             }
         }) { refund in
             UnlinkedRefundPopup(
+                fundNames: appState.fundNames,
                 refund: refund,
                 totalCount: viewModel.unlinkedRefunds.count,
                 activeEventFunds: viewModel.activeEventFunds,
@@ -6467,17 +6469,20 @@ public struct TzedakaSheet: View {
 /// undoes a move that already happened, and the popup says so.
 public struct MoneyMovePopup: View {
     public let group: MoneyMoveGroup
+    public var fundNames: [String: String] = [:]
     public let onAction: (MoneyMoveAction) -> Void
     public let onDismissGroup: () -> Void
     public let onClose: () -> Void
 
     public init(
         group: MoneyMoveGroup,
+        fundNames: [String: String] = [:],
         onAction: @escaping (MoneyMoveAction) -> Void,
         onDismissGroup: @escaping () -> Void,
         onClose: @escaping () -> Void
     ) {
         self.group = group
+        self.fundNames = fundNames
         self.onAction = onAction
         self.onDismissGroup = onDismissGroup
         self.onClose = onClose
@@ -6566,7 +6571,7 @@ public struct MoneyMovePopup: View {
                     .foregroundStyle(DesignTokens.muted)
                 VStack(spacing: 12) {
                     ForEach(Array(group.actions.enumerated()), id: \.element) { index, action in
-                        popupButton(title: action.buttonTitle(fundNames: appState.fundNames), index: index) {
+                        popupButton(title: action.buttonTitle(fundNames: fundNames), index: index) {
                             onAction(action)
                         }
                         .accessibilityIdentifier("home.moneyMoveAction.\(action.rawValue)")
@@ -6598,6 +6603,7 @@ public struct MoneyMovePopup: View {
 /// card stays). Buttons same size, one line, adjacent colours
 /// always differ (standing button rule).
 public struct UnlinkedRefundPopup: View {
+    public var fundNames: [String: String] = [:]
     public let refund: Transaction
     public let totalCount: Int
     public let activeEventFunds: [EventFund]
@@ -6609,11 +6615,13 @@ public struct UnlinkedRefundPopup: View {
     @State private var showDestinationPicker = false
 
     public init(
+        fundNames: [String: String] = [:],
         refund: Transaction, totalCount: Int, activeEventFunds: [EventFund], hasDebt: Bool,
         onLink: @escaping () -> Void,
         onDecideDestination: @escaping (RefundDestination, UUID?) -> Void,
         onLater: @escaping () -> Void, onClose: @escaping () -> Void
     ) {
+        self.fundNames = fundNames
         self.refund = refund
         self.totalCount = totalCount
         self.activeEventFunds = activeEventFunds
@@ -6694,7 +6702,7 @@ public struct UnlinkedRefundPopup: View {
         .frame(maxWidth: .infinity)
         .sheet(isPresented: $showDestinationPicker) {
             RefundDestinationPickerSheet(
-                fundNames: appState.fundNames,
+                fundNames: fundNames,
                 refund: refund,
                 activeEventFunds: activeEventFunds,
                 hasDebt: hasDebt,
