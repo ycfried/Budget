@@ -358,7 +358,7 @@ public final class HomeViewModel: ObservableObject {
                    let fund = activeEventFunds.first(where: { $0.id == fundId }) {
                     return fund.name
                 }
-                return destination.label
+                return destination.label(fundNames: appState.fundNames)
             }()
             appState.showToast("Refund goes to \(label).", kind: .success)
             await refresh()
@@ -2029,8 +2029,14 @@ private struct TourWeeklySheetScrollContent<SheetContent: View>: View {
 
 private struct PopupSheetSizing: ViewModifier {
     var useStandardDetents: Bool
+    /// Tour steps open the sheet EXPANDED full size (owner,
+    /// Dec 17, 2026) — large detent only, so content +
+    /// spotlight + tooltip all fit.
+    var tourLargeDetent: Bool = false
     @ViewBuilder func body(content: Content) -> some View {
-        if useStandardDetents {
+        if tourLargeDetent {
+            content.presentationDetents([.large])
+        } else if useStandardDetents {
             content.presentationDetents([.medium, .large])
         } else {
             content.presentationSizing(.fitted)
@@ -2094,7 +2100,7 @@ private struct FittedSheetOnIPad<SheetContent: View>: ViewModifier {
                     .overlayPreferenceValue(TourAnchorKey.self) { anchors in
                         tourOverlay(anchors: anchors)
                     }
-                    .modifier(PopupSheetSizing(useStandardDetents: useStandardDetents))
+                    .modifier(PopupSheetSizing(useStandardDetents: useStandardDetents, tourLargeDetent: appState?.tour.isActive == true && appState?.tour.currentStep.sheet == .weekly))
                     .presentationBackground(DesignTokens.surface)
                     .presentationDragIndicator(.visible)
             }
@@ -2647,7 +2653,13 @@ public struct HomeView: View {
     /// swipe landed on).
     private func syncWeeklySheetForTour() {
         guard appState.tour.isActive else { return }
-        showWeeklySheet = (appState.tourSheet == .weekly)
+        // Owner final order (Dec 17, 2026): the Calculator
+        // steps live in the Home section, opened from the
+        // Weekly sheet's Calculator row — the Weekly sheet
+        // stays presented UNDER the Calculator cover, so
+        // Back returns to it and Next past the Calculator
+        // closes both.
+        showWeeklySheet = (appState.tourSheet == .weekly || appState.tourSheet == .calculator)
     }
 
     /// The simpler Home (build 46 — owner, Nov 18, 2026: the
@@ -5812,6 +5824,11 @@ public struct WeeklySheet: View {
         return viewModel
     }
 
+    private func syncCalculatorForTour() {
+        guard appState.tour.isActive else { return }
+        showCalculator = (appState.tourSheet == .calculator)
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             // Build 70, items 2+5 (owner, Nov 24, 2026): the
@@ -5863,7 +5880,7 @@ public struct WeeklySheet: View {
                     // second line under the row.
                     HStack {
                         InfoFirstLabel(spacing: 4,
-                                       action: { showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: week) },
+                                       action: { showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: week, fundNames: appState.fundNames) },
                                        accessibilityLabel: "About \(row.label)") {
                             Text(row.label)
                                 .font(.system(size: 15, weight: row.isSubtotal ? .bold : .regular))
@@ -5875,7 +5892,7 @@ public struct WeeklySheet: View {
                     }
                     .padding(.vertical, 10)
                     .contentShape(Rectangle())
-                    .onTapGesture { showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: week) }
+                    .onTapGesture { showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: week, fundNames: appState.fundNames) }
                     if index < weeklyNumbersRows.count - 1 {
                         SheetActionDivider()
                     }
@@ -6005,6 +6022,11 @@ public struct WeeklySheet: View {
         // expenses (the sheet's Funds view model loads them) —
         // the LIVE ones only, so an expense in the Trash stops
         // counting at once.
+        // Tour (Dec 17, 2026): the Calculator steps are in
+        // the Home section — tourSheet drives this cover
+        // while the Weekly sheet stays underneath.
+        .onChange(of: appState.tourSheet) { _, _ in syncCalculatorForTour() }
+        .onChange(of: appState.tour.stepIndex) { _, _ in syncCalculatorForTour() }
         .fullScreenCover(isPresented: $showCalculator) {
             // Build 69: the Calculator needs a view model (its
             // `@ObservedObject` cannot wrap an Optional), so the
@@ -6544,7 +6566,7 @@ public struct MoneyMovePopup: View {
                     .foregroundStyle(DesignTokens.muted)
                 VStack(spacing: 12) {
                     ForEach(Array(group.actions.enumerated()), id: \.element) { index, action in
-                        popupButton(title: action.buttonTitle, index: index) {
+                        popupButton(title: action.buttonTitle(fundNames: appState.fundNames), index: index) {
                             onAction(action)
                         }
                         .accessibilityIdentifier("home.moneyMoveAction.\(action.rawValue)")
@@ -6672,6 +6694,7 @@ public struct UnlinkedRefundPopup: View {
         .frame(maxWidth: .infinity)
         .sheet(isPresented: $showDestinationPicker) {
             RefundDestinationPickerSheet(
+                fundNames: appState.fundNames,
                 refund: refund,
                 activeEventFunds: activeEventFunds,
                 hasDebt: hasDebt,

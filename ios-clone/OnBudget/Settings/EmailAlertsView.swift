@@ -557,6 +557,10 @@ struct EmailAlertsView: View {
                     .minimumScaleFactor(0.85)
                     .disabled(viewModel.isChecking)
                 }
+                // Walkthrough anchor (Dec 17, 2026): Connect /
+                // Add Another Email + Check Now together.
+                .tourAnchor(.emailAlerts, tour: nil)
+                .id(TourAnchor.emailAlerts)
             }
 
             if let message = viewModel.resultMessage {

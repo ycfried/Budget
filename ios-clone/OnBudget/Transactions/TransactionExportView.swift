@@ -189,17 +189,32 @@ public struct TransactionExportView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
                 SheetHeader(title: "Export Transactions", onClose: onDismiss)
+                ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         // Build 68 (item 21): ONE filter set — the
                         // Filter By controls below, seeded from the
                         // page's filters on open. No scope switch.
                         filterSection
-                        formatSection
-                        statusSection
-                        previewSection
+                        // Walkthrough (owner, Dec 17, 2026): the
+                        // Export step spotlights the PDF / Excel /
+                        // Word choices plus the preview list.
+                        VStack(alignment: .leading, spacing: 16) {
+                            formatSection
+                            statusSection
+                            previewSection
+                        }
+                        .tourAnchor(.exportChoices, tour: appState.tour)
+                        .id(TourAnchor.exportChoices)
                     }
                     .padding()
+                }
+                .onChange(of: appState.tour.stepIndex) { _, _ in
+                    scrollTourAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .export)
+                }
+                .onAppear {
+                    scrollTourAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .export)
+                }
                 }
                 // Dragging the sheet dismisses the keyboard too —
                 // the number pad has no return key, so Done + drag
@@ -265,6 +280,14 @@ public struct TransactionExportView: View {
             }
             .popupSheetWidth()
             .accessibilityIdentifier("export.popup")
+            // Walkthrough overlay inside the cover (Dec 17,
+            // 2026): the Export step's spotlight + tooltip.
+            .coordinateSpace(name: "tourSpace")
+            .overlayPreferenceValue(TourAnchorKey.self) { anchors in
+                if appState.tour.isActive, appState.tour.currentStep.sheet == .export {
+                    TourOverlayView(tour: appState.tour, appState: appState, anchors: anchors)
+                }
+            }
             // Build 70, item 2 (owner, Nov 24, 2026): re-enable
             // the navigation pop gesture so swipe-right pops the
             // Choose Dates page back to Export. (The cover's

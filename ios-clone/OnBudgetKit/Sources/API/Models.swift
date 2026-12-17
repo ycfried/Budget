@@ -2458,25 +2458,33 @@ public enum RefundDestination: String, Codable, CaseIterable, Sendable {
 
     /// The user-facing label (Title Case, owner standing rule).
     /// Event funds use their own name, not this label.
-    public var label: String {
+    public var label: String { label(fundNames: [:]) }
+
+    /// Label with the household's fund names (Dec 17, 2026):
+    /// the demo names its funds Tzedaka / Extra Spending /
+    /// Overspent (Past), and every destination picker must
+    /// read those names, not the defaults.
+    public func label(fundNames: [String: String]) -> String {
         switch self {
         case .spending: return "Spending"
-        case .tzedaka: return "Tzedaka"
-        case .extraSpending: return "Extra Spending"
+        case .tzedaka: return fundNames["charity"] ?? "Tzedaka"
+        case .extraSpending: return fundNames["fund"] ?? "Extra Spending"
         case .eventFund: return "Event Fund"
-        case .debt: return "Pay Off Debt"
+        case .debt: return "Pay \(fundNames["debt"] ?? "Overspent (Past)")"
         }
     }
 
     /// A short plain-words note naming the money effect, shown
     /// under the label in the destination picker.
-    public var effectNote: String {
+    public var effectNote: String { effectNote(fundNames: [:]) }
+
+    public func effectNote(fundNames: [String: String]) -> String {
         switch self {
         case .spending: return "Counts against this week's spending, as today"
-        case .tzedaka: return "Goes back to Tzedaka"
-        case .extraSpending: return "Goes to Extra Spending"
+        case .tzedaka: return "Goes back to \(fundNames["charity"] ?? "Tzedaka")"
+        case .extraSpending: return "Goes to \(fundNames["fund"] ?? "Extra Spending")"
         case .eventFund: return "Goes to that event fund"
-        case .debt: return "Pays down the debt"
+        case .debt: return "Pays down \(fundNames["debt"] ?? "Overspent (Past)")"
         }
     }
 }
@@ -2539,22 +2547,26 @@ public enum SurplusDestination: String, Codable, CaseIterable, Sendable {
     /// The user-facing label (Title Case, owner standing rule —
     /// the debt label reads "Pay down debt" per the owner's Dec 9
     /// wording). Event funds use their own name, not this label.
-    public var label: String {
+    public var label: String { label(fundNames: [:]) }
+
+    public func label(fundNames: [String: String]) -> String {
         switch self {
-        case .debt: return "Pay down debt"
-        case .extraSpending: return "Extra Spending"
-        case .tzedaka: return "Tzedaka"
+        case .debt: return fundNames["debt"] ?? "Overspent (Past)"
+        case .extraSpending: return fundNames["fund"] ?? "Extra Spending"
+        case .tzedaka: return fundNames["charity"] ?? "Tzedaka"
         case .eventFund: return "Event Fund"
         }
     }
 
     /// A short plain-words note naming the money effect, shown
     /// under the label in the destination picker.
-    public var effectNote: String {
+    public var effectNote: String { effectNote(fundNames: [:]) }
+
+    public func effectNote(fundNames: [String: String]) -> String {
         switch self {
-        case .debt: return "Leftover goes to pay down the debt"
-        case .extraSpending: return "Leftover goes to Extra Spending"
-        case .tzedaka: return "Leftover goes back to Tzedaka"
+        case .debt: return "Leftover goes to pay down \(fundNames["debt"] ?? "Overspent (Past)")"
+        case .extraSpending: return "Leftover goes to \(fundNames["fund"] ?? "Extra Spending")"
+        case .tzedaka: return "Leftover goes back to \(fundNames["charity"] ?? "Tzedaka")"
         case .eventFund: return "Leftover goes to that event fund"
         }
     }
@@ -2573,12 +2585,12 @@ public enum SurplusDestination: String, Codable, CaseIterable, Sendable {
     /// An event-fund choice whose fund is gone (ended / deleted)
     /// falls back to the plain label — the row never shows a
     /// blank name.
-    public func displayName(fundId: UUID?, eventFunds: [EventFund]) -> String {
+    public func displayName(fundId: UUID?, eventFunds: [EventFund], fundNames: [String: String] = [:]) -> String {
         if self == .eventFund, let fundId,
            let fund = eventFunds.first(where: { $0.id == fundId }) {
             return fund.name
         }
-        return label
+        return label(fundNames: fundNames)
     }
 }
 
@@ -3226,12 +3238,14 @@ public enum MoneyMoveAction: String, Equatable, Sendable {
     /// The late charge's transaction.
     case lateCharge
 
-    public var buttonTitle: String {
+    public var buttonTitle: String { buttonTitle(fundNames: [:]) }
+
+    public func buttonTitle(fundNames: [String: String]) -> String {
         switch self {
-        case .debtRule: return "Debt Rule"
+        case .debtRule: return "\(fundNames["debt"] ?? "Overspent (Past)") Rule"
         case .surplusDestination: return "Change Leftover"
         case .setAside: return "Set-Aside Setting"
-        case .extraSpending: return "Extra Spending"
+        case .extraSpending: return fundNames["fund"] ?? "Extra Spending"
         case .lateCharge: return "View Charge"
         }
     }

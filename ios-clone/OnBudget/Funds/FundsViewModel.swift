@@ -802,7 +802,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
     /// event fund's name when the choice is an event fund, else
     /// the plain label.
     public var surplusDestinationDisplayName: String {
-        surplusDestination.displayName(fundId: surplusDestinationFundId, eventFunds: activeEventFunds)
+        surplusDestination.displayName(fundId: surplusDestinationFundId, eventFunds: activeEventFunds, fundNames: fundNames)
     }
 
     /// This week's effective total allowance (base less this week's
@@ -2495,7 +2495,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
             )
             surplusDestination = destination
             surplusDestinationFundId = fundId
-            succeed("Leftover at week close goes to \(destination.displayName(fundId: fundId, eventFunds: activeEventFunds)).")
+            succeed("Leftover at week close goes to \(destination.displayName(fundId: fundId, eventFunds: activeEventFunds, fundNames: fundNames)).")
         } catch {
             toast = Toast(message: userMessage(for: error), kind: .error)
         }

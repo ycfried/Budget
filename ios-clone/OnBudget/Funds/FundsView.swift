@@ -369,7 +369,7 @@ public struct FundsView: View {
             case .addFromAllowance:
                 AddFromAllowanceForm(viewModel: viewModel, fundName: FundSectionID.fund.displayName(customNames: appState.fundNames), onClose: { openForm = nil })
             case .manageDebt(let mode):
-                DebtManagementSheet(viewModel: viewModel, initialMode: mode, onClose: { openForm = nil })
+                DebtManagementSheet(viewModel: viewModel, debtName: FundSectionID.debt.displayName(customNames: appState.fundNames), initialMode: mode, onClose: { openForm = nil })
             }
             }
         } else {
@@ -800,6 +800,10 @@ public struct FundsView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Add New Fund")
                         .accessibilityIdentifier("funds.addNewFund")
+                        // Walkthrough anchor (Dec 17, 2026):
+                        // the Add an Event Fund step.
+                        .tourAnchor(.addEventFund, tour: appState.tour)
+                        .id(TourAnchor.addEventFund)
                     }
                     // Owner, Nov 30, 2026 (item 7): the Spending
                     // Funds explainer paragraph left the page — it
@@ -1432,11 +1436,11 @@ public struct FundsView: View {
                             // rows are exactly the same height.
                             FundsBreakdownRow(row.label, value: row.value, isNegative: row.isNegative,
                                               isEmphasized: row.isSubtotal, detail: row.detail, onInfo: {
-                                showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: viewModel.debtWeek)
+                                showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: viewModel.debtWeek, fundNames: appState.fundNames)
                             })
                             .contentShape(Rectangle())
                             .onTapGesture {
-                                showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: viewModel.debtWeek)
+                                showingRowInfo = RowInfo.content(label: row.label, value: row.value, week: viewModel.debtWeek, fundNames: appState.fundNames)
                             }
                         }
                     }
@@ -1853,6 +1857,7 @@ public struct FundsView: View {
                                     RemoveFromSavingsSheet(
                                         viewModel: viewModel,
                                         fundName: FundSectionID.fund.displayName(customNames: appState.fundNames),
+                                        debtName: FundSectionID.debt.displayName(customNames: appState.fundNames),
                                         onClose: { showRemoveFromSavings = false }
                                     )
                                 }
@@ -2181,7 +2186,7 @@ public struct FundsView: View {
                             // visible. Hidden until a week has
                             // closed; never a $0 that would be wrong.
                             if let start = viewModel.debtWeekStartCents {
-                                FundsBreakdownRow("Debt at Start of Week", value: MoneyFormat.formatCents(start))
+                                FundsBreakdownRow("\(FundSectionID.debt.displayName(customNames: appState.fundNames)) at Start of Week", value: MoneyFormat.formatCents(start))
                             }
                             FundsBreakdownRow("This Week's Payment", value: MoneyFormat.formatCents(payment))
                             FundsBreakdownRow("Remaining After This Week", value: MoneyFormat.formatCents(max(0, week.carriedDebtCents - payment)))
@@ -2301,7 +2306,7 @@ public struct FundsView: View {
                             // even at $0 debt — Adjust can set a
                             // new total from $0 — so it is never a
                             // button that cannot work.
-                            FundsSlateOutlineButton("Adjust or Clear Debt") { openForm = .manageDebt(.adjust) }
+                            FundsSlateOutlineButton("Adjust or Clear \(FundSectionID.debt.displayName(customNames: appState.fundNames))") { openForm = .manageDebt(.adjust) }
                             // Build 37 (owner, Nov 16, 2026): the
                             // grey "Close" button is gone — the card
                             // collapses by tapping its header/chevron.
@@ -2368,6 +2373,7 @@ public struct FundsView: View {
         }
         .sheet(isPresented: $showSurplusDestinationPicker) {
             SurplusDestinationPickerSheet(
+                fundNames: appState.fundNames,
                 currentDestination: viewModel.surplusDestination,
                 currentFundId: viewModel.surplusDestinationFundId,
                 activeEventFunds: viewModel.activeEventFunds,
@@ -2555,7 +2561,10 @@ public struct FundsView: View {
     /// Funds tab, and only FundsView's Calculator opens.)
     private func syncCalculatorForTour() {
         guard appState.tour.isActive else { return }
-        showCalculator = (appState.tourSheet == .calculator)
+        // Dec 17, 2026: the tour's Calculator opens from Home
+        // (Weekly sheet cover), never from Funds — this guard
+        // keeps a stale Funds hierarchy from double-presenting.
+        showCalculator = (appState.tourSheet == .calculator && appState.selectedTab == .funds)
     }
 
     // MARK: - Dissolved More sections (§9.2)
@@ -2801,6 +2810,7 @@ public struct FundsView: View {
 public struct RemoveFromSavingsSheet: View {
     @ObservedObject public var viewModel: FundsViewModel
     public let fundName: String
+    public let debtName: String
     public var onClose: () -> Void
     @State private var amountText = ""
     @State private var noteText = ""
@@ -2826,9 +2836,10 @@ public struct RemoveFromSavingsSheet: View {
     /// waterfall explanation is gone with it.
     @State private var showCapInfo = false
 
-    public init(viewModel: FundsViewModel, fundName: String, onClose: @escaping () -> Void = {}) {
+    public init(viewModel: FundsViewModel, fundName: String, debtName: String = "Overspent (Past)", onClose: @escaping () -> Void = {}) {
         self.viewModel = viewModel
         self.fundName = fundName
+        self.debtName = debtName
         self.onClose = onClose
     }
 
@@ -2879,7 +2890,7 @@ public struct RemoveFromSavingsSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     FundsMuted("Where should it go?")
                     SquarishPicker(
-                        [(.spending, "Back to Spending"), (.debt, "Pay off debt")],
+                        [(.spending, "Back to Spending"), (.debt, "Pay \(debtName)")],
                         selection: $destination
                     )
                 }
@@ -3113,6 +3124,7 @@ public struct SavingsSection: View {
 /// The current choice carries a checkmark; picking one saves it
 /// at once (the view model toasts success / failure).
 private struct SurplusDestinationPickerSheet: View {
+    var fundNames: [String: String] = [:]
     let currentDestination: SurplusDestination
     let currentFundId: UUID?
     let activeEventFunds: [EventFund]
@@ -3126,7 +3138,7 @@ private struct SurplusDestinationPickerSheet: View {
                     Text("Where should the leftover go?")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
-                    FundsMuted("Leftover first pays the debt. What is left over goes here when it is released. The choice applies from the next week that closes.")
+                    FundsMuted("Leftover first pays \(FundSectionID.debt.displayName(customNames: fundNames)). What is left over goes here when it is released. The choice applies from the next week that closes.")
                 }
                 Section {
                     destinationRow(destination: .debt, fundId: nil)
@@ -3157,10 +3169,10 @@ private struct SurplusDestinationPickerSheet: View {
         } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name ?? destination.label)
+                    Text(name ?? destination.label(fundNames: fundNames))
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
-                    Text(destination.effectNote)
+                    Text(destination.effectNote(fundNames: fundNames))
                         .font(.system(size: 13))
                         .foregroundStyle(DesignTokens.muted)
                 }
@@ -4369,7 +4381,10 @@ public struct WeeklyBudgetCalculatorSheet: View {
         // Build 68 (item 9): fitted detents, not a full page —
         // the content is a ScrollView, so it works in a compact
         // popup on iPad.
-        .presentationDetents([.medium, .large])
+        // Tour steps open EXPANDED full size (owner, Dec 17,
+        // 2026); normal use keeps medium/large.
+        .presentationDetents(TourSheetPresentation.detents(
+            isTourSheet: appState.tour.isActive && appState.tour.currentStep.sheet == .calculator))
         .presentationDragIndicator(.visible)
         // The walkthrough inside the Calculator (Nov 26, 2026):
         // the sheet's own overlay (the shell overlay sits behind
@@ -4963,7 +4978,9 @@ public struct WeeklyBudgetCalculatorContent: View {
                     }
                     .scrollIndicators(.hidden)
                     .onChange(of: tour.stepIndex) { _, _ in
-                        scrollTourAnchorIntoViewAfterSettle(proxy, tour: tour, tab: .funds)
+                        // Calculator steps live in the Home
+                        // section now (owner, Dec 17, 2026).
+                        scrollTourAnchorIntoViewAfterSettle(proxy, tour: tour, tab: .home)
                     }
                 }
             } else {

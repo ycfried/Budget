@@ -334,27 +334,21 @@ struct SettingsView: View {
     private func settingsSection(_ page: SettingsSubpage) -> some View {
         switch page {
         case .profile:
+            // The Profile spotlight anchor sits on the Sign
+            // Out / Delete Account buttons inside the card
+            // (Dec 17, 2026) — the whole card was too tall
+            // for the tooltip to sit beside.
             ProfileSettingsView(context: context, toast: toast, hideCardTitle: true)
-                // Walkthrough anchor (Dec 17, 2026): the
-                // profile card.
-                .tourAnchor(.profileCard, tour: appState.tour)
-                .id(TourAnchor.profileCard)
         case .household:
             MembersSettingsView(viewModel: sections.membersViewModel(context: context), hideCardTitle: true)
         case .connections:
+            // The Connections spotlight anchors sit on the
+            // Connect/Sync and Connect/Check Now button rows
+            // inside the cards (Dec 17, 2026) — whole-card
+            // anchors left the tooltip covering the sheet or
+            // clipped at its bottom edge.
             ConnectedAccountsView(viewModel: sections.connectedViewModel(context: context, plaidLauncher: plaidLauncher))
-                // Walkthrough anchor (Nov 26, 2026): the Bank
-                // Connection card — the tour's Connect step
-                // points here (Plaid). The scaffold carries
-                // the matching `.id`, so the step scrolls it
-                // into view when it sits below the fold.
-                .tourAnchor(.bankConnection, tour: appState.tour)
-                .id(TourAnchor.bankConnection)
             EmailAlertsView(viewModel: sections.emailViewModel(context: context))
-                // Walkthrough anchor (Nov 26, 2026): the Email
-                // Alerts card — the optional second layer.
-                .tourAnchor(.emailAlerts, tour: appState.tour)
-                .id(TourAnchor.emailAlerts)
         case .notifications:
             NotificationsSettingsView(viewModel: sections.notificationsViewModel(context: context), hideCardTitle: true)
         case .app:

@@ -190,6 +190,8 @@ public struct TransactionActionsSheet: View {
     /// action label uses the renamed fund's name. [:] means the
     /// defaults.
     let fundNames: [String: String]
+    /// Tour state (Dec 17, 2026): the Actions walkthrough steps.
+    public var appState: AppViewModel?
 
     @State private var flow: Flow = .list
     @State private var reclassifyReason: String = ""
@@ -273,13 +275,21 @@ public struct TransactionActionsSheet: View {
         isAdmin: Bool,
         viewModel: TransactionsViewModel,
         fundNames: [String: String] = [:],
+        appState: AppViewModel? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.transaction = transaction
         self.isAdmin = isAdmin
         self.viewModel = viewModel
         self.fundNames = fundNames
+        self.appState = appState
         self.onDismiss = onDismiss
+    }
+
+    /// The tour is walking this sheet (Dec 17, 2026): it
+    /// opens EXPANDED full size and carries the overlay.
+    private var isTourSheet: Bool {
+        appState?.tour.isActive == true && appState?.tour.currentStep.sheet == .actions
     }
 
     /// The charity display name (build 37 — fund rename): the
@@ -788,6 +798,9 @@ public struct TransactionActionsSheet: View {
                     }
                 }
             }
+            // Walkthrough anchor (Dec 17, 2026): Tag It to a Fund.
+            .tourAnchor(.actionsTagFund, tour: appState?.tour)
+            .id(TourAnchor.actionsTagFund)
         }
     }
 
@@ -1034,6 +1047,7 @@ public struct TransactionActionsSheet: View {
             // concealed until the user dragged up. The flows now
             // scroll under a pinned header; the trailing Spacer
             // is gone (a ScrollView top-anchors on its own).
+            ScrollViewReader { proxy in
             ScrollView {
                 switch flow {
                 case .list: listContent
@@ -1047,6 +1061,17 @@ public struct TransactionActionsSheet: View {
                 }
             }
             .coordinateSpace(name: "actionsScroll")
+            .onChange(of: appState?.tour.stepIndex) { _, _ in
+                if let appState {
+                    scrollTourAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .actions)
+                }
+            }
+            .onAppear {
+                if let appState {
+                    scrollTourAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .actions)
+                }
+            }
+            }
             .background(
                 GeometryReader { proxy in
                     Color.clear.preference(key: ActionsViewportHeightKey.self, value: proxy.size.height)
@@ -1089,7 +1114,7 @@ public struct TransactionActionsSheet: View {
         // resizes when the flow changes (list → confirm). Short
         // confirms use .presentationSizing(.fitted) (build 74,
         // B12); long flows keep their detents.
-        .modifier(ConfirmFittedSizing(fitted: isConfirmFlow, detents: sheetDetents))
+        .modifier(ConfirmFittedSizing(fitted: isConfirmFlow && !isTourSheet, detents: isTourSheet ? [.large] : sheetDetents))
         // Build 74 (owner, Nov 25, 2026 — "why is it so dark?"):
         // the one sheet in the app without an explicit white
         // background — every other sheet sets
@@ -1099,6 +1124,13 @@ public struct TransactionActionsSheet: View {
         // sheet scrim (no public API to lighten it).
         .presentationBackground(DesignTokens.surface)
         .presentationDragIndicator(.visible)
+        // Walkthrough overlay inside the sheet (Dec 17, 2026).
+        .coordinateSpace(name: "tourSpace")
+        .overlayPreferenceValue(TourAnchorKey.self) { anchors in
+            if let appState, isTourSheet {
+                TourOverlayView(tour: appState.tour, appState: appState, anchors: anchors)
+            }
+        }
         // Measured layout (owner, Dec 1, 2026 — "More" cut off):
         // the first detent and the bottom fade are driven by
         // these; the fallback detent covers the first frames
@@ -1269,6 +1301,10 @@ public struct TransactionActionsSheet: View {
                     }
                 }
             }
+            // Walkthrough anchors (Dec 17, 2026): the counting
+            // group and the Remove group are separate steps.
+            .tourAnchor(group.label == "Remove" ? .actionsRemove : .actionsCounting, tour: appState?.tour)
+            .id(group.label == "Remove" ? TourAnchor.actionsRemove : TourAnchor.actionsCounting)
         }
     }
 

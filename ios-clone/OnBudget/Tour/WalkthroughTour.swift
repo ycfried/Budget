@@ -174,15 +174,10 @@ public enum TourAnchor: String, CaseIterable {
     /// rendered when review items exist).
     case needsReviewBanner
     /// Transactions — the ⋯ "More" menu button in the header.
-    /// Export lives INSIDE that menu (there is no standalone
-    /// Export button — the old pills row is gone), so the tour
-    /// points at the menu and says so.
-    case exportButton
-    /// Transactions — the ⋯ "More" menu button, again: the
-    /// Merchants row lives inside the same menu (admin-only),
-    /// so it shares the one visible entry point with Export.
-    /// The anchor frame is the menu label's, so the two steps
-    /// can each carry their own `.id` for scroll-to.
+    /// The Merchants row lives inside that menu (admin-only),
+    /// so the Merchant Names step spotlights the menu itself.
+    /// Reported by a clear overlay on the Menu (Dec 17, 2026)
+    /// — an anchor inside the Menu label never delivered.
     case merchantsChip
     /// Home — the banner stack (unlinked refund / money-move /
     /// late / surplus). Dec 17, 2026: demo mode seeds an
@@ -221,6 +216,52 @@ public enum TourAnchor: String, CaseIterable {
     case profileCard
     /// Settings > App — the App Walkthrough card (replay).
     case helpCard
+    /// Export sheet — the Format picker (PDF / Excel / Word)
+    /// plus the preview list under it (owner, Dec 17, 2026:
+    /// the Export step opens the real export sheet instead of
+    /// pointing at the ⋯ menu, whose anchor never delivered).
+    case exportChoices
+    /// Actions sheet — the counting rows (Purchase / Income /
+    /// Tzedaka / Expense / Split / Edit Merchant).
+    case actionsCounting
+    /// Actions sheet — the Spending Fund tag section
+    /// (Extra Spending + event funds).
+    case actionsTagFund
+    /// Actions sheet — the Remove group (Exclude + Delete).
+    case actionsRemove
+    /// Funds — the + Add New Fund button (top row).
+    case addEventFund
+    /// Settings > Household & Members — the invite code row
+    /// (code + Copy + Share).
+    case householdInvite
+    /// Settings > Household & Members — the members list
+    /// (roles + Make Admin / Remove buttons).
+    case householdMembers
+}
+
+extension TourAnchor {
+    /// Extra bottom padding added to a FALLBACK (value-based)
+    /// frame in `TourState.setFrame`. The charity/debt rule
+    /// sections keep 12pt (their frames can land ~11pt short
+    /// while the card settles — Nov 28, 2026); the first
+    /// transaction row gets NONE, because 12pt + the cutout's
+    /// air drew the Open-a-Row spotlight over the next row
+    /// (owner, Dec 17, 2026). Every other anchor reports
+    /// through anchorPreference and never reads this.
+    var fallbackBottomPad: CGFloat {
+        switch self {
+        case .charityRules, .debtRule: return 12
+        default: return 0
+        }
+    }
+
+    /// Air between the target and the spotlight border. The
+    /// first row sits directly above the next row, so its
+    /// cutout is tight (4pt) and never overlaps the row below;
+    /// everything else keeps the roomy 10pt.
+    var spotlightPadding: CGFloat {
+        self == .firstRow ? 4 : 10
+    }
 }
 
 /// One step of the walkthrough (v3 plan, 39 steps — grouped
@@ -267,7 +308,11 @@ public enum TourStep: Int, CaseIterable {
     // row), then Funds in card order (Spending/Calculator,
     // Extra Spending, Tzedaka, Debt, event funds below the
     // built-in cards), then Settings, then Close.
-    // Section 1 — Home.
+    // Owner final order (Dec 17, 2026): everything in its
+    // right place, no page hopping — Home + Calculator, then
+    // Transactions + Actions + Export + Review, then Funds,
+    // then Settings (Connections, Profile, Household, Help).
+    // Section 1 — Home + Calculator.
     case welcome
     case homePage
     case homeBanners
@@ -278,47 +323,52 @@ public enum TourStep: Int, CaseIterable {
     case weeklyAdjust
     case weeklySetNew
     case weeklyCalculatorRow
-    case charityCard
-    case widget
-    // Section 2 — Transactions (+ the Review page it opens).
-    case transactionsPage
-    case addButton
-    case addPurchase
-    case addDonation
-    case addIncome
-    case searchFilters
-    case export
-    case merchantRules
-    case needsReview
-    case reviewDuplicates
-    case reviewRefunds
-    case openRow
-    // Section 3 — Funds, in the demo's card order.
-    case fundsPage
-    case calculator
     case calcSuggestion
     case calcIncome
     case calcExpenses
     case calcCharity
     case calcHousehold
     case calcApply
+    case charityCard
+    case widget
+    // Section 2 — Transactions + Actions + Export + Review.
+    case transactionsPage
+    case addButton
+    case addPurchase
+    case addDonation
+    case addIncome
+    case searchFilters
+    case openRow
+    case actionsCounting
+    case actionsTagFund
+    case actionsRemove
+    case export
+    case merchantRules
+    case needsReview
+    case reviewDuplicates
+    case reviewRefunds
+    // Section 3 — Funds, in the demo's card order.
+    case fundsPage
     case savingsCard
     case extraSetAside
     case savingsActions
+    case charityIncome
     case charityRules
     case charityActions
-    case charityIncome
     case debtCard
     case debtIdea
     case debtRule
     case surplusChoice
     case debtActions
     case eventFunds
-    // Section 4 — Settings.
+    case addEventFund
+    // Section 4 — Settings: Connections, Profile, Household.
     case connectBank
     case bankSync
     case connectEmail
     case profileSettings
+    case householdInvite
+    case householdMembers
     case helpReplay
     case close
 
@@ -352,8 +402,7 @@ public enum TourStep: Int, CaseIterable {
         case .charityRules: return "Your Tzedaka Rate"
         case .charityActions: return "Add to Tzedaka"
         case .charityIncome: return "Income Sets Aside Tzedaka"
-        case .calculator: return "Calculate Your Allowance"
-        case .calcSuggestion: return "The Suggestion"
+                case .calcSuggestion: return "The Suggestion"
         case .calcIncome: return "Expected Income"
         case .calcHousehold: return "Household and Lifestyle"
         case .calcExpenses: return "Recurring Expenses"
@@ -363,14 +412,20 @@ public enum TourStep: Int, CaseIterable {
         case .savingsActions: return "Add and Take Out"
         case .extraSetAside: return "Weekly Set-Aside"
         case .eventFunds: return "Event Funds"
-        case .debtCard: return "Debt"
-        case .debtIdea: return "Carried Debt"
-        case .debtRule: return "Debt Payment Rule"
-        case .debtActions: return "Paying Debt Down"
+        case .debtCard: return "Overspent (Past)"
+        case .debtIdea: return "Overspent (Past)"
+        case .debtRule: return "Overspent (Past) Payment Rule"
+        case .debtActions: return "Paying Overspent (Past) Down"
         case .surplusChoice: return "Leftover Money"
         case .connectBank: return "Connect Your Bank"
         case .connectEmail: return "Email Alerts (Optional)"
         case .bankSync: return "Syncing"
+        case .actionsCounting: return "Transaction Actions"
+        case .actionsTagFund: return "Tag It to a Fund"
+        case .actionsRemove: return "Exclude or Delete"
+        case .addEventFund: return "Add an Event Fund"
+        case .householdInvite: return "Share Your Household"
+        case .householdMembers: return "Members and Roles"
         case .profileSettings: return "Profile"
         case .helpReplay: return "Help, Any Time"
         case .close: return "You're Set"
@@ -386,7 +441,7 @@ public enum TourStep: Int, CaseIterable {
         case .transactionsPage:
             return "This is Transactions — everything that came in and went out, all in one place."
         case .fundsPage:
-            return "This is Funds — Spending, Extra Spending, Tzedaka, Debt, and event funds. Tap a card to open it."
+            return "This is Funds — Spending, Extra Spending, Tzedaka, Overspent (Past), and event funds. Tap a card to open it."
         case .connectBank:
             return "Connect your bank here, and your purchases show up on their own."
         case .connectEmail:
@@ -411,8 +466,6 @@ public enum TourStep: Int, CaseIterable {
             return "You set the Tzedaka rate. Set it to 0% to pause it."
         case .charityActions:
             return "Tap Add to Tzedaka to put in extra, or Record a Donation for a gift you gave in cash."
-        case .calculator:
-            return "Tap Calculate to work out a weekly allowance from your income and regular expenses."
         case .calcSuggestion:
             return "This is the suggested weekly allowance, worked out from your own numbers below."
         case .calcIncome:
@@ -451,7 +504,7 @@ public enum TourStep: Int, CaseIterable {
             // Export lives inside the ⋯ menu (there is no
             // standalone Export button), so the step points at
             // the menu and says so.
-            return "Export is in this menu. Send your transactions out as a file for your records or your accountant."
+            return "Export sends your transactions out as a file — PDF, Excel, or Word — for your records or your accountant. The preview below shows exactly what the file will contain. You open Export from the ⋯ menu on Transactions."
         case .merchantRules:
             // Merchant Names lives inside the same ⋯ menu
             // (admin-only), so this step points at the menu too.
@@ -465,9 +518,9 @@ public enum TourStep: Int, CaseIterable {
         case .savingsActions:
             return "Add money any time, or take money out — back to Spending, or to pay debt. A purchase tagged to Extra Spending does not count against your week."
         case .debtCard:
-            return "Your debt lives here. Open the card to pay it down or change the rule."
+            return "Overspent (Past) lives here — what past weeks cost over your allowance. Open the card to pay it down or change the rule."
         case .debtIdea:
-            return "Carried debt is what you still owe after a week costs more than your allowance."
+            return "This is the total still owed from past weeks that cost more than your allowance."
         case .debtRule:
             return "Part of each week's allowance pays the debt down before you spend — a percent, a fixed amount, or off."
         case .debtActions:
@@ -479,7 +532,7 @@ public enum TourStep: Int, CaseIterable {
         case .reviewDuplicates:
             return "Possible duplicates wait here. The same amount a few days apart might be one charge reported twice — weekly or monthly recurring charges are not flagged. Choose Same Purchase or Separate."
         case .reviewRefunds:
-            return "Refunds wait here too. Link a refund to the purchase it came from, or leave it unlinked and choose where the money goes — Spending, Tzedaka, Extra Spending, or debt. Every choice stays listed under Refunds."
+            return "Refunds wait here too. Link a refund to the purchase it came from, or leave it unlinked and choose where the money goes — Spending, Tzedaka, Extra Spending, or Overspent (Past). Every choice stays listed under Refunds."
         case .charityIncome:
             return "When income comes in, your Tzedaka rate is set aside on its own. Available is what is ready to give; Given is what you already gave."
         case .extraSetAside:
@@ -487,9 +540,21 @@ public enum TourStep: Int, CaseIterable {
         case .eventFunds:
             return "For a trip, a simcha, or a season, make an event fund with a cap and dates. Tag purchases to it and it tracks what is left. Over the cap shows as a red negative number."
         case .surplusChoice:
-            return "When a week ends with money left over, you choose where it goes — pay down debt, Extra Spending, Tzedaka, or an event fund. It never moves quietly; Home tells you."
+            return "When a week ends with money left over, you choose where it goes — Overspent (Past), Extra Spending, Tzedaka, or an event fund. It never moves quietly; Home tells you."
         case .bankSync:
             return "Your bank syncs on its own. If a charge is missing, tap Sync — it pulls fresh from the bank. New charges can take a little while to appear."
+        case .actionsCounting:
+            return "Actions is where you fix how a row counts: Purchase, Income, Tzedaka, or a recurring Expense. Split divides one purchase between Spending, Tzedaka, and Exclude, and Edit Merchant renames it and sets its rule."
+        case .actionsTagFund:
+            return "Tag a purchase to Extra Spending or an event fund, and it counts against that fund instead of your week. Regular Spending untags it."
+        case .actionsRemove:
+            return "Exclude takes a row out of the spending math without deleting it. Delete moves it to the Trash, where the admin can bring it back."
+        case .addEventFund:
+            return "Tap + to make a new event fund — give it a name, a cap, and dates, then tag purchases to it from Actions."
+        case .householdInvite:
+            return "Share your household with this invite code — Copy it or Share it, and they join with the code when they sign up. Only the owner sees the code."
+        case .householdMembers:
+            return "Everyone in the household is listed with their role. The owner can make a member an Admin or remove them; Admins have full access except removing members."
         case .profileSettings:
             return "Profile holds your name, email, and password. Sign Out and Delete Account are here too."
         case .helpReplay:
@@ -501,14 +566,14 @@ public enum TourStep: Int, CaseIterable {
 
     public var tab: AppTab? {
         switch self {
-        case .welcome, .homePage, .spendingNumber, .weeklyBudget, .weeklyNumbers, .weekClose, .weeklyAdjust, .weeklySetNew, .weeklyCalculatorRow, .charityCard, .homeBanners, .widget:
+        case .welcome, .homePage, .spendingNumber, .weeklyBudget, .weeklyNumbers, .weekClose, .weeklyAdjust, .weeklySetNew, .weeklyCalculatorRow, .calcSuggestion, .calcIncome, .calcHousehold, .calcExpenses, .calcCharity, .calcApply, .charityCard, .homeBanners, .widget:
             return .home
-        case .connectBank, .connectEmail, .bankSync, .profileSettings, .helpReplay:
+        case .connectBank, .connectEmail, .bankSync, .profileSettings, .householdInvite, .householdMembers, .helpReplay:
             // Settings presents over the current tab — no switch.
             return nil
-        case .transactionsPage, .addButton, .addPurchase, .addDonation, .addIncome, .openRow, .searchFilters, .needsReview, .reviewDuplicates, .reviewRefunds, .export, .merchantRules:
+        case .transactionsPage, .addButton, .addPurchase, .addDonation, .addIncome, .openRow, .actionsCounting, .actionsTagFund, .actionsRemove, .searchFilters, .needsReview, .reviewDuplicates, .reviewRefunds, .export, .merchantRules:
             return .transactions
-        case .fundsPage, .calculator, .calcSuggestion, .calcIncome, .calcHousehold, .calcExpenses, .calcCharity, .calcApply, .charityRules, .charityActions, .charityIncome, .savingsCard, .savingsActions, .extraSetAside, .eventFunds, .debtCard, .debtIdea, .debtRule, .debtActions, .surplusChoice:
+        case .fundsPage, .charityRules, .charityActions, .charityIncome, .savingsCard, .savingsActions, .extraSetAside, .eventFunds, .addEventFund, .debtCard, .debtIdea, .debtRule, .debtActions, .surplusChoice:
             return .funds
         case .close:
             return .home
@@ -570,8 +635,6 @@ public enum TourStep: Int, CaseIterable {
             return .weeklySetNew
         case .weeklyCalculatorRow:
             return .weeklyCalcRow
-        case .calculator:
-            return .calculatorButton
         case .calcSuggestion, .calcApply:
             return .calcSuggestion
         case .calcIncome:
@@ -605,7 +668,19 @@ public enum TourStep: Int, CaseIterable {
         case .needsReview:
             return .needsReviewBanner
         case .export:
-            return .exportButton
+            return .exportChoices
+        case .actionsCounting:
+            return .actionsCounting
+        case .actionsTagFund:
+            return .actionsTagFund
+        case .actionsRemove:
+            return .actionsRemove
+        case .addEventFund:
+            return .addEventFund
+        case .householdInvite:
+            return .householdInvite
+        case .householdMembers:
+            return .householdMembers
         case .merchantRules:
             return .merchantsChip
         case .savingsCard:
@@ -639,7 +714,11 @@ public enum TourStep: Int, CaseIterable {
             return .calculator
         case .addPurchase, .addDonation, .addIncome:
             return .add
-        case .connectBank, .connectEmail, .bankSync, .profileSettings, .helpReplay:
+        case .export:
+            return .export
+        case .actionsCounting, .actionsTagFund, .actionsRemove:
+            return .actions
+        case .connectBank, .connectEmail, .bankSync, .profileSettings, .householdInvite, .householdMembers, .helpReplay:
             return .settings
         default:
             return nil
@@ -653,6 +732,7 @@ public enum TourStep: Int, CaseIterable {
         switch self {
         case .connectBank, .connectEmail, .bankSync: return .connections
         case .profileSettings: return .profile
+        case .householdInvite, .householdMembers: return .household
         case .helpReplay: return .app
         default: return nil
         }
@@ -665,6 +745,21 @@ public enum TourStep: Int, CaseIterable {
     var showsReviewPage: Bool {
         self == .reviewDuplicates || self == .reviewRefunds
     }
+
+    /// Whether this step dims the page (owner, Dec 17, 2026):
+    /// whole-page overview steps (Welcome, Home, Transactions,
+    /// Funds, Close) show the page BRIGHT — tooltip only, no
+    /// scrim at all. Only spotlight steps dim, and only
+    /// outside the cutout.
+    var dimsBackground: Bool { anchor != nil }
+
+    /// The anchor the scroll-to should bring into view. The
+    /// first row carries no `.id` (transaction identity — see
+    /// TransactionsView), so Open a Row scrolls to the list;
+    /// every other step scrolls to its own anchor.
+    var scrollAnchor: TourAnchor? {
+        self == .openRow ? .transactionsList : anchor
+    }
 }
 
 /// Which sheet a tour step lives in (Nov 26, 2026 — the tour
@@ -674,6 +769,17 @@ public enum TourStep: Int, CaseIterable {
 /// sheet only while the tour is active. `.settings` is driven
 /// the same way via `appState.showSettings` (the Settings cover
 /// is shell-owned, not a per-view sheet).
+/// Sheet sizing during the tour (owner, Dec 17, 2026):
+/// popups/sheets the tour walks through open EXPANDED full
+/// size (large detent) so content + spotlight + tooltip are
+/// all visible — never a medium detent clipping the target.
+/// Outside the tour the sheet keeps its normal detents.
+public enum TourSheetPresentation {
+    public static func detents(isTourSheet: Bool) -> Set<PresentationDetent> {
+        isTourSheet ? [.large] : [.medium, .large]
+    }
+}
+
 public enum TourSheet: Equatable {
     /// The Weekly Allowance sheet (Home).
     case weekly
@@ -683,6 +789,10 @@ public enum TourSheet: Equatable {
     case add
     /// The Settings full-screen cover (shell).
     case settings
+    /// The Export full-screen cover (Transactions).
+    case export
+    /// The transaction Actions sheet (Transactions).
+    case actions
 }
 
 /// The walkthrough's live state, owned by `AppViewModel` (`appState.tour`)
@@ -764,8 +874,10 @@ public final class TourState: ObservableObject {
         // and sliced the glyph tops; step 35 sat ~4px short the
         // same way). The cutout's own 10pt air does not cover a
         // short FRAME — it only pads a correct one — so the pad
-        // lives here, on the stored frame, where all three fallback
-        // anchors report through the same call. 12pt covers the
+        // lives here, on the stored frame. Dec 17, 2026: the pad
+        // is per-anchor (`fallbackBottomPad`) — charity/debt
+        // rules keep 12pt, the first row gets none (12pt + the
+        // cutout air overlapped the next row). 12pt covers the
         // measured shortfall with room to spare and reproduces the
         // v3 geometry (footnote + rate row inside the cutout),
         // which passed. The tooltip sits 24pt below the padded
@@ -775,7 +887,7 @@ public final class TourState: ObservableObject {
             x: frame.origin.x,
             y: frame.origin.y,
             width: frame.width,
-            height: frame.height + 12
+            height: frame.height + anchor.fallbackBottomPad
         )
         if frames[anchor] != padded {
             // Dec 1, 2026 (Transactions scroll glitch): when no
@@ -1004,12 +1116,16 @@ public extension View {
 private struct TourDimCutout: View {
     let frame: CGRect
     let containerSize: CGSize
+    /// Air around the target (Dec 17, 2026): 10pt generally,
+    /// 4pt for the first transaction row so the cutout never
+    /// overlaps the row below it.
+    var padding: CGFloat = 10
 
     var body: some View {
         Path { path in
             path.addRect(CGRect(origin: .zero, size: containerSize))
             path.addRoundedRect(
-                in: frame.insetBy(dx: -10, dy: -10),
+                in: frame.insetBy(dx: -padding, dy: -padding),
                 cornerSize: CGSize(width: 14, height: 14)
             )
         }
@@ -1043,6 +1159,44 @@ private struct TourArrow: View {
         }
         .fill(DesignTokens.surface)
         .frame(width: 16, height: 10)
+    }
+}
+
+/// Tooltip placement, pure so tests can pin it (owner,
+/// Dec 17, 2026 — Connections steps: the bank tooltip was
+/// clipped at the sheet's bottom edge and the email tooltip
+/// covered the sheet above its spotlight). Rules: below the
+/// target when it fits, else above when it fits, else the
+/// roomier side CLAMPED inside the container — the tooltip
+/// is always fully visible, never clipped, on iPhone and
+/// iPad sheet sizes alike. No target (overview steps) sits
+/// at the bottom.
+enum TourTooltipPlacement {
+    static func cardTop(
+        containerHeight: CGFloat,
+        target: CGRect?,
+        cardHeight: CGFloat,
+        bottomInset: CGFloat
+    ) -> CGFloat {
+        let topSafe: CGFloat = 8
+        let bottomLimit = containerHeight - bottomInset - 8
+        let lowestTop = max(topSafe, bottomLimit - cardHeight)
+        guard let target else { return lowestTop }
+        let gap: CGFloat = 24
+        let belowTop = target.maxY + gap
+        if belowTop + cardHeight <= bottomLimit {
+            return belowTop
+        }
+        let aboveTop = target.minY - gap - cardHeight
+        if aboveTop >= topSafe {
+            return aboveTop
+        }
+        // Neither side fits whole (a tall target in a sheet):
+        // the roomier side, clamped so the card never clips.
+        let roomBelow = bottomLimit - belowTop
+        let roomAbove = target.minY - gap - topSafe
+        let preferred = roomBelow >= roomAbove ? belowTop : aboveTop
+        return min(max(preferred, topSafe), lowestTop)
     }
 }
 
@@ -1124,16 +1278,26 @@ public struct TourOverlayView: View {
             let cardMinX = size.width / 2 - cardWidth / 2
             let cardMaxX = size.width / 2 + cardWidth / 2
             ZStack(alignment: .topLeading) {
-                if let target {
-                    TourDimCutout(frame: target, containerSize: size)
+                if let target, step.dimsBackground {
+                    // Spotlight step: dim ONLY outside the
+                    // cutout (owner, Dec 17, 2026).
+                    let pad = step.anchor?.spotlightPadding ?? 10
+                    TourDimCutout(frame: target, containerSize: size, padding: pad)
                     RoundedRectangle(cornerRadius: 14)
                         .stroke(Color.white, lineWidth: 2)
-                        .frame(width: target.width + 20, height: target.height + 20)
+                        .frame(width: target.width + pad * 2, height: target.height + pad * 2)
                         .position(x: target.midX, y: target.midY)
                 } else {
-                    // Build 68 (item 6): same lighter dim as the
-                    // cutout above (0.32, was 0.55).
-                    Color.black.opacity(0.32)
+                    // Overview / no-anchor step (owner, Dec 17,
+                    // 2026): the page stays BRIGHT — no scrim,
+                    // no dim, tooltip only. The clear layer
+                    // still blocks taps so the tour keeps
+                    // control of navigation; it draws nothing.
+                    // The same bright fallback covers an
+                    // anchored step whose target has not
+                    // reported yet.
+                    Color.clear
+                        .contentShape(Rectangle())
                 }
                 // Arrow on the card's edge, pointing at the target.
                 if let target {
@@ -1261,29 +1425,12 @@ public struct TourOverlayView: View {
     /// tooltip simply sits 8pt lower — and a step that no longer
     /// fits below flips above instead of crowding its target.
     private func cardTopY(containerSize: CGSize, target: CGRect?, bottomInset: CGFloat) -> CGFloat {
-        let topSafe: CGFloat = 8
-        let bottomLimit = containerSize.height - bottomInset - 8
-        guard let target else {
-            return max(topSafe, bottomLimit - cardHeight)
-        }
-        let gap: CGFloat = 24
-        let belowTop = target.maxY + gap
-        if belowTop + cardHeight <= bottomLimit {
-            return belowTop
-        }
-        let aboveTop = target.minY - gap - cardHeight
-        if aboveTop >= topSafe {
-            return aboveTop
-        }
-        // Neither side fits: the side with more room, flush
-        // against the target — the tooltip never covers its own
-        // highlight.
-        let roomBelow = bottomLimit - belowTop
-        let roomAbove = target.minY - gap - topSafe
-        if roomBelow >= roomAbove {
-            return belowTop
-        }
-        return aboveTop
+        TourTooltipPlacement.cardTop(
+            containerHeight: containerSize.height,
+            target: target,
+            cardHeight: cardHeight,
+            bottomInset: bottomInset
+        )
     }
 
     /// The tooltip card: the one line, the step count, Back /
@@ -1440,7 +1587,7 @@ public struct TourOverlayView: View {
         appState.showSettings = (step.sheet == .settings)
         if let tab = step.tab, appState.selectedTab != tab {
             if step == .charityRules || step == .charityActions || step == .charityIncome
-                || step == .calculator || step == .extraSetAside || step == .savingsActions
+                || step == .extraSetAside || step == .savingsActions
                 || step == .debtRule || step == .surplusChoice || step == .debtActions {
                 // Keep the fund card open across this switch —
                 // the tab-change reset would collapse it otherwise.
@@ -1451,11 +1598,13 @@ public struct TourOverlayView: View {
         switch step {
         case .charityRules, .charityActions, .charityIncome:
             appState.expandedCard = .charity
-        case .calculator:
-            // The Calculate button lives in the Spending card's
-            // detail — the card must be open for the anchor to
-            // report a frame.
-            appState.expandedCard = .spending
+        case .fundsPage, .savingsCard, .debtCard, .debtIdea, .eventFunds, .addEventFund:
+            // Card-overview steps spotlight the COLLAPSED card
+            // (owner, Dec 17, 2026 — buttons audit): coming
+            // BACK from an expanded-card step left the card
+            // open, so the whole expanded card was the target
+            // and the tooltip had nowhere to sit but over it.
+            appState.expandedCard = nil
         case .savingsActions, .extraSetAside:
             // The set-aside editor and Add / Take actions live
             // in the expanded Extra Spending card.
@@ -1571,7 +1720,7 @@ private struct TourCardHeightKey: PreferenceKey {
 /// nonisolated free function (compile error, build 74 fix-up).
 @MainActor
 public func scrollTourAnchorIntoView(_ proxy: ScrollViewProxy, tour: TourState, tab: AppTab) {
-    guard tour.isActive, tour.currentStep.tab == tab, let anchor = tour.currentStep.anchor else { return }
+    guard tour.isActive, tour.currentStep.tab == tab, let anchor = tour.currentStep.scrollAnchor else { return }
     withAnimation(.none) { proxy.scrollTo(anchor, anchor: .center) }
 }
 
@@ -1582,7 +1731,7 @@ public func scrollTourAnchorIntoView(_ proxy: ScrollViewProxy, tour: TourState, 
 /// for the Connections steps.
 @MainActor
 public func scrollTourSheetAnchorIntoView(_ proxy: ScrollViewProxy, tour: TourState, sheet: TourSheet) {
-    guard tour.isActive, tour.currentStep.sheet == sheet, let anchor = tour.currentStep.anchor else { return }
+    guard tour.isActive, tour.currentStep.sheet == sheet, let anchor = tour.currentStep.scrollAnchor else { return }
     withAnimation(.none) { proxy.scrollTo(anchor, anchor: .center) }
 }
 

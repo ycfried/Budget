@@ -436,7 +436,10 @@ public final class AppViewModel: ObservableObject {
         role = .admin
         ownerId = DemoSeed.userId
         householdName = DemoSeed.householdName
-        fundNames = [:]
+        // The demo names match the walkthrough wording
+        // (Tzedaka / Extra Spending / Overspent (Past)) —
+        // never the Charity / Extra Fund / Debt defaults.
+        fundNames = DemoSeed.fundNames
         fundIcons = [:]
         fundProminence = [:]
         fundHidden = [:]

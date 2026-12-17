@@ -694,6 +694,9 @@ public struct DebtManagementSheet: View {
     }
 
     @ObservedObject public var viewModel: FundsViewModel
+    /// The fund's display name (Dec 17, 2026): the demo reads
+    /// "Overspent (Past)" everywhere, this sheet included.
+    public let debtName: String
     public let initialMode: Mode
     /// Closes the form back to the Funds list (owned by FundsView).
     public var onClose: () -> Void = {}
@@ -710,8 +713,9 @@ public struct DebtManagementSheet: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     private var isIPad: Bool { horizontalSizeClass == .regular }
 
-    public init(viewModel: FundsViewModel, initialMode: Mode = .clear, onClose: @escaping () -> Void = {}) {
+    public init(viewModel: FundsViewModel, debtName: String = "Overspent (Past)", initialMode: Mode = .clear, onClose: @escaping () -> Void = {}) {
         self.viewModel = viewModel
+        self.debtName = debtName
         self.initialMode = initialMode
         self._mode = State(initialValue: initialMode)
         self.onClose = onClose
@@ -780,18 +784,18 @@ public struct DebtManagementSheet: View {
     private var confirmLabel: String {
         switch mode {
         case .clear: return "Clear \(MoneyFormat.formatCents(amountCents))"
-        case .adjust: return "Set Debt to \(MoneyFormat.formatCents(amountCents))"
+        case .adjust: return "Set \(debtName) to \(MoneyFormat.formatCents(amountCents))"
         }
     }
 
     private var confirmTitle: String {
-        mode == .clear ? "Clear Debt" : "Adjust Debt"
+        mode == .clear ? "Clear \(debtName)" : "Adjust \(debtName)"
     }
 
     public var body: some View {
         FundsCard {
             VStack(alignment: .leading, spacing: 12) {
-                FundsHeading("Debt")
+                FundsHeading(debtName)
                 // Mode choice — the unified slider (one track,
                 // sliding thumb), like the Tzedaka and Adjust
                 // Budget sheets. Switching modes clears the
@@ -799,7 +803,7 @@ public struct DebtManagementSheet: View {
                 // to clear vs a new total), so a Clear amount must
                 // never carry into Adjust.
                 SquarishPicker(
-                    [(Mode.clear, "Clear Debt"), (Mode.adjust, "Adjust Debt")],
+                    [(Mode.clear, "Clear \(debtName)"), (Mode.adjust, "Adjust \(debtName)")],
                     selection: $mode
                 )
                 if let debt = debtCents {
@@ -839,7 +843,7 @@ public struct DebtManagementSheet: View {
                             }
                         }
                         if amountCents > 0, let remaining = remainingCents {
-                            FundsBreakdownRow("Remaining Debt", value: MoneyFormat.formatCents(remaining))
+                            FundsBreakdownRow("Remaining \(debtName)", value: MoneyFormat.formatCents(remaining))
                         } else {
                             FundsMuted("Drag the slider or type an amount.")
                         }

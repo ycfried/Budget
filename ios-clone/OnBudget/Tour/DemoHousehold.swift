@@ -41,6 +41,18 @@ public enum DemoSeed {
     public static let userId = UUID(uuidString: "DE000000-0000-4000-8000-000000000002")!
     public static let spouseId = UUID(uuidString: "DE000000-0000-4000-8000-000000000003")!
     public static let householdName = "Demo Household"
+    /// The demo fund display names (owner, Dec 17, 2026): the
+    /// walkthrough says Tzedaka / Extra Spending / Overspent
+    /// (Past), so the demo household carries those exact names
+    /// as its stored fund names — every card, button, set-aside
+    /// line and money-move destination that reads
+    /// `appState.fundNames` then matches the tour wording,
+    /// instead of falling back to Charity / Extra Fund / Debt.
+    public static let fundNames: [String: String] = [
+        "charity": "Tzedaka",
+        "fund": "Extra Spending",
+        "debt": "Overspent (Past)",
+    ]
     public static let userName = "Demo User"
     public static let userEmail = "demo@example.com"
 
@@ -92,6 +104,16 @@ public struct DemoDataset {
             DemoSeed.dayString(calendar.date(byAdding: .day, value: -7 * n, to: weekStart)!)
         }
         func stamp(_ dateString: String) -> String { "\(dateString)T12:00:00Z" }
+        /// A timestamp minutes before `now` (owner, Dec 17,
+        /// 2026): bank/email sync stamps must be RELATIVE to
+        /// when the demo is opened. The old seed stamped today
+        /// at 12:00Z (7am EST), so by late morning the demo
+        /// showed "Bank sync is stale — over 3 hours ago".
+        /// Ten minutes ago reads as a fresh sync at any hour.
+        func minutesAgo(_ minutes: Int) -> String {
+            ISO8601DateFormatter().string(
+                from: now.addingTimeInterval(-Double(minutes) * 60))
+        }
 
         let hh = DemoSeed.householdId.uuidString
         let me = DemoSeed.userId.uuidString
@@ -181,7 +203,7 @@ public struct DemoDataset {
             "fund_shortfall_cents": 0, "auto_sync_enabled": true,
             "created_at": stamp(daysAgo(60)), "owner_id": me,
             "invite_code": "DEMO42",
-            "fund_names": [String: String](), "fund_icons": [String: String](),
+            "fund_names": DemoSeed.fundNames, "fund_icons": [String: String](),
             "fund_prominence": [String: String](), "fund_hidden": [String: Bool](),
             "weekly_set_aside_cents": 5000, "weekly_set_aside_mode": "on",
             "surplus_destination": "debt", "surplus_destination_fund_id": NSNull(),
@@ -222,7 +244,7 @@ public struct DemoDataset {
         tables["debt_payments"] = [[
             "id": DemoSeed.id(210), "household_id": hh, "amount_cents": 2500,
             "source": "allowance", "week_start": thisWeek,
-            "note": "Weekly debt payment", "created_at": stamp(thisWeek),
+            "note": "Weekly Overspent (Past) payment", "created_at": stamp(thisWeek),
         ]]
         tables["debt_adjustments"] = [[
             "id": DemoSeed.id(211), "household_id": hh, "amount_cents": 18000,
@@ -298,13 +320,13 @@ public struct DemoDataset {
             ["id": DemoSeed.id(250), "household_id": hh,
              "event_key": "surplus:\(lastWeek):3000:debt", "kind": "surplus",
              "week_start": lastWeek, "amount_cents": 3000,
-             "from_name": "Weekly leftover", "to_name": "Debt",
+             "from_name": "Weekly leftover", "to_name": "Overspent (Past)",
              "detail": NSNull(), "source_id": DemoSeed.id(253),
              "created_at": stamp(thisWeek), "dismissed_at": NSNull()],
             ["id": DemoSeed.id(251), "household_id": hh,
              "event_key": "debt_payment:\(thisWeek):2500", "kind": "debt_payment",
              "week_start": thisWeek, "amount_cents": 2500,
-             "from_name": "Weekly allowance", "to_name": "Debt",
+             "from_name": "Weekly allowance", "to_name": "Overspent (Past)",
              "detail": NSNull(), "source_id": NSNull(),
              "created_at": stamp(thisWeek), "dismissed_at": NSNull()],
             ["id": DemoSeed.id(252), "household_id": hh,
@@ -318,7 +340,7 @@ public struct DemoDataset {
             "id": DemoSeed.id(253), "household_id": hh, "week_start": lastWeek,
             "surplus_cents": 3000, "amount_cents": 3000, "shortfall_cents": 0,
             "destination": "debt", "destination_fund_id": NSNull(),
-            "destination_name": "Debt", "fell_back": false,
+            "destination_name": "Overspent (Past)", "fell_back": false,
             "fallback_reason": NSNull(), "dismissed_at": NSNull(),
             "created_at": stamp(thisWeek),
         ]]
@@ -362,7 +384,7 @@ public struct DemoDataset {
             "id": DemoSeed.id(290), "household_id": hh,
             "plaid_item_id": "demo-item-1", "institution_name": "Demo Bank",
             "institution_id": "demo-bank", "status": "active",
-            "last_sync_at": stamp(DemoSeed.dayString(today)),
+            "last_sync_at": minutesAgo(10),
             "created_at": stamp(daysAgo(60)),
         ]]
         tables["plaid_accounts"] = [
@@ -370,17 +392,17 @@ public struct DemoDataset {
              "plaid_item_id": "demo-item-1", "plaid_account_id": "demo-acct-1",
              "name": "Checking", "mask": "2001", "type": "depository",
              "subtype": "checking", "disconnected_at": NSNull(),
-             "created_at": stamp(daysAgo(60)), "updated_at": stamp(daysAgo(1))],
+             "created_at": stamp(daysAgo(60)), "updated_at": minutesAgo(10)],
             ["id": DemoSeed.id(292), "household_id": hh,
              "plaid_item_id": "demo-item-1", "plaid_account_id": "demo-acct-2",
              "name": "Credit Card", "mask": "1005", "type": "credit",
              "subtype": "credit card", "disconnected_at": NSNull(),
-             "created_at": stamp(daysAgo(60)), "updated_at": stamp(daysAgo(1))],
+             "created_at": stamp(daysAgo(60)), "updated_at": minutesAgo(10)],
         ]
         tables["email_connections_public"] = [[
             "id": DemoSeed.id(293), "household_id": hh, "provider": "gmail",
             "email_address": DemoSeed.userEmail, "status": "active",
-            "last_poll_at": stamp(DemoSeed.dayString(today)),
+            "last_poll_at": minutesAgo(12),
             "last_error": NSNull(), "created_at": stamp(daysAgo(60)),
             "connected_at": stamp(daysAgo(60)),
         ]]

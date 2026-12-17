@@ -551,6 +551,9 @@ struct ProfileSettingsView: View {
             // red": the standard destructive red (soft-red bg,
             // #dc2626 text — the same treatment as Delete/Remove
             // everywhere), not the blue outline it used to be.
+            // Walkthrough anchor (Dec 17, 2026): Sign Out +
+            // Delete Account together — the Profile step.
+            VStack(alignment: .leading, spacing: 12) {
             FundsDangerButton("Sign Out", isBusy: viewModel.isSigningOut) {
                 Task { await viewModel.signOut() }
             }
@@ -583,6 +586,9 @@ struct ProfileSettingsView: View {
             .disabled(viewModel.isDeletingAccount)
             .opacity(viewModel.isDeletingAccount ? 0.6 : 1)
             .accessibilityIdentifier("settings.deleteAccount")
+            }
+            .tourAnchor(.profileCard, tour: nil)
+            .id(TourAnchor.profileCard)
         }
         // The shared two-step Delete Account dialog.
         .appConfirmDialog(item: $viewModel.deleteStep) { step in

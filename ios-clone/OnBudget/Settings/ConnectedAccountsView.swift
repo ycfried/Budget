@@ -653,6 +653,10 @@ struct ConnectedAccountsView: View {
                     .tourAnchor(.bankSyncButton, tour: nil)
                     .id(TourAnchor.bankSyncButton)
                 }
+                // Walkthrough anchor (Dec 17, 2026): Connect +
+                // Sync together — the Connect step's spotlight.
+                .tourAnchor(.bankConnection, tour: nil)
+                .id(TourAnchor.bankConnection)
 
                 Toggle(isOn: Binding(
                     get: { viewModel.autoSyncOn },

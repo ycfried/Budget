@@ -273,8 +273,8 @@ public struct TransactionsView: View {
             // active — a manual + Add tap while the tour is off
             // never fights this. Same best-effort note as Home's
             // Weekly-sheet sync (see syncWeeklySheetForTour).
-            .onChange(of: appState.tourSheet) { _, _ in syncAddCoverForTour() }
-            .onChange(of: appState.tour.stepIndex) { _, _ in syncAddCoverForTour() }
+            .onChange(of: appState.tourSheet) { _, _ in syncAddCoverForTour(); syncExportAndActionsForTour() }
+            .onChange(of: appState.tour.stepIndex) { _, _ in syncAddCoverForTour(); syncExportAndActionsForTour() }
             .modifier(TransactionCovers(
                 viewModel: viewModel,
                 appState: appState,
@@ -303,12 +303,21 @@ public struct TransactionsView: View {
         ScrollViewReader { proxy in
             ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                header
-                // Dec 7, 2026 (owner): the count line sits right
-                // under the title, above the search box — it tells
-                // you what you are looking at before you search.
-                countLine
-                searchBox
+                // Search + Filters step (owner, Dec 17, 2026 —
+                // buttons audit): the spotlight covers the
+                // header buttons (Add / Filters / ⋯) AND the
+                // search field, not the field alone.
+                VStack(alignment: .leading, spacing: 14) {
+                    header
+                    // Dec 7, 2026 (owner): the count line sits
+                    // right under the title, above the search
+                    // box — it tells you what you are looking
+                    // at before you search.
+                    countLine
+                    searchBox
+                }
+                .tourAnchor(.searchBar, tour: appState.tour)
+                .id(TourAnchor.searchBar)
                 activeChips
                 needsReviewBanner
                 listContent
@@ -364,6 +373,26 @@ public struct TransactionsView: View {
     private func syncAddCoverForTour() {
         guard appState.tour.isActive else { return }
         showingAdd = (appState.tourSheet == .add)
+    }
+
+    /// Open/close the Export cover and the Actions sheet for
+    /// the tour (owner, Dec 17, 2026): the Export step opens
+    /// the real export sheet (the old step pointed at the ⋯
+    /// menu and its anchor never delivered a spotlight), and
+    /// the Actions steps open the real Actions sheet on the
+    /// first shown charge. Only while the tour is active —
+    /// manual Export / Actions use is untouched.
+    private func syncExportAndActionsForTour() {
+        guard appState.tour.isActive else { return }
+        showingExport = (appState.tourSheet == .export)
+        if appState.tourSheet == .actions {
+            if actionsTransaction == nil {
+                actionsTransaction = viewModel.shownTransactions.first(where: { $0.kind == "charge" })
+                    ?? viewModel.shownTransactions.first
+            }
+        } else {
+            actionsTransaction = nil
+        }
     }
 
     /// The on-appear work (build 64): extracted from `body`'s `.task`
@@ -597,6 +626,7 @@ public struct TransactionsView: View {
                         isAdmin: viewModel.isAdmin,
                         viewModel: viewModel,
                         fundNames: appState.fundNames,
+                        appState: appState,
                         onDismiss: { actionsTransaction = nil }
                     )
                     // Nov 27, 2026 (owner — TWO "Transaction
@@ -843,25 +873,30 @@ public struct TransactionsView: View {
                 Text("⋯")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
-                    // Walkthrough anchor (Nov 26, 2026): the
-                    // Merchants row lives inside this menu
-                    // (admin-only) — the anchor sits on the label
-                    // so it can carry its own `.id` for scroll-to
-                    // (one view holds one `.id`; the Export step
-                    // below holds the menu button's).
-                    .tourAnchor(.merchantsChip, tour: appState.tour)
-                    .id(TourAnchor.merchantsChip)
+                    // The Merchant Names spotlight anchor sits
+                    // on the Menu itself (overlay below) — an
+                    // anchor inside the Menu label never
+                    // delivered, so the step had no spotlight
+                    // (owner, Dec 17, 2026).
             }
             .buttonStyle(SmallGreyOutlineButtonStyle())
             .accessibilityLabel("More")
             .accessibilityIdentifier("header.more")
-            // Walkthrough anchor (Nov 26, 2026): the ⋯ menu
-            // button — Export lives INSIDE this menu (there is
-            // no standalone Export button), so the tour points
-            // at the menu and says so. The header sits at the
-            // top of the page, so scroll-to is a formality.
-            .tourAnchor(.exportButton, tour: appState.tour)
-            .id(TourAnchor.exportButton)
+            // Walkthrough anchor (Dec 17, 2026): the Merchant
+            // Names step spotlights this ⋯ menu (Merchants
+            // lives inside it). A clear overlay reports the
+            // anchor both ways — anchorPreference AND the
+            // value-based fallback frame — because Menu does
+            // not reliably deliver anchorPreference (the step
+            // showed no spotlight at all). The Export step no
+            // longer points here; it opens the export sheet.
+            .overlay {
+                Color.clear
+                    .allowsHitTesting(false)
+                    .tourAnchor(.merchantsChip, tour: appState.tour)
+                    .tourFrame(.merchantsChip, tour: appState.tour)
+            }
+            .id(TourAnchor.merchantsChip)
         }
     }
 
@@ -923,12 +958,9 @@ public struct TransactionsView: View {
         // edge padding used to do nothing.
         .contentShape(Rectangle())
         .onTapGesture { searchFocused = true }
-        // Walkthrough anchor (build 48): the search field — there
-        // is no Search button (Nov 26, 2026 refresh: the old
-        // "search field + Search button" comment was stale);
-        // Filters is a separate button in the header above.
-        .tourAnchor(.searchBar, tour: appState.tour)
-        .id(TourAnchor.searchBar)
+        // The Search + Filters spotlight anchor wraps the
+        // header + count + this field as one group (Dec 17,
+        // 2026) — see scrollContent.
     }
 
     @ViewBuilder

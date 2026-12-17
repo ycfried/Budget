@@ -27,37 +27,151 @@ final class WalkthroughDemoTests: XCTestCase {
         }
     }
 
+    /// Owner final order (Dec 17, 2026): Home + Calculator,
+    /// Transactions + Actions + Export + Review, Funds,
+    /// Settings (Connections, Profile, Household) — no page
+    /// hopping.
     func testStepsGroupedByPageInVisualOrder() {
         let steps = TourStep.allCases
         func index(_ s: TourStep) -> Int { steps.firstIndex(of: s)! }
-        // Home: banner above the hero, widget preview last.
+        XCTAssertEqual(steps.count, 55)
+        // Home + Calculator near the beginning, before Tzedaka.
         XCTAssertLessThan(index(.homeBanners), index(.spendingNumber))
-        XCTAssertLessThan(index(.charityCard), index(.widget))
-        XCTAssertLessThan(index(.widget), index(.transactionsPage))
-        // Transactions header/search, then banner, Review, row.
-        XCTAssertLessThan(index(.searchFilters), index(.needsReview))
-        XCTAssertLessThan(index(.needsReview), index(.reviewDuplicates))
-        XCTAssertLessThan(index(.reviewRefunds), index(.openRow))
-        XCTAssertLessThan(index(.openRow), index(.fundsPage))
-        // Funds in demo card order: Spending/Calculator, Extra
-        // Spending, Tzedaka, Debt, event funds below the cards.
-        XCTAssertLessThan(index(.calculator), index(.savingsCard))
-        XCTAssertLessThan(index(.extraSetAside), index(.savingsActions))
-        XCTAssertLessThan(index(.savingsActions), index(.charityRules))
-        XCTAssertLessThan(index(.charityIncome), index(.debtCard))
-        XCTAssertLessThan(index(.debtRule), index(.surplusChoice))
-        XCTAssertLessThan(index(.surplusChoice), index(.debtActions))
-        XCTAssertLessThan(index(.debtActions), index(.eventFunds))
-        XCTAssertLessThan(index(.eventFunds), index(.connectBank))
-        // Calculator rows in sheet order.
+        XCTAssertLessThan(index(.weeklyCalculatorRow), index(.calcSuggestion))
         XCTAssertLessThan(index(.calcIncome), index(.calcExpenses))
         XCTAssertLessThan(index(.calcExpenses), index(.calcCharity))
         XCTAssertLessThan(index(.calcCharity), index(.calcHousehold))
-        // Settings: bank card, its Sync button, email, profile, help.
+        XCTAssertLessThan(index(.calcApply), index(.charityCard))
+        XCTAssertLessThan(index(.charityCard), index(.widget))
+        XCTAssertLessThan(index(.widget), index(.transactionsPage))
+        for step in [TourStep.calcSuggestion, .calcIncome, .calcExpenses,
+                     .calcCharity, .calcHousehold, .calcApply] {
+            XCTAssertEqual(step.tab, .home, "\(step) belongs to Home")
+            XCTAssertEqual(step.sheet, .calculator, "\(step) opens the Calculator")
+        }
+        // Transactions + Actions + Export + Review.
+        XCTAssertLessThan(index(.searchFilters), index(.openRow))
+        XCTAssertLessThan(index(.openRow), index(.actionsCounting))
+        XCTAssertLessThan(index(.actionsCounting), index(.actionsTagFund))
+        XCTAssertLessThan(index(.actionsTagFund), index(.actionsRemove))
+        XCTAssertLessThan(index(.actionsRemove), index(.export))
+        XCTAssertLessThan(index(.export), index(.merchantRules))
+        XCTAssertLessThan(index(.merchantRules), index(.needsReview))
+        XCTAssertLessThan(index(.needsReview), index(.reviewDuplicates))
+        XCTAssertLessThan(index(.reviewRefunds), index(.fundsPage))
+        XCTAssertEqual(TourStep.export.sheet, .export)
+        for step in [TourStep.actionsCounting, .actionsTagFund, .actionsRemove] {
+            XCTAssertEqual(step.sheet, .actions)
+            XCTAssertEqual(step.tab, .transactions)
+        }
+        // Funds in demo card order.
+        XCTAssertLessThan(index(.savingsCard), index(.extraSetAside))
+        XCTAssertLessThan(index(.extraSetAside), index(.savingsActions))
+        XCTAssertLessThan(index(.savingsActions), index(.charityIncome))
+        XCTAssertLessThan(index(.charityIncome), index(.charityRules))
+        XCTAssertLessThan(index(.charityRules), index(.charityActions))
+        XCTAssertLessThan(index(.charityActions), index(.debtCard))
+        XCTAssertLessThan(index(.debtRule), index(.surplusChoice))
+        XCTAssertLessThan(index(.surplusChoice), index(.debtActions))
+        XCTAssertLessThan(index(.debtActions), index(.eventFunds))
+        XCTAssertLessThan(index(.eventFunds), index(.addEventFund))
+        XCTAssertLessThan(index(.addEventFund), index(.connectBank))
+        // Settings: Connections, Profile, Household, Help.
         XCTAssertLessThan(index(.connectBank), index(.bankSync))
         XCTAssertLessThan(index(.bankSync), index(.connectEmail))
-        XCTAssertLessThan(index(.profileSettings), index(.helpReplay))
+        XCTAssertLessThan(index(.connectEmail), index(.profileSettings))
+        XCTAssertLessThan(index(.profileSettings), index(.householdInvite))
+        XCTAssertLessThan(index(.householdInvite), index(.householdMembers))
+        XCTAssertLessThan(index(.householdMembers), index(.helpReplay))
+        XCTAssertEqual(TourStep.householdInvite.settingsSubpage, .household)
+        XCTAssertEqual(TourStep.householdMembers.settingsSubpage, .household)
         XCTAssertEqual(steps.last, .close)
+    }
+
+    /// Overview steps show the page BRIGHT (owner, Dec 17,
+    /// 2026): no dim at all. Spotlight steps dim only outside
+    /// the cutout.
+    func testOverviewStepsDoNotDim() {
+        for step in TourStep.allCases {
+            XCTAssertEqual(step.dimsBackground, step.anchor != nil, "\(step)")
+        }
+        for overview in [TourStep.welcome, .homePage, .transactionsPage, .fundsPage, .close] {
+            XCTAssertFalse(overview.dimsBackground, "\(overview) must stay bright")
+        }
+    }
+
+    /// Buttons audit (owner, Dec 17, 2026): every action
+    /// step's anchor is the button group itself, pinned here
+    /// so an anchor cannot drift back to a whole card.
+    func testButtonStepsAnchorTheirButtons() {
+        let expected: [TourStep: TourAnchor] = [
+            .charityActions: .charityActions,
+            .savingsActions: .savingsActions,
+            .extraSetAside: .extraSetAside,
+            .charityRules: .charityRules,
+            .debtRule: .debtRule,
+            .debtActions: .debtActions,
+            .surplusChoice: .surplusChoice,
+            .weeklyCalculatorRow: .weeklyCalculatorRow,
+            .connectBank: .bankConnection,
+            .bankSync: .bankSyncButton,
+            .connectEmail: .emailAlerts,
+            .profileSettings: .profileCard,
+            .searchFilters: .searchBar,
+            .merchantRules: .merchantsChip,
+            .export: .exportChoices,
+            .actionsCounting: .actionsCounting,
+            .actionsTagFund: .actionsTagFund,
+            .actionsRemove: .actionsRemove,
+            .addEventFund: .addEventFund,
+            .householdInvite: .householdInvite,
+            .householdMembers: .householdMembers,
+            .openRow: .firstRow,
+        ]
+        for (step, anchor) in expected {
+            XCTAssertEqual(step.anchor, anchor, "\(step)")
+        }
+        XCTAssertEqual(TourStep.openRow.scrollAnchor, .transactionsList)
+    }
+
+    /// First-row spotlight never overlaps the next row; the
+    /// charity/debt fallback pad stays (Dec 17, 2026).
+    func testFirstRowSpotlightPadding() {
+        XCTAssertEqual(TourAnchor.firstRow.fallbackBottomPad, 0)
+        XCTAssertEqual(TourAnchor.firstRow.spotlightPadding, 4)
+        XCTAssertEqual(TourAnchor.charityRules.fallbackBottomPad, 12)
+        XCTAssertEqual(TourAnchor.debtRule.fallbackBottomPad, 12)
+        XCTAssertEqual(TourAnchor.charityActions.spotlightPadding, 10)
+    }
+
+    /// Tooltip placement (Dec 17, 2026): below when it fits,
+    /// above when below does not, clamped fully inside the
+    /// container for a tall sheet target — never clipped.
+    func testTooltipPlacementNeverClips() {
+        // Below fits.
+        XCTAssertEqual(
+            TourTooltipPlacement.cardTop(containerHeight: 800, target: CGRect(x: 0, y: 100, width: 300, height: 60), cardHeight: 160, bottomInset: 0),
+            184)
+        // Below does not fit, above does.
+        XCTAssertEqual(
+            TourTooltipPlacement.cardTop(containerHeight: 800, target: CGRect(x: 0, y: 650, width: 300, height: 60), cardHeight: 160, bottomInset: 0),
+            466)
+        // Tall target in a sheet (Connections): clamped inside.
+        let top = TourTooltipPlacement.cardTop(
+            containerHeight: 700, target: CGRect(x: 0, y: 80, width: 500, height: 520),
+            cardHeight: 170, bottomInset: 0)
+        XCTAssertGreaterThanOrEqual(top, 8)
+        XCTAssertLessThanOrEqual(top + 170, 700 - 8)
+        // Overview: bottom of the container.
+        XCTAssertEqual(
+            TourTooltipPlacement.cardTop(containerHeight: 800, target: nil, cardHeight: 160, bottomInset: 0),
+            632)
+    }
+
+    /// Tour sheets open expanded full size (Dec 17, 2026).
+    func testTourSheetPresentation() {
+        XCTAssertEqual(TourSheetPresentation.detents(isTourSheet: true), [.large])
+        XCTAssertEqual(TourSheetPresentation.detents(isTourSheet: false), [.medium, .large])
     }
 
     // MARK: - Wording (plain US English)
@@ -134,6 +248,51 @@ final class WalkthroughDemoTests: XCTestCase {
         XCTAssertEqual(items.count, 1)
         let email = try await client.postgrest.emailConnections(householdId: hh)
         XCTAssertEqual(email.count, 1)
+
+        // Demo fund names match the walkthrough wording
+        // everywhere (owner, Dec 17, 2026).
+        XCTAssertEqual(DemoSeed.fundNames["charity"], "Tzedaka")
+        XCTAssertEqual(DemoSeed.fundNames["fund"], "Extra Spending")
+        XCTAssertEqual(DemoSeed.fundNames["debt"], "Overspent (Past)")
+        for notice in notices {
+            XCTAssertNotEqual(notice.toName, "Debt")
+            XCTAssertNotEqual(notice.destinationName, "Debt")
+        }
+        XCTAssertTrue(notices.contains { $0.toName == "Overspent (Past)" })
+
+        // Household invite + members for the sharing steps.
+        let invite = try await client.postgrest.inviteCode(householdId: hh)
+        XCTAssertEqual(invite, "DEMO42")
+        let members = try await client.rpcs.listHouseholdMembers()
+        XCTAssertEqual(members.count, 2)
+        XCTAssertTrue(members.contains { $0.role == .admin })
+        XCTAssertTrue(members.contains { $0.role == .member })
+    }
+
+    /// Demo sync timestamps are relative to open time, so the
+    /// stale-sync warning never shows (owner, Dec 17, 2026 —
+    /// the seed used today 12:00Z, 7am EST, stale by 10am).
+    func testDemoSyncTimestampsAreRecent() {
+        for hour in [0, 7, 12, 18, 23] {
+            var components = DateComponents()
+            components.year = 2026; components.month = 12; components.day = 17
+            components.hour = hour
+            let now = Calendar(identifier: .gregorian).date(from: components)!
+            let dataset = DemoDataset(now: now)
+            let tables = dataset.tables
+            let item = tables["plaid_items"]?.first
+            let sync = item?["last_sync_at"] as? String
+            XCTAssertNotNil(sync)
+            let parsed = ISO8601DateFormatter().date(from: sync!)
+            XCTAssertNotNil(parsed)
+            XCTAssertLessThan(now.timeIntervalSince(parsed!), 180 * 60,
+                              "bank sync stale at hour \(hour)")
+            let email = tables["email_connections"]?.first
+            let poll = email?["last_poll_at"] as? String
+            XCTAssertNotNil(poll)
+            let pollDate = ISO8601DateFormatter().date(from: poll!)
+            XCTAssertLessThan(now.timeIntervalSince(pollDate!), 180 * 60)
+        }
     }
 
     /// Writes in demo are local no-ops: they succeed, and the
@@ -193,6 +352,7 @@ final class WalkthroughDemoTests: XCTestCase {
         XCTAssertEqual(appState.householdName, DemoSeed.householdName)
         XCTAssertTrue(appState.activeClient !== realClient)
         XCTAssertTrue(appState.homeViewModel !== realHome)
+        XCTAssertEqual(appState.fundNames, DemoSeed.fundNames)
         // Seen flag still belongs to the real household.
         XCTAssertFalse(appState.tourSeen)
 

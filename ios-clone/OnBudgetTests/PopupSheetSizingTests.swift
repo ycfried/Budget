@@ -177,6 +177,48 @@ final class PopupSheetSizingTests: XCTestCase {
         }
     }
 
+    /// Connections full size (owner, Dec 17, 2026): the
+    /// section opens at the large detent in the tour AND in
+    /// normal use, and its content — bank card + email card
+    /// with Connect/Sync button rows — fills iPhone and iPad
+    /// sheet widths without squeezing or clipping.
+    func testConnectionsSectionFillsFullSheetWidths() {
+        XCTAssertEqual(TourSheetPresentation.detents(isTourSheet: true), [.large])
+        let content = VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(title: "Connections", onClose: {})
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Bank Connection").font(.system(size: 17, weight: .semibold))
+                    HStack(spacing: 12) {
+                        Button("Connect") {}.buttonStyle(PrimaryButtonStyle())
+                        Button("Sync") {}.buttonStyle(TertiaryButtonStyle())
+                    }
+                    Text("Last synced 10 minutes ago. Transactions sync automatically.")
+                        .font(.system(size: 15))
+                    Text("Email Alerts").font(.system(size: 17, weight: .semibold))
+                    HStack(spacing: 12) {
+                        Button("Add Another Email") {}.buttonStyle(PrimaryButtonStyle())
+                        Button("Check Now") {}.buttonStyle(TertiaryButtonStyle())
+                    }
+                    Text("Optional: connect Gmail so card alerts arrive before the bank posts them.")
+                        .font(.system(size: 15))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding()
+        .popupSheetWidth()
+
+        for (sizeClass, proposed) in sheetProposals {
+            let size = hostedSize(content, sizeClass: sizeClass, proposed: proposed)
+            XCTAssertEqual(size.width, proposed.width, accuracy: 1,
+                "Connections width \(size.width)pt at \(proposed.width)pt — squeezed")
+            XCTAssertGreaterThan(size.height, 300,
+                "Connections height collapsed to \(size.height)pt")
+            XCTAssertLessThanOrEqual(size.height, proposed.height + 1)
+        }
+    }
+
     /// The item-based money confirm: identified by its amount,
     /// so presentation state and data are one value.
     func testPendingCentsConfirmIdentityIsTheAmount() {

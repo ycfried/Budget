@@ -1105,6 +1105,7 @@ public struct ReviewView: View {
                         onDecideDestination: { destination, fundId in Task { await viewModel.decideRefundDestination(refund: group.refund, destination: destination, fundId: fundId) } },
                         activeEventFunds: viewModel.activeEventFunds,
                         hasDebt: (viewModel.debtBalanceCents ?? 0) > 0,
+                        fundNames: viewModel.fundNames,
                         isPickerLinkBusy: { viewModel.busyAction == "link-\(group.refund.id.uuidString)|\($0.id.uuidString)" },
                         onPickerLink: { refund, purchase in Task { await viewModel.linkRefundToPurchase(refund: refund, purchase: purchase) } },
                         allPurchases: viewModel.allTransactions
@@ -1507,6 +1508,7 @@ private struct RefundLinkGroupCard: View {
     /// whether there is debt to pay down (Debt shows only then).
     let activeEventFunds: [EventFund]
     let hasDebt: Bool
+    var fundNames: [String: String] = [:]
     let isPickerLinkBusy: (Transaction) -> Bool
     let onPickerLink: (Transaction, Transaction) -> Void
     @State private var showDestinationPicker = false
@@ -1580,6 +1582,7 @@ private struct RefundLinkGroupCard: View {
         }
         .sheet(isPresented: $showDestinationPicker) {
             RefundDestinationPickerSheet(
+                fundNames: fundNames,
                 refund: group.refund,
                 activeEventFunds: activeEventFunds,
                 hasDebt: hasDebt,
@@ -1689,6 +1692,7 @@ private struct RefundLinkGroupCard: View {
 /// words. Tapping a row picks it at once (the decision is final,
 /// so the row's note is the confirm — no second dialog).
 struct RefundDestinationPickerSheet: View {
+    var fundNames: [String: String] = [:]
     let refund: Transaction
     let activeEventFunds: [EventFund]
     let hasDebt: Bool
@@ -1731,10 +1735,10 @@ struct RefundDestinationPickerSheet: View {
             onPick(destination, fundId)
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(name ?? destination.label)
+                Text(name ?? destination.label(fundNames: fundNames))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
-                Text(destination.effectNote)
+                Text(destination.effectNote(fundNames: fundNames))
                     .font(.system(size: 13))
                     .foregroundStyle(DesignTokens.muted)
             }

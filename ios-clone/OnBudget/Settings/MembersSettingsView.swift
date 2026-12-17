@@ -585,6 +585,10 @@ struct MembersSettingsView: View {
             // not below it.
             if viewModel.isOwner {
                 inviteCodeSection
+                    // Walkthrough anchor (Dec 17, 2026): the
+                    // invite code + Copy + Share.
+                    .tourAnchor(.householdInvite, tour: nil)
+                    .id(TourAnchor.householdInvite)
             }
 
             if viewModel.isRenamingHousehold {
@@ -618,6 +622,9 @@ struct MembersSettingsView: View {
             // explanations live behind the ⓘ now, not as inline
             // paragraphs under the list. Same ⓘ + alert pattern as
             // the fund descriptions in FundsShared.swift.
+            // Walkthrough anchor (Dec 17, 2026): Members
+            // heading + rows (roles, Make Admin, Remove).
+            VStack(alignment: .leading, spacing: 12) {
             InfoFirstLabel(glyphSize: 16,
                            action: { showingRolesInfo = true },
                            accessibilityLabel: "About Member Roles") {
@@ -660,6 +667,9 @@ struct MembersSettingsView: View {
             } else if !viewModel.loadFailed {
                 MutedLine(text: "No members yet.")
             }
+            }
+            .tourAnchor(.householdMembers, tour: nil)
+            .id(TourAnchor.householdMembers)
 
             deleteAccountSection
             }

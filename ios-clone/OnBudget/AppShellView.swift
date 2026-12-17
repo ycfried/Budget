@@ -91,7 +91,13 @@ private extension View {
             // ScrollView fills it, in both size classes. The
             // hub keeps fitted / its measured pin: it is a
             // plain VStack with a real intrinsic size.
-            self.presentationDetents([.medium, .large])
+            // Owner, Dec 17, 2026: a section (Connections
+            // above all) opens FULL size — large detent only,
+            // in the tour and in normal iPad/iPhone use. The
+            // medium detent squeezed/clipped the bank + email
+            // cards and looked funny; content scrolls inside
+            // the full sheet instead.
+            self.presentationDetents([.large])
         } else if let height = pinnedHeight {
             self.presentationDetents([.height(height)])
         } else {

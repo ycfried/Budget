@@ -19,7 +19,10 @@ final class WalkthroughStepsTests: XCTestCase {
         for topic in ["widget", "Extra Spending", "event fund", "Search", "Filters",
                       "duplicate", "Refund", "Merchant", "Weekly Allowance", "debt",
                       "Set-Aside", "Tzedaka", "income", "Connect your bank", "Sync",
-                      "Profile", "Delete Account", "Settings"] {
+                      "Profile", "Delete Account", "Settings",
+                      "Overspent (Past)", "PDF", "Excel", "Word", "preview",
+                      "Split", "Exclude", "Tag", "Edit Merchant", "recurring",
+                      "invite code", "Share", "Admin", "Members", "Calculator"] {
             XCTAssertTrue(text.localizedCaseInsensitiveContains(topic), "missing \(topic)")
         }
     }
@@ -29,9 +32,14 @@ final class WalkthroughStepsTests: XCTestCase {
         XCTAssertEqual(steps.first, .welcome)
         XCTAssertEqual(steps.last, .close)
         func index(_ s: TourStep) -> Int { steps.firstIndex(of: s)! }
+        // Owner final order (Dec 17, 2026): Home+Calculator,
+        // Transactions+Actions+Export+Review, Funds, Settings.
+        XCTAssertLessThan(index(.calcApply), index(.charityCard))
         XCTAssertLessThan(index(.widget), index(.transactionsPage))
+        XCTAssertLessThan(index(.actionsRemove), index(.export))
         XCTAssertLessThan(index(.reviewRefunds), index(.fundsPage))
-        XCTAssertLessThan(index(.eventFunds), index(.connectBank))
+        XCTAssertLessThan(index(.addEventFund), index(.connectBank))
+        XCTAssertLessThan(index(.profileSettings), index(.householdInvite))
         XCTAssertEqual(TourStep.bankSync.settingsSubpage, .connections)
         XCTAssertEqual(TourStep.profileSettings.settingsSubpage, .profile)
         XCTAssertEqual(TourStep.helpReplay.settingsSubpage, .app)

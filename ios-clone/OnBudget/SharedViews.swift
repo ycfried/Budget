@@ -596,10 +596,10 @@ public struct RowInfoContent: Identifiable, Equatable {
 /// total comes from, and names only the destinations that
 /// actually took money.
 public enum RowInfo {
-    public static func content(label: String, value: String, week: WeekResult?) -> RowInfoContent {
+    public static func content(label: String, value: String, week: WeekResult?, fundNames: [String: String] = [:]) -> RowInfoContent {
         switch label {
         case "Set Aside":
-            return setAsideContent(value: value, week: week)
+            return setAsideContent(value: value, week: week, fundNames: fundNames)
         case "Weekly Allowance":
             return RowInfoContent(
                 title: label,
@@ -672,7 +672,7 @@ public enum RowInfo {
     /// then the breakdown as clear lines showing the math, then
     /// the emphasised total. Debt and Extra Spending appear only
     /// when they actually took money.
-    private static func setAsideContent(value: String, week: WeekResult?) -> RowInfoContent {
+    private static func setAsideContent(value: String, week: WeekResult?, fundNames: [String: String]) -> RowInfoContent {
         let explanation = "This left at the start of the week. It's already gone from what you can spend."
         guard let week, week.setAsideTotalCents > 0 else {
             return RowInfoContent(
@@ -683,7 +683,7 @@ public enum RowInfo {
         }
         var lines: [RowInfoLine] = []
         if week.setAsideDebtCents > 0 {
-            lines.append(RowInfoLine(label: "Debt Payment", value: MoneyFormat.formatCents(week.setAsideDebtCents)))
+            lines.append(RowInfoLine(label: "\(fundNames["debt"] ?? "Overspent (Past)") Payment", value: MoneyFormat.formatCents(week.setAsideDebtCents)))
         }
         if week.setAsideExtraSpendingCents > 0 {
             let moved = week.setAsideMovedCents
@@ -691,7 +691,7 @@ public enum RowInfo {
                 ? "= \(MoneyFormat.formatCents(week.weeklySetAsideCents)) weekly target + \(MoneyFormat.formatCents(moved)) moved by hand"
                 : nil
             lines.append(RowInfoLine(
-                label: "Extra Spending",
+                label: fundNames["fund"] ?? "Extra Spending",
                 value: MoneyFormat.formatCents(week.setAsideExtraSpendingCents),
                 detail: detail
             ))
