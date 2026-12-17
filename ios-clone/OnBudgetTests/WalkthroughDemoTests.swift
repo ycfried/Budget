@@ -286,7 +286,7 @@ final class WalkthroughDemoTests: XCTestCase {
             XCTAssertNotNil(parsed)
             XCTAssertLessThan(now.timeIntervalSince(parsed!), 180 * 60,
                               "bank sync stale at hour \(hour)")
-            let email = tables["email_connections"]?.first
+            let email = tables["email_connections_public"]?.first
             let poll = email?["last_poll_at"] as? String
             XCTAssertNotNil(poll)
             let pollDate = ISO8601DateFormatter().date(from: poll!)
