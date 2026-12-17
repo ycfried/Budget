@@ -10,6 +10,12 @@ import OnBudgetKit
 /// reaches here is admin-gated.
 public struct ReviewPageView: View {
     @ObservedObject public var viewModel: FundsViewModel
+    /// For the walkthrough scroll-to (Dec 17, 2026): the
+    /// Duplicates / Refunds steps scroll their section card
+    /// into view. Observed directly so the step change always
+    /// re-renders this view. Nil outside the shell (previews)
+    /// — a fresh TourState stands in, never active.
+    @ObservedObject public var tour: TourState
     public let onBack: () -> Void
     /// Build 99 (loading audit, owner Nov 26, 2026): false until
     /// this push's `refreshReview` returns — the view model
@@ -23,12 +29,14 @@ public struct ReviewPageView: View {
     /// to Pending, like the Transactions filters reset.
     @State private var reviewTab: ReviewTab = .pending
 
-    public init(viewModel: FundsViewModel, onBack: @escaping () -> Void) {
+    public init(viewModel: FundsViewModel, appState: AppViewModel? = nil, onBack: @escaping () -> Void) {
         self.viewModel = viewModel
+        self._tour = ObservedObject(wrappedValue: appState?.tour ?? TourState())
         self.onBack = onBack
     }
 
     public var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Review")
@@ -128,6 +136,13 @@ public struct ReviewPageView: View {
         // `.edgeSwipeBack()`): a rightward drag from the left edge
         // pops, every time, even over the ScrollView.
         .edgeSwipeBack(onPop: onBack)
+        .onChange(of: tour.stepIndex) { _, _ in
+            scrollTourAnchorIntoViewAfterSettle(proxy, tour: tour, tab: .transactions)
+        }
+        .onAppear {
+            scrollTourAnchorIntoViewAfterSettle(proxy, tour: tour, tab: .transactions)
+        }
+        }
     }
 }
 

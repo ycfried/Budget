@@ -79,8 +79,20 @@ private struct SettingsSheetHeightKey: PreferenceKey {
 /// (.fitted)` (iPad, and every section — sections scroll
 /// inside the popup, so fitted is their sizing).
 private extension View {
-    @ViewBuilder func settingsSheetSizing(pinnedHeight: CGFloat?) -> some View {
-        if let height = pinnedHeight {
+    @ViewBuilder func settingsSheetSizing(pinnedHeight: CGFloat?, isSection: Bool = false) -> some View {
+        if isSection {
+            // Dec 17, 2026 (owner — Connections sheet text ran
+            // narrow and vertical): a section's root is a
+            // ScrollView, and `.presentationSizing(.fitted)`
+            // measures a ScrollView's ideal size, which
+            // collapses to a narrow strip on iPad (the Dec 16
+            // money-move popup lesson). Sections use standard
+            // detents — the system sizes the sheet and the
+            // ScrollView fills it, in both size classes. The
+            // hub keeps fitted / its measured pin: it is a
+            // plain VStack with a real intrinsic size.
+            self.presentationDetents([.medium, .large])
+        } else if let height = pinnedHeight {
             self.presentationDetents([.height(height)])
         } else {
             self.presentationSizing(.fitted)
@@ -155,6 +167,14 @@ public struct AppShellView: View {
     /// inside the popup, so their height is the sheet's, not the
     /// content's, and the pin only ever applies on the hub.
     @State private var settingsHubHeight: CGFloat = 0
+    /// Walkthrough demo mode (Dec 17, 2026): the real tab view
+    /// models, stashed while the demo household's view models
+    /// are on screen and restored verbatim on exit, so the real
+    /// account comes back exactly as it was — no reload, no
+    /// lost filters or scroll state in the view models.
+    @State private var stashedTransactionsViewModel: TransactionsViewModel?
+    @State private var stashedReviewViewModel: FundsViewModel?
+    @State private var stashedFundsViewModel: FundsViewModel?
 
     /// iPad content width (build 36): the shell's page-select row
     /// reads as part of the centred 900pt column on the regular
@@ -275,7 +295,12 @@ public struct AppShellView: View {
         // change too — the tourSheet change is the one that
         // always fires (it is a @Published on AppViewModel).
         .onChange(of: appState.tourSheet) { _, _ in syncSettingsSectionForTour() }
-        .onChange(of: appState.tour.stepIndex) { _, _ in syncSettingsSectionForTour() }
+        .onChange(of: appState.tour.stepIndex) { _, _ in
+            syncSettingsSectionForTour()
+        }
+        .onChange(of: appState.tourShowsReviewPage) { _, _ in
+            syncReviewPageForTour()
+        }
         // Root toasts clear on tab change (audit X-P2-13): a toast
         // fired on one tab must not linger over the next screen
         // for the rest of its 4s. The history toast is a separate
@@ -453,7 +478,7 @@ public struct AppShellView: View {
         // Funds rules / Expenses fitted sheets. On the compact
         // size class the hub instead pins to its measured height
         // (see above); sections and iPad keep fitted.
-        .settingsSheetSizing(pinnedHeight: settingsHubPinnedHeight)
+        .settingsSheetSizing(pinnedHeight: settingsHubPinnedHeight, isSection: settingsSection != nil)
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)
         // The walkthrough inside Settings (Nov 26, 2026 — the
@@ -499,13 +524,16 @@ public struct AppShellView: View {
         guard let householdId = appState.householdId,
               let role = appState.role else { return nil }
         return SettingsContext(
-            client: appState.client,
+            // Demo mode (Dec 17, 2026): Settings sections read
+            // the seeded demo household through the local stub,
+            // never the real account.
+            client: appState.activeClient,
             householdId: householdId,
             isAdmin: appState.isAdmin,
             isOwner: appState.isOwner,
-            currentUserId: appState.client.currentSession?.user.id,
+            currentUserId: appState.activeClient.currentSession?.user.id,
             displayName: appState.displayName,
-            email: appState.client.currentSession?.user.email,
+            email: appState.activeClient.currentSession?.user.email,
             householdName: appState.householdName,
             onSignOut: { Task { await appState.signOut() } },
             onAccountDeleted: { message in
@@ -587,7 +615,19 @@ public struct AppShellView: View {
         // Nov 11 "Profile" text-label addition).
         // The Menu still opens Profile → Settings / Sign Out.
         ZStack {
-            Text(appState.householdName ?? "STAGE")
+            HStack(spacing: 8) {
+                Text(appState.householdName ?? "STAGE")
+                if appState.isDemoMode {
+                    Text("Demo")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(DesignTokens.primary)
+                        .clipShape(Capsule())
+                        .accessibilityIdentifier("shell.demoPill")
+                }
+            }
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)
                 .lineLimit(1)
@@ -758,7 +798,7 @@ public struct AppShellView: View {
                     .toolbar(.hidden, for: .navigationBar)
             case .review:
                 if let reviewViewModel = reviewViewModel {
-                    ReviewPageView(viewModel: reviewViewModel, onBack: popTransactionsSubpage)
+                    ReviewPageView(viewModel: reviewViewModel, appState: appState, onBack: popTransactionsSubpage)
                         .enableSwipeBack()
                         .toolbar(.hidden, for: .navigationBar)
                 } else {
@@ -798,6 +838,23 @@ public struct AppShellView: View {
     /// popup straight onto it and returns to the hub when the
     /// tour leaves the Settings steps. Tour-only — when the
     /// tour is off, manual navigation is untouched.
+    /// Drive the Review page for the tour (Dec 17, 2026): the
+    /// Duplicates / Refunds steps live ON the Review page, so
+    /// the shell pushes it for those steps and pops it for
+    /// every other step — the tour never points at a banner
+    /// and describes a page the user cannot see. Tour-only;
+    /// manual navigation is untouched.
+    private func syncReviewPageForTour() {
+        let wantsReview = appState.tour.isActive && appState.tourShowsReviewPage
+        if wantsReview {
+            if !transactionsPath.contains(.review) {
+                transactionsPath.append(.review)
+            }
+        } else if transactionsPath.contains(.review) {
+            transactionsPath.removeAll { $0 == .review }
+        }
+    }
+
     private func syncSettingsSectionForTour() {
         guard appState.tour.isActive else { return }
         let target: SettingsSubpage? = appState.tour.currentStep.settingsSubpage
@@ -825,12 +882,25 @@ public struct AppShellView: View {
     /// open the sign-in screen, not an intermediate page).
     private func ensureTransactionsViewModel() {
         guard let householdId = appState.householdId,
-              let userId = appState.client.currentSession?.user.id else { return }
+              let userId = appState.activeClient.currentSession?.user.id else { return }
         // Recreate when the household changes (sign-out + sign-in as
         // a different household must not reuse the old page).
         guard transactionsViewModel?.householdId != householdId else { return }
+        // Demo mode (Dec 17, 2026): stash the real view model
+        // on entry, restore it verbatim on exit.
+        if appState.isDemoMode {
+            if stashedTransactionsViewModel == nil {
+                stashedTransactionsViewModel = transactionsViewModel
+            }
+        } else if let stashed = stashedTransactionsViewModel,
+                  stashed.householdId == householdId {
+            stashedTransactionsViewModel = nil
+            transactionsViewModel = stashed
+            appState.transactionsViewModel = stashed
+            return
+        }
         let viewModel = TransactionsViewModel(
-            client: appState.client,
+            client: appState.activeClient,
             householdId: householdId,
             isAdmin: appState.isAdmin,
             currentUserId: userId
@@ -935,10 +1005,20 @@ public struct AppShellView: View {
     private func ensureReviewViewModel() {
         guard let householdId = appState.householdId,
               let role = appState.role,
-              let userId = appState.client.currentSession?.user.id else { return }
+              let userId = appState.activeClient.currentSession?.user.id else { return }
         guard reviewViewModel?.context.householdId != householdId else { return }
+        if appState.isDemoMode {
+            if stashedReviewViewModel == nil {
+                stashedReviewViewModel = reviewViewModel
+            }
+        } else if let stashed = stashedReviewViewModel,
+                  stashed.context.householdId == householdId {
+            stashedReviewViewModel = nil
+            reviewViewModel = stashed
+            return
+        }
         let review = FundsViewModel(context: FundsContext(
-            client: appState.client,
+            client: appState.activeClient,
             householdId: householdId,
             role: role,
             userId: userId
@@ -957,10 +1037,21 @@ public struct AppShellView: View {
     private func ensureFundsViewModel() {
         guard let householdId = appState.householdId,
               let role = appState.role,
-              let userId = appState.client.currentSession?.user.id else { return }
+              let userId = appState.activeClient.currentSession?.user.id else { return }
         guard fundsViewModel?.context.householdId != householdId else { return }
+        if appState.isDemoMode {
+            if stashedFundsViewModel == nil {
+                stashedFundsViewModel = fundsViewModel
+            }
+        } else if let stashed = stashedFundsViewModel,
+                  stashed.context.householdId == householdId {
+            stashedFundsViewModel = nil
+            fundsViewModel = stashed
+            appState.fundsViewModel = stashed
+            return
+        }
         let funds = FundsViewModel(context: FundsContext(
-            client: appState.client,
+            client: appState.activeClient,
             householdId: householdId,
             role: role,
             userId: userId

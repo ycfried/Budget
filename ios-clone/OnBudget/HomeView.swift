@@ -819,6 +819,10 @@ public final class HomeViewModel: ObservableObject {
     /// change: the same figures, the same both-loads-succeeded rule, the same gated reload.
     /// Hardening, NOT a proven root-cause fix for the missing snapshot.
     public func writeWidgetSnapshotIfLoaded() {
+        // Demo mode (Dec 17, 2026): the widget keeps showing the
+        // real household's numbers — demo figures never write
+        // the shared snapshot or the household id.
+        guard householdId != DemoSeed.householdId else { return }
         // Build 51 (widget refresh, owner Nov 20, 2026): the household id is written whenever
         // it is known — it used to sit inside the both-loads-succeeded block below, so a
         // failed charity (or week) load meant the id was never stored on that device and the
@@ -2241,7 +2245,7 @@ public struct HomeView: View {
     public init(appState: AppViewModel, householdId: UUID) {
         self.appState = appState
         self.viewModel = appState.homeViewModel ?? HomeViewModel(
-            client: appState.client, appState: appState, householdId: householdId)
+            client: appState.activeClient, appState: appState, householdId: householdId)
     }
 
     public var body: some View {
@@ -2577,7 +2581,7 @@ public struct HomeView: View {
         let tour = appState.tour
         guard appState.tourAutoShow else { return }
         guard viewModel.week.isLoaded else { return }
-        guard !tour.isActive, !appState.tourSeen else { return }
+        guard !tour.isActive, !appState.tourSeen, !appState.isDemoMode else { return }
         guard appState.selectedTab == .home, appState.householdId != nil else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(800))
@@ -2585,7 +2589,10 @@ public struct HomeView: View {
             guard viewModel.week.isLoaded else { return }
             guard !tour.isActive, !appState.tourSeen else { return }
             guard appState.selectedTab == .home else { return }
-            tour.start()
+            // Dec 17, 2026 (owner): the first-run walkthrough
+            // also runs in the seeded demo household, so no step
+            // is missing its element on a brand-new account.
+            appState.startWalkthroughInDemo()
         }
     }
 
@@ -4776,13 +4783,13 @@ private struct HomeCardSkeletonBody: View {
     private var pastWeeksContext: SettingsContext? {
         guard let householdId = appState.householdId else { return nil }
         return SettingsContext(
-            client: appState.client,
+            client: appState.activeClient,
             householdId: householdId,
             isAdmin: viewModel.isAdmin,
             isOwner: appState.isOwner,
-            currentUserId: appState.client.currentSession?.user.id,
+            currentUserId: appState.activeClient.currentSession?.user.id,
             displayName: appState.displayName,
-            email: appState.client.currentSession?.user.email,
+            email: appState.activeClient.currentSession?.user.email,
             householdName: appState.householdName,
             onSignOut: { Task { await appState.signOut() } },
             onAccountDeleted: { message in
@@ -5280,12 +5287,24 @@ private struct HomeCardSkeletonBody: View {
                     }
                 }
                 .background(bannerSlotHeightProbe)
+                // Walkthrough anchor (Dec 17, 2026): the banner
+                // stack itself — in demo mode the unlinked-refund
+                // banner is always here, so the step spotlights a
+                // real banner instead of pointing at empty space.
+                .tourAnchor(.homeBanner, tour: appState.tour)
+                .id(TourAnchor.homeBanner)
             }
             // Build 64 (F-40 follow-up): Simple is the Home —
             // the stored `homeLayout` is ignored, so nobody is
             // stuck on Classic now that the Settings switch is
             // gone (see the note above).
             simpleContent
+            // Walkthrough demo only (Dec 17, 2026): a preview of
+            // the Home Screen widget, so the widget step points
+            // at a real element. Never renders on a real account.
+            if appState.isDemoMode {
+                demoWidgetPreviewCard
+            }
             // Owner, Nov 29, 2026 — an active event fund pops up
             // on Home as soon as it exists, like on Funds. It
             // lives inside `aboveContent` so its height is
@@ -5314,6 +5333,68 @@ private struct HomeCardSkeletonBody: View {
         .onPreferenceChange(BannerSlotHeightKey.self) { height in
             viewModel.recordBannerSlotHeight(height)
         }
+    }
+
+    /// The demo widget preview (Dec 17, 2026): what the STAGE
+    /// Home Screen widget shows — Spending left and Tzedaka
+    /// available, from the demo figures on this screen. Demo
+    /// mode only; a real account never renders it.
+    private var demoWidgetPreviewCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Home Screen Widget")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DesignTokens.muted)
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Spending")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.deep)
+                    Text(demoWidgetSpendingText)
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Text("left this week")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+                Spacer()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tzedaka")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DesignTokens.charity)
+                    Text(demoWidgetTzedakaText)
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(DesignTokens.ink)
+                    Text("available to give")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignTokens.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20)
+                .stroke(DesignTokens.border, lineWidth: 1)
+        )
+        .tourAnchor(.widgetPreview, tour: appState.tour)
+        .id(TourAnchor.widgetPreview)
+        .accessibilityIdentifier("home.demoWidgetPreview")
+    }
+
+    private var demoWidgetSpendingText: String {
+        if case .loaded(let result) = viewModel.week {
+            return MoneyFormat.formatCents(result.availableCents)
+        }
+        return "$205.91"
+    }
+
+    private var demoWidgetTzedakaText: String {
+        if case .loaded(let summary) = viewModel.charity {
+            return MoneyFormat.formatCents(summary.remainingCents)
+        }
+        return "$275.00"
     }
 
     /// The "Recent Transactions" header (title + See All). Lives
@@ -5536,9 +5617,9 @@ private struct HomeCardSkeletonBody: View {
 private func makeFundsViewModel(appState: AppViewModel) -> FundsViewModel? {
     guard let householdId = appState.householdId,
           let role = appState.role,
-          let userId = appState.client.currentSession?.user.id else { return nil }
+          let userId = appState.activeClient.currentSession?.user.id else { return nil }
     let viewModel = FundsViewModel(context: FundsContext(
-        client: appState.client, householdId: householdId, role: role, userId: userId))
+        client: appState.activeClient, householdId: householdId, role: role, userId: userId))
     viewModel.loadsReviewOnRefresh = false
     viewModel.onWeekMathChanged = { [weak appState] in appState?.requestWeekRecompute() }
     viewModel.fundNames = appState.fundNames
