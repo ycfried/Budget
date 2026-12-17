@@ -172,6 +172,7 @@ jobs:
             -only-testing:OnBudgetTests/HomeLoadResilienceTests \
             -only-testing:OnBudgetTests/RestoreActionExcludedTests \
             -only-testing:OnBudgetTests/ReviewSkeletonTests \
+            -only-testing:OnBudgetTests/WalkthroughStepsTests \
             -only-testing:OnBudgetTests/TransactionSearchTests \
             -only-testing:OnBudgetTests/LeanDesignTests \
             -only-testing:OnBudgetTests/DeleteAccountProfileTests \

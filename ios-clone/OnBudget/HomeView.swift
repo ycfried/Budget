@@ -2608,6 +2608,9 @@ public struct HomeView: View {
     private func maybeShowVideoTutorial() {
         guard !ProcessInfo.processInfo.arguments.contains("-uitest-no-video-tutorial") else { return }
         guard appState.videoTutorialPending, !appState.videoTutorialSeen else { return }
+        // Dec 16, 2026: the full walkthrough goes first; the
+        // video never springs on top of or after it.
+        guard appState.tourSeen else { return }
         // Dec 3, 2026 — H-H10: no week-loaded gate. The tutorial
         // used to require a loaded week, so while the week load
         // was failing the video never triggered at all — the flag

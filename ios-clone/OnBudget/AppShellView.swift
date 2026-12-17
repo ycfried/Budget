@@ -800,7 +800,7 @@ public struct AppShellView: View {
     /// tour is off, manual navigation is untouched.
     private func syncSettingsSectionForTour() {
         guard appState.tour.isActive else { return }
-        let target: SettingsSubpage? = appState.tour.currentStep.sheet == .settings ? .connections : nil
+        let target: SettingsSubpage? = appState.tour.currentStep.settingsSubpage
         if settingsSection != target {
             settingsSection = target
         }

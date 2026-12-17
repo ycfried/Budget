@@ -82,6 +82,7 @@
 		D15DEC1500000000000000A1 /* RefundLinkPickerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15DEC1500000000000000A2 /* RefundLinkPickerTests.swift */; };
 		D15DEC1500000000000000B1 /* UnlinkedRefundHomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15DEC1500000000000000B2 /* UnlinkedRefundHomeTests.swift */; };
 		77F65B4FA0B84740915FC14E /* ReviewSkeletonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25D800E87C04FA0B81F17DE /* ReviewSkeletonTests.swift */; };
+		E9FD203906894E66A0B3A3D3 /* WalkthroughStepsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F2D55DEAAC148A4BC68A755 /* WalkthroughStepsTests.swift */; };
 		A1B2C3D4E5F60718293A4B5C /* TransactionsHeaderSkeletonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5D /* TransactionsHeaderSkeletonTests.swift */; };
 		B2C3D4E5F60718293A4B5C6D /* FundsTappableRevealTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B5C6E /* FundsTappableRevealTests.swift */; };
 		D15DEC1500000000000000C1 /* HistoryCacheSharingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15DEC1500000000000000C2 /* HistoryCacheSharingTests.swift */; };
@@ -234,6 +235,7 @@
 		D15DEC1500000000000000A2 /* RefundLinkPickerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefundLinkPickerTests.swift; sourceTree = "<group>"; };
 		D15DEC1500000000000000B2 /* UnlinkedRefundHomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnlinkedRefundHomeTests.swift; sourceTree = "<group>"; };
 		E25D800E87C04FA0B81F17DE /* ReviewSkeletonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewSkeletonTests.swift; sourceTree = "<group>"; };
+		4F2D55DEAAC148A4BC68A755 /* WalkthroughStepsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalkthroughStepsTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B5D /* TransactionsHeaderSkeletonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionsHeaderSkeletonTests.swift; sourceTree = "<group>"; };
 		B2C3D4E5F60718293A4B5C6E /* FundsTappableRevealTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundsTappableRevealTests.swift; sourceTree = "<group>"; };
 		D15DEC1500000000000000C2 /* HistoryCacheSharingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryCacheSharingTests.swift; sourceTree = "<group>"; };
@@ -463,6 +465,7 @@
 				D15DEC1500000000000000A2 /* RefundLinkPickerTests.swift */,
 				D15DEC1500000000000000B2 /* UnlinkedRefundHomeTests.swift */,
 				E25D800E87C04FA0B81F17DE /* ReviewSkeletonTests.swift */,
+				4F2D55DEAAC148A4BC68A755 /* WalkthroughStepsTests.swift */,
 				A1B2C3D4E5F60718293A4B5D /* TransactionsHeaderSkeletonTests.swift */,
 				B2C3D4E5F60718293A4B5C6E /* FundsTappableRevealTests.swift */,
 				D15DEC1500000000000000C2 /* HistoryCacheSharingTests.swift */,
@@ -777,6 +780,7 @@
 				D15DEC1500000000000000A1 /* RefundLinkPickerTests.swift in Sources */,
 				D15DEC1500000000000000B1 /* UnlinkedRefundHomeTests.swift in Sources */,
 				77F65B4FA0B84740915FC14E /* ReviewSkeletonTests.swift in Sources */,
+				E9FD203906894E66A0B3A3D3 /* WalkthroughStepsTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4B5C /* TransactionsHeaderSkeletonTests.swift in Sources */,
 				B2C3D4E5F60718293A4B5C6D /* FundsTappableRevealTests.swift in Sources */,
 				D15DEC1500000000000000C1 /* HistoryCacheSharingTests.swift in Sources */,

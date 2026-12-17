@@ -53,13 +53,16 @@ final class TourSeenTests: XCTestCase {
         XCTAssertTrue(TourSeen.hasSeen(householdId: household, userId: nil, defaults: defaults))
     }
 
-    func testLegacyFlagIsHonoured() {
-        // A flag written before build 50 under the legacy
-        // composite key still counts as seen — the owner already
-        // skipped the tour once, under the old key.
+    func testLegacyFlagDoesNotHideFullWalkthrough() {
+        // Dec 16, 2026: the full walkthrough (v2) shows once
+        // for everyone — a legacy/old-tour flag must not hide
+        // it (Abi saw the old tour and still could not use
+        // the app). Marking v2 seen then sticks.
         let household = UUID()
         let user = UUID()
         defaults.set(true, forKey: TourSeen.legacyKey(userId: user, householdId: household))
+        XCTAssertFalse(TourSeen.hasSeen(householdId: household, userId: user, defaults: defaults))
+        TourSeen.markSeen(householdId: household, userId: user, defaults: defaults)
         XCTAssertTrue(TourSeen.hasSeen(householdId: household, userId: user, defaults: defaults))
     }
 

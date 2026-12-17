@@ -23,7 +23,7 @@ import Foundation
 public enum TourSeen {
     /// The stable key: per household, per device.
     public static func key(householdId: UUID?) -> String {
-        "tour.seen.household.\(householdId?.uuidString ?? "no-household")"
+        "tour.seen.v2.household.\(householdId?.uuidString ?? "no-household")"
     }
 
     /// The legacy key (build 48): per user per household, folding
@@ -43,8 +43,10 @@ public enum TourSeen {
         userId: UUID? = nil,
         defaults: UserDefaults = .standard
     ) -> Bool {
+        // Dec 16, 2026: the full walkthrough (v2) shows once
+        // for everyone, including households that saw the old
+        // tour — the legacy flag does not count for v2.
         defaults.bool(forKey: key(householdId: householdId))
-            || defaults.bool(forKey: legacyKey(userId: userId, householdId: householdId))
     }
 
     /// Mark the tour seen for this household on this device, under

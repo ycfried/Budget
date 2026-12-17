@@ -89,7 +89,7 @@ enum SettingsSubpage: Hashable, CaseIterable {
         case .household: "Household name, invite code, members"
         case .connections: "Bank and Gmail"
         case .notifications: "Which alerts you get"
-        case .app: "Tutorial, privacy, and terms"
+        case .app: "Walkthrough, privacy, and terms"
         case .appearance: "Light, dark, or system"
         }
     }
@@ -437,11 +437,11 @@ private struct ReplayTutorialSettingsCard: View {
     let onBack: () -> Void
 
     var body: some View {
-        SettingsCard(title: "Replay Tutorial") {
-            Text("Watch the 3-minute video walkthrough — your spending number, charity, adding, transactions, and funds.")
+        SettingsCard(title: "App Walkthrough") {
+            Text("A guided walkthrough of the whole app — Home, Transactions, Funds, Review, giving, and Settings. About five minutes, skip any time.")
                 .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.muted)
-            Button("Replay Tutorial") {
+            Button("Start Walkthrough") {
                 onBack()
                 appState.selectedTab = .home
                 Task {
@@ -451,6 +451,16 @@ private struct ReplayTutorialSettingsCard: View {
             }
             .buttonStyle(PrimaryButtonStyle())
             .accessibilityIdentifier("settings.replayTutorial")
+            Button("Watch Video Instead") {
+                onBack()
+                appState.selectedTab = .home
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    appState.watchVideoTutorial()
+                }
+            }
+            .buttonStyle(OutlineButtonStyle())
+            .accessibilityIdentifier("settings.watchVideoTutorial")
         }
     }
 }

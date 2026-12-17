@@ -298,10 +298,10 @@ public final class AppViewModel: ObservableObject {
         // key, so read the stored object and default to false
         // when absent — a fresh install never auto-shows the tour;
         // an explicit stored true still turns it on.
-        UserDefaults.standard.object(forKey: "hb-tour-auto-show") as? Bool ?? false
+        UserDefaults.standard.object(forKey: "hb-tour-auto-show-v2") as? Bool ?? true
     }() {
         didSet {
-            UserDefaults.standard.set(tourAutoShow, forKey: "hb-tour-auto-show")
+            UserDefaults.standard.set(tourAutoShow, forKey: "hb-tour-auto-show-v2")
         }
     }
 
@@ -347,11 +347,14 @@ public final class AppViewModel: ObservableObject {
     /// recording driver) keeps working — the video has no Next
     /// buttons to drive. No user-facing difference.
     public func replayTutorial() {
-        if ProcessInfo.processInfo.arguments.contains("-uitest-replay-starts-tour") {
-            tour.start()
-        } else {
-            showVideoTutorial = true
-        }
+        // Dec 16, 2026 (owner — Abi can't figure out the app):
+        // Replay starts the full interactive walkthrough.
+        tour.start()
+    }
+
+    /// Watch the narrated video tutorial (Settings > App).
+    public func watchVideoTutorial() {
+        showVideoTutorial = true
     }
 
     /// The Home dashboard's view model, owned here (not by HomeView)

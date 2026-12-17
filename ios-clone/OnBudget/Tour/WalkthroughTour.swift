@@ -232,6 +232,8 @@ public enum TourStep: Int, CaseIterable {
     case weeklySetNew
     case weeklyCalculatorRow
     case charityCard
+    case homeBanners
+    case widget
     // Section 2 — Transactions: the overview, adding, rows,
     // finding, and getting data out.
     case transactionsPage
@@ -242,6 +244,8 @@ public enum TourStep: Int, CaseIterable {
     case openRow
     case searchFilters
     case needsReview
+    case reviewDuplicates
+    case reviewRefunds
     case export
     case merchantRules
     // Section 3 — Funds: the overview, the giving setup, the
@@ -249,6 +253,7 @@ public enum TourStep: Int, CaseIterable {
     case fundsPage
     case charityRules
     case charityActions
+    case charityIncome
     case calculator
     case calcSuggestion
     case calcIncome
@@ -258,14 +263,75 @@ public enum TourStep: Int, CaseIterable {
     case calcApply
     case savingsCard
     case savingsActions
+    case extraSetAside
+    case eventFunds
     case debtCard
     case debtIdea
     case debtRule
     case debtActions
+    case surplusChoice
     // Section 4 — Connect (Settings > Connections).
     case connectBank
     case connectEmail
+    case bankSync
+    case profileSettings
+    case helpReplay
     case close
+
+    public var title: String {
+        switch self {
+        case .welcome: return "Welcome to STAGE"
+        case .homePage: return "Home"
+        case .spendingNumber: return "What You Can Spend"
+        case .weeklyBudget: return "Weekly Allowance"
+        case .weeklyNumbers: return "The Week's Numbers"
+        case .weekClose: return "When the Week Ends"
+        case .weeklyAdjust: return "Adjust This Week"
+        case .weeklySetNew: return "Set a New Allowance"
+        case .weeklyCalculatorRow: return "The Calculator"
+        case .charityCard: return "Tzedaka"
+        case .homeBanners: return "Banners Tell You"
+        case .widget: return "The Widget"
+        case .transactionsPage: return "Transactions"
+        case .addButton: return "Add by Hand"
+        case .addPurchase: return "Add a Purchase"
+        case .addDonation: return "Record a Donation"
+        case .addIncome: return "Record Income"
+        case .openRow: return "Open a Row"
+        case .searchFilters: return "Search and Filters"
+        case .needsReview: return "Needs Review"
+        case .reviewDuplicates: return "Duplicates"
+        case .reviewRefunds: return "Refunds"
+        case .export: return "Export"
+        case .merchantRules: return "Merchant Names and Rules"
+        case .fundsPage: return "Funds"
+        case .charityRules: return "Your Giving Rate"
+        case .charityActions: return "Giving Actions"
+        case .charityIncome: return "Income Sets Aside Giving"
+        case .calculator: return "Calculate Your Allowance"
+        case .calcSuggestion: return "The Suggestion"
+        case .calcIncome: return "Expected Income"
+        case .calcHousehold: return "Household and Lifestyle"
+        case .calcExpenses: return "Recurring Expenses"
+        case .calcCharity: return "Giving in the Maths"
+        case .calcApply: return "Using the Suggestion"
+        case .savingsCard: return "Extra Spending"
+        case .savingsActions, .extraSetAside: return "Add and Take Out"
+        case .extraSetAside: return "Weekly Set-Aside"
+        case .eventFunds: return "Event Funds"
+        case .debtCard: return "Debt"
+        case .debtIdea: return "Carried Debt"
+        case .debtRule: return "Debt Payment Rule"
+        case .debtActions: return "Paying Debt Down"
+        case .surplusChoice: return "Leftover Money"
+        case .connectBank: return "Connect Your Bank"
+        case .connectEmail: return "Email Alerts (Optional)"
+        case .bankSync: return "Syncing"
+        case .profileSettings: return "Profile"
+        case .helpReplay: return "Help, Any Time"
+        case .close: return "You're Set"
+        }
+    }
 
     public var line: String {
         switch self {
@@ -276,7 +342,7 @@ public enum TourStep: Int, CaseIterable {
         case .transactionsPage:
             return "This is Transactions — everything in and out, all in one place."
         case .fundsPage:
-            return "This is Funds — your giving, your cushion, and your debt."
+            return "This is Funds — your allowance, your giving, Extra Spending, event funds, and your debt. Tap a card to open it."
         case .connectBank:
             return "Connect your bank here — your purchases show up automatically."
         case .connectEmail:
@@ -288,7 +354,7 @@ public enum TourStep: Int, CaseIterable {
         case .weeklyNumbers:
             return "Here's the week broken down — what you started with, what you spent, and what's left."
         case .weekClose:
-            return "When the week ends, what's left pays your debt first, then goes to surplus."
+            return "When the week ends, what is left over goes where you chose — debt first is the usual choice. Home always tells you what moved."
         case .weeklyAdjust:
             return "Need more or less just this week? Change this week only — next week goes back to normal."
         case .weeklySetNew:
@@ -296,7 +362,7 @@ public enum TourStep: Int, CaseIterable {
         case .weeklyCalculatorRow:
             return "Not sure what your allowance should be? The Calculator works it out from your income and regular expenses."
         case .charityCard:
-            return "This is set aside for giving — 10% of what comes in. The number here is what's available to give."
+            return "This is set aside for giving — your rate of what comes in, 10% to start. The number here is what is available to give."
         case .charityRules:
             return "You set the rate — that's your rule. Set it to 0% to pause giving."
         case .charityActions:
@@ -332,11 +398,11 @@ public enum TourStep: Int, CaseIterable {
             // sheet (TransactionActionsSheet), never in the row
             // itself — so there is no tagExpense step; the idea
             // is folded into this line instead.
-            return "Tap any row to see it — and change it if it's wrong, or tag it as a recurring expense."
+            return "Tap any row to open it. Actions lets you split it between Spending, Tzedaka, and Exclude, change what it is, tag it to a fund, mark it a recurring expense, or exclude it."
         case .searchFilters:
-            return "Find anything fast."
+            return "Search finds anything in your whole history. Filters narrow by week, kind, card, or fund — and Load More shows the next rows."
         case .needsReview:
-            return "If something needs a look — a possible duplicate, a charge to check — it shows up here. Tap it to sort it out."
+            return "If something needs a look — a possible duplicate, a refund to place — it shows up here. Tap it to sort it out."
         case .export:
             // Export lives inside the ⋯ menu (there is no
             // standalone Export button), so the step points at
@@ -345,15 +411,15 @@ public enum TourStep: Int, CaseIterable {
         case .merchantRules:
             // Merchant Names lives inside the same ⋯ menu
             // (admin-only), so this step points at the menu too.
-            return "Merchant names live in this menu too — rename one here, and it applies to every matching row, not just one."
+            return "Merchant names live in this menu too. Rename a merchant or set its rule once — name, kind, icon — and it applies to every matching row, past and future."
         case .savingsCard:
             // Owner, Nov 26, 2026 — the Savings system is NOT a
             // general savings account: it is saving toward a
             // SPECIFIC purchase, or covering a week that goes
             // over. The line says so, never "cushion".
-            return "This is for saving toward something specific — a purchase — or to cover a week that goes over."
+            return "Extra Spending is for a specific purchase, or to cover a week that goes over — not a general savings account."
         case .savingsActions:
-            return "Add to it while you're saving toward something — take from it when a week goes over."
+            return "Add money to it any time, or take money out — back to Spending, or to pay debt. A purchase tagged to Extra Spending does not count against your week."
         case .debtCard:
             return "Your debt — pay it down here."
         case .debtIdea:
@@ -361,22 +427,44 @@ public enum TourStep: Int, CaseIterable {
         case .debtRule:
             return "A part of each week's allowance pays it down before you spend it — a %, a fixed amount, or off."
         case .debtActions:
-            return "Pay it down from your cushion, or clear part of it here."
+            return "Pay it down from Extra Spending, or clear part of it here."
+        case .homeBanners:
+            return "If money moves on its own — a week closing, a refund needing a home — a banner here says what happened. Tap it to see why, or change it."
+        case .widget:
+            return "Add the STAGE widget to your Home Screen and your Spending and Tzedaka numbers are always in front of you, without opening the app."
+        case .reviewDuplicates:
+            return "Review is where possible duplicates wait. Same amount a few days apart might be one charge reported twice — weekly or monthly recurring charges are not flagged. Choose Same Purchase or Separate."
+        case .reviewRefunds:
+            return "Refunds wait in Review too. Link a refund to the purchase it came from, or leave it unlinked and choose where the money goes — Spending, Tzedaka, Extra Spending, or debt. Every decision stays listed under Refunds."
+        case .charityIncome:
+            return "When income comes in, your giving rate is set aside automatically. Record a donation when you give, and Available goes down by that amount."
+        case .extraSetAside:
+            return "Extra Spending can also take a set amount from every week automatically — the Weekly Set-Aside. Turn it on, pick the amount, and it leaves your allowance at the start of the week."
+        case .eventFunds:
+            return "For a trip, a simcha, or a season, make an event fund with a cap and dates. Tag purchases to it and it tracks what is left — over the cap shows as a red negative number."
+        case .surplusChoice:
+            return "When a week ends with money left over, you choose where it goes — pay down debt (the usual choice), Extra Spending, Tzedaka, or an event fund. It never moves silently; Home tells you."
+        case .bankSync:
+            return "Your bank syncs on its own. If a charge is missing, tap Sync here — it pulls fresh from the bank. New charges can take a little while to appear."
+        case .profileSettings:
+            return "Profile is your name, email, and password — and Sign Out and Delete Account live here too, under your name."
+        case .helpReplay:
+            return "Forgot how something works? This walkthrough lives here in Settings, under App — replay it any time."
         case .close:
-            return "That's the app — your rules suggest what to spend, put aside, and give, and it's all tracked here."
+            return "That is the whole app. Replay this walkthrough any time from Settings, under App."
         }
     }
 
     public var tab: AppTab? {
         switch self {
-        case .welcome, .homePage, .spendingNumber, .weeklyBudget, .weeklyNumbers, .weekClose, .weeklyAdjust, .weeklySetNew, .weeklyCalculatorRow, .charityCard:
+        case .welcome, .homePage, .spendingNumber, .weeklyBudget, .weeklyNumbers, .weekClose, .weeklyAdjust, .weeklySetNew, .weeklyCalculatorRow, .charityCard, .homeBanners, .widget:
             return .home
-        case .connectBank, .connectEmail:
+        case .connectBank, .connectEmail, .bankSync, .profileSettings, .helpReplay:
             // Settings presents over the current tab — no switch.
             return nil
-        case .transactionsPage, .addButton, .addPurchase, .addDonation, .addIncome, .openRow, .searchFilters, .needsReview, .export, .merchantRules:
+        case .transactionsPage, .addButton, .addPurchase, .addDonation, .addIncome, .openRow, .searchFilters, .needsReview, .reviewDuplicates, .reviewRefunds, .export, .merchantRules:
             return .transactions
-        case .fundsPage, .calculator, .calcSuggestion, .calcIncome, .calcHousehold, .calcExpenses, .calcCharity, .calcApply, .charityRules, .charityActions, .savingsCard, .savingsActions, .debtCard, .debtIdea, .debtRule, .debtActions:
+        case .fundsPage, .calculator, .calcSuggestion, .calcIncome, .calcHousehold, .calcExpenses, .calcCharity, .calcApply, .charityRules, .charityActions, .charityIncome, .savingsCard, .savingsActions, .extraSetAside, .eventFunds, .debtCard, .debtIdea, .debtRule, .debtActions, .surplusChoice:
             return .funds
         case .close:
             return .home
@@ -401,11 +489,11 @@ public enum TourStep: Int, CaseIterable {
         // the accurate presentation. The spotlight stays only for
         // specific-element steps, where the anchor is one element
         // that can be measured exactly.
-        case .homePage, .transactionsPage, .fundsPage:
+        case .homePage, .transactionsPage, .fundsPage, .homeBanners, .widget, .reviewDuplicates, .reviewRefunds, .eventFunds, .surplusChoice, .profileSettings, .helpReplay:
             return nil
         case .spendingNumber, .weeklyBudget:
             return .spendingHero
-        case .connectBank:
+        case .connectBank, .bankSync:
             return .bankConnection
         case .connectEmail:
             return .emailAlerts
@@ -433,7 +521,7 @@ public enum TourStep: Int, CaseIterable {
             return .charityCard
         case .charityRules:
             return .charityRules
-        case .charityActions:
+        case .charityActions, .charityIncome:
             return .charityActions
         case .addButton:
             return .addButton
@@ -455,7 +543,7 @@ public enum TourStep: Int, CaseIterable {
             return .merchantsChip
         case .savingsCard:
             return .savingsCard
-        case .savingsActions:
+        case .savingsActions, .extraSetAside:
             return .savingsActions
         case .debtCard, .debtIdea:
             return .debtCard
@@ -482,10 +570,23 @@ public enum TourStep: Int, CaseIterable {
             return .calculator
         case .addPurchase, .addDonation, .addIncome:
             return .add
-        case .connectBank, .connectEmail:
+        case .connectBank, .connectEmail, .bankSync, .profileSettings, .helpReplay:
             return .settings
         default:
             return nil
+        }
+    }
+}
+
+    /// Which Settings subpage a Settings step lives on (Dec 16,
+    /// 2026 — full walkthrough): Connections for bank/email/sync,
+    /// Profile for profile/delete, App for replaying help.
+    public var settingsSubpage: SettingsSubpage? {
+        switch self {
+        case .connectBank, .connectEmail, .bankSync: return .connections
+        case .profileSettings: return .profile
+        case .helpReplay: return .app
+        default: return nil
         }
     }
 }
@@ -1123,6 +1224,9 @@ public struct TourOverlayView: View {
                 .accessibilityLabel("Close tour")
                 .accessibilityIdentifier("tour.closeButton")
             }
+            Text(step.title)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(DesignTokens.ink)
             Text(step.line)
                 .font(.system(size: 16))
                 .foregroundStyle(DesignTokens.ink)
@@ -1205,7 +1309,7 @@ public struct TourOverlayView: View {
         switch step {
         case .openRow:
             return transactionsViewModel?.shownTransactions.first == nil
-        case .charityActions, .weeklyAdjust, .weeklySetNew, .addDonation, .addIncome, .savingsActions, .debtActions, .merchantRules:
+        case .charityActions, .charityIncome, .weeklyAdjust, .weeklySetNew, .addDonation, .addIncome, .savingsActions, .extraSetAside, .debtActions, .merchantRules:
             return !appState.isAdmin
         case .needsReview:
             guard appState.isAdmin else { return true }
@@ -1247,7 +1351,7 @@ public struct TourOverlayView: View {
         appState.tourSheet = step.sheet
         appState.showSettings = (step.sheet == .settings)
         if let tab = step.tab, appState.selectedTab != tab {
-            if step == .charityRules || step == .charityActions || step == .calculator {
+            if step == .charityRules || step == .charityActions || step == .charityIncome || step == .calculator {
                 // Keep the fund card open across this switch —
                 // the tab-change reset would collapse it otherwise.
                 appState.suppressNextTabReset = true
@@ -1255,7 +1359,7 @@ public struct TourOverlayView: View {
             appState.selectedTab = tab
         }
         switch step {
-        case .charityRules, .charityActions:
+        case .charityRules, .charityActions, .charityIncome:
             appState.expandedCard = .charity
         case .calculator:
             // The Calculate button lives in the Spending card's
@@ -1321,6 +1425,9 @@ public struct TourOverlayView: View {
 
     private func finish() {
         appState.markTourSeen()
+        // The walkthrough replaces the video tutorial for this
+        // user (Dec 16, 2026) — never spring the video after it.
+        appState.markVideoTutorialSeen()
         transactionsViewModel?.expandedTransactionId = nil
         // Sheets (Nov 26, 2026): close any open tour sheet and
         // the Settings cover BEFORE ending the tour, so the
