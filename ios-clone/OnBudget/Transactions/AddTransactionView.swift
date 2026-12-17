@@ -48,7 +48,6 @@ public struct AddTransactionView: View {
     /// anywhere that does not pass it (today only
     /// TransactionsView presents this cover, and it passes it).
     let appState: AppViewModel?
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var step: Step = .options
     /// Audit (Dec 1, 2026 — draft loss on Back): the purchase /
@@ -179,7 +178,7 @@ public struct AddTransactionView: View {
         // Weekly Budget sheet. The trailing Spacer is gone: it
         // stretched the middle empty against the tall form sheet
         // (most visible on the two-button options screen).
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // The walkthrough inside the Add cover (Nov 26, 2026):
         // the cover's own overlay (the shell overlay sits behind
         // the cover, invisible), gated on the current step

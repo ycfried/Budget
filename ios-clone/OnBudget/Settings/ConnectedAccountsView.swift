@@ -607,7 +607,6 @@ struct ConnectedAccountsView: View {
     /// Hoisted to the shell (speed, Dec 15, 2026) — see
     /// SettingsSectionStore. Observed, not owned, here.
     @ObservedObject private var viewModel: ConnectedAccountsViewModel
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// Build 68 (item 14): the nickname explainer behind the ⓘ.
     @State private var showingNicknameInfo = false
 
@@ -932,7 +931,7 @@ struct ConnectedAccountsView: View {
         .padding(.horizontal, 20)
         .padding(.top, 16)
         .padding(.bottom, 20)
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
     }
 
     private func nicknameSheet(for row: ConnectedAccountRow) -> some View {
@@ -994,6 +993,6 @@ struct ConnectedAccountsView: View {
         // iPad width (owner, Nov 12, 2026): 600pt in the regular
         // size class, full-width on iPhone — same treatment as the
         // Weekly Budget sheet.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
     }
 }

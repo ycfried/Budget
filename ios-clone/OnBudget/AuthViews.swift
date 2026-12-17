@@ -913,7 +913,6 @@ public struct NameStepView: View {
 public struct ForgotPasswordSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appState: AppViewModel
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var email: String
     @State private var message: String?
     @State private var busy = false
@@ -1021,7 +1020,7 @@ public struct ForgotPasswordSheet: View {
         // is fixed and the sheet stays full-width. The trailing
         // Spacer is gone: it stretched the middle empty against
         // the tall form sheet.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Dismissing mid-countdown stops the ticking task and
         // clears the countdown toast, so it never lingers over
         // the sign-in screen after the sheet is gone.

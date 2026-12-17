@@ -1568,7 +1568,6 @@ public struct TransactionsFilterSheet: View {
     /// 2026): the household's `fund_names` map, so the Status
     /// picker shows a renamed fund's name. [:] means the defaults.
     let fundNames: [String: String]
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// Snapshot taken on open; Cancel restores it.
     @State private var snapshot: TransactionFilters
@@ -1799,28 +1798,37 @@ public struct TransactionsFilterSheet: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                    // Amount + Sort on one row on iPad (regular size
-                    // class, owner Nov 15, 2026): the sheet is 600pt
-                    // wide there, so the shrunk sort box fits beside
-                    // the Min/Max fields. On iPhone the row would not
+                    // Amount + Sort on one row where they fit
+                    // (owner Nov 15, 2026): the iPad sheet is wide
+                    // enough for the shrunk sort box beside the
+                    // Min/Max fields; on iPhone the row would not
                     // fit (343pt), so it stays stacked. The "Sort"
                     // label only appears on the shared row — stacked,
                     // the picker's own value says what it is, like
                     // the other fields (owner, Nov 14, 2026).
-                    if horizontalSizeClass == .regular {
+                    // Dec 17, 2026 popup audit: this was keyed on
+                    // the regular size class, which a presented
+                    // sheet never has (iPad sheets are compact), so
+                    // the shared row never appeared. Keyed on the
+                    // actual width now: the row needs 300 + 12 +
+                    // 180pt, which the ~540pt iPad sheet has and
+                    // the 390pt iPhone sheet does not.
+                    ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: 12) {
                             amountBlock
+                                .frame(minWidth: 300)
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Sort")
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(DesignTokens.ink)
                                 sortPicker
                             }
-                            .frame(maxWidth: .infinity)
+                            .frame(minWidth: 180, maxWidth: .infinity)
                         }
-                    } else {
-                        amountBlock
-                        sortPicker
+                        VStack(alignment: .leading, spacing: 12) {
+                            amountBlock
+                            sortPicker
+                        }
                     }
 
                 }
@@ -1912,7 +1920,7 @@ public struct TransactionsFilterSheet: View {
         // size class, full-width on iPhone — same treatment as the
         // Weekly Budget sheet. The calendar pushed from here also
         // gets the extra width for its month grid.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Build 70, item 2 (owner, Nov 24, 2026): swipe-right
         // dismisses the Filters cover (matching the new Back
         // button), and re-enables the navigation pop gesture so

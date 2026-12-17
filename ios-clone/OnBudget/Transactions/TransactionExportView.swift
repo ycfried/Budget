@@ -2,6 +2,15 @@ import SwiftUI
 import PDFKit
 import OnBudgetKit
 
+/// One generated export file to present (Dec 17, 2026 popup
+/// audit): the item IS the presentation state, so the share /
+/// preview sheet can never capture a stale nil URL.
+private struct ExportFilePresentation: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
+
 /// Transaction export (build 45, Nov 18, 2026): a full-screen popup
 /// on the Transactions page. ONE filter set + format (PDF / Excel / Word) →
 /// Generate. A PDF opens an in-app preview first (build 59,
@@ -58,8 +67,6 @@ public struct TransactionExportView: View {
     let householdName: String?
     let onDismiss: () -> Void
 
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-
     // Build 68 (item 21): the "What to Export: Filtered / All"
     // switch is GONE — the "Filter By" controls below ARE the
     // export's filters, pre-filled from the Transactions page's
@@ -92,13 +99,13 @@ public struct TransactionExportView: View {
     @State private var allRows: [Transaction]? = nil
     @State private var fetchError: String? = nil
     @State private var isGenerating: Bool = false
-    @State private var shareURL: URL? = nil
+    @State private var shareFile: ExportFilePresentation? = nil
     /// The PDF to preview (build 59, Nov 22, 2026): the user
     /// sees the finished statement in-app and confirms before
     /// sharing — the preview IS the file, rendered by PDFKit,
     /// so it can never differ from what gets shared. Excel and
     /// Word have no preview and go straight to share.
-    @State private var previewURL: URL? = nil
+    @State private var previewFile: ExportFilePresentation? = nil
     @State private var resolvedHouseholdName: String? = nil
     /// Build 68 (item 14): the format explainer behind the ⓘ.
     @State private var showingFormatInfo = false
@@ -256,7 +263,7 @@ public struct TransactionExportView: View {
                 }
                 .padding()
             }
-            .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+            .popupSheetWidth()
             .accessibilityIdentifier("export.popup")
             // Build 70, item 2 (owner, Nov 24, 2026): re-enable
             // the navigation pop gesture so swipe-right pops the
@@ -283,25 +290,15 @@ public struct TransactionExportView: View {
                     .foregroundStyle(DesignTokens.primary)
             }
         }
-        .sheet(isPresented: Binding(
-            get: { shareURL != nil },
-            set: { if !$0 { shareURL = nil } }
-        )) {
-            if let shareURL {
-                FileShareSheet(url: shareURL)
-            }
+        .sheet(item: $shareFile) { file in
+            FileShareSheet(url: file.url)
         }
         // PDF preview (build 59): the finished statement,
         // in-app, before anything is shared. The preview sheet
         // owns the share step — Share opens the share sheet
         // from inside the preview.
-        .sheet(isPresented: Binding(
-            get: { previewURL != nil },
-            set: { if !$0 { previewURL = nil } }
-        )) {
-            if let previewURL {
-                TransactionExportPreviewSheet(url: previewURL)
-            }
+        .sheet(item: $previewFile) { file in
+            TransactionExportPreviewSheet(url: file.url)
         }
     }
 
@@ -853,9 +850,9 @@ public struct TransactionExportView: View {
             await MainActor.run {
                 isGenerating = false
                 if chosenFormat == .pdf {
-                    previewURL = url
+                    previewFile = ExportFilePresentation(url: url)
                 } else {
-                    shareURL = url
+                    shareFile = ExportFilePresentation(url: url)
                 }
             }
         }
@@ -872,7 +869,7 @@ public struct TransactionExportView: View {
 public struct TransactionExportPreviewSheet: View {
     let url: URL
     @Environment(\.dismiss) private var dismiss
-    @State private var shareURL: URL? = nil
+    @State private var shareFile: ExportFilePresentation? = nil
 
     public init(url: URL) { self.url = url }
 
@@ -887,19 +884,14 @@ public struct TransactionExportPreviewSheet: View {
             // Build 70, item 5 (owner, Nov 24, 2026): the Close
             // button is gone — the SheetHeader X + swipe-right
             // dismiss, so Close was a third redundant way out.
-            Button("Share") { shareURL = url }
+            Button("Share") { shareFile = ExportFilePresentation(url: url) }
                 .buttonStyle(PrimaryButtonStyle())
                 .accessibilityIdentifier("export.preview.share")
             .padding()
         }
         .accessibilityIdentifier("export.preview")
-        .sheet(isPresented: Binding(
-            get: { shareURL != nil },
-            set: { if !$0 { shareURL = nil } }
-        )) {
-            if let shareURL {
-                FileShareSheet(url: shareURL)
-            }
+        .sheet(item: $shareFile) { file in
+            FileShareSheet(url: file.url)
         }
     }
 }

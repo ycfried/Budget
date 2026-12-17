@@ -2049,7 +2049,6 @@ public struct MergeRuleConflictSheet: View {
     public let onClose: () -> Void
     public let onNoWinner: () -> Void
     @State private var selectedWinnerId: UUID?
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(conflict: MerchantRuleConflict, ruleA: MerchantRule?, ruleB: MerchantRule?, onMerge: @escaping (MerchantRule) -> Void, onClose: @escaping () -> Void, onNoWinner: @escaping () -> Void = {}) {
         self.conflict = conflict
@@ -2101,7 +2100,7 @@ public struct MergeRuleConflictSheet: View {
         // presentation site), 600pt in regular width, surface
         // background, drag indicator — like every other
         // short fitted sheet.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)
     }

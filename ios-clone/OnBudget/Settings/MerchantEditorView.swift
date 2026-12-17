@@ -1594,28 +1594,19 @@ final class MerchantEditorViewModel: ObservableObject {
 // the unreliable part: it is gone now, the sheet simply opens
 // large. The slab is never blank — the skeleton fills the large
 // sheet (4d) — and a load error still shows its Try Again box in
-// the large sheet. iPad keeps `.presentationSizing(.fitted)` —
-// the same split as the Settings hub (AppShellView).
-
-private extension View {
-    @ViewBuilder func editorSheetSizing(horizontalSizeClass: UserInterfaceSizeClass?) -> some View {
-        if horizontalSizeClass == .regular {
-            self.presentationSizing(.fitted)
-        } else {
-            // The editor content is always taller than the
-            // screen, so large shows as much of it as possible
-            // with the save bar pinned at the bottom.
-            self.presentationDetents([.large])
-        }
-    }
-}
+// the large sheet. Dec 17, 2026 popup audit: the old split
+// (fitted on regular, large on compact) was dead code — a
+// presented sheet is compact even on iPad, so the fitted
+// branch never ran and the editor always opened at the large
+// detent, on every device. That large detent is now stated
+// plainly; fitted would also mis-measure this ScrollView-
+// containing root (the builds 171–172 strip class).
 
 // MARK: - The editor sheet
 
 struct MerchantEditorView: View {
     @ObservedObject var viewModel: MerchantEditorViewModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// The unsaved-changes confirm (owner, Dec 8, 2026 — the
     /// KAHANS rename): shown when the form is dirty and the
     /// user taps X or swipes down.
@@ -1673,15 +1664,14 @@ struct MerchantEditorView: View {
         }
         .background(DesignTokens.background)
         // iPad width (owner, Dec 1, 2026 — "Way too thin for an
-        // iPad?"): the fitted sheet sized to the content's
-        // narrow ideal width, a skinny centred column with
-        // "From the bank:" wrapping awkwardly. 560pt in the
-        // regular size class, full-width on iPhone — the same
-        // treatment as the Actions sheet (600pt) and the Weekly
-        // Budget sheet. iPad keeps fitted sizing; iPhone opens
-        // large from the first frame (see editorSheetSizing above).
-        .frame(width: horizontalSizeClass == .regular ? 560 : nil)
-        .editorSheetSizing(horizontalSizeClass: horizontalSizeClass)
+        // iPad?"): a skinny centred column with "From the bank:"
+        // wrapping awkwardly. Up to 560pt, filling narrower
+        // proposals (Dec 17, 2026 popup audit — the old
+        // regular-class pin never fired inside the sheet).
+        // Opens large from the first frame on every device
+        // (see the sizing note above).
+        .popupSheetWidth(560)
+        .presentationDetents([.large])
         .toastOverlay($viewModel.toast)
         // Unsaved-changes guard (owner, Dec 8, 2026 — the
         // KAHANS rename): a dirty form cannot be swiped away —

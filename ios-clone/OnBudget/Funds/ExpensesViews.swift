@@ -116,7 +116,6 @@ public struct ExpensesListView: View {
     /// now, not a tagged expense — the picker tags nothing, the
     /// editor opens first and Save tags it.
     @State private var pendingExpense: RecurringExpense?
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(
         expenses: [RecurringExpense],
@@ -283,7 +282,7 @@ public struct ExpensesListView: View {
         .padding(.horizontal, 24)
         .padding(.top, 20)
         .padding(.bottom, 24)
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)
@@ -538,7 +537,6 @@ public struct ExpenseEditorSheet: View {
     @State private var error: String?
     @State private var isWorking = false
     @State private var showRemoveConfirm = false
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(
         expense: RecurringExpense,
@@ -752,7 +750,7 @@ public struct ExpenseEditorSheet: View {
             }
         }
         .padding()
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Nov 26, 2026 (owner — dead space below Save): the sheet
         // sizes to its content (.presentationSizing(.fitted)) instead
         // of the [.medium, .large] detents — at .large the ~545pt
@@ -814,7 +812,6 @@ public struct ExpenseTagPickerSheet: View {
     /// sheet opens at once with skeleton rows and fills in when
     /// the list lands. Nil until the first computation finishes.
     @State private var cachedCandidates: [Transaction]?
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(
         viewModel: FundsViewModel,
@@ -1068,7 +1065,7 @@ public struct ExpenseTagPickerSheet: View {
             }
         }
         .padding()
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Whole-row sizing (owner, Nov 26, 2026 — a row was cut
         // midway at the sheet's bottom edge): the sheet sizes to
         // its content (`.presentationSizing(.fitted)`) instead of

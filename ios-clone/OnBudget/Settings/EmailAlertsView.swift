@@ -449,7 +449,6 @@ struct EmailAlertsView: View {
     /// visible on the card that owns the Gmail connection instead
     /// of being silently dropped.
     @EnvironmentObject private var appState: AppViewModel
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     init(viewModel: EmailAlertsViewModel) {
         self.viewModel = viewModel
@@ -684,7 +683,7 @@ struct EmailAlertsView: View {
         // iPad width (owner, Nov 12, 2026): 600pt width in the
         // regular size class in the full-screen cover; full-width
         // on iPhone.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Build 70, item 2: swipe-right dismisses the cover,
         // matching the back chevron. (No SheetHeader here, so the
         // gesture does not come from there.)
