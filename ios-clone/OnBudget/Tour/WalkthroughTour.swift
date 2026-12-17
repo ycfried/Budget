@@ -576,12 +576,11 @@ public enum TourStep: Int, CaseIterable {
             return nil
         }
     }
-}
 
     /// Which Settings subpage a Settings step lives on (Dec 16,
     /// 2026 — full walkthrough): Connections for bank/email/sync,
     /// Profile for profile/delete, App for replaying help.
-    public var settingsSubpage: SettingsSubpage? {
+    var settingsSubpage: SettingsSubpage? {
         switch self {
         case .connectBank, .connectEmail, .bankSync: return .connections
         case .profileSettings: return .profile
