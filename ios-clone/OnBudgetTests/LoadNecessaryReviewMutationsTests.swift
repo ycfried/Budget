@@ -82,9 +82,10 @@ final class LoadNecessaryReviewMutationsTests: XCTestCase {
 
         await viewModel.loadDecidedReview()
         // Restorations, resolved duplicates, resolved P2P,
-        // decided rule conflicts, decided split refunds.
-        // (Decided refund rows skip: no decisions to fetch.)
-        XCTAssertEqual(transport.paths.count, 5, "decided paths: \(transport.paths)")
+        // decided rule conflicts, decided split refunds, and
+        // refund destination decisions (Dec 16, 2026: reloaded
+        // here so a Home-decided destination shows in Decided).
+        XCTAssertEqual(transport.paths.count, 6, "decided paths: \(transport.paths)")
         XCTAssertTrue(viewModel.decidedReviewLoaded)
 
         transport.reset()
@@ -93,7 +94,7 @@ final class LoadNecessaryReviewMutationsTests: XCTestCase {
 
         transport.reset()
         await viewModel.refreshReview(force: true)
-        XCTAssertEqual(transport.paths.count, 17, "pending 12 + decided 5: \(transport.paths)")
+        XCTAssertEqual(transport.paths.count, 18, "pending 12 + decided 6: \(transport.paths)")
     }
 
     // MARK: - Mutation targeted refresh
