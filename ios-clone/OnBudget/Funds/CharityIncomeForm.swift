@@ -469,7 +469,6 @@ public struct TzedakaActionSheet: View {
     @State private var noteText = ""
     @State private var actionError: String?
     @State private var showModeInfo = false
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// Which field holds the keyboard (owner, Nov 30, 2026 —
     /// whole-app audit): the amount field is a decimal pad with
     /// no return key, so the keyboard toolbar's Done button is
@@ -575,7 +574,7 @@ public struct TzedakaActionSheet: View {
             }
         }
         .padding()
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)

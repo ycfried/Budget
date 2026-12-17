@@ -5662,7 +5662,6 @@ public struct WeeklySheet: View {
     /// refresh; nil keeps the old behaviour.
     var onChanged: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// Build 65 (owner, Nov 23, 2026 — item 4): the action rows
     /// below the numbers — Adjust This Week's Budget, Weekly
     /// Budget Calculator. (The Recurring Expenses row is gone —
@@ -5870,7 +5869,7 @@ public struct WeeklySheet: View {
         // widens the popup on iPad (regular size class) instead of
         // the system ~540pt form sheet. On iPhone (compact) no width
         // is fixed and the popup stays full-width.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Build 65: load the Funds figures the forms need (base
         // allowance for the Temporary Allowance preview); forward
         // the forms' toasts to the one root toast, like FundsView.
@@ -6060,7 +6059,6 @@ private struct SetBaseAllowanceSheet: View {
     let viewModel: FundsViewModel
     let currentBaseCents: Int?
     let onClose: () -> Void
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var amountText: String
     @State private var showConfirm = false
     @State private var error: String? = nil
@@ -6118,7 +6116,7 @@ private struct SetBaseAllowanceSheet: View {
         .padding(.bottom, 24)
         // iPad width, like the Weekly sheet: a fixed 600pt width
         // in the regular size class, full-width on iPhone.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         .appConfirmDialog(isPresented: $showConfirm, title: "Change Allowance", message: confirmMessage, primaryTitle: "Change Allowance", secondaryTitle: "Keep Current") {
             Task {
                 if let cents = newCents {
@@ -6153,7 +6151,6 @@ public struct TzedakaSheet: View {
     /// its own refresh; nil keeps the sheet self-contained.
     var onChanged: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showAddToCharity = false
     /// The Funds view model the Add to Tzedaka / Record a Donation
     /// forms need (see the note above the Weekly sheet section).
@@ -6267,7 +6264,7 @@ public struct TzedakaSheet: View {
         .padding(.bottom, 24)
         // iPad width, like the Weekly sheet: a fixed 600pt width
         // in the regular size class, full-width on iPhone.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Build 65: load the Funds figures the forms need (the
         // charity Available for the Record a Donation over-available
         // check); forward the forms' toasts to the one root toast,

@@ -715,7 +715,6 @@ public enum RowInfo {
 public struct RowInfoSheet: View {
     public let content: RowInfoContent
     public let onClose: () -> Void
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(content: RowInfoContent, onClose: @escaping () -> Void) {
         self.content = content
@@ -766,7 +765,7 @@ public struct RowInfoSheet: View {
         .padding(.horizontal, 24)
         .padding(.top, 20)
         .padding(.bottom, 24)
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)
@@ -2108,6 +2107,36 @@ public extension View {
     func mainContentWidth(horizontalSizeClass: UserInterfaceSizeClass?) -> some View {
         frame(maxWidth: horizontalSizeClass == .regular ? 900 : .infinity)
     }
+
+    /// Popup/sheet content width (owner, Dec 17, 2026 — popup
+    /// audit). The old pin, `frame(width: horizontalSizeClass ==
+    /// .regular ? 600 : nil)`, never fired inside a presented
+    /// sheet: an iPad sheet is COMPACT width even though the
+    /// presenting page is regular (builds 171–172, the
+    /// money-move strip), so a `.presentationSizing(.fitted)`
+    /// sheet measured the content's narrow ideal width — a
+    /// ScrollView's ideal width is near zero — and rendered a
+    /// skinny column with the text wrapping vertically (the
+    /// Connections section). This frame needs no size class:
+    /// a fitted sheet measuring the ideal size gets `width`,
+    /// a detent/cover proposing less (390pt iPhone, ~540pt
+    /// iPad sheet) is filled exactly, and a wider proposal
+    /// (iPad full-screen cover) caps at `width`, centred.
+    func popupSheetWidth(_ width: CGFloat = 600) -> some View {
+        frame(idealWidth: width, maxWidth: width)
+    }
+}
+
+/// One pending money confirm, identified by its amount, so a
+/// confirm alert/dialog presents from the ITEM itself
+/// (`.alert(presenting:)` / `appConfirmDialog(item:)`) instead
+/// of a boolean flag set in the same tap as the amount — the
+/// boolean form can capture the old nil amount and present a
+/// blank or $0 confirm (the Dec 16, 2026 blank-popup class).
+public struct PendingCentsConfirm: Identifiable, Equatable {
+    public let cents: Int
+    public var id: Int { cents }
+    public init(cents: Int) { self.cents = cents }
 }
 
 // MARK: - Choice dialog

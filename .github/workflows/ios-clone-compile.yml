@@ -135,6 +135,9 @@ jobs:
       # HistoryCacheSharingTests (Dec 15, 2026 — Funds/Review/
       # Transactions share one whole-history cache) rides it
       # too — stubbed transport, no network, no UI.
+      # PopupSheetSizingTests (owner, Dec 17, 2026 — popup
+      # audit: hosted sheet widths at compact 390/540 +
+      # regular 600, no network) rides it too.
       # BannerSlotTests (owner, Dec 16, 2026 — banner reserved
       # slot, no layout shift on Home + Transactions) rides it
       # too — pure logic + hosted height, no network, no UI.
@@ -169,6 +172,7 @@ jobs:
             -only-testing:OnBudgetTests/SpendingStyleHoldbackTests \
             -only-testing:OnBudgetTests/SurplusDestinationAppTests \
             -only-testing:OnBudgetTests/MoneyMoveNoticeAppTests \
+            -only-testing:OnBudgetTests/PopupSheetSizingTests \
             -only-testing:OnBudgetTests/HomeLoadResilienceTests \
             -only-testing:OnBudgetTests/RestoreActionExcludedTests \
             -only-testing:OnBudgetTests/ReviewSkeletonTests \

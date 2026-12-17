@@ -190,7 +190,6 @@ public struct TransactionActionsSheet: View {
     /// action label uses the renamed fund's name. [:] means the
     /// defaults.
     let fundNames: [String: String]
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var flow: Flow = .list
     @State private var reclassifyReason: String = ""
@@ -1084,7 +1083,7 @@ public struct TransactionActionsSheet: View {
         // Weekly Budget sheet. Short confirms sit at the top of
         // the sheet (the ScrollView top-anchors them, build 74) —
         // the build-43 trailing Spacer is gone.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Build 64 (C-4): the fitted detents for this flow — the
         // modifier lives on the presented content, so the sheet
         // resizes when the flow changes (list → confirm). Short

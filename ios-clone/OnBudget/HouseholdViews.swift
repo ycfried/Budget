@@ -82,7 +82,6 @@ public struct HouseholdView: View {
 
     public init(appState: AppViewModel) { self.appState = appState }
 
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public var body: some View {
         // Layout replan (owner, Nov 24, 2026 — build 74): both
@@ -133,7 +132,7 @@ public struct HouseholdView: View {
                     // (Build 129: the inset is 64pt tall now — 4pt
                     // top padding + the 60pt back-button hit area.)
                     .frame(minHeight: showNamePanel ? geometry.size.height - 64 : geometry.size.height)
-                    .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+                    .popupSheetWidth()
                     Spacer(minLength: 0)
                 }
             }

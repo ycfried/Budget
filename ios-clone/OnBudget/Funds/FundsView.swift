@@ -2805,7 +2805,6 @@ public struct RemoveFromSavingsSheet: View {
     /// is a cap reduction that refuses past Remaining — the old
     /// waterfall explanation is gone with it.
     @State private var showCapInfo = false
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(viewModel: FundsViewModel, fundName: String, onClose: @escaping () -> Void = {}) {
         self.viewModel = viewModel
@@ -2885,7 +2884,7 @@ public struct RemoveFromSavingsSheet: View {
         // iPad width (owner, Nov 12, 2026): 600pt in the regular
         // size class, full-width on iPhone — same treatment as the
         // rename sheet.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Build 43 (owner, Nov 17, 2026): the cap explanation
         // behind the ⓘ above — what taking money out does, in full.
         // Owner, Dec 6, 2026: the amount no longer just "lowers
@@ -3126,6 +3125,9 @@ private struct SurplusDestinationPickerSheet: View {
                 }
             }
         }
+        // Dec 17, 2026 popup audit: same 600pt popup column as
+        // every other sheet (fills the detent's proposal).
+        .popupSheetWidth()
     }
 
     private func destinationRow(destination: SurplusDestination, fundId: UUID?, name: String? = nil) -> some View {
@@ -3621,7 +3623,6 @@ private struct DebtLedgerWeekDetailSheet: View {
     let entry: DebtLedgerEntry
     let transactions: [Transaction]
     let onClose: () -> Void
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var weekTransactions: [Transaction] {
         transactions.filter { tx in
@@ -3706,7 +3707,7 @@ private struct DebtLedgerWeekDetailSheet: View {
         .padding(.horizontal, 24)
         .padding(.top, 20)
         .padding(.bottom, 24)
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Build 74 (owner, Nov 24, 2026 — popup sizing): a read-only detail sheet opens at its content size, not a 0.45 detent the 5-row card already fills.
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
@@ -3720,7 +3721,6 @@ private struct DebtLedgerWeekDetailSheet: View {
 private struct DebtLedgerPaymentDetailSheet: View {
     let entry: DebtLedgerEntry
     let onClose: () -> Void
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -3763,7 +3763,7 @@ private struct DebtLedgerPaymentDetailSheet: View {
         .padding(.horizontal, 24)
         .padding(.top, 20)
         .padding(.bottom, 24)
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Build 74 (owner, Nov 24, 2026 — popup sizing): a read-only detail sheet opens at its content size, not a 0.45 detent the 6-row card already fills.
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
@@ -4308,14 +4308,6 @@ public struct WeeklyBudgetCalculatorSheet: View {
     /// ever shows over the Funds Calculator the tour opens.
     public var appState: AppViewModel
     public var onClose: () -> Void
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    /// Read (see `calculatorSheetWidth`) so the width recomputes
-    /// on rotation: the vertical size class flips regular↔compact
-    /// when an iPad rotates, and the width is read from the screen
-    /// bounds, which is not itself a reactive value. Without this
-    /// the sheet would keep its landscape width after rotating to
-    /// portrait on a mini and clip again.
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     public init(householdId: UUID, charityName: String, fundName: String, viewModel: FundsViewModel, appState: AppViewModel, onClose: @escaping () -> Void = {}) {
         self.householdId = householdId
@@ -4324,18 +4316,6 @@ public struct WeeklyBudgetCalculatorSheet: View {
         self._viewModel = ObservedObject(wrappedValue: viewModel)
         self.appState = appState
         self.onClose = onClose
-    }
-
-    /// The Calculator sheet's width on iPad: up to 800pt, but
-    /// never wider than the screen minus a 32pt margin each side
-    /// (see the frame comment in `body`). Nil on iPhone
-    /// (full-width). The `verticalSizeClass` read subscribes
-    /// this view so the width recomputes on rotation; it plays
-    /// no part in the width itself.
-    private var calculatorSheetWidth: CGFloat? {
-        guard horizontalSizeClass == .regular else { return nil }
-        _ = verticalSizeClass
-        return min(800, UIScreen.main.bounds.width - 64)
     }
 
     public var body: some View {
@@ -4356,16 +4336,16 @@ public struct WeeklyBudgetCalculatorSheet: View {
         .padding()
         .background(DesignTokens.background)
         // iPad width (owner, Nov 26, 2026 — the sheet felt too
-        // thin/narrow at 600pt, ~59% of a 1024pt iPad): up to 800pt
-        // in the regular size class, full-width on iPhone — the
-        // rename sheet and the Add to Charity popup keep their
-        // 600pt. The width is capped by the screen (32pt margin
-        // each side), because a fixed 800pt is WIDER than an iPad
-        // mini in portrait (768pt) and clipped the heading, the
-        // amount, the Custom button and the −/+ buttons (owner,
-        // Nov 26, 2026). Mini portrait 704, 11" portrait 770,
-        // 12.9" portrait and every landscape 800.
-        .frame(width: calculatorSheetWidth)
+        // thin/narrow at 600pt, ~59% of a 1024pt iPad): up to
+        // 800pt — the rename sheet and the Add to Charity popup
+        // keep their 600pt. Dec 17, 2026 popup audit: the old
+        // regular-size-class pin never fired inside the sheet
+        // (an iPad sheet is compact), so the 800pt column only
+        // ever appeared in the full-screen cover. The flexible
+        // frame fills whatever the detent/cover proposes and
+        // caps at 800, so a mini in portrait (768pt) fills its
+        // screen instead of clipping at a fixed 800.
+        .popupSheetWidth(800)
         // Build 68 (item 9): fitted detents, not a full page —
         // the content is a ScrollView, so it works in a compact
         // popup on iPad.
@@ -4604,7 +4584,6 @@ public struct WeeklyBudgetCalculatorContent: View {
     /// suppressed until then, so loading never overwrites the
     /// stored values with the empty defaults.
     @State private var didLoad = false
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(householdId: UUID, charityName: String, fundName: String, viewModel: FundsViewModel, tour: TourState) {
         self.householdId = householdId
@@ -5251,7 +5230,7 @@ public struct WeeklyBudgetCalculatorContent: View {
         .padding(.horizontal, 20)
         .padding(.top, 16)
         .padding(.bottom, 20)
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)
@@ -5410,7 +5389,7 @@ public struct WeeklyBudgetCalculatorContent: View {
         .padding(.horizontal, 20)
         .padding(.top, 16)
         .padding(.bottom, 20)
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         .modifier(CalculatorEditorSizing(sizesToContent: editor.sizesToContent))
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)
@@ -5992,7 +5971,7 @@ public struct WeeklyBudgetCalculatorContent: View {
             .padding(.horizontal, 20)
             .padding(.top, 16)
             .padding(.bottom, 20)
-            .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+            .popupSheetWidth()
             // Build 164 audit: short form sizes to content.
             .presentationSizing(.fitted)
             .presentationDragIndicator(.visible)
@@ -6656,7 +6635,6 @@ struct EventFundFormSheet: View {
     let target: EventFundFormTarget
     @ObservedObject public var viewModel: FundsViewModel
     let onClose: () -> Void
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var name: String = ""
     @State private var amountText: String = ""
@@ -6775,7 +6753,7 @@ struct EventFundFormSheet: View {
             }
         }
         .padding()
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         .presentationBackground(DesignTokens.surface)
         .presentationDragIndicator(.visible)
         .onAppear {

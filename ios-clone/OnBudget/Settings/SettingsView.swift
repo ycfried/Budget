@@ -314,6 +314,14 @@ struct SettingsView: View {
             }
         }
         .padding()
+        // Popup width (owner, Dec 17, 2026 — popup audit): the
+        // fitted sheet had NO width pin, so it measured the
+        // content's ideal width — a section's ScrollView reports
+        // a near-zero ideal width, and the Connections section
+        // rendered as a narrow column with the text wrapping
+        // vertically. Up to 600pt, filling narrower proposals;
+        // the hub keeps its fitted height.
+        .popupSheetWidth()
         .toastOverlay(toast) // Top popup toast (owner, Nov 20, 2026 — build 50).
     }
 

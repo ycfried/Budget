@@ -186,8 +186,10 @@ public struct PayDebtForm: View {
     @State private var amountText = ""
     @State private var note = ""
     @State private var fieldError: String?
-    @State private var showConfirm = false
-    @State private var pendingCents: Int?
+    /// The pending confirm IS the presentation state (Dec 17,
+    /// 2026 popup audit): a boolean flag set in the same tap as
+    /// the amount can capture the old nil amount.
+    @State private var pendingConfirm: PendingCentsConfirm?
     /// Which field holds the keyboard (owner, Nov 30, 2026 —
     /// whole-app audit): the amount field is a decimal pad with
     /// no return key, so the keyboard toolbar's Done button is
@@ -252,8 +254,7 @@ public struct PayDebtForm: View {
                         return
                     }
                     fieldError = nil
-                    pendingCents = cents
-                    showConfirm = true
+                    pendingConfirm = PendingCentsConfirm(cents: cents)
                 }
             }
         }
@@ -264,16 +265,18 @@ public struct PayDebtForm: View {
         // iPad alike.
         .alert(
             "Pay \(debtName) from \(fundName)",
-            isPresented: $showConfirm
-        ) {
+            isPresented: Binding(
+                get: { pendingConfirm != nil },
+                set: { if !$0 { pendingConfirm = nil } }
+            ),
+            presenting: pendingConfirm
+        ) { confirm in
             Button(TitleCase.apply(to: "Pay \(debtName)")) {
-                Task { await record() }
+                Task { await record(cents: confirm.cents) }
             }
             Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
-        } message: {
-            if let pendingCents {
-                Text(previewText ?? "Pay \(MoneyFormat.formatCents(pendingCents)) toward the carried debt?")
-            }
+        } message: { confirm in
+            Text(previewText ?? "Pay \(MoneyFormat.formatCents(confirm.cents)) toward the carried debt?")
         }
         .toolbar {
             // Keyboard Done (owner, Nov 13, 2026 — the Filters
@@ -290,8 +293,7 @@ public struct PayDebtForm: View {
         }
     }
 
-    private func record() async {
-        guard let cents = pendingCents else { return }
+    private func record(cents: Int) async {
         do {
             // No override reason, ever: Pay from Savings refuses
             // when the amount exceeds the remaining cap (owner,
@@ -300,7 +302,6 @@ public struct PayDebtForm: View {
             _ = try await viewModel.payDebtFromFund(amountCents: cents, note: note.trimmingCharacters(in: .whitespaces), overrideReason: nil)
             amountText = ""
             note = ""
-            pendingCents = nil
         } catch let error as OnBudgetError {
             viewModel.alertTitle = "Could Not Pay \(debtName)"
             viewModel.alertMessage = error.displayMessage
@@ -335,8 +336,10 @@ public struct PayDebtFromAllowanceForm: View {
     @State private var amountText = ""
     @State private var note = ""
     @State private var fieldError: String?
-    @State private var showConfirm = false
-    @State private var pendingCents: Int?
+    /// The pending confirm IS the presentation state (Dec 17,
+    /// 2026 popup audit): a boolean flag set in the same tap as
+    /// the amount can capture the old nil amount.
+    @State private var pendingConfirm: PendingCentsConfirm?
     @FocusState private var keyboardFocused: Bool
 
     public init(viewModel: FundsViewModel, debtName: String, onClose: @escaping () -> Void = {}) {
@@ -394,8 +397,8 @@ public struct PayDebtFromAllowanceForm: View {
     /// debt payments from the allowance after this tap, the same
     /// figure the Weekly sheet's "From Allowance" row sums (or
     /// the combined total on an old server).
-    private var confirmText: String? {
-        guard let pending = pendingCents, pending > 0 else { return nil }
+    private func confirmText(cents pending: Int) -> String? {
+        guard pending > 0 else { return nil }
         if alreadyPaidToDebtCents != nil {
             return "Pay \(MoneyFormat.formatCents(pending)) more toward \(debtName)? \(MoneyFormat.formatCents(alreadyMovedCents + pending)) total paid toward \(debtName) this week."
         }
@@ -442,23 +445,24 @@ public struct PayDebtFromAllowanceForm: View {
                         return
                     }
                     fieldError = nil
-                    pendingCents = cents
-                    showConfirm = true
+                    pendingConfirm = PendingCentsConfirm(cents: cents)
                 }
             }
         }
         .alert(
             "Pay \(debtName) from Allowance",
-            isPresented: $showConfirm
-        ) {
+            isPresented: Binding(
+                get: { pendingConfirm != nil },
+                set: { if !$0 { pendingConfirm = nil } }
+            ),
+            presenting: pendingConfirm
+        ) { confirm in
             Button(TitleCase.apply(to: "Pay \(debtName)")) {
-                Task { await record() }
+                Task { await record(cents: confirm.cents) }
             }
             Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
-        } message: {
-            if let pendingCents {
-                Text(confirmText ?? previewText ?? "Pay \(MoneyFormat.formatCents(pendingCents)) toward the carried debt?")
-            }
+        } message: { confirm in
+            Text(confirmText(cents: confirm.cents) ?? previewText ?? "Pay \(MoneyFormat.formatCents(confirm.cents)) toward the carried debt?")
         }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
@@ -470,13 +474,11 @@ public struct PayDebtFromAllowanceForm: View {
         }
     }
 
-    private func record() async {
-        guard let cents = pendingCents else { return }
+    private func record(cents: Int) async {
         do {
             _ = try await viewModel.payDebtFromAllowance(amountCents: cents, note: note.trimmingCharacters(in: .whitespaces))
             amountText = ""
             note = ""
-            pendingCents = nil
         } catch let error as OnBudgetError {
             viewModel.alertTitle = "Could Not Pay \(debtName)"
             viewModel.alertMessage = error.displayMessage
@@ -514,8 +516,10 @@ public struct AddFromAllowanceForm: View {
     @State private var amountText = ""
     @State private var note = ""
     @State private var fieldError: String?
-    @State private var showConfirm = false
-    @State private var pendingCents: Int?
+    /// The pending confirm IS the presentation state (Dec 17,
+    /// 2026 popup audit): a boolean flag set in the same tap as
+    /// the amount can capture the old nil amount.
+    @State private var pendingConfirm: PendingCentsConfirm?
     @FocusState private var keyboardFocused: Bool
 
     public init(viewModel: FundsViewModel, fundName: String, onClose: @escaping () -> Void = {}) {
@@ -572,8 +576,8 @@ public struct AddFromAllowanceForm: View {
     /// transfers to the fund after this tap, the same figure the
     /// Weekly sheet's Set Aside row notes as "already moved" (or
     /// the combined total on an old server).
-    private var confirmText: String? {
-        guard let pending = pendingCents, pending > 0 else { return nil }
+    private func confirmText(cents pending: Int) -> String? {
+        guard pending > 0 else { return nil }
         if alreadyMovedToFundCents != nil {
             return "Add \(MoneyFormat.formatCents(pending)) more to \(fundName)? \(MoneyFormat.formatCents(alreadyMovedCents + pending)) total moved to \(fundName) this week."
         }
@@ -616,22 +620,22 @@ public struct AddFromAllowanceForm: View {
                         return
                     }
                     fieldError = nil
-                    pendingCents = cents
-                    showConfirm = true
+                    pendingConfirm = PendingCentsConfirm(cents: cents)
                 }
             }
         }
-        .appConfirmDialog(
-            isPresented: $showConfirm,
-            title: "Add to \(fundName) from Allowance",
-            message: confirmText ?? previewText ?? "Add \(MoneyFormat.formatCents(pendingCents ?? 0)) to \(fundName)?",
-            primaryTitle: "Add to \(fundName)",
-            tone: .primary,
-            secondaryTitle: "Cancel",
-            onPrimary: {
-                Task { await record() }
-            }
-        )
+        .appConfirmDialog(item: $pendingConfirm) { confirm in
+            AppConfirmDialog.Config(
+                title: "Add to \(fundName) from Allowance",
+                message: confirmText(cents: confirm.cents) ?? previewText ?? "Add \(MoneyFormat.formatCents(confirm.cents)) to \(fundName)?",
+                primaryTitle: "Add to \(fundName)",
+                tone: .primary,
+                secondaryTitle: "Cancel",
+                onPrimary: {
+                    Task { await record(cents: confirm.cents) }
+                }
+            )
+        }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -642,13 +646,11 @@ public struct AddFromAllowanceForm: View {
         }
     }
 
-    private func record() async {
-        guard let cents = pendingCents else { return }
+    private func record(cents: Int) async {
         do {
             _ = try await viewModel.addToFundFromAllowance(amountCents: cents, note: note.trimmingCharacters(in: .whitespaces))
             amountText = ""
             note = ""
-            pendingCents = nil
         } catch let error as OnBudgetError {
             viewModel.alertTitle = "Could Not Add to \(fundName)"
             viewModel.alertMessage = error.displayMessage
@@ -700,7 +702,8 @@ public struct DebtManagementSheet: View {
     @State private var amountCents = 0
     @State private var amountText = "0"
     @State private var note = ""
-    @State private var showConfirm = false
+    /// The pending change IS the presentation state (Dec 17,
+    /// 2026 popup audit — no boolean flag beside the data).
     @State private var pending: PendingChange?
     /// iPad (build 37, owner Nov 16, 2026): the % and action
     /// buttons are larger/taller on the tablet form factor.
@@ -714,7 +717,8 @@ public struct DebtManagementSheet: View {
         self.onClose = onClose
     }
 
-    private struct PendingChange {
+    private struct PendingChange: Identifiable {
+        let id = UUID()
         let mode: Mode
         let cents: Int
         let note: String
@@ -862,7 +866,6 @@ public struct DebtManagementSheet: View {
                     if isConfirmValid {
                         FundsPrimaryButton(confirmLabel, isLarge: isIPad) {
                             pending = PendingChange(mode: mode, cents: amountCents, note: note.trimmingCharacters(in: .whitespaces))
-                            showConfirm = true
                         }
                     }
                 } else if let error = viewModel.debtError {
@@ -896,32 +899,35 @@ public struct DebtManagementSheet: View {
         // success toast is untouched.
         .alert(
             confirmTitle,
-            isPresented: $showConfirm
-        ) {
+            isPresented: Binding(
+                get: { pending != nil },
+                set: { if !$0 { pending = nil } }
+            ),
+            presenting: pending
+        ) { change in
             // Owner, Nov 29, 2026: clearing is destructive, so its
             // confirm inside this sheet is the red destructive
             // button; Adjust's confirm stays the default blue.
-            Button(TitleCase.apply(to: confirmLabel), role: pending?.mode == .clear ? .destructive : nil) {
-                guard let pending else { return }
-                self.pending = nil
+            // The presented change is passed in, never re-read
+            // from state: dismissal nils `pending` before the
+            // button's Task runs (the ClosedWeekGuard race).
+            Button(TitleCase.apply(to: confirmLabel), role: change.mode == .clear ? .destructive : nil) {
                 Task {
                     let ok: Bool
-                    if pending.mode == .clear {
-                        ok = await viewModel.clearDebt(amountCents: pending.cents, note: pending.note)
+                    if change.mode == .clear {
+                        ok = await viewModel.clearDebt(amountCents: change.cents, note: change.note)
                     } else {
-                        ok = await viewModel.setDebt(amountCents: pending.cents, note: pending.note)
+                        ok = await viewModel.setDebt(amountCents: change.cents, note: change.note)
                     }
                     if ok { onClose() }
                 }
             }
-            Button(TitleCase.apply(to: "Cancel"), role: .cancel) { pending = nil }
-        } message: {
-            if let pending {
-                if pending.mode == .clear {
-                    Text("Write off \(MoneyFormat.formatCents(pending.cents)) of the Debt? \(MoneyFormat.formatCents(max(0, currentCents - pending.cents))) will remain. No money moves.")
-                } else {
-                    Text("Set Debt to \(MoneyFormat.formatCents(pending.cents))? This replaces the current \(MoneyFormat.formatCents(currentCents)).")
-                }
+            Button(TitleCase.apply(to: "Cancel"), role: .cancel) {}
+        } message: { change in
+            if change.mode == .clear {
+                Text("Write off \(MoneyFormat.formatCents(change.cents)) of the Debt? \(MoneyFormat.formatCents(max(0, currentCents - change.cents))) will remain. No money moves.")
+            } else {
+                Text("Set Debt to \(MoneyFormat.formatCents(change.cents))? This replaces the current \(MoneyFormat.formatCents(currentCents)).")
             }
         }
     }
@@ -996,7 +1002,6 @@ public struct RenameFundSheet: View {
     /// built in and this stays on).
     @State private var showOnHome: Bool
     @State private var fieldError: String?
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(
         section: FundSectionID,
@@ -1140,7 +1145,7 @@ public struct RenameFundSheet: View {
         // iPad width (owner, Nov 12, 2026): 600pt in the regular
         // size class, full-width on iPhone — same treatment as the
         // Weekly Budget sheet.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
     }
 
     private func saveTapped() {

@@ -271,6 +271,10 @@ public struct HowItWorksSheet: View {
             Spacer(minLength: 0)
         }
         .padding()
+        // Dec 17, 2026 popup audit: cap the cover's column at
+        // 600pt on iPad instead of stretching the text lines
+        // edge to edge; fills narrower proposals.
+        .popupSheetWidth()
     }
 }
 
@@ -1183,7 +1187,6 @@ public struct AddToBudgetSheet: View {
     public var onClose: () -> Void
     @State private var amountText = ""
     @State private var addError: String?
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(viewModel: FundsViewModel, onClose: @escaping () -> Void = {}) {
         self.viewModel = viewModel
@@ -1214,7 +1217,7 @@ public struct AddToBudgetSheet: View {
         // iPad width (owner, Nov 12, 2026): 600pt in the regular
         // size class, full-width on iPhone — same treatment as the
         // rename sheet and the Add to Charity popup.
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         // Build 67 (owner, Nov 23, 2026 — item 3): a fitted sheet
         // sized to the content (C-4 fitted detents), not a
         // full-screen page — the form is one field and two
@@ -1273,7 +1276,6 @@ public struct AdjustWeeklyBudgetSheet: View {
     @State private var showConfirm = false
     @State private var showRemoveConfirm = false
     @State private var showModeInfo = false
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public init(viewModel: FundsViewModel, onClose: @escaping () -> Void = {}) {
         self.viewModel = viewModel
@@ -1531,7 +1533,7 @@ public struct AdjustWeeklyBudgetSheet: View {
             }
         }
         .padding()
-        .frame(width: horizontalSizeClass == .regular ? 600 : nil)
+        .popupSheetWidth()
         .presentationSizing(.fitted)
         .presentationDragIndicator(.visible)
         .presentationBackground(DesignTokens.surface)
