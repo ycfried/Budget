@@ -4019,20 +4019,30 @@ private struct HomeCardSkeletonBody: View {
             if fund.isSavings { return !isHiddenFromHome(.fund) }
             return !FundHomeVisibility.isEventFundHidden(fundId: fund.id, hiddenMap: appState.fundHidden)
         }
-        if !visible.isEmpty {
+        // HomeEventFundSlot: nothing to draw = no view at all.
+        // An empty skeleton stack here claimed 16pt of column
+        // spacing while loading, then collapsed on settle —
+        // the Dec 16, 2026 launch jump.
+        switch HomeEventFundSlot.content(
+            visibleCount: visible.count,
+            loaded: viewModel.eventFundsLoaded,
+            lastKnownCount: viewModel.lastKnownActiveEventFundCount) {
+        case .cards:
             VStack(spacing: 16) {
                 ForEach(visible) { fund in
                     eventFundCard(fund)
                 }
             }
             .accessibilityIdentifier("home.eventFunds")
-        } else if !viewModel.eventFundsLoaded {
+        case .skeleton(let count):
             VStack(spacing: 16) {
-                ForEach(0..<viewModel.lastKnownActiveEventFundCount, id: \.self) { _ in
+                ForEach(0..<count, id: \.self) { _ in
                     eventFundCardSkeleton()
                 }
             }
             .accessibilityIdentifier("home.eventFunds")
+        case .none:
+            EmptyView()
         }
     }
 

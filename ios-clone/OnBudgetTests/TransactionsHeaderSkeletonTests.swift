@@ -137,3 +137,32 @@ final class BannerSlotTests: XCTestCase {
         }
     }
 }
+
+/// Home launch jump (owner video, Dec 16, 2026): Past Weeks
+/// and Recent Transactions shifted up 16pt ~1s after launch.
+/// Cause: the event-fund slot rendered an EMPTY VStack while
+/// loading with last-known count 0 — a real child of Home's
+/// 16pt-spaced column claiming one spacing slot — then became
+/// EmptyView on settle and the spacing collapsed. Pin: zero
+/// funds, loading or settled, is no slot at all.
+final class HomeEventFundSlotTests: XCTestCase {
+    func testZeroFundsIsNoSlotLoadingOrSettled() {
+        XCTAssertEqual(
+            HomeEventFundSlot.content(visibleCount: 0, loaded: false, lastKnownCount: 0),
+            .none)
+        XCTAssertEqual(
+            HomeEventFundSlot.content(visibleCount: 0, loaded: true, lastKnownCount: 0),
+            .none)
+        XCTAssertEqual(
+            HomeEventFundSlot.content(visibleCount: 0, loaded: true, lastKnownCount: 2),
+            .none)
+    }
+    func testSkeletonOnlyForLastKnownFundsWhileLoading() {
+        XCTAssertEqual(
+            HomeEventFundSlot.content(visibleCount: 0, loaded: false, lastKnownCount: 2),
+            .skeleton(count: 2))
+        XCTAssertEqual(
+            HomeEventFundSlot.content(visibleCount: 1, loaded: false, lastKnownCount: 0),
+            .cards)
+    }
+}

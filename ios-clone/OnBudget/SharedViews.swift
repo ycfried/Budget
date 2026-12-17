@@ -2617,6 +2617,29 @@ public enum BannerSlot {
     }
 }
 
+/// Home event-fund slot (owner video, Dec 16, 2026 — Home
+/// still jumped ~16pt about a second after launch): while the
+/// active-fund fetch was in flight with a last-known count of
+/// ZERO, the slot rendered an empty VStack. An empty stack is
+/// still a real child of Home's 16pt-spaced column, so it
+/// claimed one spacing slot; when the fetch settled with no
+/// funds the slot became EmptyView, the spacing collapsed, and
+/// Past Weeks + Recent Transactions jumped up 16pt. The slot
+/// must be NOTHING — no stack, no spacing — whenever there is
+/// nothing to draw, loading or settled.
+public enum HomeEventFundSlot {
+    public enum Content: Equatable {
+        case none
+        case skeleton(count: Int)
+        case cards
+    }
+    public static func content(visibleCount: Int, loaded: Bool, lastKnownCount: Int) -> Content {
+        if visibleCount > 0 { return .cards }
+        if !loaded && lastKnownCount > 0 { return .skeleton(count: lastKnownCount) }
+        return .none
+    }
+}
+
 /// The last settled banner-slot height, persisted per household
 /// in UserDefaults (like Home's last-known fund count): the
 /// next cold load reserves exactly the space the banner stack
