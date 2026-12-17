@@ -44,7 +44,7 @@ final class RowInfoPopupTests: XCTestCase {
         XCTAssertFalse(content.explanation.contains("\n"))
         XCTAssertEqual(content.explanation, "This left at the start of the week. It's already gone from what you can spend.")
         XCTAssertEqual(content.lines, [
-            RowInfoLine(label: "Debt Payment", value: "$78.95"),
+            RowInfoLine(label: "Overspent (Past) Payment", value: "$78.95"),
             RowInfoLine(label: "Extra Spending", value: "$125.00",
                         detail: "= $75.00 weekly target + $50.00 moved by hand"),
         ])
@@ -65,7 +65,7 @@ final class RowInfoPopupTests: XCTestCase {
             setAsideCreditedCents: 0, fundReturnsCents: 0
         )
         let content = RowInfo.content(label: "Set Aside", value: "-$78.95", week: week)
-        XCTAssertEqual(content.lines, [RowInfoLine(label: "Debt Payment", value: "$78.95")])
+        XCTAssertEqual(content.lines, [RowInfoLine(label: "Overspent (Past) Payment", value: "$78.95")])
         XCTAssertEqual(content.total, RowInfoLine(label: "Total set aside", value: "$78.95"))
     }
 

@@ -279,7 +279,7 @@ final class WalkthroughDemoTests: XCTestCase {
             let now = Calendar(identifier: .gregorian).date(from: components)!
             let dataset = DemoDataset(now: now)
             let tables = dataset.tables
-            let item = tables["plaid_items"]?.first
+            let item = tables["plaid_items_public"]?.first
             let sync = item?["last_sync_at"] as? String
             XCTAssertNotNil(sync)
             let parsed = ISO8601DateFormatter().date(from: sync!)
