@@ -87,3 +87,5 @@ There are none in this repo. `Configuration.swift` holds only the
 Supabase URL and the **publishable anon key** — client keys designed
 to ship, already public in the web app's `config.js`. The service-role
 key must NEVER appear here, in the repo, or in chat.
+
+<!-- build177 simulator trigger Dec 17 2026 -->
