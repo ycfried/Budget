@@ -421,7 +421,7 @@ public enum TourStep: Int, CaseIterable {
         case .savingsActions:
             return "Add money to it any time, or take money out — back to Spending, or to pay debt. A purchase tagged to Extra Spending does not count against your week."
         case .debtCard:
-            return "Your debt — pay it down here."
+            return "Your debt lives here — open it to pay it down or change the rule."
         case .debtIdea:
             return "Carried debt is what you still owe when a week costs more than your allowance."
         case .debtRule:
