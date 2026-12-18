@@ -6408,6 +6408,18 @@ public struct TzedakaSheet: View {
 /// Closing with the X keeps the banner; Dismiss hides the week
 /// for good. Changing a rule applies going forward — it never
 /// undoes a move that already happened, and the popup says so.
+/// Pressed feedback for Money Moved buttons (owner, Dec 18,
+/// 2026 — View Charge looked clicked/dead): a clear press dip
+/// that always resets on release, never a stuck clicked look.
+private struct MoneyMovePopupButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.55 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 public struct MoneyMovePopup: View {
     public let group: MoneyMoveGroup
     public var fundNames: [String: String] = [:]
@@ -6458,7 +6470,7 @@ public struct MoneyMovePopup: View {
                         .stroke(colors.border, lineWidth: 1)
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MoneyMovePopupButtonStyle())
     }
 
     public var body: some View {

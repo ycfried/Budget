@@ -426,6 +426,9 @@ public struct TransactionRowView: View {
                 .padding(.bottom, 14)
             }
         }
+        // Expanded highlight (owner, Dec 18, 2026): a jump lands
+        // on this row expanded — tint it so the eye finds it.
+        .background(isExpanded ? DesignTokens.primary.opacity(0.08) : Color.clear)
         // No per-row card: the list is ONE continuous list — the
         // container in TransactionsView carries the single white card
         // and the dividers between rows (owner, Nov 11, 2026).

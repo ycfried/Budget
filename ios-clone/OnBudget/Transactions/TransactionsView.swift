@@ -360,6 +360,18 @@ public struct TransactionsView: View {
         .onChange(of: appState.tour.stepIndex) { _, _ in
             scrollTourAnchorIntoViewAfterSettle(proxy, tour: appState.tour, tab: .transactions)
         }
+        // View Charge / jump (owner, Dec 18, 2026): land ON the
+        // exact row — expanded, highlighted, scrolled into view.
+        // Without the scroll the jump looked dead: Transactions
+        // opened at the top with the charge expanded far below.
+        .onChange(of: viewModel.expandedTransactionId) { _, expandedId in
+            guard let expandedId else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    proxy.scrollTo(expandedId, anchor: .center)
+                }
+            }
+        }
         .refreshable {
             await viewModel.load()
         }
@@ -1484,6 +1496,7 @@ public struct TransactionsView: View {
             tour: appState.tour
         )
         .tourAnchor(isFirst ? .firstRow : nil, tour: appState.tour)
+        .id(transaction.id)
     }
 
     private var emptyState: some View {
