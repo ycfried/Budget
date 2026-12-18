@@ -1314,10 +1314,31 @@ export async function flagLookalikes(
         return false;
       }
     };
+    // Learned Separate (owner, Dec 18, 2026): same-day identical
+    // merchant+amount+card is suppressed only with an established
+    // cadence (>=3 prior Separate decisions); otherwise it flags.
+    let learnedSeparate: number | null = null;
+    const learnedCount = async (): Promise<number> => {
+      if (learnedSeparate !== null) return learnedSeparate;
+      try {
+        const { data } = await supabaseAdmin.rpc('separate_learned_count', {
+          p_household_id: householdId,
+          p_merchant: newRow.merchant,
+          p_amount_cents: newRow.amount_cents,
+          p_card_suffix: newRow.card_suffix,
+        });
+        learnedSeparate = typeof data === 'number' ? data : 0;
+      } catch {
+        learnedSeparate = 0;
+      }
+      return learnedSeparate;
+    };
     let flagged = 0;
     for (const r of rows ?? []) {
       if (flagged >= 5) break;
       if (r.excluded === true || r.state === 'excluded') continue;
+      if (merchantRuleSquash(newRow.merchant) === merchantRuleSquash(r.merchant)
+          && (await learnedCount()) >= 3) continue;
       if (isToiremorgMerchant(r.merchant)) continue;
       // Royal Farms (Nov 20, 2026): identical merchant names are the
       // strongest duplicate signal — but only across sources
