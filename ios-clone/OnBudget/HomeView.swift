@@ -6412,7 +6412,7 @@ public struct TzedakaSheet: View {
 /// 2026 — View Charge looked clicked/dead): a clear press dip
 /// that always resets on release, never a stuck clicked look.
 private struct MoneyMovePopupButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: ButtonStyle.Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.55 : 1)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
