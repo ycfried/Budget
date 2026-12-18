@@ -466,16 +466,17 @@ private struct ReplayTutorialSettingsCard: View {
             }
             .buttonStyle(PrimaryButtonStyle())
             .accessibilityIdentifier("settings.replayTutorial")
-            Button("Watch Video Instead") {
-                onBack()
-                appState.selectedTab = .home
-                Task {
-                    try? await Task.sleep(for: .milliseconds(350))
-                    appState.watchVideoTutorial()
-                }
-            }
-            .buttonStyle(OutlineButtonStyle())
-            .accessibilityIdentifier("settings.watchVideoTutorial")
+            // Owner, Dec 18, 2026: a real off switch. The video
+            // option is removed for now (it needs updating) — no
+            // Watch Video button, no video auto-show.
+            Toggle("Show Walkthrough Automatically", isOn: $appState.tourAutoShow)
+                .font(.system(size: 15, weight: .semibold))
+                .accessibilityIdentifier("settings.tourAutoShow")
+            Text(appState.tourAutoShow
+                ? "On: the walkthrough shows once when you first open the app. Turn it off and it never shows on its own."
+                : "Off: the walkthrough never shows on its own. Start Walkthrough above still works any time.")
+                .font(.system(size: 14))
+                .foregroundStyle(DesignTokens.muted)
         }
     }
 }

@@ -1552,6 +1552,16 @@ public struct TourOverlayView: View {
                     .buttonStyle(PrimaryButtonStyle())
                     .frame(width: 110)
             }
+            // Owner, Dec 18, 2026: "no way to turn off the
+            // walkthrough" — an explicit off switch inside the
+            // tour itself. Sets the auto-show preference OFF and
+            // ends the tour (which also marks it seen), so it
+            // never auto-shows again. Manual replay from
+            // Settings → App → App Walkthrough still works.
+            Button("Don't show again") { dontShowAgain() }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(DesignTokens.errorText)
+                .accessibilityIdentifier("tour.dontShowAgain")
         }
         .padding(16)
         .background(DesignTokens.surface)
@@ -1711,6 +1721,14 @@ public struct TourOverlayView: View {
     /// not auto-show again on the next Home entry. Re-playable from
     /// Settings ("Replay Tutorial"). Returns to Home, clean.
     private func skip() {
+        finish()
+    }
+
+    /// "Don't show again" (owner, Dec 18, 2026): turn the
+    /// auto-show preference OFF for good on this device, then
+    /// finish (marks seen too). Settings replay still works.
+    private func dontShowAgain() {
+        appState.tourAutoShow = false
         finish()
     }
 
