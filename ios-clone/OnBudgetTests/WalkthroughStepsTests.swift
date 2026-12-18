@@ -36,9 +36,9 @@ final class WalkthroughStepsTests: XCTestCase {
         // Transactions+Actions+Export+Review, Funds, Settings.
         XCTAssertLessThan(index(.calcApply), index(.charityCard))
         XCTAssertLessThan(index(.widget), index(.transactionsPage))
-        XCTAssertLessThan(index(.actionsRemove), index(.export))
+        XCTAssertLessThan(index(.export), index(.actionsCounting))
         XCTAssertLessThan(index(.reviewRefunds), index(.fundsPage))
-        XCTAssertLessThan(index(.addEventFund), index(.connectBank))
+        XCTAssertLessThan(index(.addEventFund), index(.savingsCard))
         XCTAssertLessThan(index(.profileSettings), index(.householdInvite))
         XCTAssertEqual(TourStep.bankSync.settingsSubpage, .connections)
         XCTAssertEqual(TourStep.profileSettings.settingsSubpage, .profile)

@@ -184,11 +184,6 @@ public enum TourAnchor: String, CaseIterable {
     /// unlinked refund, so this banner always renders in the
     /// tour and the step spotlights the real banner.
     case homeBanner
-    /// Home (demo only) — the widget preview card. The real
-    /// widget lives on the Home Screen, outside the app, so
-    /// demo mode renders a preview with the demo figures and
-    /// the step points at it.
-    case widgetPreview
     /// Review page — the Possible Duplicates section card.
     /// Demo mode seeds a pending duplicate pair.
     case reviewDuplicates
@@ -303,15 +298,17 @@ public enum TourStep: Int, CaseIterable {
     // household, so every element below is on screen): steps
     // follow the VISUAL order of each page, top to bottom, in
     // the demo household's default layout — Home (banner,
-    // Spending, Weekly sheet, Tzedaka, widget preview), then
+    // Spending, Weekly sheet, Tzedaka, widget note), then
     // Transactions (header, search, banner, Review page, list
     // row), then Funds in card order (Spending/Calculator,
     // Extra Spending, Tzedaka, Debt, event funds below the
     // built-in cards), then Settings, then Close.
     // Owner final order (Dec 17, 2026): everything in its
     // right place, no page hopping — Home + Calculator, then
-    // Transactions + Actions + Export + Review, then Funds,
-    // then Settings (Connections, Profile, Household, Help).
+    // Transactions in visual order (header menu, Export,
+    // Review banner/page, row Actions), then Funds (add
+    // button at the top), then Settings in hub order
+    // (Profile, Household, Connections, Help).
     // Section 1 — Home + Calculator.
     case welcome
     case homePage
@@ -338,17 +335,18 @@ public enum TourStep: Int, CaseIterable {
     case addDonation
     case addIncome
     case searchFilters
-    case openRow
-    case actionsCounting
-    case actionsTagFund
-    case actionsRemove
-    case export
     case merchantRules
+    case export
     case needsReview
     case reviewDuplicates
     case reviewRefunds
+    case openRow
+    case actionsCounting
+    case actionsRemove
+    case actionsTagFund
     // Section 3 — Funds, in the demo's card order.
     case fundsPage
+    case addEventFund
     case savingsCard
     case extraSetAside
     case savingsActions
@@ -361,14 +359,13 @@ public enum TourStep: Int, CaseIterable {
     case surplusChoice
     case debtActions
     case eventFunds
-    case addEventFund
     // Section 4 — Settings: Connections, Profile, Household.
-    case connectBank
-    case bankSync
-    case connectEmail
     case profileSettings
     case householdInvite
     case householdMembers
+    case connectBank
+    case bankSync
+    case connectEmail
     case helpReplay
     case close
 
@@ -528,7 +525,7 @@ public enum TourStep: Int, CaseIterable {
         case .homeBanners:
             return "When money moves on its own — a week closing, a refund that needs a home — a banner here says what happened. Tap it to see why, or to change it."
         case .widget:
-            return "Add the STAGE widget to your Home Screen, and your Spending and Tzedaka numbers stay in front of you without opening the app. This preview shows the demo numbers."
+            return "Want these two numbers on your phone's Home Screen? Add the STAGE widget there, and Spending and Tzedaka stay in front of you without opening the app."
         case .reviewDuplicates:
             return "Possible duplicates wait here. The same amount a few days apart might be one charge reported twice — weekly or monthly recurring charges are not flagged. Choose Same Purchase or Separate."
         case .reviewRefunds:
@@ -606,7 +603,11 @@ public enum TourStep: Int, CaseIterable {
         case .homeBanners:
             return .homeBanner
         case .widget:
-            return .widgetPreview
+            // Text only (owner, Dec 17, 2026): the widget lives
+            // on the phone's Home Screen, not in the app, so
+            // there is no card to spotlight — the Home page
+            // stays bright behind the explainer.
+            return nil
         case .reviewDuplicates:
             return .reviewDuplicates
         case .reviewRefunds:
@@ -748,7 +749,7 @@ public enum TourStep: Int, CaseIterable {
 
     /// Whether this step dims the page (owner, Dec 17, 2026):
     /// whole-page overview steps (Welcome, Home, Transactions,
-    /// Funds, Close) show the page BRIGHT — tooltip only, no
+    /// Funds, Close, and the text-only Widget note) show the page BRIGHT — tooltip only, no
     /// scrim at all. Only spotlight steps dim, and only
     /// outside the cutout.
     var dimsBackground: Bool { anchor != nil }

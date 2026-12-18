@@ -2665,7 +2665,7 @@ public struct HomeView: View {
     /// sheet (the cleared-frame fallback covers the step the
     /// swipe landed on).
     private func syncWeeklySheetForTour() {
-        guard appState.tour.isActive else { return }
+        guard appState.tour.isActive || appState.tourSheet == nil else { return }
         // Owner final order (Dec 17, 2026): the Calculator
         // steps live in the Home section, opened from the
         // Weekly sheet's Calculator row. The Calculator swaps
@@ -5324,12 +5324,6 @@ private struct HomeCardSkeletonBody: View {
             // stuck on Classic now that the Settings switch is
             // gone (see the note above).
             simpleContent
-            // Walkthrough demo only (Dec 17, 2026): a preview of
-            // the Home Screen widget, so the widget step points
-            // at a real element. Never renders on a real account.
-            if appState.isDemoMode {
-                demoWidgetPreviewCard
-            }
             // Owner, Nov 29, 2026 — an active event fund pops up
             // on Home as soon as it exists, like on Funds. It
             // lives inside `aboveContent` so its height is
@@ -5358,68 +5352,6 @@ private struct HomeCardSkeletonBody: View {
         .onPreferenceChange(BannerSlotHeightKey.self) { height in
             viewModel.recordBannerSlotHeight(height)
         }
-    }
-
-    /// The demo widget preview (Dec 17, 2026): what the STAGE
-    /// Home Screen widget shows — Spending left and Tzedaka
-    /// available, from the demo figures on this screen. Demo
-    /// mode only; a real account never renders it.
-    private var demoWidgetPreviewCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Home Screen Widget")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(DesignTokens.muted)
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Spending")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DesignTokens.deep)
-                    Text(demoWidgetSpendingText)
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(DesignTokens.ink)
-                    Text("left this week")
-                        .font(.system(size: 13))
-                        .foregroundStyle(DesignTokens.muted)
-                }
-                Spacer()
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tzedaka")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(DesignTokens.charity)
-                    Text(demoWidgetTzedakaText)
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(DesignTokens.ink)
-                    Text("available to give")
-                        .font(.system(size: 13))
-                        .foregroundStyle(DesignTokens.muted)
-                }
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20)
-                .stroke(DesignTokens.border, lineWidth: 1)
-        )
-        .tourAnchor(.widgetPreview, tour: appState.tour)
-        .id(TourAnchor.widgetPreview)
-        .accessibilityIdentifier("home.demoWidgetPreview")
-    }
-
-    private var demoWidgetSpendingText: String {
-        if case .loaded(let result) = viewModel.week {
-            return MoneyFormat.formatCents(result.availableCents)
-        }
-        return "$205.91"
-    }
-
-    private var demoWidgetTzedakaText: String {
-        if case .loaded(let summary) = viewModel.charity {
-            return MoneyFormat.formatCents(summary.remainingCents)
-        }
-        return "$275.00"
     }
 
     /// The "Recent Transactions" header (title + See All). Lives
@@ -5838,7 +5770,7 @@ public struct WeeklySheet: View {
     }
 
     private func syncCalculatorForTour() {
-        guard appState.tour.isActive else { return }
+        guard appState.tour.isActive || appState.tourSheet == nil else { return }
         // Never present the manual nested cover during the
         // tour: WeeklySheet.body swaps the Calculator into
         // this presentation for Calculator steps. The nested

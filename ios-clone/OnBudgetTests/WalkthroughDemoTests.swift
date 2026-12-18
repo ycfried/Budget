@@ -14,9 +14,12 @@ final class WalkthroughDemoTests: XCTestCase {
 
     // MARK: - Anchors + order
 
-    func testEveryStepAnchoredExceptWelcomeOverviewsClose() {
+    func testEveryStepAnchoredExceptWelcomeOverviewsWidgetClose() {
+        // Widget is text-only (owner, Dec 17, 2026): it lives
+        // on the phone's Home Screen, never as a card in the
+        // app, so there is nothing to spotlight.
         let unanchored: Set<TourStep> = [
-            .welcome, .homePage, .transactionsPage, .fundsPage, .close,
+            .welcome, .homePage, .widget, .transactionsPage, .fundsPage, .close,
         ]
         for step in TourStep.allCases {
             if unanchored.contains(step) {
@@ -50,15 +53,18 @@ final class WalkthroughDemoTests: XCTestCase {
             XCTAssertEqual(step.sheet, .calculator, "\(step) opens the Calculator")
         }
         // Transactions + Actions + Export + Review.
-        XCTAssertLessThan(index(.searchFilters), index(.openRow))
-        XCTAssertLessThan(index(.openRow), index(.actionsCounting))
-        XCTAssertLessThan(index(.actionsCounting), index(.actionsTagFund))
-        XCTAssertLessThan(index(.actionsTagFund), index(.actionsRemove))
-        XCTAssertLessThan(index(.actionsRemove), index(.export))
-        XCTAssertLessThan(index(.export), index(.merchantRules))
-        XCTAssertLessThan(index(.merchantRules), index(.needsReview))
+        // Visual order: header menu, Export, Review banner
+        // and page, then the list row and its Actions sheet
+        // (counting, Remove, Spending Fund — sheet order).
+        XCTAssertLessThan(index(.searchFilters), index(.merchantRules))
+        XCTAssertLessThan(index(.merchantRules), index(.export))
+        XCTAssertLessThan(index(.export), index(.needsReview))
         XCTAssertLessThan(index(.needsReview), index(.reviewDuplicates))
-        XCTAssertLessThan(index(.reviewRefunds), index(.fundsPage))
+        XCTAssertLessThan(index(.reviewRefunds), index(.openRow))
+        XCTAssertLessThan(index(.openRow), index(.actionsCounting))
+        XCTAssertLessThan(index(.actionsCounting), index(.actionsRemove))
+        XCTAssertLessThan(index(.actionsRemove), index(.actionsTagFund))
+        XCTAssertLessThan(index(.actionsTagFund), index(.fundsPage))
         XCTAssertEqual(TourStep.export.sheet, .export)
         for step in [TourStep.actionsCounting, .actionsTagFund, .actionsRemove] {
             XCTAssertEqual(step.sheet, .actions)
@@ -74,15 +80,18 @@ final class WalkthroughDemoTests: XCTestCase {
         XCTAssertLessThan(index(.debtRule), index(.surplusChoice))
         XCTAssertLessThan(index(.surplusChoice), index(.debtActions))
         XCTAssertLessThan(index(.debtActions), index(.eventFunds))
-        XCTAssertLessThan(index(.eventFunds), index(.addEventFund))
-        XCTAssertLessThan(index(.addEventFund), index(.connectBank))
-        // Settings: Connections, Profile, Household, Help.
-        XCTAssertLessThan(index(.connectBank), index(.bankSync))
-        XCTAssertLessThan(index(.bankSync), index(.connectEmail))
-        XCTAssertLessThan(index(.connectEmail), index(.profileSettings))
+        // The + button sits at the top of Funds.
+        XCTAssertLessThan(index(.fundsPage), index(.addEventFund))
+        XCTAssertLessThan(index(.addEventFund), index(.savingsCard))
+        XCTAssertLessThan(index(.eventFunds), index(.profileSettings))
+        // Settings in hub order: Profile, Household,
+        // Connections, Help.
         XCTAssertLessThan(index(.profileSettings), index(.householdInvite))
         XCTAssertLessThan(index(.householdInvite), index(.householdMembers))
-        XCTAssertLessThan(index(.householdMembers), index(.helpReplay))
+        XCTAssertLessThan(index(.householdMembers), index(.connectBank))
+        XCTAssertLessThan(index(.connectBank), index(.bankSync))
+        XCTAssertLessThan(index(.bankSync), index(.connectEmail))
+        XCTAssertLessThan(index(.connectEmail), index(.helpReplay))
         XCTAssertEqual(TourStep.householdInvite.settingsSubpage, .household)
         XCTAssertEqual(TourStep.householdMembers.settingsSubpage, .household)
         XCTAssertEqual(steps.last, .close)
@@ -95,7 +104,7 @@ final class WalkthroughDemoTests: XCTestCase {
         for step in TourStep.allCases {
             XCTAssertEqual(step.dimsBackground, step.anchor != nil, "\(step)")
         }
-        for overview in [TourStep.welcome, .homePage, .transactionsPage, .fundsPage, .close] {
+        for overview in [TourStep.welcome, .homePage, .widget, .transactionsPage, .fundsPage, .close] {
             XCTAssertFalse(overview.dimsBackground, "\(overview) must stay bright")
         }
     }
@@ -192,6 +201,11 @@ final class WalkthroughDemoTests: XCTestCase {
         XCTAssertTrue(text.contains("paycheck"))
         XCTAssertTrue(text.contains("tzedaka"))
         XCTAssertTrue(text.contains("demo household"))
+        // Widget step: text only, no fake in-app preview.
+        XCTAssertNil(TourStep.widget.anchor)
+        XCTAssertFalse(TourStep.widget.dimsBackground)
+        XCTAssertTrue(TourStep.widget.line.contains("Home Screen"))
+        XCTAssertFalse(TourStep.widget.line.lowercased().contains("preview"))
     }
 
     // MARK: - Seed contents through the real client queries

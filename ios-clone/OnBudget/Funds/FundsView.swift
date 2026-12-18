@@ -2560,7 +2560,7 @@ public struct FundsView: View {
     /// from here — the tour's Calculator steps live on the
     /// Funds tab, and only FundsView's Calculator opens.)
     private func syncCalculatorForTour() {
-        guard appState.tour.isActive else { return }
+        guard appState.tour.isActive || appState.tourSheet == nil else { return }
         // Dec 17, 2026: the tour's Calculator opens from Home
         // (Weekly sheet cover), never from Funds — this guard
         // keeps a stale Funds hierarchy from double-presenting.

@@ -380,7 +380,10 @@ public struct TransactionsView: View {
     /// other step — but only while the tour is active. A manual
     /// + Add tap while the tour is off never reaches here.
     private func syncAddCoverForTour() {
-        guard appState.tour.isActive else { return }
+        // Closing sync must run after finish() ends the tour
+        // in the same update (Dec 17, 2026): tourSheet == nil
+        // always closes, active or not.
+        guard appState.tour.isActive || appState.tourSheet == nil else { return }
         showingAdd = (appState.tourSheet == .add)
     }
 
@@ -392,7 +395,7 @@ public struct TransactionsView: View {
     /// first shown charge. Only while the tour is active —
     /// manual Export / Actions use is untouched.
     private func syncExportAndActionsForTour() {
-        guard appState.tour.isActive else { return }
+        guard appState.tour.isActive || appState.tourSheet == nil else { return }
         switch appState.tourSheet {
         case .export:
             pendingTourActions = false
@@ -404,8 +407,13 @@ public struct TransactionsView: View {
                 pendingTourExport = true
                 showingExport = false
                 actionsTransaction = nil
-            } else {
-                pendingTourExport = false
+            } else if !pendingTourExport {
+                // Idempotent (Dec 17, 2026): this sync can run
+                // twice in one update (tourSheet + stepIndex
+                // both change). While Actions dismissal is in
+                // flight, pendingTourExport stays set and
+                // onDismiss presents Export — never present
+                // here or clear the rescue flag.
                 showingExport = true
             }
         case .actions:
@@ -414,8 +422,7 @@ public struct TransactionsView: View {
                 pendingTourActions = true
                 actionsTransaction = nil
                 showingExport = false
-            } else {
-                pendingTourActions = false
+            } else if !pendingTourActions {
                 if actionsTransaction == nil {
                     actionsTransaction = viewModel.shownTransactions.first(where: { $0.kind == .charge })
                         ?? viewModel.shownTransactions.first
