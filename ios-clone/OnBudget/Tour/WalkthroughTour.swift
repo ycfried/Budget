@@ -206,15 +206,13 @@ public enum TourAnchor: String, CaseIterable {
     /// Connection card (the Syncing step points at the button,
     /// not the whole card).
     case bankSyncButton
-    /// Settings > Profile — the profile card (name, email,
-    /// password, Sign Out, Delete Account).
-    case profileCard
     /// Settings > App — the App Walkthrough card (replay).
     case helpCard
     /// Export sheet — the Format picker (PDF / Excel / Word)
-    /// plus the preview list under it (owner, Dec 17, 2026:
-    /// the Export step opens the real export sheet instead of
-    /// pointing at the ⋯ menu, whose anchor never delivered).
+    /// at the top of the sheet ONLY (owner, Dec 17, 2026: the
+    /// anchor used to wrap the preview list too, so the
+    /// highlight box covered the preview and the format
+    /// buttons sat offscreen).
     case exportChoices
     /// Actions sheet — the counting rows (Purchase / Income /
     /// Tzedaka / Expense / Split / Edit Merchant).
@@ -360,7 +358,6 @@ public enum TourStep: Int, CaseIterable {
     case debtActions
     case eventFunds
     // Section 4 — Settings: Connections, Profile, Household.
-    case profileSettings
     case householdInvite
     case householdMembers
     case connectBank
@@ -423,7 +420,6 @@ public enum TourStep: Int, CaseIterable {
         case .addEventFund: return "Add an Event Fund"
         case .householdInvite: return "Share Your Household"
         case .householdMembers: return "Members and Roles"
-        case .profileSettings: return "Profile"
         case .helpReplay: return "Help, Any Time"
         case .close: return "You're Set"
         }
@@ -501,7 +497,7 @@ public enum TourStep: Int, CaseIterable {
             // Export lives inside the ⋯ menu (there is no
             // standalone Export button), so the step points at
             // the menu and says so.
-            return "Export sends your transactions out as a file — PDF, Excel, or Word — for your records or your accountant. The preview below shows exactly what the file will contain. You open Export from the ⋯ menu on Transactions."
+            return "Export sends your transactions out as a file — pick PDF, Excel, or Word up top. The preview underneath shows exactly what the file will contain. You open Export from the ⋯ menu on Transactions."
         case .merchantRules:
             // Merchant Names lives inside the same ⋯ menu
             // (admin-only), so this step points at the menu too.
@@ -527,9 +523,9 @@ public enum TourStep: Int, CaseIterable {
         case .widget:
             return "Want these two numbers on your phone's Home Screen? Add the STAGE widget there, and Spending and Tzedaka stay in front of you without opening the app."
         case .reviewDuplicates:
-            return "Possible duplicates wait here. The same amount a few days apart might be one charge reported twice — weekly or monthly recurring charges are not flagged. Choose Same Purchase or Separate."
+            return "You get here by tapping the Needs Review banner on Transactions. Possible duplicates wait here. The same amount a few days apart might be one charge reported twice — weekly or monthly recurring charges are not flagged. Choose Same Purchase or Separate."
         case .reviewRefunds:
-            return "Refunds wait here too. Link a refund to the purchase it came from, or leave it unlinked and choose where the money goes — Spending, Tzedaka, Extra Spending, or Overspent (Past). Every choice stays listed under Refunds."
+            return "You get here by tapping the Needs Review banner on Transactions. Refunds wait here too. Link a refund to the purchase it came from, or leave it unlinked and choose where the money goes — Spending, Tzedaka, Extra Spending, or Overspent (Past). Every choice stays listed under Refunds."
         case .charityIncome:
             return "When income comes in, your Tzedaka rate is set aside on its own. Available is what is ready to give; Given is what you already gave."
         case .extraSetAside:
@@ -552,8 +548,6 @@ public enum TourStep: Int, CaseIterable {
             return "Share your household with this invite code — Copy it or Share it, and they join with the code when they sign up. Only the owner sees the code."
         case .householdMembers:
             return "Everyone in the household is listed with their role. The owner can make a member an Admin or remove them; Admins have full access except removing members."
-        case .profileSettings:
-            return "Profile holds your name, email, and password. Sign Out and Delete Account are here too."
         case .helpReplay:
             return "Forgot how something works? The walkthrough lives here in Settings, under App. Replay it any time — it always runs in the demo household."
         case .close:
@@ -565,7 +559,7 @@ public enum TourStep: Int, CaseIterable {
         switch self {
         case .welcome, .homePage, .spendingNumber, .weeklyBudget, .weeklyNumbers, .weekClose, .weeklyAdjust, .weeklySetNew, .weeklyCalculatorRow, .calcSuggestion, .calcIncome, .calcHousehold, .calcExpenses, .calcCharity, .calcApply, .charityCard, .homeBanners, .widget:
             return .home
-        case .connectBank, .connectEmail, .bankSync, .profileSettings, .householdInvite, .householdMembers, .helpReplay:
+        case .connectBank, .connectEmail, .bankSync, .householdInvite, .householdMembers, .helpReplay:
             // Settings presents over the current tab — no switch.
             return nil
         case .transactionsPage, .addButton, .addPurchase, .addDonation, .addIncome, .openRow, .actionsCounting, .actionsTagFund, .actionsRemove, .searchFilters, .needsReview, .reviewDuplicates, .reviewRefunds, .export, .merchantRules:
@@ -616,8 +610,6 @@ public enum TourStep: Int, CaseIterable {
             return .eventFundCard
         case .surplusChoice:
             return .surplusChoice
-        case .profileSettings:
-            return .profileCard
         case .helpReplay:
             return .helpCard
         case .spendingNumber, .weeklyBudget:
@@ -719,7 +711,7 @@ public enum TourStep: Int, CaseIterable {
             return .export
         case .actionsCounting, .actionsTagFund, .actionsRemove:
             return .actions
-        case .connectBank, .connectEmail, .bankSync, .profileSettings, .householdInvite, .householdMembers, .helpReplay:
+        case .connectBank, .connectEmail, .bankSync, .householdInvite, .householdMembers, .helpReplay:
             return .settings
         default:
             return nil
@@ -732,7 +724,6 @@ public enum TourStep: Int, CaseIterable {
     var settingsSubpage: SettingsSubpage? {
         switch self {
         case .connectBank, .connectEmail, .bankSync: return .connections
-        case .profileSettings: return .profile
         case .householdInvite, .householdMembers: return .household
         case .helpReplay: return .app
         default: return nil
@@ -1625,9 +1616,14 @@ public struct TourOverlayView: View {
             // in the expanded Debt card.
             appState.expandedCard = .debt
         case .openRow:
-            if let first = transactionsViewModel?.shownTransactions.first {
-                transactionsViewModel?.expandedTransactionId = first.id
-            }
+            // Owner, Dec 17, 2026: do NOT expand the row for
+            // this step. The expanded row is about three rows
+            // tall, so the highlight box covered three
+            // transactions' worth of list and read as pointing
+            // at the wrong thing. The spotlight sits on the
+            // single collapsed row the line talks about; the
+            // Actions steps next show what opening it gives.
+            transactionsViewModel?.expandedTransactionId = nil
         default:
             break
         }

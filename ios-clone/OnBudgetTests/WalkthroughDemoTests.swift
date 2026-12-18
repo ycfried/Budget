@@ -37,7 +37,7 @@ final class WalkthroughDemoTests: XCTestCase {
     func testStepsGroupedByPageInVisualOrder() {
         let steps = TourStep.allCases
         func index(_ s: TourStep) -> Int { steps.firstIndex(of: s)! }
-        XCTAssertEqual(steps.count, 55)
+        XCTAssertEqual(steps.count, 54)
         // Home + Calculator near the beginning, before Tzedaka.
         XCTAssertLessThan(index(.homeBanners), index(.spendingNumber))
         XCTAssertLessThan(index(.weeklyCalculatorRow), index(.calcSuggestion))
@@ -83,10 +83,10 @@ final class WalkthroughDemoTests: XCTestCase {
         // The + button sits at the top of Funds.
         XCTAssertLessThan(index(.fundsPage), index(.addEventFund))
         XCTAssertLessThan(index(.addEventFund), index(.savingsCard))
-        XCTAssertLessThan(index(.eventFunds), index(.profileSettings))
-        // Settings in hub order: Profile, Household,
-        // Connections, Help.
-        XCTAssertLessThan(index(.profileSettings), index(.householdInvite))
+        // Settings in hub order: Household, Connections,
+        // Help. (No Profile / Sign Out / Delete Account step
+        // — owner, Dec 17, 2026.)
+        XCTAssertLessThan(index(.eventFunds), index(.householdInvite))
         XCTAssertLessThan(index(.householdInvite), index(.householdMembers))
         XCTAssertLessThan(index(.householdMembers), index(.connectBank))
         XCTAssertLessThan(index(.connectBank), index(.bankSync))
@@ -125,7 +125,6 @@ final class WalkthroughDemoTests: XCTestCase {
             .connectBank: .bankConnection,
             .bankSync: .bankSyncButton,
             .connectEmail: .emailAlerts,
-            .profileSettings: .profileCard,
             .searchFilters: .searchBar,
             .merchantRules: .merchantsChip,
             .export: .exportChoices,
@@ -141,6 +140,10 @@ final class WalkthroughDemoTests: XCTestCase {
             XCTAssertEqual(step.anchor, anchor, "\(step)")
         }
         XCTAssertEqual(TourStep.openRow.scrollAnchor, .transactionsList)
+        // Add Purchase button itself is the highlight target.
+        XCTAssertEqual(TourStep.addPurchase.anchor, .addPurchase)
+        XCTAssertEqual(TourStep.addDonation.anchor, .addDonation)
+        XCTAssertEqual(TourStep.addIncome.anchor, .addIncome)
     }
 
     /// First-row spotlight never overlaps the next row; the

@@ -587,8 +587,6 @@ struct ProfileSettingsView: View {
             .opacity(viewModel.isDeletingAccount ? 0.6 : 1)
             .accessibilityIdentifier("settings.deleteAccount")
             }
-            .tourAnchor(.profileCard, tour: nil)
-            .id(TourAnchor.profileCard)
         }
         // The shared two-step Delete Account dialog.
         .appConfirmDialog(item: $viewModel.deleteStep) { step in

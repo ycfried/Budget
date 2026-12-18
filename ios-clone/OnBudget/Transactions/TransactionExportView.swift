@@ -10,6 +10,22 @@ private struct ExportFilePresentation: Identifiable {
     var id: String { url.absoluteString }
 }
 
+/// Export sheet layout (owner, Dec 17, 2026): the controls
+/// (Format + Filter By + count) stay visible at the TOP of
+/// the sheet and the preview list sits UNDER them in its own
+/// bounded scroll — the preview used to share one ScrollView
+/// with the controls, so it filled the screen and pushed the
+/// PDF / Excel / Word buttons off the top (walkthrough
+/// screenshot, Dec 17, 2026). The controls area is capped so
+/// the preview always keeps a bounded slice of the sheet,
+/// even on a small phone; the controls scroll inside their
+/// cap only when they cannot fit (small screen / large text).
+enum ExportSheetLayout {
+    static func controlsHeight(availableHeight: CGFloat) -> CGFloat {
+        min(470, max(300, availableHeight * 0.55))
+    }
+}
+
 
 /// Transaction export (build 45, Nov 18, 2026): a full-screen popup
 /// on the Transactions page. ONE filter set + format (PDF / Excel / Word) →
@@ -189,37 +205,50 @@ public struct TransactionExportView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
                 SheetHeader(title: "Export Transactions", onClose: onDismiss)
-                ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        // Build 68 (item 21): ONE filter set — the
-                        // Filter By controls below, seeded from the
-                        // page's filters on open. No scope switch.
-                        filterSection
-                        // Walkthrough (owner, Dec 17, 2026): the
-                        // Export step spotlights the PDF / Excel /
-                        // Word choices plus the preview list.
-                        VStack(alignment: .leading, spacing: 16) {
-                            formatSection
-                            statusSection
-                            previewSection
+                // Owner, Dec 17, 2026: controls visible at the
+                // TOP, preview underneath in a bounded scroll.
+                // Format first, so the PDF / Excel / Word
+                // buttons are the first thing on the sheet and
+                // can never be pushed offscreen by the preview.
+                GeometryReader { geometry in
+                    VStack(alignment: .leading, spacing: 0) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 16) {
+                                // Walkthrough (owner, Dec 17,
+                                // 2026): the Export step
+                                // spotlights the Format choices
+                                // themselves — NOT the preview
+                                // list. The old anchor wrapped
+                                // format + status + the whole
+                                // preview, so centring it put
+                                // the preview on screen and the
+                                // format buttons off the top.
+                                formatSection
+                                    .tourAnchor(.exportChoices, tour: appState.tour)
+                                    .tourFrame(.exportChoices, tour: appState.tour)
+                                    .id(TourAnchor.exportChoices)
+                                // Build 68 (item 21): ONE filter
+                                // set — the Filter By controls,
+                                // seeded from the page's filters
+                                // on open. No scope switch.
+                                filterSection
+                                statusSection
+                            }
+                            .padding([.horizontal, .top])
+                            .padding(.bottom, 12)
                         }
-                        .tourAnchor(.exportChoices, tour: appState.tour)
-                        .id(TourAnchor.exportChoices)
+                        .frame(height: ExportSheetLayout.controlsHeight(availableHeight: geometry.size.height))
+                        // Dragging dismisses the keyboard too —
+                        // the number pad has no return key, so
+                        // Done + drag are the two ways out
+                        // (owner, Nov 13, 2026).
+                        .scrollDismissesKeyboard(.interactively)
+                        previewSection
+                            .padding(.horizontal)
+                            .padding(.bottom, 12)
+                            .frame(maxHeight: .infinity)
                     }
-                    .padding()
                 }
-                .onChange(of: appState.tour.stepIndex) { _, _ in
-                    scrollTourSheetAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .export)
-                }
-                .onAppear {
-                    scrollTourSheetAnchorIntoViewAfterSettle(proxy, tour: appState.tour, sheet: .export)
-                }
-                }
-                // Dragging the sheet dismisses the keyboard too —
-                // the number pad has no return key, so Done + drag
-                // are the two ways out (owner, Nov 13, 2026).
-                .scrollDismissesKeyboard(.interactively)
                 // Build 75 (F-10): the action bar is pinned below
                 // the scrolling sections, so Generate + Clear
                 // Filters are always reachable — they used to sit
@@ -283,6 +312,7 @@ public struct TransactionExportView: View {
             // Walkthrough overlay inside the cover (Dec 17,
             // 2026): the Export step's spotlight + tooltip.
             .coordinateSpace(name: "tourSpace")
+            .tourFrameCollector(tour: appState.tour)
             .overlayPreferenceValue(TourAnchorKey.self) { anchors in
                 if appState.tour.isActive, appState.tour.currentStep.sheet == .export {
                     TourOverlayView(tour: appState.tour, appState: appState, anchors: anchors)
@@ -602,9 +632,11 @@ public struct TransactionExportView: View {
     /// already loaded (`rowsForScope` — the same array the
     /// count, preview, and file are built from), so the list
     /// updates live with every Filter By pick at no extra cost.
-    /// Many matches scroll inside the sheet's ScrollView with
-    /// the action buttons pinned below; zero matches and the
-    /// loading state get a card of the same shape, never a void.
+    /// Many matches scroll inside the preview's OWN bounded
+    /// scroll area under the controls (owner, Dec 17, 2026),
+    /// with the action buttons pinned below; zero matches and
+    /// the loading state get a card of the same shape, never
+    /// a void.
     @ViewBuilder
     private var previewSection: some View {
         if fetchError == nil {
@@ -637,6 +669,7 @@ public struct TransactionExportView: View {
                             .stroke(DesignTokens.border, lineWidth: 1)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .frame(maxHeight: .infinity, alignment: .top)
                     .accessibilityLabel("Loading transactions")
                 } else if rowsForScope.isEmpty {
                     // Zero matches: one plain line in a card, not
@@ -645,7 +678,7 @@ public struct TransactionExportView: View {
                     Text("Nothing to preview yet.")
                         .font(.system(size: 13))
                         .foregroundStyle(DesignTokens.muted)
-                        .frame(maxWidth: .infinity, minHeight: 120)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(DesignTokens.surface)
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
@@ -654,6 +687,7 @@ public struct TransactionExportView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .accessibilityIdentifier("export.preview.empty")
                 } else {
+                    ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(rowsForScope.enumerated()), id: \.element.id) { index, transaction in
                             previewRow(transaction)
@@ -669,6 +703,7 @@ public struct TransactionExportView: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .accessibilityIdentifier("export.preview.list")
+                    }
                 }
             }
         }

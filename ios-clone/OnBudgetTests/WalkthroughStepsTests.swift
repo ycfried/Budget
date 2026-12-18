@@ -19,7 +19,7 @@ final class WalkthroughStepsTests: XCTestCase {
         for topic in ["widget", "Extra Spending", "event fund", "Search", "Filters",
                       "duplicate", "Refund", "Merchant", "Weekly Allowance", "debt",
                       "Set-Aside", "Tzedaka", "income", "Connect your bank", "Sync",
-                      "Profile", "Delete Account", "Settings",
+                      "Settings",
                       "Overspent (Past)", "PDF", "Excel", "Word", "preview",
                       "Split", "Exclude", "Tag", "Edit Merchant", "recurring",
                       "invite code", "Share", "Admin", "Members", "Calculator"] {
@@ -39,9 +39,7 @@ final class WalkthroughStepsTests: XCTestCase {
         XCTAssertLessThan(index(.export), index(.actionsCounting))
         XCTAssertLessThan(index(.reviewRefunds), index(.fundsPage))
         XCTAssertLessThan(index(.addEventFund), index(.savingsCard))
-        XCTAssertLessThan(index(.profileSettings), index(.householdInvite))
         XCTAssertEqual(TourStep.bankSync.settingsSubpage, .connections)
-        XCTAssertEqual(TourStep.profileSettings.settingsSubpage, .profile)
         XCTAssertEqual(TourStep.helpReplay.settingsSubpage, .app)
         XCTAssertEqual(TourStep.helpReplay.sheet, .settings)
     }
@@ -55,5 +53,36 @@ final class WalkthroughStepsTests: XCTestCase {
         XCTAssertEqual(tour.steps.count, TourStep.allCases.count)
         tour.end()
         XCTAssertFalse(tour.isActive)
+    }
+}
+
+extension WalkthroughStepsTests {
+    /// Owner, Dec 17, 2026: Export format choices sit up top
+    /// with the preview underneath; Review steps say how you
+    /// get there (tap the Needs Review banner); no Sign Out /
+    /// Delete Account step anywhere in the tour.
+    func testExportAndReviewWordingAndNoProfileStep() {
+        XCTAssertTrue(TourStep.export.line.contains("up top"))
+        XCTAssertTrue(TourStep.export.line.contains("preview underneath"))
+        XCTAssertFalse(TourStep.export.line.contains("preview below"))
+        for step in [TourStep.reviewDuplicates, .reviewRefunds] {
+            XCTAssertTrue(step.line.contains("tapping the Needs Review banner"), "\(step)")
+        }
+        let text = TourStep.allCases.map { $0.title + " " + $0.line }.joined(separator: " ")
+        XCTAssertFalse(text.contains("Sign Out"))
+        XCTAssertFalse(text.contains("Delete Account"))
+    }
+
+    /// Export sheet (owner, Dec 17, 2026): controls capped at
+    /// the top so the preview always keeps a bounded slice —
+    /// never pushed offscreen, never filling the sheet.
+    func testExportControlsHeightBounded() {
+        // Small phone: controls capped, preview keeps room.
+        XCTAssertEqual(ExportSheetLayout.controlsHeight(availableHeight: 460), 300)
+        // Regular phone: near-full controls, preview remains.
+        let phone = ExportSheetLayout.controlsHeight(availableHeight: 646)
+        XCTAssertLessThan(phone, 646 - 120)
+        // iPad: hard cap, preview gets the rest.
+        XCTAssertEqual(ExportSheetLayout.controlsHeight(availableHeight: 1000), 470)
     }
 }

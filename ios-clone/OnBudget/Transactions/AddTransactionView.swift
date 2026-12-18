@@ -187,6 +187,11 @@ public struct AddTransactionView: View {
         // Nov 27, 2026 (highlight fix, second attempt): the
         // overlay resolves the step's anchor in its own layout
         // pass (see TourAnchorKey) — no stored frames.
+        // Fallback frames (owner, Dec 17, 2026): the Purchase
+        // button's highlight must land even if anchorPreference
+        // does not deliver inside this cover — same value-based
+        // path as the first transaction row.
+        .tourFrameCollector(tour: appState?.tour)
         .overlayPreferenceValue(TourAnchorKey.self) { anchors in
             if let appState, appState.tour.isActive, appState.tour.currentStep.sheet == .add {
                 // The real transactions view model, not nil: the
@@ -215,6 +220,7 @@ public struct AddTransactionView: View {
             // scroll-to is needed.
             .tourAnchor(.addPurchase, tour: appState?.tour)
             .id(TourAnchor.addPurchase)
+            .tourFrame(.addPurchase, tour: appState?.tour)
 
             if viewModel.isAdmin {
                 Button {
@@ -230,6 +236,7 @@ public struct AddTransactionView: View {
                 // members (see isSkippable).
                 .tourAnchor(.addDonation, tour: appState?.tour)
                 .id(TourAnchor.addDonation)
+                .tourFrame(.addDonation, tour: appState?.tour)
                 // Grey tertiary, not pale (audit SH-P2-2, Nov 12
                 // 2026; B3, Nov 23, 2026): the pale middle tier is
                 // retired for three-button groups, and pale blue
@@ -262,6 +269,7 @@ public struct AddTransactionView: View {
                 // Income option — admin-only, like Donation.
                 .tourAnchor(.addIncome, tour: appState?.tour)
                 .id(TourAnchor.addIncome)
+                .tourFrame(.addIncome, tour: appState?.tour)
 
                 // Dec 3, 2026 — §2.5 (Blocking): Upload opens the
                 // CSV import screen, which existed but had zero
