@@ -86,7 +86,13 @@ export function authResultsPassFor(source: string, authResults: string): boolean
 //     in the query — they stay in the parser allowlist, but listing
 //     them would poll payment-due / fraud mail on every poll.
 export function buildAlertQuery(): string {
-  return '{(from:(americanexpress.com) subject:"Large Purchase") (from:(americanexpress.com) subject:"Merchant credit/refund") from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}';
+  // Date-bounded (Dec 18, 2026): unbounded, the broad bank-sender
+  // clauses matched 1,000+ messages, every poll listed 20 pages
+  // (page cap hit in logs), and concurrent cron + manual polls
+  // hit Gmail's rate limit — "message list failed" and a failed
+  // email check. Alerts older than 21 days add nothing the bank
+  // row doesn't already cover.
+  return 'newer_than:21d {(from:(americanexpress.com) subject:"Large Purchase") (from:(americanexpress.com) subject:"Merchant credit/refund") from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}';
 }
 
 export type GmailHeader = { name: string; value: string };

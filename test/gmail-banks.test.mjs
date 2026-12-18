@@ -360,7 +360,7 @@ test('buildAlertQuery: Amex keeps its subject clause; all nine banks are sender-
   // separated by a space as AND, not OR, so the two-group form
   // matched nothing at all. Pin the single-group shape.
   assert.equal(q.includes('} {'), false, 'must be a single brace group, not two');
-  assert.ok(q.startsWith('{('), 'Amex clause parenthesised inside the group');
+  assert.ok(q.startsWith('newer_than:21d {('), 'date-bounded, Amex clause parenthesised inside the group');
   assert.ok(q.endsWith(')}'), 'single closing brace');
   for (const domain of ['chase.com', 'bofa.com', 'bankofamerica.com', 'wellsfargo.com', 'citibank.com', 'citi.com', 'capitalone.com', 'discover.com', 'usbank.com', 'pnc.com', 'td.com', 'tdbank.com']) {
     assert.ok(q.includes(domain), `query missing ${domain}`);
