@@ -285,9 +285,26 @@ Deno.serve(async (req) => {
         for (;;) {
           const listUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(buildAlertQuery())}&maxResults=${MAX_MESSAGES_PER_POLL}` +
             (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
-          const listRes = await fetch(listUrl, { headers: gHeaders });
-          const listData = await listRes.json().catch(() => ({}));
-          if (!listRes.ok) throw new Error('message list failed');
+          let listRes = await fetch(listUrl, { headers: gHeaders });
+          let listData = await listRes.json().catch(() => ({}));
+          if (!listRes.ok && (listRes.status === 429 || listRes.status >= 500)) {
+            // Transient Gmail rate limit / server error (Dec 18,
+            // 2026: cron + manual polls listing at once): one
+            // retry after a pause before giving up.
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            listRes = await fetch(listUrl, { headers: gHeaders });
+            listData = await listRes.json().catch(() => ({}));
+          }
+          if (!listRes.ok) {
+            // Pages already listed still process — a rate limit
+            // mid-pagination defers the rest to the next poll
+            // instead of failing the whole email check.
+            if (allIds.length > 0) {
+              console.warn(`gmail-poll: message list failed after ${allIds.length} ids for connection ${conn.id}; processing what was listed`);
+              break;
+            }
+            throw new Error('message list failed');
+          }
           for (const m of (listData.messages ?? [])) {
             const id = String((m as { id?: string })?.id ?? '');
             if (id) allIds.push(id);

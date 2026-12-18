@@ -266,7 +266,7 @@ test('filterNewMessageIds: drops already-processed ids only', () => {
 });
 
 test('buildAlertQuery: Amex Large Purchase + merchant credit/refund clauses; nine banks as sender clauses (Nov 26, 2026; single brace group Nov 29, 2026; credit clause Dec 2, 2026)', () => {
-  assert.equal(buildAlertQuery(), '{(from:(americanexpress.com) subject:"Large Purchase") (from:(americanexpress.com) subject:"Merchant credit/refund") from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}');
+  assert.equal(buildAlertQuery(), 'newer_than:21d {(from:(americanexpress.com) subject:"Large Purchase") (from:(americanexpress.com) subject:"Merchant credit/refund") from:(alert.chase.com OR alertsp.chase.com OR chase.com OR bofa.com OR bankofamerica.com OR notify.wellsfargo.com OR alerts.wellsfargo.com OR wellsfargo.com OR citibank.com OR citi.com OR capitalone.com OR discover.com OR notifications.usbank.com OR alerts.usbank.com OR usbank.com OR pnc.com OR e.pnc.com OR td.com OR tdbank.com OR e.tdbank.com)}');
 });
 
 test('parse: Amex credit merchant AMAZON.COM is kept, footer issuer domain never wins (Dec 15 $148.28)', () => {
