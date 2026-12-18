@@ -437,6 +437,24 @@ final class PostgrestQueryTests: XCTestCase {
         XCTAssertEqual(offsets, ["0", "1000"])
     }
 
+    func testRefundDestinationDecisionsQueryOrdersByDecidedAtOnly() async throws {
+        // Dec 18, 2026: refund_destination_decisions has no
+        // created_at column. Ordering by it made PostgREST reject
+        // the read, decisions came back empty, and already-decided
+        // refunds (Amazon $38.15, Nordstrom $158.97, both sent to
+        // Extra Spending) resurfaced as pending in Review.
+        let transport = StubTransport(handler: { _ in StubTransport.json([]) })
+        let client = PostgrestClient(
+            configuration: testConfiguration(),
+            tokenProvider: testTokenProvider(),
+            transport: transport
+        )
+        _ = try await client.refundDestinationDecisions(householdId: UUID())
+        let items = URLComponents(url: transport.requests[0].url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let order = items.first(where: { $0.name == "order" })?.value
+        XCTAssertEqual(order, "decided_at.desc")
+    }
+
     func testInFilterAndIlikeRendering() {
         let query = PostgrestQuery(
             table: "transactions",

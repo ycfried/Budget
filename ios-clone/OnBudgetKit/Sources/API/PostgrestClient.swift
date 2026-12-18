@@ -1618,7 +1618,10 @@ public struct PostgrestClient: Sendable {
             table: "refund_destination_decisions",
             columns: "id,household_id,refund_id,destination,fund_id,decided_by,decided_at",
             filters: [.householdId(householdId)],
-            orders: [PostgrestOrder("decided_at", ascending: false), PostgrestOrder("created_at", ascending: false)]
+            // Dec 18, 2026: no created_at on this table — ordering
+            // by it made PostgREST reject the whole read, so
+            // decided refunds resurfaced as pending in Review.
+            orders: [PostgrestOrder("decided_at", ascending: false)]
         ))
     }
 

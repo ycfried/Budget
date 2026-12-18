@@ -195,7 +195,6 @@ public struct TransactionActionsSheet: View {
 
     @State private var flow: Flow = .list
     @State private var reclassifyReason: String = ""
-    @State private var reclassifyReasonError: String?
     @State private var deleteReason: String = ""
     @State private var deleteReasonError: String?
     @State private var excludeReason: String = ""
@@ -2323,11 +2322,11 @@ public struct TransactionActionsSheet: View {
     private func reclassifyReasonContent(kind: TransactionKind) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             summaryHeader
-            Text("Give a reason for reclassifying this transaction.")
+            Text("Add a reason if you want — it is optional.")
                 .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.ink)
             VStack(alignment: .leading, spacing: 6) {
-                Text("Reason (Required)")
+                Text("Reason (Optional)")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
                 TextField("Reason", text: $reclassifyReason, axis: .vertical)
@@ -2342,9 +2341,6 @@ public struct TransactionActionsSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            if let reclassifyReasonError {
-                SoftErrorBox(reclassifyReasonError)
-            }
             // Build 70, item 5 (owner, Nov 24, 2026): the Cancel
             // button is gone — the header back chevron + swipe-
             // right return to the list, so Cancel duplicated them.
@@ -2354,11 +2350,10 @@ public struct TransactionActionsSheet: View {
             // here, and the reason still feeds their audit log.
             Button("Continue") {
                 Task {
+                    // Owner, Dec 18, 2026: reason optional for
+                    // every reclassify, income included — Continue
+                    // works blank; server audits "no reason given".
                     let reason = reclassifyReason.trimmingCharacters(in: .whitespaces)
-                    guard !reason.isEmpty else {
-                        reclassifyReasonError = "Reason required"
-                        return
-                    }
                     isWorking = true
                     let ok = await viewModel.reclassify(transaction, to: kind, reason: reason)
                     isWorking = false
