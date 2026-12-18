@@ -112,6 +112,12 @@ public enum TourAnchor: String, CaseIterable {
     /// Transactions — the search field (live-as-you-type; there
     /// is no Search button — Filters is a separate header button).
     case searchBar
+    /// Transactions — the Filters button in the header. The
+    /// Search + Filters step spotlights it as its OWN white
+    /// box, separate from the search bar's (owner, Dec 17,
+    /// 2026 — one big box over header + count + search read
+    /// as pointing at everything and nothing).
+    case filtersButton
     /// Funds — the Savings card.
     case savingsCard
     /// Funds — the Debt card (renamed from "Overspent (Past)"
@@ -752,6 +758,14 @@ public enum TourStep: Int, CaseIterable {
     var scrollAnchor: TourAnchor? {
         self == .openRow ? .transactionsList : anchor
     }
+
+    /// A second, separate spotlight box for steps that point
+    /// at two elements (owner, Dec 17, 2026): Search + Filters
+    /// boxes the search bar and the Filters button separately,
+    /// never one box over the whole header.
+    var secondaryAnchor: TourAnchor? {
+        self == .searchFilters ? .filtersButton : nil
+    }
 }
 
 /// Which sheet a tour step lives in (Nov 26, 2026 — the tour
@@ -1106,7 +1120,7 @@ public extension View {
 /// never clips the target's edge text when the frame is a few
 /// points off — the cutout and the white stroke match (target + 20).
 private struct TourDimCutout: View {
-    let frame: CGRect
+    let frames: [CGRect]
     let containerSize: CGSize
     /// Air around the target (Dec 17, 2026): 10pt generally,
     /// 4pt for the first transaction row so the cutout never
@@ -1116,10 +1130,12 @@ private struct TourDimCutout: View {
     var body: some View {
         Path { path in
             path.addRect(CGRect(origin: .zero, size: containerSize))
-            path.addRoundedRect(
-                in: frame.insetBy(dx: -padding, dy: -padding),
-                cornerSize: CGSize(width: 14, height: 14)
-            )
+            for frame in frames {
+                path.addRoundedRect(
+                    in: frame.insetBy(dx: -padding, dy: -padding),
+                    cornerSize: CGSize(width: 14, height: 14)
+                )
+            }
         }
         // Build 68 (item 6): a LIGHTER dim (0.32, was 0.55) so
         // the dimmed background fits the light, airy theme — the
@@ -1250,7 +1266,12 @@ public struct TourOverlayView: View {
         GeometryReader { proxy in
             let size = proxy.size
             let step = tour.currentStep
-            let target = targetFrame(for: step, proxy: proxy)
+            let targets = targetFrames(for: step, proxy: proxy)
+            // Placement/arrow use the union of the spotlight
+            // boxes; the boxes themselves stay separate.
+            let target = targets.reduce(nil as CGRect?) { partial, frame in
+                partial.map { $0.union(frame) } ?? frame
+            }
             let cardTop = cardTopY(containerSize: size, target: target, bottomInset: bottomInset(proxy: proxy))
             // The tooltip + arrow ALWAYS render (Nov 27, 2026 —
             // the old `measuredStepIndex` readiness gate hid them
@@ -1282,15 +1303,19 @@ public struct TourOverlayView: View {
                     .gesture(DragGesture(minimumDistance: 0))
                     .onTapGesture {}
                     .accessibilityHidden(true)
-                if let target, step.dimsBackground {
+                if !targets.isEmpty, step.dimsBackground {
                     // Spotlight step: dim ONLY outside the
-                    // cutout (owner, Dec 17, 2026).
+                    // cutout(s) (owner, Dec 17, 2026). Two-box
+                    // steps (Search + Filters) get two separate
+                    // white boxes, one per element.
                     let pad = step.anchor?.spotlightPadding ?? 10
-                    TourDimCutout(frame: target, containerSize: size, padding: pad)
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(Color.white, lineWidth: 2)
-                        .frame(width: target.width + pad * 2, height: target.height + pad * 2)
-                        .position(x: target.midX, y: target.midY)
+                    TourDimCutout(frames: targets, containerSize: size, padding: pad)
+                    ForEach(Array(targets.enumerated()), id: \.offset) { _, frame in
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(Color.white, lineWidth: 2)
+                            .frame(width: frame.width + pad * 2, height: frame.height + pad * 2)
+                            .position(x: frame.midX, y: frame.midY)
+                    }
                 } else {
                     // Overview / no-anchor step (owner, Dec 17,
                     // 2026): the page stays BRIGHT — no scrim,
@@ -1387,14 +1412,16 @@ public struct TourOverlayView: View {
     /// geometry — that branch is gone with the tab bar; the step now
     /// points at the shell's PageSelectControl via the `.pageSelect`
     /// anchor instead.
-    private func targetFrame(for step: TourStep, proxy: GeometryProxy) -> CGRect? {
-        guard let anchor = step.anchor else { return nil }
-        if let resolved = anchors[anchor] {
-            return proxy[resolved]
+    private func targetFrames(for step: TourStep, proxy: GeometryProxy) -> [CGRect] {
+        [step.anchor, step.secondaryAnchor].compactMap { anchor in
+            guard let anchor else { return nil }
+            if let resolved = anchors[anchor] {
+                return proxy[resolved]
+            }
+            guard let global = tour.frame(for: anchor) else { return nil }
+            let origin = proxy.frame(in: .global).origin
+            return global.offsetBy(dx: -origin.x, dy: -origin.y)
         }
-        guard let global = tour.frame(for: anchor) else { return nil }
-        let origin = proxy.frame(in: .global).origin
-        return global.offsetBy(dx: -origin.x, dy: -origin.y)
     }
 
     /// The tooltip card's top edge: below the target when it fits

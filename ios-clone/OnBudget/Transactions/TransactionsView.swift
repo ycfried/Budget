@@ -312,21 +312,20 @@ public struct TransactionsView: View {
         ScrollViewReader { proxy in
             ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                // Search + Filters step (owner, Dec 17, 2026 —
-                // buttons audit): the spotlight covers the
-                // header buttons (Add / Filters / ⋯) AND the
-                // search field, not the field alone.
-                VStack(alignment: .leading, spacing: 14) {
-                    header
-                    // Dec 7, 2026 (owner): the count line sits
-                    // right under the title, above the search
-                    // box — it tells you what you are looking
-                    // at before you search.
-                    countLine
-                    searchBox
-                }
-                .tourAnchor(.searchBar, tour: appState.tour)
-                .id(TourAnchor.searchBar)
+                header
+                // Dec 7, 2026 (owner): the count line sits
+                // right under the title, above the search
+                // box — it tells you what you are looking
+                // at before you search.
+                countLine
+                // Search + Filters step (owner, Dec 17, 2026):
+                // TWO separate white spotlight boxes — this
+                // search bar, and the Filters button in the
+                // header — never one box over the whole group.
+                searchBox
+                    .tourAnchor(.searchBar, tour: appState.tour)
+                    .tourFrame(.searchBar, tour: appState.tour)
+                    .id(TourAnchor.searchBar)
                 activeChips
                 needsReviewBanner
                 listContent
@@ -831,6 +830,11 @@ public struct TransactionsView: View {
                 Task { await viewModel.loadCardsInHistory() }
             }
                 .buttonStyle(SmallTertiaryButtonStyle())
+                // Walkthrough: the Filters button's own
+                // spotlight box (Search + Filters step).
+                .tourAnchor(.filtersButton, tour: appState.tour)
+                .tourFrame(.filtersButton, tour: appState.tour)
+                .id(TourAnchor.filtersButton)
             Menu {
                 // Build 99 (loading audit, owner Nov 26, 2026 —
                 // the ⋯ menu's rows visibly dropped as it settled):
@@ -1012,9 +1016,8 @@ public struct TransactionsView: View {
         // edge padding used to do nothing.
         .contentShape(Rectangle())
         .onTapGesture { searchFocused = true }
-        // The Search + Filters spotlight anchor wraps the
-        // header + count + this field as one group (Dec 17,
-        // 2026) — see scrollContent.
+        // The Search + Filters spotlight boxes this field on
+        // its own (Dec 17, 2026) — see scrollContent.
     }
 
     @ViewBuilder

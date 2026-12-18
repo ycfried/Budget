@@ -76,6 +76,14 @@ extension WalkthroughStepsTests {
     /// Export sheet (owner, Dec 17, 2026): controls capped at
     /// the top so the preview always keeps a bounded slice —
     /// never pushed offscreen, never filling the sheet.
+    func testSearchFiltersTwoSpotlightBoxes() {
+        XCTAssertEqual(TourStep.searchFilters.anchor, .searchBar)
+        XCTAssertEqual(TourStep.searchFilters.secondaryAnchor, .filtersButton)
+        for step in TourStep.allCases where step != .searchFilters {
+            XCTAssertNil(step.secondaryAnchor, "\(step)")
+        }
+    }
+
     func testExportControlsHeightBounded() {
         // Small phone: controls capped, preview keeps room.
         XCTAssertEqual(ExportSheetLayout.controlsHeight(availableHeight: 460), 300)
