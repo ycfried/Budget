@@ -37,7 +37,7 @@ final class WalkthroughDemoTests: XCTestCase {
     func testStepsGroupedByPageInVisualOrder() {
         let steps = TourStep.allCases
         func index(_ s: TourStep) -> Int { steps.firstIndex(of: s)! }
-        XCTAssertEqual(steps.count, 54)
+        XCTAssertEqual(steps.count, 56)
         // Home + Calculator near the beginning, before Tzedaka.
         XCTAssertLessThan(index(.homeBanners), index(.spendingNumber))
         XCTAssertLessThan(index(.weeklyCalculatorRow), index(.calcSuggestion))
@@ -57,7 +57,10 @@ final class WalkthroughDemoTests: XCTestCase {
         // and page, then the list row and its Actions sheet
         // (counting, Remove, Spending Fund — sheet order).
         XCTAssertLessThan(index(.searchFilters), index(.merchantRules))
-        XCTAssertLessThan(index(.merchantRules), index(.export))
+        XCTAssertLessThan(index(.merchantRules), index(.merchantPage))
+        XCTAssertLessThan(index(.merchantPage), index(.export))
+        XCTAssertLessThan(index(.actionsCounting), index(.merchantEditor))
+        XCTAssertLessThan(index(.merchantEditor), index(.actionsRemove))
         XCTAssertLessThan(index(.export), index(.needsReview))
         XCTAssertLessThan(index(.needsReview), index(.reviewDuplicates))
         XCTAssertLessThan(index(.reviewRefunds), index(.openRow))
@@ -128,6 +131,8 @@ final class WalkthroughDemoTests: XCTestCase {
             .searchFilters: .searchBar,
             .merchantRules: .merchantsChip,
             .export: .exportChoices,
+            .merchantPage: .merchantListRow,
+            .merchantEditor: .merchantEditorFields,
             .actionsCounting: .actionsCounting,
             .actionsTagFund: .actionsTagFund,
             .actionsRemove: .actionsRemove,

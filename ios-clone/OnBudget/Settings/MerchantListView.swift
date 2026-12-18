@@ -185,7 +185,11 @@ struct MerchantListView: View {
                     } else {
                         VStack(spacing: 0) {
                             ForEach(viewModel.filteredEntries) { entry in
+                                // Walkthrough: the first row is
+                                // the Merchants-page spotlight.
                                 merchantRow(entry)
+                                    .tourAnchor(entry.id == viewModel.filteredEntries.first?.id ? .merchantListRow : nil, tour: nil)
+                                    .tourFrame(entry.id == viewModel.filteredEntries.first?.id ? .merchantListRow : nil, tour: nil)
                                 if entry.id != viewModel.filteredEntries.last?.id {
                                     Divider()
                                         .padding(.leading, 52)

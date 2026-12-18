@@ -1606,6 +1606,10 @@ final class MerchantEditorViewModel: ObservableObject {
 
 struct MerchantEditorView: View {
     @ObservedObject var viewModel: MerchantEditorViewModel
+    /// Walkthrough (Dec 17, 2026): when the tour opens this
+    /// editor from a transaction's Actions, the overlay lives
+    /// here, inside the editor sheet. Nil everywhere else.
+    var appState: AppViewModel? = nil
     @Environment(\.dismiss) private var dismiss
     /// The unsaved-changes confirm (owner, Dec 8, 2026 — the
     /// KAHANS rename): shown when the form is dirty and the
@@ -1633,8 +1637,14 @@ struct MerchantEditorView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        headerSection
-                        showAsSection
+                        // Walkthrough spotlight: the name /
+                        // Show As fields at the top.
+                        VStack(alignment: .leading, spacing: 16) {
+                            headerSection
+                            showAsSection
+                        }
+                        .tourAnchor(.merchantEditorFields, tour: appState?.tour)
+                        .tourFrame(.merchantEditorFields, tour: appState?.tour)
                         matchesSection
                         countsAsSection
                         expenseFrequencySection
@@ -1672,6 +1682,15 @@ struct MerchantEditorView: View {
         // (see the sizing note above).
         .popupSheetWidth(560)
         .presentationDetents([.large])
+        // Walkthrough overlay inside the editor (Dec 17, 2026),
+        // only for the merchant-editor step.
+        .tourFrameCollector(tour: appState?.tour)
+        .overlayPreferenceValue(TourAnchorKey.self) { anchors in
+            if let appState, appState.tour.isActive,
+               appState.tour.currentStep == .merchantEditor {
+                TourOverlayView(tour: appState.tour, appState: appState, anchors: anchors)
+            }
+        }
         .toastOverlay($viewModel.toast)
         // Unsaved-changes guard (owner, Dec 8, 2026 — the
         // KAHANS rename): a dirty form cannot be swiped away —

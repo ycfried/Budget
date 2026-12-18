@@ -308,6 +308,9 @@ public struct AppShellView: View {
         .onChange(of: appState.tourShowsReviewPage) { _, _ in
             syncReviewPageForTour()
         }
+        .onChange(of: appState.tourShowsMerchantPage) { _, _ in
+            syncMerchantPageForTour()
+        }
         // Root toasts clear on tab change (audit X-P2-13): a toast
         // fired on one tab must not linger over the next screen
         // for the rest of its 4s. The history toast is a separate
@@ -859,6 +862,19 @@ public struct AppShellView: View {
             }
         } else if transactionsPath.contains(.review) {
             transactionsPath.removeAll { $0 == .review }
+        }
+    }
+
+    /// Drive the Merchants page for the tour (Dec 17, 2026):
+    /// same push/pop as Review, for the Merchants-page step.
+    private func syncMerchantPageForTour() {
+        let wantsMerchants = appState.tour.isActive && appState.tourShowsMerchantPage
+        if wantsMerchants {
+            if !transactionsPath.contains(.merchantNames) {
+                transactionsPath.append(.merchantNames)
+            }
+        } else if transactionsPath.contains(.merchantNames) {
+            transactionsPath.removeAll { $0 == .merchantNames }
         }
     }
 

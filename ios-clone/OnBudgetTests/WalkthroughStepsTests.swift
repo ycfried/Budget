@@ -76,6 +76,14 @@ extension WalkthroughStepsTests {
     /// Export sheet (owner, Dec 17, 2026): controls capped at
     /// the top so the preview always keeps a bounded slice —
     /// never pushed offscreen, never filling the sheet.
+    func testMerchantEditorBothRoutes() {
+        XCTAssertTrue(TourStep.merchantPage.line.contains("top right of Transactions"))
+        XCTAssertTrue(TourStep.merchantEditor.line.contains("Actions"))
+        XCTAssertTrue(TourStep.merchantEditor.line.contains("Edit Merchant"))
+        XCTAssertTrue(TourStep.merchantPage.showsMerchantPage)
+        XCTAssertEqual(TourStep.merchantEditor.sheet, .actions)
+    }
+
     func testSearchFiltersTwoSpotlightBoxes() {
         XCTAssertEqual(TourStep.searchFilters.anchor, .searchBar)
         XCTAssertEqual(TourStep.searchFilters.secondaryAnchor, .filtersButton)

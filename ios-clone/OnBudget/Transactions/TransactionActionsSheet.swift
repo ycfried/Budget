@@ -1161,8 +1161,15 @@ public struct TransactionActionsSheet: View {
         // view model exists by construction, so this sheet can
         // never present empty.
         .sheet(isPresented: $showMerchantEditor) {
-            MerchantEditorView(viewModel: merchantEditorViewModelForSheet)
+            MerchantEditorView(viewModel: merchantEditorViewModelForSheet, appState: appState)
         }
+        // Walkthrough (Dec 17, 2026): the merchant-editor step
+        // opens Edit Merchant over this sheet; leaving the step
+        // closes it back to Actions. Tour-only.
+        .onChange(of: appState?.tour.stepIndex) { _, _ in
+            syncMerchantEditorForTour()
+        }
+        .onAppear { syncMerchantEditorForTour() }
         // T-P2-1: the failure alert lives on this sheet, not on the
         // Transactions parent — an alert attached behind a presented
         // sheet never surfaces, so failures from markAsCharity,
@@ -1539,6 +1546,19 @@ public struct TransactionActionsSheet: View {
     /// is nil. Storing matters: a fresh view model built inline
     /// on every evaluation would lose its load and its form
     /// state on the next render.
+    private func syncMerchantEditorForTour() {
+        guard let appState, appState.tour.isActive else { return }
+        let wantsEditor = appState.tour.currentStep == .merchantEditor
+        if wantsEditor, !showMerchantEditor {
+            if merchantEditorViewModel == nil {
+                merchantEditorViewModel = makeMerchantEditorViewModel()
+            }
+            showMerchantEditor = true
+        } else if !wantsEditor, showMerchantEditor {
+            showMerchantEditor = false
+        }
+    }
+
     private var merchantEditorViewModelForSheet: MerchantEditorViewModel {
         if let merchantEditorViewModel { return merchantEditorViewModel }
         let created = makeMerchantEditorViewModel()
