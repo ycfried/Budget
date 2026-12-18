@@ -76,12 +76,17 @@ extension WalkthroughStepsTests {
     /// Export sheet (owner, Dec 17, 2026): controls capped at
     /// the top so the preview always keeps a bounded slice —
     /// never pushed offscreen, never filling the sheet.
-    func testMerchantEditorBothRoutes() {
-        XCTAssertTrue(TourStep.merchantPage.line.contains("top right of Transactions"))
+    func testMerchantEditorViaActionsAndSplitStep() {
+        // Editor shown via Actions only; the Merchant page is
+        // mentioned as listing all merchants and rules.
         XCTAssertTrue(TourStep.merchantEditor.line.contains("Actions"))
         XCTAssertTrue(TourStep.merchantEditor.line.contains("Edit Merchant"))
-        XCTAssertTrue(TourStep.merchantPage.showsMerchantPage)
+        XCTAssertTrue(TourStep.merchantRules.line.contains("all your merchants and their rules"))
         XCTAssertEqual(TourStep.merchantEditor.sheet, .actions)
+        XCTAssertEqual(TourStep.actionsSplit.sheet, .actions)
+        XCTAssertTrue(TourStep.actionsSplit.line.contains("Spending"))
+        XCTAssertTrue(TourStep.actionsSplit.line.contains("Tzedaka"))
+        XCTAssertTrue(TourStep.actionsSplit.line.contains("Exclude"))
     }
 
     func testSearchFiltersTwoSpotlightBoxes() {

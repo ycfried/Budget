@@ -236,9 +236,9 @@ public enum TourAnchor: String, CaseIterable {
     /// Settings > Household & Members — the members list
     /// (roles + Make Admin / Remove buttons).
     case householdMembers
-    /// Merchants page (via Transactions ⋯ menu) — the first
-    /// merchant row; tapping it opens the rule editor.
-    case merchantListRow
+    /// Actions sheet Split flow — the Tzedaka / Exclude
+    /// amount fields and the Spending remainder.
+    case actionsSplitFields
     /// Merchant rule editor — the name / Show As fields at
     /// the top of the editor page.
     case merchantEditorFields
@@ -346,13 +346,13 @@ public enum TourStep: Int, CaseIterable {
     case addIncome
     case searchFilters
     case merchantRules
-    case merchantPage
     case export
     case needsReview
     case reviewDuplicates
     case reviewRefunds
     case openRow
     case actionsCounting
+    case actionsSplit
     case merchantEditor
     case actionsRemove
     case actionsTagFund
@@ -406,7 +406,7 @@ public enum TourStep: Int, CaseIterable {
         case .reviewRefunds: return "Refunds"
         case .export: return "Export"
         case .merchantRules: return "Merchant Names and Rules"
-        case .merchantPage: return "The Merchants Page"
+        case .actionsSplit: return "Split a Purchase"
         case .merchantEditor: return "The Merchant Editor"
         case .fundsPage: return "Funds"
         case .charityRules: return "Your Tzedaka Rate"
@@ -517,11 +517,11 @@ public enum TourStep: Int, CaseIterable {
         case .merchantRules:
             // Merchant Names lives inside the same ⋯ menu
             // (admin-only), so this step points at the menu too.
-            return "Merchant names are in this menu too. Rename a merchant or set its rule once — name, kind, icon — and it applies to every matching row, past and future."
-        case .merchantPage:
-            return "This is the Merchants page — you get here from the ⋯ menu at the top right of Transactions. Every merchant is listed; tap one to open its rule editor."
+            return "Merchant names are in this menu too. The Merchant page lists all your merchants and their rules in one place. Rename a merchant or set its rule once — name, kind, icon — and it applies to every matching row, past and future."
+        case .actionsSplit:
+            return "Split divides one purchase between categories: part Spending, part Tzedaka, part Exclude. Type the Tzedaka and Exclude amounts — the rest is Spending, and the parts always add up to the full charge."
         case .merchantEditor:
-            return "This is the merchant rule editor. You also get here from any transaction: open its Actions and tap Edit Merchant. Set the name, kind, and icon once, and it applies to every matching row, past and future."
+            return "This is the merchant rule editor, opened from a transaction: Actions, then Edit Merchant. Set the name, kind, and icon once, and it applies to every matching row, past and future. The Merchant page in the ⋯ menu lists all merchants and rules together."
         case .savingsCard:
             // Owner, Nov 26, 2026 — the Savings system is NOT a
             // general savings account: it is saving toward a
@@ -582,7 +582,7 @@ public enum TourStep: Int, CaseIterable {
         case .connectBank, .connectEmail, .bankSync, .householdInvite, .householdMembers, .helpReplay:
             // Settings presents over the current tab — no switch.
             return nil
-        case .transactionsPage, .addButton, .addPurchase, .addDonation, .addIncome, .openRow, .actionsCounting, .merchantEditor, .actionsTagFund, .actionsRemove, .searchFilters, .needsReview, .reviewDuplicates, .reviewRefunds, .export, .merchantRules, .merchantPage:
+        case .transactionsPage, .addButton, .addPurchase, .addDonation, .addIncome, .openRow, .actionsCounting, .actionsSplit, .merchantEditor, .actionsTagFund, .actionsRemove, .searchFilters, .needsReview, .reviewDuplicates, .reviewRefunds, .export, .merchantRules:
             return .transactions
         case .fundsPage, .charityRules, .charityActions, .charityIncome, .savingsCard, .savingsActions, .extraSetAside, .eventFunds, .addEventFund, .debtCard, .debtIdea, .debtRule, .debtActions, .surplusChoice:
             return .funds
@@ -696,8 +696,8 @@ public enum TourStep: Int, CaseIterable {
             return .householdMembers
         case .merchantRules:
             return .merchantsChip
-        case .merchantPage:
-            return .merchantListRow
+        case .actionsSplit:
+            return .actionsSplitFields
         case .merchantEditor:
             return .merchantEditorFields
         case .savingsCard:
@@ -733,7 +733,7 @@ public enum TourStep: Int, CaseIterable {
             return .add
         case .export:
             return .export
-        case .actionsCounting, .merchantEditor, .actionsTagFund, .actionsRemove:
+        case .actionsCounting, .actionsSplit, .merchantEditor, .actionsTagFund, .actionsRemove:
             return .actions
         case .connectBank, .connectEmail, .bankSync, .householdInvite, .householdMembers, .helpReplay:
             return .settings
@@ -762,12 +762,6 @@ public enum TourStep: Int, CaseIterable {
         self == .reviewDuplicates || self == .reviewRefunds
     }
 
-    /// True for the Merchants-page step (Dec 17, 2026): the
-    /// shell pushes the Merchants page (the ⋯ menu's Merchant
-    /// Names destination) for this step and pops it after.
-    var showsMerchantPage: Bool {
-        self == .merchantPage
-    }
 
     /// Whether this step dims the page (owner, Dec 17, 2026):
     /// whole-page overview steps (Welcome, Home, Transactions,
@@ -1597,7 +1591,7 @@ public struct TourOverlayView: View {
         switch step {
         case .openRow:
             return transactionsViewModel?.shownTransactions.first == nil
-        case .charityActions, .charityIncome, .weeklyAdjust, .weeklySetNew, .addDonation, .addIncome, .savingsActions, .extraSetAside, .debtActions, .merchantRules, .merchantPage, .merchantEditor:
+        case .charityActions, .charityIncome, .weeklyAdjust, .weeklySetNew, .addDonation, .addIncome, .savingsActions, .extraSetAside, .debtActions, .merchantRules, .merchantEditor:
             return !appState.isAdmin
         case .needsReview:
             guard appState.isAdmin else { return true }
@@ -1638,7 +1632,6 @@ public struct TourOverlayView: View {
         // cover is shell-owned, so it rides `showSettings`.
         appState.tourSheet = step.sheet
         appState.tourShowsReviewPage = step.showsReviewPage
-        appState.tourShowsMerchantPage = step.showsMerchantPage
         appState.showSettings = (step.sheet == .settings)
         if let tab = step.tab, appState.selectedTab != tab {
             if step == .charityRules || step == .charityActions || step == .charityIncome
@@ -1734,7 +1727,6 @@ public struct TourOverlayView: View {
         // sync guards on `tour.isActive`).
         appState.tourSheet = nil
         appState.tourShowsReviewPage = false
-        appState.tourShowsMerchantPage = false
         appState.showSettings = false
         tour.end()
         // Dec 17, 2026: the tour ran in the demo household —

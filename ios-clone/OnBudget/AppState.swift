@@ -134,8 +134,6 @@ public final class AppViewModel: ObservableObject {
     /// shell's onChange always fires — same reason tourSheet
     /// is here.
     @Published public var tourShowsReviewPage = false
-    /// Same drive for the Merchants page step (Dec 17, 2026).
-    @Published public var tourShowsMerchantPage = false
     /// Walkthrough demo mode (owner, Dec 17, 2026): while true,
     /// the whole app renders the seeded LOCAL demo household
     /// (DemoHousehold.swift) — banner, duplicate, unlinked

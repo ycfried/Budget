@@ -57,9 +57,9 @@ final class WalkthroughDemoTests: XCTestCase {
         // and page, then the list row and its Actions sheet
         // (counting, Remove, Spending Fund — sheet order).
         XCTAssertLessThan(index(.searchFilters), index(.merchantRules))
-        XCTAssertLessThan(index(.merchantRules), index(.merchantPage))
-        XCTAssertLessThan(index(.merchantPage), index(.export))
-        XCTAssertLessThan(index(.actionsCounting), index(.merchantEditor))
+        XCTAssertLessThan(index(.merchantRules), index(.export))
+        XCTAssertLessThan(index(.actionsCounting), index(.actionsSplit))
+        XCTAssertLessThan(index(.actionsSplit), index(.merchantEditor))
         XCTAssertLessThan(index(.merchantEditor), index(.actionsRemove))
         XCTAssertLessThan(index(.export), index(.needsReview))
         XCTAssertLessThan(index(.needsReview), index(.reviewDuplicates))
@@ -131,7 +131,7 @@ final class WalkthroughDemoTests: XCTestCase {
             .searchFilters: .searchBar,
             .merchantRules: .merchantsChip,
             .export: .exportChoices,
-            .merchantPage: .merchantListRow,
+            .actionsSplit: .actionsSplitFields,
             .merchantEditor: .merchantEditorFields,
             .actionsCounting: .actionsCounting,
             .actionsTagFund: .actionsTagFund,

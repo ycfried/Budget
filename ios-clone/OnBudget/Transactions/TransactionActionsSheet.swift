@@ -1548,6 +1548,13 @@ public struct TransactionActionsSheet: View {
     /// state on the next render.
     private func syncMerchantEditorForTour() {
         guard let appState, appState.tour.isActive else { return }
+        // Split step (owner, Dec 17, 2026): open the Split
+        // flow for its step, back to the list after.
+        if appState.tour.currentStep == .actionsSplit {
+            if flow != .split { flow = .split }
+        } else if flow == .split {
+            flow = .list
+        }
         let wantsEditor = appState.tour.currentStep == .merchantEditor
         if wantsEditor, !showMerchantEditor {
             if merchantEditorViewModel == nil {
@@ -1765,6 +1772,8 @@ public struct TransactionActionsSheet: View {
             Text("Split \(TransactionFormatting.amountDisplay(for: transaction).text) three ways. Tzedaka counts as a gift, Exclude counts nowhere, and the rest is Spending against the weekly allowance.")
                 .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.ink)
+            // Walkthrough spotlight: the split fields.
+            VStack(alignment: .leading, spacing: 16) {
             splitAmountRow(
                 label: "Amount for Tzedaka",
                 icon: "heart",
@@ -1791,6 +1800,9 @@ public struct TransactionActionsSheet: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(spendingRemainder >= 0 ? DesignTokens.ink : DesignTokens.errorText)
             }
+            }
+            .tourAnchor(.actionsSplitFields, tour: appState?.tour)
+            .tourFrame(.actionsSplitFields, tour: appState?.tour)
             if let splitError {
                 SoftErrorBox(splitError)
             }
