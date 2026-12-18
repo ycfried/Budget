@@ -2111,6 +2111,7 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // here never fails the sync — the toast just says the
         // email check didn't run.
         let emailText: String?
+        var emailFailed = false
         do {
             let poll = try await emailPoll
             let (text, isError) = EmailCheckMessage.text(
@@ -2125,8 +2126,10 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             )
             // Only mention email when it added something or
             // failed — a quiet "0 added" line adds nothing.
+            emailFailed = isError
             emailText = (isError || poll.stored > 0) ? text : nil
         } catch {
+            emailFailed = true
             emailText = "Email check didn't run — bank sync still finished."
         }
         // ONE combined toast for both halves.
@@ -2151,8 +2154,11 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // ONE combined toast for both halves — unless quiet (the
         // automatic sync): then the list just updates, silently.
         if !quiet {
+            // Failed email half => error toast, never green
+            // success carrying a failure line (Dec 18, 2026).
+            let combinedKind: ToastStyle.Kind = emailFailed ? .error : bankKind
             if let emailText {
-                confirm("\(bankText) \(emailText)", kind: bankKind)
+                confirm("\(bankText) \(emailText)", kind: combinedKind)
             } else {
                 confirm(bankText, kind: bankKind)
             }
@@ -2166,6 +2172,25 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         // postings, backfilled credits — so the stored closes
         // recompute, like any other week-math mutation.
         onWeekMathChanged?()
+        if !quiet { scheduleSyncFollowUp() }
+    }
+
+    /// Plaid's forced refresh is async (extraction lands
+    /// 10-30s after the tap; the webhook writes the rows) —
+    /// recheck quietly so a posted charge appears without a
+    /// second manual refresh (owner, Dec 18, 2026).
+    private var syncFollowUpScheduled = false
+    private func scheduleSyncFollowUp() {
+        guard !syncFollowUpScheduled else { return }
+        syncFollowUpScheduled = true
+        Task { [weak self] in
+            for delay in [12, 18] {
+                try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
+                guard let self, !self.isSyncing else { continue }
+                await self.runSync(quiet: true)
+            }
+            self?.syncFollowUpScheduled = false
+        }
     }
 
     /// The detached display extras behind a load (allowance

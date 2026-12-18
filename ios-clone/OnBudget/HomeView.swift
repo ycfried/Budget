@@ -1846,6 +1846,7 @@ public final class HomeViewModel: ObservableObject {
         // here never fails the sync — the toast just says the
         // email check didn't run.
         let emailText: String?
+        var emailFailed = false
         do {
             let poll = try await emailPoll
             let (text, isError) = EmailCheckMessage.text(
@@ -1860,8 +1861,10 @@ public final class HomeViewModel: ObservableObject {
             )
             // Only mention email when it added something or
             // failed — a quiet "0 added" line adds nothing.
+            emailFailed = isError
             emailText = (isError || poll.stored > 0) ? text : nil
         } catch {
+            emailFailed = true
             emailText = "Email check didn't run — bank sync still finished."
         }
         // ONE combined toast for both halves.
@@ -1898,8 +1901,13 @@ public final class HomeViewModel: ObservableObject {
             }
             bankKind = .error
         }
+        // A failed email half makes the combined toast an error
+        // toast even when the bank half added transactions —
+        // never a green success carrying a failure line
+        // (owner, Dec 18, 2026).
+        let combinedKind: ToastStyle.Kind = emailFailed ? .error : bankKind
         if let emailText {
-            appState.showToast("\(bankText) \(emailText)", kind: bankKind)
+            appState.showToast("\(bankText) \(emailText)", kind: combinedKind)
         } else {
             appState.showToast(bankText, kind: bankKind)
         }
@@ -1908,6 +1916,31 @@ public final class HomeViewModel: ObservableObject {
         // Dec 15, 2026).
         TransactionHistoryCache.shared.invalidate()
         await refresh()
+        scheduleSyncFollowUp()
+    }
+
+    /// Plaid's forced refresh is async: extraction often lands
+    /// 10-30s after the tap, the webhook sync writes the rows,
+    /// and nothing told the app — the owner had to refresh
+    /// twice to see a posted Zelle (Dec 18, 2026). Recheck
+    /// quietly twice after a manual sync so late rows appear
+    /// on their own. Plain sync (no force) + cache drop +
+    /// refresh; silent either way.
+    private var syncFollowUpScheduled = false
+    private func scheduleSyncFollowUp() {
+        guard !syncFollowUpScheduled else { return }
+        syncFollowUpScheduled = true
+        Task { [weak self] in
+            for delay in [12, 18] {
+                try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
+                guard let self, !self.isSyncing else { continue }
+                _ = try? await self.client.functions.plaidSyncAllowingPartialFailure(
+                    householdId: self.householdId, forceRefresh: false)
+                TransactionHistoryCache.shared.invalidate()
+                await self.refresh()
+            }
+            self?.syncFollowUpScheduled = false
+        }
     }
 
     /// bankSyncToast (filterState.mjs:449-463). Build 65 (owner,
@@ -6446,7 +6479,7 @@ public struct MoneyMovePopup: View {
     /// buttons (Dismiss included) ever share a colour.
     private func buttonColors(index: Int) -> (foreground: Color, background: Color, border: Color) {
         switch index % 5 {
-        case 0: return (.white, DesignTokens.primary, DesignTokens.primary)
+        case 0: return (.white, DesignTokens.primaryFill, DesignTokens.primaryFill)
         case 1: return (DesignTokens.ink, DesignTokens.surface, DesignTokens.ink)
         case 2: return (DesignTokens.primary, DesignTokens.surface, DesignTokens.primary)
         case 3: return (DesignTokens.slate, DesignTokens.surface, DesignTokens.slate)
@@ -6588,7 +6621,7 @@ public struct UnlinkedRefundPopup: View {
     private func popupButton(title: String, index: Int, action: @escaping () -> Void) -> some View {
         let colors: (foreground: Color, background: Color, border: Color)
         switch index % 3 {
-        case 0: colors = (.white, DesignTokens.primary, DesignTokens.primary)
+        case 0: colors = (.white, DesignTokens.primaryFill, DesignTokens.primaryFill)
         case 1: colors = (DesignTokens.ink, DesignTokens.surface, DesignTokens.ink)
         default: colors = (DesignTokens.primary, DesignTokens.surface, DesignTokens.primary)
         }
@@ -6603,7 +6636,7 @@ public struct UnlinkedRefundPopup: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(colors.border, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MoneyMovePopupButtonStyle())
     }
 
     public var body: some View {

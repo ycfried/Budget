@@ -630,7 +630,7 @@ public struct AppShellView: View {
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(DesignTokens.primary)
+                        .background(DesignTokens.primaryFill)
                         .clipShape(Capsule())
                         .accessibilityIdentifier("shell.demoPill")
                 }
