@@ -124,6 +124,7 @@ public enum ClosedWeekMutation: Equatable {
     /// destination, and the event fund when the destination is
     /// `eventFund`. The server guards the refund's dated week.
     case decideRefundDestination(refund: Transaction, destination: RefundDestination, fundId: UUID?)
+    case changeRefundDestination(refund: Transaction, destination: RefundDestination?, fundId: UUID?)
 }
 
 /// The pending confirm: the week to name and the mutation to retry.

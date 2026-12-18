@@ -110,6 +110,8 @@ public struct TransactionActionsSheet: View {
         case charityConfirm
         case linkCandidates
         case unlinkConfirm
+        case manageRefund
+        case manageDestination
         case reclassifyReason(TransactionKind)
         case deleteConfirm
         /// Build 50 (owner, Nov 20, 2026): exclude this row from
@@ -127,6 +129,7 @@ public struct TransactionActionsSheet: View {
     enum ActionKind: Hashable {
         case charity
         case linkRefund
+        case manageRefund
         /// Reclassify directly to a kind — the reclassify kinds
         /// sit in this sheet (build 52), so there is no
         /// "Other" bucket and no separate reclassify page.
@@ -223,6 +226,7 @@ public struct TransactionActionsSheet: View {
     /// fallback to the specific merchant line after the sheet is
     /// already showing.
     @State private var linkedSummaryLoaded = false
+    @State private var manageDebtCents: Int?
     @State private var isWorking: Bool = false
     /// Build 54: whether the "More" group is expanded. The sheet
     /// opens collapsed (Group 1 + the More row only); the toggle
@@ -570,9 +574,9 @@ public struct TransactionActionsSheet: View {
         case .refund:
             guard isAdmin else { return [] }
             let linkSubline = transaction.originalPurchaseId != nil
-                ? "Change or remove the link"
-                : "Link it to its purchase"
-            let link = SheetAction(id: .linkRefund, label: "Link to Purchase", subline: linkSubline, colorHex: DesignTokens.inkHex, icon: "link")
+                ? "Linked to a purchase"
+                : (viewModel.refundDestinationLabel(for: transaction) ?? "Not linked yet")
+            let link = SheetAction(id: .manageRefund, label: "Manage Refund", subline: linkSubline, colorHex: DesignTokens.inkHex, icon: "arrow.uturn.left")
             var group1 = [current(), link]
             group1 += [reclassify(.charge), reclassify(.income)].compactMap { $0 }
             if let removeAction { group1.append(removeAction) }
@@ -1015,6 +1019,8 @@ public struct TransactionActionsSheet: View {
                 case .charityConfirm: charityConfirmContent
                 case .linkCandidates: linkCandidatesContent
                 case .unlinkConfirm: unlinkConfirmContent
+                case .manageRefund: manageRefundContent
+                case .manageDestination: manageDestinationContent
                 case .reclassifyReason(let kind): reclassifyReasonContent(kind: kind)
                 case .deleteConfirm: deleteConfirmContent
                 case .excludeConfirm: excludeConfirmContent
@@ -1221,6 +1227,8 @@ public struct TransactionActionsSheet: View {
         case .charityConfirm: return "Mark as \(charityName) Gift"
         case .linkCandidates: return "Link Refund to Purchase"
         case .unlinkConfirm: return "Unlink Refund"
+        case .manageRefund: return "Manage Refund"
+        case .manageDestination: return "Where Should It Go?"
         case .reclassifyReason:
             // Owner, Dec 1, 2026 — the expense path no longer
             // comes here (the Expense row tags and opens the
@@ -1576,6 +1584,9 @@ public struct TransactionActionsSheet: View {
         switch action {
         case .charity:
             flow = .charityConfirm
+        case .manageRefund:
+            flow = .manageRefund
+            Task { manageDebtCents = await viewModel.fetchDebtBalanceCents() }
         case .linkRefund:
             if transaction.originalPurchaseId != nil {
                 flow = .unlinkConfirm
@@ -2253,6 +2264,117 @@ public struct TransactionActionsSheet: View {
         return "This refund is linked to a purchase. Unlink it? It will count as an unlinked refund again."
     }
 
+
+    // MARK: - Manage Refund (owner, Dec 18, 2026)
+
+    private var manageRefundContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            summaryHeader
+            Text(manageRefundStatus)
+                .font(.system(size: 15))
+                .foregroundStyle(DesignTokens.ink)
+            if transaction.originalPurchaseId != nil {
+                Button("Change Link") {
+                    Task {
+                        let ok = await viewModel.unlinkRefund(transaction)
+                        if !ok { return }
+                        flow = .linkCandidates
+                        await loadLinkCandidates(resetScope: true)
+                    }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                Button("Unlink") { flow = .unlinkConfirm }
+                    .buttonStyle(TertiaryButtonStyle())
+            } else {
+                Button("Link to a Purchase") {
+                    Task {
+                        // A decided destination comes off first, so
+                        // the money is never counted twice.
+                        if viewModel.refundDestinations[transaction.id] != nil {
+                            let ok = await viewModel.changeRefundDestination(transaction, to: nil)
+                            if !ok { return }
+                        }
+                        flow = .linkCandidates
+                        await loadLinkCandidates(resetScope: true)
+                    }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                Button(viewModel.refundDestinations[transaction.id] == nil
+                       ? "Choose Where It Goes" : "Change Where It Goes") {
+                    flow = .manageDestination
+                    Task { manageDebtCents = await viewModel.fetchDebtBalanceCents() }
+                }
+                .buttonStyle(TertiaryButtonStyle())
+                if viewModel.refundDestinations[transaction.id] != nil {
+                    Button("Remove Destination") {
+                        Task {
+                            isWorking = true
+                            let ok = await viewModel.changeRefundDestination(transaction, to: nil)
+                            isWorking = false
+                            if ok { onDismiss() }
+                        }
+                    }
+                    .buttonStyle(TertiaryButtonStyle())
+                    .disabled(isWorking)
+                }
+            }
+        }
+    }
+
+    private var manageRefundStatus: String {
+        if transaction.originalPurchaseId != nil {
+            return "This refund is linked to its purchase."
+        }
+        if let label = viewModel.refundDestinationLabel(for: transaction) {
+            return "Sent to \(label). Changing it moves the money back first."
+        }
+        return "This refund is not linked to a purchase yet."
+    }
+
+    private var manageDestinationContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            summaryHeader
+            Text("Where should \(MoneyFormat.formatCents(abs(transaction.amountCents))) go?")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DesignTokens.ink)
+            manageDestinationRow(.spending, fundId: nil, name: nil)
+            manageDestinationRow(.tzedaka, fundId: nil, name: nil)
+            manageDestinationRow(.extraSpending, fundId: nil, name: nil)
+            ForEach(viewModel.activeEventFunds) { fund in
+                manageDestinationRow(.eventFund, fundId: fund.id, name: fund.name)
+            }
+            if (manageDebtCents ?? 0) > 0 {
+                manageDestinationRow(.debt, fundId: nil, name: nil)
+            }
+        }
+    }
+
+    private func manageDestinationRow(_ destination: RefundDestination, fundId: UUID?, name: String?) -> some View {
+        Button {
+            Task {
+                isWorking = true
+                let ok = await viewModel.changeRefundDestination(transaction, to: destination, fundId: fundId)
+                isWorking = false
+                if ok { onDismiss() }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name ?? destination.label(fundNames: fundNames))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DesignTokens.ink)
+                Text(destination == .debt
+                     ? "Pays down \(fundNames["debt"] ?? "Overspent (Past)") — \(MoneyFormat.formatCents(manageDebtCents ?? 0)) owed"
+                     : destination.effectNote(fundNames: fundNames))
+                    .font(.system(size: 13))
+                    .foregroundStyle(DesignTokens.muted)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isWorking)
+    }
+
     // MARK: - Reclassify (build 52: the kinds sit directly in
     // the Actions sheet — there is no "Other" bucket and no
     // separate reclassify page. A kind tap lands here for its
@@ -2322,14 +2444,16 @@ public struct TransactionActionsSheet: View {
     private func reclassifyReasonContent(kind: TransactionKind) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             summaryHeader
-            Text("Add a reason if you want — it is optional.")
+            Text(kind == .income
+                 ? "What kind of income is this? Leave blank to keep the bank name."
+                 : "Add a reason if you want — it is optional.")
                 .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.ink)
             VStack(alignment: .leading, spacing: 6) {
-                Text("Reason (Optional)")
+                Text(kind == .income ? "Income Source (Optional)" : "Reason (Optional)")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
-                TextField("Reason", text: $reclassifyReason, axis: .vertical)
+                TextField(kind == .income ? "e.g. Cheder" : "Reason", text: $reclassifyReason, axis: .vertical)
                     .foregroundColor(DesignTokens.ink)
                     // Build 68 (item 7/13): 48pt minimum height,
                         // 14pt horizontal / 12pt vertical padding,

@@ -1105,6 +1105,7 @@ public struct ReviewView: View {
                         onDecideDestination: { destination, fundId in Task { await viewModel.decideRefundDestination(refund: group.refund, destination: destination, fundId: fundId) } },
                         activeEventFunds: viewModel.activeEventFunds,
                         hasDebt: (viewModel.debtBalanceCents ?? 0) > 0,
+                        debtCents: viewModel.debtBalanceCents,
                         fundNames: viewModel.fundNames,
                         isPickerLinkBusy: { viewModel.busyAction == "link-\(group.refund.id.uuidString)|\($0.id.uuidString)" },
                         onPickerLink: { refund, purchase in Task { await viewModel.linkRefundToPurchase(refund: refund, purchase: purchase) } },
@@ -1508,6 +1509,7 @@ private struct RefundLinkGroupCard: View {
     /// whether there is debt to pay down (Debt shows only then).
     let activeEventFunds: [EventFund]
     let hasDebt: Bool
+    var debtCents: Int? = nil
     var fundNames: [String: String] = [:]
     let isPickerLinkBusy: (Transaction) -> Bool
     let onPickerLink: (Transaction, Transaction) -> Void
@@ -1586,6 +1588,7 @@ private struct RefundLinkGroupCard: View {
                 refund: group.refund,
                 activeEventFunds: activeEventFunds,
                 hasDebt: hasDebt,
+                debtCents: debtCents,
                 onPick: { destination, fundId in
                     showDestinationPicker = false
                     onDecideDestination(destination, fundId)
@@ -1696,6 +1699,10 @@ struct RefundDestinationPickerSheet: View {
     let refund: Transaction
     let activeEventFunds: [EventFund]
     let hasDebt: Bool
+    /// Debt owed, named on the Pay Overspent row when known
+    /// (owner, Dec 18, 2026: the option shows only when debt is
+    /// above zero — never greyed — and says how much is owed).
+    var debtCents: Int? = nil
     let onPick: (RefundDestination, UUID?) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -1706,7 +1713,7 @@ struct RefundDestinationPickerSheet: View {
                     Text("Where should \(MoneyFormat.formatCents(abs(refund.amountCents))) go?")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.ink)
-                    FundsMuted("This refund stays unlinked — pick the fund that gets the money. The choice is final.")
+                    FundsMuted("This refund stays unlinked — pick where the money goes. You can change it later from Manage Refund.")
                 }
                 Section {
                     destinationRow(destination: .spending, fundId: nil)
@@ -1738,7 +1745,9 @@ struct RefundDestinationPickerSheet: View {
                 Text(name ?? destination.label(fundNames: fundNames))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(DesignTokens.ink)
-                Text(destination.effectNote(fundNames: fundNames))
+                Text(destination == .debt && (debtCents ?? 0) > 0
+                     ? "Pays down \(fundNames["debt"] ?? "Overspent (Past)") — \(MoneyFormat.formatCents(debtCents ?? 0)) owed"
+                     : destination.effectNote(fundNames: fundNames))
                     .font(.system(size: 13))
                     .foregroundStyle(DesignTokens.muted)
             }
@@ -1774,42 +1783,58 @@ private struct RefundLinkCandidateRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(TransactionFormatting.displayMerchant(suggestion.purchase.merchant))
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
-                    Text("\(MoneyFormat.fmtLong(suggestion.purchase.date)) · ••\(suggestion.purchase.cardSuffix)")
-                        .font(.system(size: 13))
-                        .foregroundStyle(DesignTokens.muted)
+        // Owner, Dec 18, 2026: clean symmetrical row — the whole
+        // row taps to link, amount and Link aligned in the right
+        // column at the same heights as merchant and date.
+        HStack(alignment: .center, spacing: 12) {
+            Button {
+                showLinkConfirm = true
+            } label: {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(TransactionFormatting.displayMerchant(suggestion.purchase.merchant))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
+                            .lineLimit(1)
+                        Text("\(MoneyFormat.fmtLong(suggestion.purchase.date)) · ••\(suggestion.purchase.cardSuffix)")
+                            .font(.system(size: 13))
+                            .foregroundStyle(DesignTokens.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(MoneyFormat.formatCents(suggestion.purchase.amountCents))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DesignTokens.ink)
+                        Text("Link")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.primary)
+                    }
                 }
-                Spacer()
-                Text(MoneyFormat.formatCents(suggestion.purchase.amountCents))
-                    .font(.system(size: 15, weight: .semibold))
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
             }
-            HStack(spacing: 12) {
-                FundsSmallPrimaryButton("Link") {
-                    showLinkConfirm = true
-                }
-                .appConfirmDialog(
-                    isPresented: $showLinkConfirm,
-                    title: "Link Refund",
-                    message: linkMessage,
-                    primaryTitle: "Link Refund",
-                    onPrimary: { onLink() }
-                )
-                FundsSmallTertiaryButton("Dismiss") {
-                    showDismissConfirm = true
-                }
-                .appConfirmDialog(
-                    isPresented: $showDismissConfirm,
-                    title: "Dismiss Suggestion",
-                    message: "Hide this suggestion? It will not be shown again.",
-                    primaryTitle: "Dismiss",
-                    onPrimary: { onDismiss() }
-                )
+            .buttonStyle(.plain)
+            .appConfirmDialog(
+                isPresented: $showLinkConfirm,
+                title: "Link Refund",
+                message: linkMessage,
+                primaryTitle: "Link Refund",
+                onPrimary: { onLink() }
+            )
+            Button("Dismiss") {
+                showDismissConfirm = true
             }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(DesignTokens.muted)
+            .frame(minHeight: 48)
+            .appConfirmDialog(
+                isPresented: $showDismissConfirm,
+                title: "Dismiss Suggestion",
+                message: "Hide this suggestion? It will not be shown again.",
+                primaryTitle: "Dismiss",
+                onPrimary: { onDismiss() }
+            )
         }
     }
 }
@@ -1841,31 +1866,45 @@ private struct RefundLinkPickerRow: View {
         // left-side button made every row thick for no reason.
         // Merchant + date on the left, amount on top-right
         // with Link underneath: one compact row.
-        HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(TransactionFormatting.displayMerchant(purchase.merchant))
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1)
-                Text("\(MoneyFormat.fmtLong(purchase.date)) · ••\(purchase.cardSuffix)")
-                    .font(.system(size: 13))
-                    .foregroundStyle(DesignTokens.muted)
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 6) {
-                Text(MoneyFormat.formatCents(purchase.amountCents))
-                    .font(.system(size: 15, weight: .semibold))
-                FundsSmallPrimaryButton("Link", isBusy: isLinkBusy) {
-                    showLinkConfirm = true
+        Button {
+            if !isLinkBusy { showLinkConfirm = true }
+        } label: {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(TransactionFormatting.displayMerchant(purchase.merchant))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                        .lineLimit(1)
+                    Text("\(MoneyFormat.fmtLong(purchase.date)) · ••\(purchase.cardSuffix)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
                 }
-                .appConfirmDialog(
-                    isPresented: $showLinkConfirm,
-                    title: "Link Refund",
-                    message: linkMessage,
-                    primaryTitle: "Link Refund",
-                    onPrimary: { onLink() }
-                )
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(MoneyFormat.formatCents(purchase.amountCents))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.ink)
+                    if isLinkBusy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Link")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesignTokens.primary)
+                    }
+                }
             }
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .appConfirmDialog(
+            isPresented: $showLinkConfirm,
+            title: "Link Refund",
+            message: linkMessage,
+            primaryTitle: "Link Refund",
+            onPrimary: { onLink() }
+        )
     }
 }
 

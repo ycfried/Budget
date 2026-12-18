@@ -750,6 +750,8 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         case .decideRefundDestination:
             // Produced only by the Funds view model, never here.
             return false
+        case .changeRefundDestination(let refund, let destination, let fundId):
+            return await changeRefundDestination(refund, to: destination, fundId: fundId, confirmClosedWeek: true)
         }
     }
 
@@ -3079,6 +3081,41 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             fail(title: "Could Not Unlink Refund", message: OnBudgetError.displayMessage(for: error))
             return false
         }
+    }
+
+    /// Manage Refund (owner, Dec 18, 2026): change or clear where
+    /// an unlinked refund's money goes. The server reverses the
+    /// prior destination's money first. Nil destination clears it
+    /// back to needing a decision (and linkable again).
+    public func changeRefundDestination(_ refund: Transaction, to destination: RefundDestination?, fundId: UUID? = nil, confirmClosedWeek: Bool = false) async -> Bool {
+        guard isAdmin else {
+            showAlert(title: "Admin Only", message: "Only the admin can manage refunds.")
+            return false
+        }
+        if !confirmClosedWeek, let closed = await closedWeekFor(refund) {
+            pendingClosedWeek = ClosedWeekConfirm(week: closed, mutation: .changeRefundDestination(refund: refund, destination: destination, fundId: fundId))
+            return false
+        }
+        do {
+            _ = try await client.rpcs.changeRefundDestination(pRefundId: refund.id, pDestination: destination, pFundId: fundId, pConfirmClosedWeek: confirmClosedWeek)
+            confirm(destination == nil ? "Refund needs a decision again." : "Refund destination changed.", kind: .success)
+            onWeekMathChanged?()
+            await reloadAfterMutation()
+            return true
+        } catch let error as OnBudgetError {
+            if handleClosedWeek(error, transaction: refund, mutation: .changeRefundDestination(refund: refund, destination: destination, fundId: fundId)) { return false }
+            fail(title: "Could Not Change Refund", message: error.displayMessage)
+            return false
+        } catch {
+            fail(title: "Could Not Change Refund", message: OnBudgetError.displayMessage(for: error))
+            return false
+        }
+    }
+
+    /// Debt owed right now, for the Pay Overspent option (shown
+    /// only when this is above zero, with the amount named).
+    public func fetchDebtBalanceCents() async -> Int? {
+        try? await client.rpcs.debtBalanceCents(householdId: householdId)
     }
 
     // MARK: - Manual add (Purchase / Donation)

@@ -374,6 +374,9 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         case .decideRefundDestination(let refund, let destination, let fundId):
             await decideRefundDestination(refund: refund, destination: destination, fundId: fundId, confirmClosedWeek: true)
             return true
+        case .changeRefundDestination:
+            // Produced only by the Transactions view model.
+            return false
         case .resolveDuplicate(let candidate, let action):
             await resolveDuplicate(candidate, action: action, confirmClosedWeek: true)
             return true

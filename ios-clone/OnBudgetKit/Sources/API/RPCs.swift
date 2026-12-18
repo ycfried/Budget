@@ -453,6 +453,26 @@ extension RPCClient {
         return try await callScalar(name: "decide_refund_destination", params: params)
     }
 
+    /// `change_refund_destination` (owner, Dec 18, 2026 — Manage
+    /// Refund): change or clear (nil destination) where a refund's
+    /// money goes. The server reverses the prior destination's
+    /// money first, then applies the new one.
+    @discardableResult
+    public func changeRefundDestination(pRefundId: UUID, pDestination: RefundDestination?, pFundId: UUID? = nil, pConfirmClosedWeek: Bool = false) async throws -> String {
+        var params: [String: Any] = ["p_refund_id": pRefundId.uuidString]
+        if let pDestination { params["p_destination"] = pDestination.rawValue }
+        if let pFundId { params["p_fund_id"] = pFundId.uuidString }
+        if pConfirmClosedWeek { params["p_confirm_closed_week"] = true }
+        return try await callScalar(name: "change_refund_destination", params: params)
+    }
+
+    /// Current debt balance in cents (`debt_balance_cents`).
+    public func debtBalanceCents(householdId: UUID) async throws -> Int {
+        try await callScalar(name: "debt_balance_cents", params: [
+            "p_household_id": householdId.uuidString,
+        ])
+    }
+
     /// Dismiss a late-charge notice (any household member — it
     /// only hides a notification, not a money action).
     public func dismissLateChargeNotice(pNoticeId: UUID) async throws {
