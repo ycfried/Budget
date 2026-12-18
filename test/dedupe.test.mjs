@@ -303,7 +303,7 @@ test('flag: identical charges on DIFFERENT known cards do NOT flag', async () =>
   assert.equal(inserted.length, 0);
 });
 
-test('flag: identical charges more than 30 days apart do NOT flag', async () => {
+test('flag: identical charges more than 2 days apart do NOT flag (weekly recurring exempt, Dec 18, 2026)', async () => {
   const inserted = [];
   const db = fakeDb({
     txRows: [{
@@ -315,6 +315,23 @@ test('flag: identical charges more than 30 days apart do NOT flag', async () => 
   const n = await flagLookalikes(db, HH, {
     id: 'b', merchant: 'AMAZON', date: '2026-11-24', amount_cents: 530,
     card_suffix: '1005', source: 'amex_alert',
+  });
+  assert.equal(n, 0);
+  assert.equal(inserted.length, 0);
+});
+
+test('flag: weekly identical Zelle 7 days apart does NOT flag (Avraham, Dec 18, 2026)', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [{
+      id: 'a', household_id: HH, date: '2026-12-11', merchant: 'AVRAHAM FRIEDMAN',
+      amount_cents: -100000, card_suffix: '1636', source: 'plaid',
+    }],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'b', merchant: 'AVRAHAM FRIEDMAN', date: '2026-12-18', amount_cents: -100000,
+    card_suffix: '1636', source: 'plaid',
   });
   assert.equal(n, 0);
   assert.equal(inserted.length, 0);

@@ -1406,6 +1406,13 @@ export async function flagLookalikes(
     // out is caught without scanning the whole history. Same-date
     // identical pairs are caught here too — passes 1–2 only flag
     // identical merchants across sources (Bank+Email).
+    // Window narrowed 30d -> 2d (Dec 18, 2026): this pass never
+    // got the Dec 16 2-day rule (that landed in the SQL backstop
+    // only), so weekly recurring charges (Avraham $1,000 Zelle
+    // Nov 29 / Dec 4 / Dec 14 / Dec 18) kept flagging against
+    // each other. Learned Separate also applies here: a
+    // different-day pair with >=1 prior Separate never re-flags;
+    // same-day needs >=3 (established cadence).
     if (flagged < 5) {
       const shiftDays = (iso: string, days: number): string => {
         const d = new Date(`${iso}T00:00:00Z`);
@@ -1416,8 +1423,8 @@ export async function flagLookalikes(
         .select('id, merchant, source, created_at, excluded, state, card_suffix, date')
         .eq('household_id', householdId)
         .eq('amount_cents', newRow.amount_cents)
-        .gte('date', shiftDays(newRow.date, -30))
-        .lte('date', shiftDays(newRow.date, 30))
+        .gte('date', shiftDays(newRow.date, -2))
+        .lte('date', shiftDays(newRow.date, 2))
         .neq('id', newRow.id)
         .limit(50);
       for (const r of sameChargeRows ?? []) {
@@ -1425,6 +1432,9 @@ export async function flagLookalikes(
         if (r.excluded === true || r.state === 'excluded') continue;
         if (isToiremorgMerchant(r.merchant)) continue;
         if (merchantRuleSquash(newRow.merchant) !== merchantRuleSquash(r.merchant)) continue;
+        const learned = await learnedCount();
+        if (r.date !== newRow.date && learned >= 1) continue;
+        if (r.date === newRow.date && learned >= 3) continue;
         const newSuffix = String(newRow.card_suffix ?? '0000');
         const oldSuffix = String((r as { card_suffix?: string | null }).card_suffix ?? '0000');
         if (newSuffix !== '0000' && oldSuffix !== '0000' && newSuffix !== oldSuffix) continue;
