@@ -95,7 +95,7 @@ function plaidCategoryIndicatesCardPayment(tx: Record<string, unknown>): boolean
   return false;
 }
 
-export type TxKind = 'charge' | 'refund' | 'payment' | 'cashback' | 'fund_charge' | 'transfer' | 'income' | 'charity' | 'expense';
+export type TxKind = 'charge' | 'refund' | 'payment' | 'cashback' | 'fund_charge' | 'transfer' | 'income' | 'charity';
 
 // Classification order matters: the internal-transfer check comes FIRST,
 // then payment and cashback are checked BEFORE the sign-based refund
@@ -135,281 +135,6 @@ export function classifyKind(
 // that carry no Plaid category object.
 export function classifyMerchantOnly(merchantName: string, signedAmountCents: number, accountType?: string): TxKind {
   return classifyKind({}, merchantName, signedAmountCents, accountType);
-}
-
-// --- Plaid payee resolution (Dec 2, 2026 — Tidewater $160) -------------
-// Some transfers arrive from Plaid with only a generic description
-// ("ONLINE TRANSFER / PAYMENT: DEBIT", merchant_name null) — the payee
-// is invisible in the name, so the row cannot be ruled or classified
-// by who it is. Plaid carries payee information on OTHER fields of
-// the same payload; this resolver reads them, ONLY when the derived
-// merchant name is generic, and ONLY when a field actually names
-// someone. No-guess rules (owner: a wrong payee is worse than a
-// generic name):
-//   * no payee anywhere -> null (today's generic handling, unchanged);
-//   * a low/medium-confidence counterparty -> ignored;
-//   * two counterparties disagreeing at equal confidence -> null;
-//   * a counterparty whose own name is generic -> ignored.
-// Resolution order (first hit wins):
-//   0. the OTHER name field — merchant_name is preferred today, but
-//      when it is generic and tx.name is specific, the name wins
-//      (it is Plaid's raw bank description, often more specific);
-//   a. payment_meta.payee (inter-bank transfers; null otherwise);
-//   b. top counterparty by confidence (VERY_HIGH > HIGH), preferring
-//      type merchant / financial_institution on ties;
-//   c. a payee token in original_description after "PL*" (the bank's
-//      own paid-to marker, e.g. "PL*TidewaterProp"). Only requested
-//      when the sync asks for it (options.include_original_description).
-// The resolver never runs on a non-generic name, so ordinary merchants
-// are untouched. P2P detection is unaffected: it reads the RAW
-// name/merchant_name before this runs (plaid-sync), and a person-like
-// resolved name still reaches the Layer-2 review queue via
-// plaidCategoryIndicatesTransfer + isPersonLikeMerchant.
-// Settled Dec 2, 2026 by a read-only re-fetch of the Tidewater row:
-// NO Plaid field carries its payee (name = merchant_name = the
-// generic string, counterparties [], payment_meta all null,
-// original_description identical to name) — that row stays generic.
-// The resolver exists so the NEXT such transfer resolves when Plaid
-// does carry the payee.
-export type PayeeSource = 'name' | 'payment_meta.payee' | 'counterparty' | 'original_description';
-export type PayeeResolution = { name: string; source: PayeeSource } | null;
-
-// Words that make up a generic transfer description and nothing else.
-// A name is generic only when it carries a transfer word AND every
-// word in it is one of these — "TIDEWATER PROPERTY MANAGEMENT" keeps
-// its words, "INTERNAL TRANSFER CREDIT: SAVINGS" keeps SAVINGS, and
-// "PAYMENT - THANK YOU" keeps THANK YOU.
-const GENERIC_TRANSFER_WORD = /\b(TRANSFER|TRANSFERS|XFER|PAYMENT|PAYMENTS|ACH|WIRE|EFT)\b/i;
-const GENERIC_TRANSFER_STOPWORDS = new Set([
-  'ONLINE', 'TRANSFER', 'TRANSFERS', 'XFER', 'PAYMENT', 'PAYMENTS',
-  'DEBIT', 'CREDIT', 'ACH', 'ELECTRONIC', 'EFT', 'WIRE', 'FEE',
-  'DOMESTIC', 'OUTGOING', 'INCOMING', 'INTERNAL', 'EXTERNAL', 'MOBILE',
-  'FROM', 'TO', 'THE', 'A', 'AN', 'OF', 'FOR', 'AND', 'ON', 'BY',
-]);
-
-export function isGenericTransferName(name: string): boolean {
-  const upper = normalizeMerchant(name);
-  if (!upper) return false;
-  if (!GENERIC_TRANSFER_WORD.test(upper)) return false;
-  const words = upper.split(/[^A-Z0-9]+/).filter(Boolean);
-  if (!words.length) return false;
-  return words.every((w) => GENERIC_TRANSFER_STOPWORDS.has(w));
-}
-
-const COUNTERPARTY_CONFIDENCE: Record<string, number> = {
-  VERY_HIGH: 3,
-  HIGH: 2,
-  MEDIUM: 1,
-  LOW: 0,
-};
-
-function counterpartyTypeRank(type: unknown): number {
-  const t = String(type ?? '').toLowerCase();
-  return t === 'merchant' || t === 'financial_institution' ? 1 : 0;
-}
-
-function cleanPayeeName(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const name = value.trim().replace(/\s+/g, ' ');
-  return name ? name : null;
-}
-
-export function resolvePlaidPayeeName(tx: Record<string, unknown>): PayeeResolution {
-  const merchantName = cleanPayeeName(tx.merchant_name);
-  const rawName = cleanPayeeName(tx.name);
-  const primary = merchantName ?? rawName ?? '';
-  if (!primary || !isGenericTransferName(primary)) return null;
-
-  // (0) The other name field, when it is specific.
-  const other = merchantName ? rawName : null;
-  if (other && !isGenericTransferName(other)) return { name: other, source: 'name' };
-
-  // (a) payment_meta.payee — inter-bank transfers only.
-  const pm = tx.payment_meta as { payee?: unknown } | undefined;
-  const metaPayee = cleanPayeeName(pm?.payee);
-  if (metaPayee && !isGenericTransferName(metaPayee)) {
-    return { name: metaPayee, source: 'payment_meta.payee' };
-  }
-
-  // (b) Top counterparty: highest confidence, merchant /
-  // financial_institution preferred on ties; HIGH or VERY_HIGH only.
-  // Equal-confidence disagreement (two different names) -> null.
-  const counterparties = Array.isArray(tx.counterparties) ? tx.counterparties : [];
-  const candidates = counterparties
-    .map((c) => {
-      const rec = c as { name?: unknown; type?: unknown; confidence_level?: unknown };
-      return {
-        name: cleanPayeeName(rec?.name),
-        confidence: COUNTERPARTY_CONFIDENCE[String(rec?.confidence_level ?? '').toUpperCase()] ?? 0,
-        typeRank: counterpartyTypeRank(rec?.type),
-      };
-    })
-    .filter((c) => c.name && !isGenericTransferName(c.name));
-  if (candidates.length) {
-    candidates.sort((a, b) => (b.confidence - a.confidence) || (b.typeRank - a.typeRank));
-    const best = candidates[0];
-    if (best.confidence >= 2) {
-      const disagree = candidates.some(
-        (c) => c.confidence === best.confidence
-          && normalizeMerchant(c.name!) !== normalizeMerchant(best.name!),
-      );
-      if (!disagree) return { name: best.name!, source: 'counterparty' };
-    }
-  }
-
-  // (c) A payee token in the bank's raw description after "PL*".
-  // Single compressed token, no spaces ("PL*TidewaterProp") — a
-  // trailing reference number is never swallowed into the name.
-  const original = typeof tx.original_description === 'string' ? tx.original_description : '';
-  const plMatch = original.match(/\bPL\*\s*([A-Za-z0-9][A-Za-z0-9&'’\-]{0,40})/);
-  if (plMatch) {
-    const token = plMatch[1].replace(/[.,;:\-]+$/, '').trim();
-    if (token && !isGenericTransferName(token)) {
-      return { name: token, source: 'original_description' };
-    }
-  }
-
-  return null;
-}
-
-// --- P2P payment-method detection (owner, Nov 29, 2026) ---
-// A P2P payment is tagged by its payment METHOD (Zelle / PayPal /
-// Venmo / Cash App), detected from the RAW bank description at
-// ingestion — Plaid's tx.name (the raw description) and
-// tx.merchant_name — BEFORE the merchant name is cleaned by rules.
-// The raw description is the only place the method survives:
-// Plaid's merchant_name is already clean ("CHONI MARASOW" carries
-// no Zelle marker) and the raw description is not stored anywhere
-// else, so a name-only match (what the app does, commit 58ae360)
-// misses clean-name P2P rows. The detected slug is stored in
-// transactions.p2p_method (supabase/add-p2p-method-column.sql).
-// The tag is independent of kind: a P2P payment keeps its method
-// when reclassified (charge / income / excluded), so the icon and
-// the P2P filter key off the method, never off the kind.
-// Matching mirrors the app-side MerchantKeywordMatch (Swift):
-// word-boundary, case-insensitive, longest keyword wins. A keyword
-// matches only when the character before it (if any) and after it
-// (if any) is not a letter or digit — so "zelle" does NOT match
-// "HAZELLE BAKERY". 'cash app' and 'cashapp' both map to the
-// 'cash_app' slug (spaced and one-word spellings in bank
-// descriptions). Only methods that really show up in bank
-// descriptions are here — no detector is invented for a method
-// that does not appear that way.
-export type P2PMethod = 'zelle' | 'paypal' | 'venmo' | 'cash_app';
-
-const P2P_KEYWORDS: Array<{ keyword: string; method: P2PMethod }> = [
-  { keyword: 'zelle', method: 'zelle' },
-  { keyword: 'paypal', method: 'paypal' },
-  { keyword: 'venmo', method: 'venmo' },
-  { keyword: 'cash app', method: 'cash_app' },
-  { keyword: 'cashapp', method: 'cash_app' },
-];
-
-function p2pKeywordMatches(keyword: string, lowerText: string): boolean {
-  const key = keyword.toLowerCase();
-  if (!key) return false;
-  const isWordChar = (ch: string): boolean =>
-    (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
-  let from = 0;
-  while (true) {
-    const idx = lowerText.indexOf(key, from);
-    if (idx < 0) return false;
-    const before = idx === 0 ? '' : lowerText[idx - 1];
-    const afterIdx = idx + key.length;
-    const after = afterIdx >= lowerText.length ? '' : lowerText[afterIdx];
-    if ((!before || !isWordChar(before)) && (!after || !isWordChar(after))) return true;
-    from = idx + 1;
-  }
-}
-
-export function detectP2PMethod(rawText: string | null | undefined): P2PMethod | null {
-  const text = String(rawText ?? '').toLowerCase();
-  if (!text) return null;
-  let best: { keyword: string; method: P2PMethod } | null = null;
-  for (const entry of P2P_KEYWORDS) {
-    if (!p2pKeywordMatches(entry.keyword, text)) continue;
-    if (!best || entry.keyword.length > best.keyword.length) best = entry;
-  }
-  return best ? best.method : null;
-}
-
-// --- P2P review queue (owner, Nov 30, 2026 — layer 2) ---
-// A payment gets flagged for a human tap only when the bank's raw
-// name carries no P2P word AND no rule teaches one. Two signals,
-// both required:
-//   * Plaid's personal_finance_category says TRANSFER_OUT — a
-//     transfer, not a purchase. This is the primary gate: "ROYAL
-//     FARMS" is two words and a business, but its category is a
-//     purchase, so it is never flagged. (Plaid's taxonomy puts
-//     person-to-person payments under TRANSFER_OUT; the category is
-//     read at ingest, where the full Plaid record is in hand.)
-//   * The merchant name is person-like (isPersonLikeMerchant).
-// Either signal alone is not enough, and the flag NEVER auto-tags:
-// a business named like a person ("HAZELLE BAKERY") is answered
-// "Not P2P" once and never asked again. The human's tap is the
-// truth; the queue only narrows what the human has to look at.
-export function plaidCategoryIndicatesTransfer(tx: Record<string, unknown>): boolean {
-  const pfc = tx.personal_finance_category as
-    | { primary?: unknown; detailed?: unknown }
-    | undefined;
-  const primary = String(pfc?.primary ?? '').toUpperCase();
-  const detailed = String(pfc?.detailed ?? '').toUpperCase();
-  if (primary === 'TRANSFER_OUT' || detailed.includes('TRANSFER_OUT')) return true;
-  const legacy = tx.category;
-  if (Array.isArray(legacy)) {
-    for (const c of legacy) {
-      const s = String(c).toUpperCase();
-      if (s === 'TRANSFER' || s.includes('PERSON TO PERSON')) return true;
-    }
-  }
-  return false;
-}
-
-// Words that mark a name as a business, not a person. Deliberately
-// a modest list — the transfer category above is the real filter;
-// this only keeps obvious businesses out of the queue's wording.
-const PERSON_BUSINESS_WORDS = new Set([
-  'THE', 'A', 'AN', 'LLC', 'INC', 'CORP', 'CO', 'LTD', 'COMPANY',
-  'MARKET', 'STORE', 'SHOP', 'CAFE', 'BAKERY', 'RESTAURANT', 'PIZZA',
-  'FOODS', 'FOOD', 'PHARMACY', 'BANK', 'PLUMBING', 'ELECTRIC',
-  'FARMS', 'RACK', 'KIDSWEAR', 'TIMEPIECE', 'JEWELERS', 'SALON',
-  'BARBER', 'CLEANERS', 'MOTORS', 'AUTO', 'REALTY', 'DENTAL',
-  'MEDICAL', 'GROUP', 'HOLDINGS', 'SERVICES', 'SUPPLY', 'OUTLET',
-  'MALL', 'HOTEL', 'MOTEL', 'INN', 'STUDIO', 'FITNESS', 'GYM',
-  'SCHOOL', 'CHURCH', 'SYNAGOGUE', 'CENTER', 'CENTRE', 'CLUB',
-]);
-
-export function isPersonLikeMerchant(name: string): boolean {
-  const key = merchantRuleKey(name);
-  if (!key) return false;
-  if (CHARITY_PATTERN.test(key) || isToiremorgMerchant(name)) return false;
-  const words = key.split(' ');
-  if (words.length < 2 || words.length > 3) return false;
-  for (const w of words) {
-    if (w.length < 2) return false;
-    if (!/^[A-Z][A-Z'’\-]*$/.test(w)) return false;
-    if (PERSON_BUSINESS_WORDS.has(w)) return false;
-  }
-  return true;
-}
-
-// Insert one open P2P review item (best-effort; never throws). The
-// partial unique index keeps one open item per transaction, so
-// re-deliveries are no-ops, and a missing table (SQL not yet
-// applied) fails silently instead of failing the sync.
-export async function flagP2PReviewItem(
-  supabaseAdmin: SupaAdmin,
-  householdId: string,
-  transactionId: string,
-): Promise<void> {
-  try {
-    await supabaseAdmin.from('p2p_review_items').insert({
-      household_id: householdId,
-      transaction_id: transactionId,
-    });
-  } catch {
-    // Best-effort: never fails the sync.
-  }
 }
 
 // Constant-time byte comparison: no early exit, no .every() shortcut.
@@ -458,14 +183,9 @@ export async function hmacSha256Hex(secret: string, message: string): Promise<st
 //   squash = key with ALL non-alphanumerics removed, so
 //            'TENYADKALLAHGEMACH' matches 'TENYAD KALLAH GEMACH'.
 // Priority: exact-key match beats includes, which beats squash-exact;
-// within a tier a scoped rule (non-empty scope_suffixes matching this
-// card) beats an unscoped rule (M-P13, Dec 3, 2026 — same rule as
-// supabase/merchant-rule-scope.sql and the app's client matcher:
-// match tier, then scope tier, then pattern length, then earliest
-// rule); within a tier and scope the longest pattern wins, then the
-// earliest rule. Display names are stored UPPER, like every
-// transactions.merchant value; clients title-case on render (as
-// they already do).
+// within a tier the longest pattern wins, then the earliest rule.
+// Display names are stored UPPER, like every transactions.merchant
+// value; clients title-case on render (as they already do).
 // Fixed kinds: a rule's fixed kind auto-applies to matching NEW
 // transactions (and to rows a rename applies to) — EXCEPT the sign
 // guard below: a money-out kind (charge/charity/fund_charge/
@@ -494,20 +214,6 @@ export type MerchantRule = {
   match_type: 'exact' | 'includes' | 'prefix';
   display_name: string;
   fixed_kind?: string | null;
-  // P2P method the merchant is always paid by (owner, Nov 30, 2026):
-  // the fallback when the bank's raw name carries no P2P word —
-  // Plaid strips the marker from some descriptions (Amex checking
-  // Zelle arrives as just "ELLA SELLEI"), so the rule is the only
-  // memory. Null = no taught method.
-  p2p_method?: string | null;
-  // Per-account scope (Dec 1, 2026): null/empty = applies to all
-  // accounts (today's behaviour); otherwise only transactions
-  // whose card suffix is in the list.
-  scope_suffixes?: string[] | null;
-  // Expense frequency (Dec 1, 2026): the frequency a Counts-as ->
-  // Expense rule stamps on its RecurringExpense; null = monthly
-  // backstop. Only meaningful when fixed_kind is 'expense'.
-  expense_frequency?: string | null;
   created_at?: string;
 };
 
@@ -521,34 +227,17 @@ export function fixedKindApplies(fixedKind: string | null | undefined, amountCen
   return true;
 }
 
-// Per-account scope (Dec 1, 2026): an unscoped rule (null or empty
-// scope_suffixes) applies to every account. A scoped rule applies
-// only when the transaction's card suffix is in the list — an
-// unknown suffix ('0000', or no suffix supplied) never matches a
-// scoped rule, so a scoped rule can never rename a transaction on
-// a card it was not taught for. Mirrors the scope filter in
-// supabase/merchant-rule-scope.sql — keep the two in step.
-export function ruleScopeApplies(rule: MerchantRule, cardSuffix?: string | null): boolean {
-  const scope = rule.scope_suffixes;
-  if (!scope || scope.length === 0) return true;
-  const suffix = String(cardSuffix ?? '0000').slice(-4);
-  return scope.some((s) => String(s).slice(-4) === suffix);
-}
-
 export function matchMerchantRule(
   rules: MerchantRule[],
   merchant: string,
-  cardSuffix?: string | null,
 ): MerchantRule | null {
   const key = merchantRuleKey(merchant);
   const squash = merchantRuleSquash(merchant);
   if (!key) return null;
   let best: MerchantRule | null = null;
   let bestTier = 99;
-  let bestScoped = false;
   let bestLen = -1;
   for (const r of rules ?? []) {
-    if (!ruleScopeApplies(r, cardSuffix)) continue;
     const pk = merchantRuleKey(r.pattern_key);
     if (!pk) continue;
     let tier = -1;
@@ -557,22 +246,9 @@ export function matchMerchantRule(
     else if (r.pattern_squash && merchantRuleSquash(r.pattern_key) === squash) tier = 2;
     else if (merchantRuleSquash(r.pattern_key) === squash) tier = 2;
     if (tier < 0) continue;
-    // M-P13 (Dec 3, 2026): scoped beats unscoped within a tier.
-    // ruleScopeApplies above already guarantees a scoped rule here
-    // matches this card, so `scoped` only distinguishes scoped vs
-    // unscoped — it never lets a scoped rule win on another card.
-    // Length still breaks ties within the same tier + scope; a
-    // length tie keeps the earliest rule (callers load created_at
-    // ascending), matching the SQL created_at asc tie-break.
-    const scoped = !!(r.scope_suffixes && r.scope_suffixes.length > 0);
-    if (
-      tier < bestTier ||
-      (tier === bestTier && scoped && !bestScoped) ||
-      (tier === bestTier && scoped === bestScoped && pk.length > bestLen)
-    ) {
+    if (tier < bestTier || (tier === bestTier && pk.length > bestLen)) {
       best = r;
       bestTier = tier;
-      bestScoped = scoped;
       bestLen = pk.length;
     }
   }
@@ -580,40 +256,19 @@ export function matchMerchantRule(
 }
 
 // Apply the best matching rule to a merchant name. Returns the
-// display merchant (normalized UPPER), a kind override (null
-// when the rule has no fixed kind or the sign guard blocks it),
-// a P2P method override (null when the rule teaches none —
-// the method has no sign guard: a Zelle payment can be a charge
-// or income, and the tag is a payment-method field, not a kind),
-// and p2pTaught (true when the rule teaches ANY P2P answer,
-// including 'not_p2p'). 'not_p2p' is a taught answer, not a
-// method: it means "never a P2P payment — stop flagging". It is
-// never stored on a transaction (their CHECK allows only the 4
-// slugs), so it maps to null here while p2pTaught stays true.
-// expenseFrequency (Dec 1, 2026): the rule's expense_frequency,
-// returned only when the kind override actually stamps 'expense'
-// (never on a sign-guard block); the ingest caller passes it to
-// ensure_rule_expense_for_transaction so the single
-// RecurringExpense for the merchant carries the picked frequency.
+// display merchant (normalized UPPER) and a kind override (null
+// when the rule has no fixed kind or the sign guard blocks it).
 export function applyMerchantRuleToMerchant(
   rules: MerchantRule[],
   merchant: string,
   amountCents: number,
-  cardSuffix?: string | null,
-): { merchant: string; kindOverride: string | null; p2pMethod: string | null; p2pTaught: boolean; expenseFrequency: string | null } {
-  const rule = matchMerchantRule(rules, merchant, cardSuffix);
-  if (!rule) return { merchant: normalizeMerchant(merchant), kindOverride: null, p2pMethod: null, p2pTaught: false, expenseFrequency: null };
+): { merchant: string; kindOverride: string | null } {
+  const rule = matchMerchantRule(rules, merchant);
+  if (!rule) return { merchant: normalizeMerchant(merchant), kindOverride: null };
   const kindOverride = fixedKindApplies(rule.fixed_kind ?? null, amountCents)
     ? String(rule.fixed_kind)
     : null;
-  const taughtMethod = rule.p2p_method ?? null;
-  return {
-    merchant: normalizeMerchant(rule.display_name),
-    kindOverride,
-    p2pMethod: taughtMethod === 'not_p2p' ? null : taughtMethod,
-    p2pTaught: taughtMethod !== null,
-    expenseFrequency: kindOverride === 'expense' ? (rule.expense_frequency ?? null) : null,
-  };
+  return { merchant: normalizeMerchant(rule.display_name), kindOverride };
 }
 
 // Best-effort rule load for one household (ingestion path). Never
@@ -625,7 +280,7 @@ export async function loadMerchantRules(
 ): Promise<MerchantRule[]> {
   try {
     const { data, error } = await supabaseAdmin.from('merchant_rules')
-      .select('pattern_key, pattern_squash, match_type, display_name, fixed_kind, p2p_method, scope_suffixes, expense_frequency, created_at')
+      .select('pattern_key, pattern_squash, match_type, display_name, fixed_kind, created_at')
       .eq('household_id', householdId)
       .order('created_at', { ascending: true });
     if (error || !data) return [];
@@ -635,20 +290,17 @@ export async function loadMerchantRules(
   }
 }
 
-// --- Email source set (build 44, item 4; multi-bank Nov 26, 2026) ---
+// --- Email source set (build 44, item 4) ---
 // The merge paths below used to hardcode source 'amex_alert'. The
 // set is the single place that knows which transaction sources are
 // email alerts; adding a bank means adding its source here (and a
-// parser in gmail-parse.ts) — no other merge code changes.
-// Amex (Large Purchase alerts) plus the nine banks parsed by
-// parseBankAlertText in gmail-parse.ts. Verification status lives
-// with the parser: Chase / BofA / Capital One / Citi bodies were
-// verified live; Wells Fargo / US Bank / Discover rest on
-// user-posted screenshots; PNC / TD have NO confirmed purchase
-// template and rely on the generic rules only. Adding a bank's
-// source here makes its rows claimable by the Plaid hash match and
-// eligible for the bank+email auto-merge, exactly like Amex rows.
-export const EMAIL_SOURCES = ['amex_alert', 'chase_alert', 'bofa_alert', 'wellsfargo_alert', 'citi_alert', 'capitalone_alert', 'discover_alert', 'usbank_alert', 'pnc_alert', 'td_alert'] as const;
+// parser in gmail-parse.ts) — no other merge code changes. Amex is
+// the proven source; Chase is a FAIL-CLOSED SCAFFOLD (F-15, build
+// 64): registered here and parsed by parseChaseAlertText, but the
+// Chase path is DISABLED in gmail-poll (CHASE_ALERTS_ENABLED =
+// false) until a real redacted Chase alert is verified against the
+// parser — no sample exists in the repo. Capital One: not started.
+export const EMAIL_SOURCES = ['amex_alert', 'chase_alert'] as const;
 export function isEmailSource(source: string): boolean {
   return (EMAIL_SOURCES as readonly string[]).includes(source);
 }
@@ -753,8 +405,8 @@ export function autoMergeEligible(
     }
   }
   if (!related && opts.rules) {
-    const rb = matchMerchantRule(opts.rules, bankRow.merchant, bankRow.card_suffix);
-    const re = matchMerchantRule(opts.rules, emailRow.merchant, emailRow.card_suffix);
+    const rb = matchMerchantRule(opts.rules, bankRow.merchant);
+    const re = matchMerchantRule(opts.rules, emailRow.merchant);
     if (rb && re && normalizeMerchant(rb.display_name) === normalizeMerchant(re.display_name)) related = true;
   }
   if (!related) return { eligible: false, reason: 'merchants not related' };
@@ -788,32 +440,14 @@ export async function findCoveringBankRow(
       .gte('date', addDaysToDate(alert.date, -2))
       .lte('date', addDaysToDate(alert.date, 2))
       .limit(20);
-    const emailLike: MergeRow = {
-      id: '', household_id: householdId, merchant: alert.merchant,
-      source: EMAIL_SOURCES[0], date: alert.date, amount_cents: alert.amount_cents,
-      card_suffix: alert.card_suffix, kind: alert.kind,
-    };
     for (const row of rows ?? []) {
       const bank = row as MergeRow;
+      const emailLike: MergeRow = {
+        id: '', household_id: householdId, merchant: alert.merchant,
+        source: EMAIL_SOURCES[0], date: alert.date, amount_cents: alert.amount_cents,
+        card_suffix: alert.card_suffix, kind: alert.kind,
+      };
       if (autoMergeEligible(bank, emailLike, opts).eligible) return bank;
-    }
-    // Refund safety net (Dec 15, 2026 — AMAZON bank refund vs
-    // AMERICANEXPRESS.COM email refund, same -$148.28/card/date):
-    // merchant names can be entirely dissimilar when an issuer
-    // alert names itself or a marketplace differently. A refund
-    // alert is covered ONLY when exactly one live bank refund
-    // matches exact amount + exact known card + kind refund +
-    // date within 2 days. Ambiguity returns null: the email row
-    // inserts and flagLookalikes pass 5 flags Review instead of
-    // guessing which bank refund it duplicates.
-    if (alert.kind === 'refund' && alert.amount_cents < 0 && alert.card_suffix !== '0000') {
-      const candidates = (rows ?? []).filter((row) => {
-        const bank = row as MergeRow;
-        return bank.kind === 'refund' && bank.card_suffix === alert.card_suffix &&
-          bank.excluded !== true && bank.state !== 'excluded' && bank.state !== 'reversed' &&
-          !isToiremorgMerchant(bank.merchant) && !isToiremorgMerchant(alert.merchant);
-      });
-      if (candidates.length === 1) return candidates[0] as MergeRow;
     }
     return null;
   } catch {
@@ -926,7 +560,11 @@ export function merchantsRelated(a: string, b: string): boolean {
   const na = merchantRuleSquash(a);
   const nb = merchantRuleSquash(b);
   if (!na || !nb || na === nb) return false;
-  if (na.length < 4 || nb.length < 4) return false;
+  // Containment needs both squashes >= 2 letters (owner Nov 25,
+  // 2026 — BP case: "BP" ⊂ "BPFDMSCAT"). The name is never the sole
+  // criterion — amount + kind + date + card + Email/Bank must also
+  // match — so 2 letters suffice.
+  if (na.length < 2 || nb.length < 2) return false;
   return na.includes(nb) || nb.includes(na);
 }
 
@@ -987,55 +625,6 @@ export function merchantsSimilarForReview(a: string, b: string): boolean {
   return longestCommonSubstringLength(sa, sb) >= 8;
 }
 
-// --- Pending→posted amount-changed match (Dec 6, 2026 — MacKenzie-Childs) ---
-// Review-only similarity for a posted charge whose amount CHANGED when it
-// posted. The bank may also shorten the merchant name ("MACKENZIE-CHILDS"
-// → "MC KENZIE"), so the standard similar-name bar (longest common
-// substring ≥ 8, or 2+ shared words) misses it — "CKENZIE" is only
-// 7 chars and the names share no whole word. For a REVIEW-ONLY flag
-// (a human decides; a false positive costs a tap, never a wrong merge)
-// a shared substring of 6+ chars is enough, combined with the same
-// card + 7-day window + different amount that Pass 4 already requires.
-// Identical squashed names are the strongest signal (same merchant,
-// amount changed). Never used for auto-merge.
-export function merchantsAmountChangedPendingPostedMatch(a: string, b: string): boolean {
-  const sa = merchantRuleSquash(a);
-  const sb = merchantRuleSquash(b);
-  if (!sa || !sb) return false;
-  if (sa.length < 4 || sb.length < 4) return false;
-  // A "*" suffix names a person (Cash App "CASH APP*MOTTI BROOK") —
-  // two rows naming different people are never the same purchase, so
-  // they must not be flagged even though the shared "CASHAPP" prefix
-  // (and the two shared words CASH/APP) clear the similarity bars.
-  const starSuffix = (s: string): string | null => {
-    const i = s.indexOf('*');
-    return i >= 0 ? merchantRuleSquash(s.slice(i + 1)) : null;
-  };
-  const pa = starSuffix(a);
-  const pb = starSuffix(b);
-  if (pa && pb && pa !== pb) return false;
-  if (sa === sb) return true;
-  if (merchantsSimilarForReview(a, b)) return true;
-  return longestCommonSubstringLength(sa, sb) >= 6;
-}
-
-// Amount plausibility for the pending→posted amount-changed flag
-// (owner, Dec 14, 2026 — the WALMART spray). A charge whose amount
-// genuinely changed between authorization and capture (tip added,
-// partial capture, MacKenzie-Childs $233.69 → $182.50) stays within
-// roughly 2x of the pending amount. A posted $6.86 against pending
-// $1.00 / $21.32 / $22.14 / $33.79 / $61.70 rows is not one charge
-// changing amount — those are clearly different purchases, and the
-// owner ruled they must not be flagged as duplicates. Same sign is
-// required too: a charge never "changes amount" into a credit.
-export function amountChangedPlausible(postedCents: number, pendingCents: number): boolean {
-  if (!postedCents || !pendingCents) return false;
-  if (Math.sign(postedCents) !== Math.sign(pendingCents)) return false;
-  const hi = Math.max(Math.abs(postedCents), Math.abs(pendingCents));
-  const lo = Math.min(Math.abs(postedCents), Math.abs(pendingCents));
-  return lo * 2 >= hi;
-}
-
 // --- Pending→posted date preservation (build 65, Nov 23, 2026) ---
 // The Nordstrom $158.97 purchase was made Nov 19 as pending and
 // counted in that week; when it posted Nov 22, plaid-sync
@@ -1050,133 +639,6 @@ export function shouldPreserveDate(
   incomingState: string | null | undefined,
 ): boolean {
   return existingState === 'provisional' && incomingState === 'verified';
-}
-
-// --- Plaid-over-email (owner, Nov 29, 2026) ---
-// When a bank (Plaid) transaction claims an earlier email-alert row
-// (plaid-sync step 3 hash match / 3b suffix-0000 fallback), the
-// surviving record becomes the BANK record: source flips to 'plaid'
-// with the bank's external_id / plaid_transaction_id. Emails aren't
-// trackable (no stable provider id); Plaid transactions are
-// (transaction_id). Always fold emails INTO bank transactions,
-// never bank into email. The email alert still creates its row
-// immediately for same-day visibility; the conversion happens when
-// the bank tx arrives (upsertPlaidTx's update path).
-//
-// Preserved, exactly like the pre-existing update path:
-//   * the row id (the caller updates by id);
-//   * the purchase date when the claimed row is an email row — the
-//     alert date is when the purchase was made; the bank's posted
-//     date is only when the bank processed it (same rule as the
-//     Nov 23 Nordstrom pending→posted preservation above). The
-//     dedupe_hash is recomputed from the preserved date so the hash
-//     still matches the stored row;
-//   * kind — set at insert only, never overwritten (merged-audit
-//     A14); this helper never puts kind in the update;
-//   * Trash state — a re-delivery never overwrites state='excluded'
-//     / excluded=true (merged-audit A14); state is only set on a
-//     live row.
-// A hash match only ever claims EMAIL_SOURCES rows (step 3/3b), and
-// two identical real purchases still coexist — distinct external_ids
-// (merged-audit A15/B6). This helper is the single place that
-// decides the conversion, so the main update path and the 23505
-// race-retry path in plaid-sync cannot drift apart.
-export type BankClaimExisting = {
-  source?: string | null;
-  state?: string | null;
-  excluded?: boolean | null;
-  date?: string | null;
-  // The row's live Plaid id (external_id). Needed only for the
-  // pending→posted link below: when a provisional Plaid row is
-  // claimed by its posted version, this IS the pending Plaid id.
-  external_id?: string | null;
-};
-
-export type BankClaimIncoming = {
-  merchant: string;
-  amountCents: number;
-  cardSuffix: string;
-  txId: string | null;
-  pendingTxId: string | null;
-  date: string;
-  state: string;
-  hash: string;
-  // P2P method slug from detectP2PMethod (null = no method
-  // derived). Set on the claimed row only when non-null, so a
-  // manually set marker is never blanked by a re-delivery whose
-  // raw name carries no P2P signal.
-  p2pMethod?: string | null;
-  // Plaid merchant logo URL (owner, Dec 1, 2026): the raw logo_url
-  // Plaid sends with the transaction, stored verbatim — never
-  // downloaded or re-hosted. Set on the claimed row only when
-  // present, so a re-delivery that carries no logo never blanks a
-  // stored one.
-  logoUrl?: string | null;
-};
-
-export async function buildBankClaimUpdate(
-  existing: BankClaimExisting,
-  incoming: BankClaimIncoming,
-): Promise<Record<string, unknown>> {
-  const trashed = existing.excluded === true || existing.state === 'excluded';
-  const isEmailRow = isEmailSource(existing.source ?? '');
-  // An email row's date is its purchase date — never move it to the
-  // bank's posting date. A non-email row keeps the existing
-  // pending→posted preservation rule.
-  const keepDate =
-    (shouldPreserveDate(existing.state ?? null, incoming.state) || isEmailRow) &&
-    !!existing.date;
-  const storedHash = keepDate
-    ? await canonicalHash(incoming.merchant, existing.date as string, incoming.amountCents, incoming.cardSuffix)
-    : incoming.hash;
-  // Pending→posted link persistence (Dec 1, 2026 — Croustille):
-  // Plaid does not always send pending_transaction_id on the
-  // posted tx (Amex sent none for either Croustille charge), so a
-  // hash/window claim used to leave plaid_pending_transaction_id
-  // NULL — the link was unauditable and the next removed[] entry
-  // for the pending id could not be tied to the posted row. When
-  // the incoming tx carries no pending link AND the claimed row is
-  // a live provisional Plaid row being posted, the claimed row's
-  // own external_id IS the pending Plaid id — store it. Never on
-  // an email row (its external_id is an alert id, not a Plaid id)
-  // and never on a verified row (its external_id is its own posted
-  // id, not a pending id). The key is set only when a link exists;
-  // a re-delivery that carries no link leaves the stored value
-  // alone instead of blanking it to NULL.
-  const claimedPendingId =
-    !incoming.pendingTxId &&
-    existing.source === 'plaid' &&
-    existing.state === 'provisional' &&
-    incoming.state === 'verified'
-      ? (existing.external_id ?? null)
-      : null;
-  const storedPendingId = incoming.pendingTxId ?? claimedPendingId;
-  const update: Record<string, unknown> = {
-    merchant: incoming.merchant,
-    amount_cents: incoming.amountCents,
-    card_suffix: incoming.cardSuffix,
-    external_id: incoming.txId,
-    dedupe_hash: storedHash,
-    plaid_transaction_id: incoming.txId,
-  };
-  if (storedPendingId) update.plaid_pending_transaction_id = storedPendingId;
-  if (isEmailRow) update.source = 'plaid';
-  if (!keepDate) update.date = incoming.date;
-  if (!trashed) update.state = incoming.state;
-  // P2P marker (owner, Nov 29, 2026): a re-delivery refreshes the
-  // marker from the bank's raw name, exactly like merchant/amount.
-  // Only when a method is derived — a null derivation leaves the
-  // stored value alone, so a manually set marker (e.g. a clean-name
-  // Zelle row corrected by hand) is never blanked by a re-delivery
-  // whose raw name carries no P2P signal.
-  if (incoming.p2pMethod) update.p2p_method = incoming.p2pMethod;
-  // Plaid logo (owner, Dec 1, 2026): a re-delivery refreshes the
-  // logo from the transaction, exactly like merchant/amount. Only
-  // when Plaid sent one — a null logo leaves the stored value
-  // alone, so a logo is never blanked by a re-delivery that
-  // carries none.
-  if (incoming.logoUrl) update.logo_url = incoming.logoUrl;
-  return update;
 }
 
 export type LookalikeRow = {
@@ -1234,12 +696,12 @@ export function pickCanonicalPair(
 export async function flagLookalikes(
   supabaseAdmin: SupaAdmin,
   householdId: string,
-  newRow: LookalikeRow & { date: string; amount_cents: number; card_suffix: string; state?: string | null; kind?: string | null },
+  newRow: LookalikeRow & { date: string; amount_cents: number; card_suffix: string },
 ): Promise<number> {
   try {
     if (isToiremorgMerchant(newRow.merchant)) return 0;
     const { data: rows } = await supabaseAdmin.from('transactions')
-      .select('id, merchant, source, created_at, excluded, state, card_suffix')
+      .select('id, merchant, source, created_at, excluded, state')
       .eq('household_id', householdId)
       .eq('date', newRow.date)
       .eq('amount_cents', newRow.amount_cents)
@@ -1270,14 +732,11 @@ export async function flagLookalikes(
       aliasSet.add(`${x}|${y}`);
       aliasSet.add(`${y}|${x}`);
     }
-    // A rule is relatedness evidence only when it applies to the
-    // row's own card (scope_suffixes, Dec 1, 2026) — a rule scoped
-    // to another card must not link two rows on this one.
-    const related = (m1: string, s1: string | undefined, m2: string, s2: string | undefined): boolean => {
+    const related = (m1: string, m2: string): boolean => {
       if (merchantsRelated(m1, m2)) return true;
       if (aliasSet.has(`${merchantRuleSquash(m1)}|${merchantRuleSquash(m2)}`)) return true;
-      const r1 = matchMerchantRule(rules, m1, s1);
-      const r2 = matchMerchantRule(rules, m2, s2);
+      const r1 = matchMerchantRule(rules, m1);
+      const r2 = matchMerchantRule(rules, m2);
       return !!r1 && !!r2 && normalizeMerchant(r1.display_name) === normalizeMerchant(r2.display_name);
     };
     // A pair with a candidate row in ANY status (pending, merged,
@@ -1314,10 +773,31 @@ export async function flagLookalikes(
         return false;
       }
     };
+    // Learned Separate (owner, Dec 18, 2026): same-day identical
+    // merchant+amount+card is suppressed only with an established
+    // cadence (>=3 prior Separate decisions); otherwise it flags.
+    let learnedSeparate: number | null = null;
+    const learnedCount = async (): Promise<number> => {
+      if (learnedSeparate !== null) return learnedSeparate;
+      try {
+        const { data } = await supabaseAdmin.rpc('separate_learned_count', {
+          p_household_id: householdId,
+          p_merchant: newRow.merchant,
+          p_amount_cents: newRow.amount_cents,
+          p_card_suffix: newRow.card_suffix,
+        });
+        learnedSeparate = typeof data === 'number' ? data : 0;
+      } catch {
+        learnedSeparate = 0;
+      }
+      return learnedSeparate;
+    };
     let flagged = 0;
     for (const r of rows ?? []) {
       if (flagged >= 5) break;
       if (r.excluded === true || r.state === 'excluded') continue;
+      if (merchantRuleSquash(newRow.merchant) === merchantRuleSquash(r.merchant)
+          && (await learnedCount()) >= 3) continue;
       if (isToiremorgMerchant(r.merchant)) continue;
       // Royal Farms (Nov 20, 2026): identical merchant names are the
       // strongest duplicate signal — but only across sources
@@ -1331,7 +811,7 @@ export async function flagLookalikes(
         merchantRuleSquash(newRow.merchant) === merchantRuleSquash(r.merchant) &&
         ((newRow.source === 'plaid' && isEmailSource(r.source)) ||
           (r.source === 'plaid' && isEmailSource(newRow.source)));
-      if (!identicalBankEmail && !related(newRow.merchant, newRow.card_suffix, r.merchant, r.card_suffix)) continue;
+      if (!identicalBankEmail && !related(newRow.merchant, r.merchant)) continue;
       const [canonical, duplicate] = pickCanonicalPair(
         { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at },
         newRow,
@@ -1370,149 +850,6 @@ export async function flagLookalikes(
         );
         if (await alreadyHasCandidate(canonical.id, duplicate.id)) continue;
         if (await insertCandidate(canonical, duplicate, 'similar-name')) flagged += 1;
-      }
-    }
-    // Pass 3 — identical-charge rule (owner, Nov 29, 2026): two
-    // identical charges (same merchant, same amount, same card) are
-    // flagged for review even when they are the SAME source on
-    // DIFFERENT days — e.g. the two AMAZON $5.30 email alerts (Nov 23
-    // + Nov 24), or two identical Plaid purchases (the Nov 26 $9.53
-    // pair). Flagging is for review only; nothing auto-merges and
-    // nothing auto-resolves (the Nov 29 plaid rule). Same guards as
-    // the other passes: TOIREMORG never flags, dismissed pairs never
-    // re-flag, different known cards never flag. Window: 30 days
-    // either side of the new row's date, so a re-report a few days
-    // out is caught without scanning the whole history. Same-date
-    // identical pairs are caught here too — passes 1–2 only flag
-    // identical merchants across sources (Bank+Email).
-    if (flagged < 5) {
-      const shiftDays = (iso: string, days: number): string => {
-        const d = new Date(`${iso}T00:00:00Z`);
-        d.setUTCDate(d.getUTCDate() + days);
-        return d.toISOString().slice(0, 10);
-      };
-      const { data: sameChargeRows } = await supabaseAdmin.from('transactions')
-        .select('id, merchant, source, created_at, excluded, state, card_suffix, date')
-        .eq('household_id', householdId)
-        .eq('amount_cents', newRow.amount_cents)
-        .gte('date', shiftDays(newRow.date, -30))
-        .lte('date', shiftDays(newRow.date, 30))
-        .neq('id', newRow.id)
-        .limit(50);
-      for (const r of sameChargeRows ?? []) {
-        if (flagged >= 5) break;
-        if (r.excluded === true || r.state === 'excluded') continue;
-        if (isToiremorgMerchant(r.merchant)) continue;
-        if (merchantRuleSquash(newRow.merchant) !== merchantRuleSquash(r.merchant)) continue;
-        const newSuffix = String(newRow.card_suffix ?? '0000');
-        const oldSuffix = String((r as { card_suffix?: string | null }).card_suffix ?? '0000');
-        if (newSuffix !== '0000' && oldSuffix !== '0000' && newSuffix !== oldSuffix) continue;
-        const [canonical, duplicate] = pickCanonicalPair(
-          { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at },
-          newRow,
-        );
-        if (await alreadyHasCandidate(canonical.id, duplicate.id)) continue;
-        if (await insertCandidate(canonical, duplicate, 'identical-charge')) flagged += 1;
-      }
-    }
-    // Pass 4 — pending→posted amount-changed (Dec 6, 2026 — MacKenzie-Childs):
-    // a posted charge whose amount CHANGED when it posted (Apple Pay
-    // authorization $233.69 → final capture $182.50) never matches its
-    // pending predecessor on any amount-carrying path (hash, window,
-    // lookalike passes 1–3 all require the amount), and Plaid sent no
-    // pending_transaction_id link. The merchant name changed too
-    // ("MACKENZIE-CHILDS" → "MC KENZIE"), so even the similar-name
-    // check misses it. The pair is counted twice until a human spots
-    // it. This pass flags it for REVIEW ONLY — never auto-merge
-    // (standing no-fuzzy-matching rule). Same card, pending dated no
-    // more than 7 days before the posted date, similar merchant by
-    // the looser 6-char shared-substring bar, different amount. A
-    // genuinely new charge with no provisional predecessor still
-    // inserts its own row; two different purchases at the same
-    // merchant stay separate unless the human says otherwise.
-    // Gated on a verified Plaid arrival: a pending row must not
-    // consume a provisional predecessor.
-    // ORIENTATION (deliberate, do NOT use pickCanonicalPair here):
-    // the posted row is canonical (it survives a merge — it is the
-    // final verified charge) and the pending row is the duplicate
-    // (it is excluded on merge, and carry_merge_state moves its
-    // user-applied state — fund tag, P2P marker, logo — onto the
-    // posted row). pickCanonicalPair would orient it the wrong way
-    // (earlier-created provisional row as canonical), so a merge
-    // would keep the $233.69 pending and exclude the $182.50 posted.
-    // NARROWED (owner, Dec 14, 2026 — the WALMART spray): as first
-    // built, this pass flagged a posted WALMART $6.86 against EVERY
-    // provisional WALMART row in the window ($1.00, $21.32, $22.14,
-    // $33.79, $61.70 — five candidates, all clearly different
-    // purchases; the owner had to tap Separate five times). Two
-    // guards now apply, and BOTH must hold:
-    //   1. Amount plausibility (amountChangedPlausible): the pending
-    //      amount must be within 2x of the posted amount, same sign.
-    //      Different-amount bank rows far apart are different
-    //      charges, never duplicate candidates.
-    //   2. Unambiguity: exactly ONE plausible provisional
-    //      predecessor may exist. If several same-merchant pending
-    //      rows could be the predecessor, they are a run of real
-    //      purchases at that merchant — flagging all of them is the
-    //      spray the owner rejected, and guessing one is worse.
-    //      Flag none; each pending row still posts/claims on its
-    //      own path.
-    if (flagged < 5 && newRow.source === 'plaid' && newRow.state === 'verified' && newRow.card_suffix !== '0000') {
-      const { data: pendingRows } = await supabaseAdmin.from('transactions')
-        .select('id, merchant, source, created_at, excluded, state, card_suffix, amount_cents')
-        .eq('household_id', householdId)
-        .eq('source', 'plaid').eq('state', 'provisional').eq('excluded', false)
-        .eq('card_suffix', newRow.card_suffix)
-        .neq('amount_cents', newRow.amount_cents)
-        .gte('date', addDaysToDate(newRow.date, -PLAID_PENDING_POST_WINDOW_DAYS))
-        .lte('date', newRow.date)
-        .order('created_at', { ascending: true })
-        .limit(20);
-      const plausible = (pendingRows ?? []).filter((r) =>
-        r.excluded !== true && r.state !== 'excluded' &&
-        !isToiremorgMerchant(r.merchant) &&
-        merchantsAmountChangedPendingPostedMatch(newRow.merchant, r.merchant) &&
-        amountChangedPlausible(newRow.amount_cents, r.amount_cents));
-      if (plausible.length === 1) {
-        const r = plausible[0];
-        if (!(await alreadyHasCandidate(newRow.id, r.id))) {
-          if (await insertCandidate(newRow, { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at }, 'pending-posted-amount-changed')) flagged += 1;
-        }
-      }
-    }
-    // Pass 5 — refund names-differ ambiguity (Dec 15, 2026).
-    // Exact amount + exact known card + kind refund + date within
-    // 2 days, one bank + one email, merchants dissimilar. The
-    // unique case merges via findCoveringBankRow / the SQL
-    // try_auto_merge_* refund branch and never reaches here as a
-    // live pair; what reaches here is ambiguity (or a path that
-    // inserted anyway), so flag Review, never auto-merge.
-    if (flagged < 5 && newRow.kind === 'refund' && newRow.amount_cents < 0 && newRow.card_suffix !== '0000') {
-      const { data: refundRows } = await supabaseAdmin.from('transactions')
-        .select('id, merchant, source, created_at, excluded, state, card_suffix, date, kind')
-        .eq('household_id', householdId)
-        .eq('amount_cents', newRow.amount_cents)
-        .eq('card_suffix', newRow.card_suffix)
-        .eq('kind', 'refund')
-        .gte('date', addDaysToDate(newRow.date, -2))
-        .lte('date', addDaysToDate(newRow.date, 2))
-        .neq('id', newRow.id)
-        .limit(20);
-      for (const r of refundRows ?? []) {
-        if (flagged >= 5) break;
-        if (r.excluded === true || r.state === 'excluded' || r.state === 'reversed') continue;
-        if (isToiremorgMerchant(r.merchant)) continue;
-        const bankEmail = (newRow.source === 'plaid' && isEmailSource(r.source)) ||
-          (r.source === 'plaid' && isEmailSource(newRow.source));
-        if (!bankEmail) continue;
-        if (merchantsRelated(newRow.merchant, r.merchant) ||
-            merchantRuleSquash(newRow.merchant) === merchantRuleSquash(r.merchant)) continue;
-        const [canonical, duplicate] = pickCanonicalPair(
-          { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at },
-          newRow,
-        );
-        if (await alreadyHasCandidate(canonical.id, duplicate.id)) continue;
-        if (await insertCandidate(canonical, duplicate, 'refund-names-differ')) flagged += 1;
       }
     }
     return flagged;
@@ -1600,15 +937,6 @@ export type SyncArrivalLike = {
   // The upserted row id of this arrival, when the caller knows it.
   rowId?: string | null;
   pending_transaction_id?: string | null;
-  // Plaid's authorization (purchase) date, YYYY-MM-DD, when the
-  // institution provides it. A posted transaction's `date` is its
-  // POSTING date, which is days after the purchase — the row's
-  // stored date is its purchase date (build 65), so the
-  // replacement / re-issue checks below compare against the
-  // purchase date: authorized_date when present, else `date`.
-  // (Dec 1, 2026 — Croustille: the posted tx dated Nov 22 never
-  // matched its Nov 17 pending row on `date` alone.)
-  authorized_date?: string | null;
 };
 
 export type RemovedReplacement = {
@@ -1657,18 +985,7 @@ export function decideRemovedRow(
       .filter((v): v is string => typeof v === 'string' && v.length > 0),
   );
   const merchant = normalizeMerchant(row.merchant);
-  // The arrival's PURCHASE date: Plaid's authorized_date when the
-  // institution provides it, else the arrival's `date`. The row's
-  // stored date is its purchase date (build 65), so a posted
-  // arrival dated days after its purchase still matches its
-  // pending row. Without an authorized_date this is exactly the
-  // old behaviour (posted date == purchase date).
-  const purchaseDateOf = (tx: SyncArrivalLike): string => {
-    const auth = typeof tx.authorized_date === 'string' ? tx.authorized_date.slice(0, 10) : '';
-    return /^\d{4}-\d{2}-\d{2}$/.test(auth) ? auth : tx.date;
-  };
   for (const tx of arrivals) {
-    const txPurchaseDate = purchaseDateOf(tx);
     // Replacement link (fix 2): a POSTED arrival under a new id with
     // the same merchant + amount + date + card is the same money,
     // not a reversal — link the row to it. The arrival must carry a
@@ -1682,7 +999,7 @@ export function decideRemovedRow(
       tx.card_suffix &&
       tx.card_suffix === row.card_suffix &&
       normalizeMerchant(tx.merchant) === merchant &&
-      txPurchaseDate === row.date &&
+      tx.date === row.date &&
       tx.amount_cents === row.amount_cents
     ) {
       return {
@@ -1699,7 +1016,7 @@ export function decideRemovedRow(
     }
     if (
       normalizeMerchant(tx.merchant) === merchant &&
-      txPurchaseDate === row.date &&
+      tx.date === row.date &&
       tx.amount_cents === row.amount_cents
     ) {
       return { action: 'leave', reason: 'reissue-same-merchant-amount-date' };
@@ -1707,7 +1024,7 @@ export function decideRemovedRow(
     if (
       tx.pending_transaction_id &&
       rowIds.has(tx.pending_transaction_id) &&
-      txPurchaseDate === row.date &&
+      tx.date === row.date &&
       tx.amount_cents === row.amount_cents
     ) {
       return { action: 'leave', reason: 'reissue-pending-link' };
@@ -1749,59 +1066,6 @@ export function pickPlaidHashClaim(
     if (row.source !== 'plaid') continue;
     if (row.state !== 'provisional') continue;
     if (row.excluded === true) continue;
-    return row;
-  }
-  return null;
-}
-
-// --- Plaid pending→posted window claim (Dec 1, 2026 — Croustille) ---
-// Why the hash fallback alone is not enough: the dedupe_hash
-// carries the DATE, and a posted transaction's `date` is its
-// POSTING date — days after the purchase. The pending row was
-// stored with the purchase date (Nov 17) while the posted tx
-// arrives dated Nov 22, so the hashes never match and the posted
-// tx inserts a second row. Plaid does not always link them either:
-// for these Amex rows it sent NO pending_transaction_id and never
-// reported the pending ids in removed[]. The only signal left is
-// same merchant + same amount + same card, with the pending row
-// dated shortly before the posted date.
-// The window claim is the last-resort matcher for exactly that
-// case: the EARLIEST provisional Plaid row with the same merchant
-// + amount + card suffix, dated on or before the posted date and
-// no more than PLAID_PENDING_POST_WINDOW_DAYS earlier. Same guards
-// as the hash claim (provisional only, never a verified row — two
-// identical real purchases still coexist — never an excluded row),
-// plus the date window: a pending row dated AFTER the posted tx
-// is a later purchase, never a predecessor, and a row older than
-// the window is a stale pending, not this posting. `rows` must be
-// in created_at order, earliest first; the first claimable row
-// wins and the rest are untouched. A genuinely new charge with no
-// provisional predecessor in the window still inserts its own row.
-export const PLAID_PENDING_POST_WINDOW_DAYS = 7;
-
-export type WindowClaimCandidate = {
-  id: string;
-  source?: string | null;
-  state?: string | null;
-  excluded?: boolean | null;
-  date?: string | null;
-};
-
-export function pickPlaidWindowClaim(
-  rows: WindowClaimCandidate[],
-  postedDate: string,
-  windowDays: number = PLAID_PENDING_POST_WINDOW_DAYS,
-): WindowClaimCandidate | null {
-  const posted = Date.parse(`${postedDate}T00:00:00Z`);
-  if (!Number.isFinite(posted)) return null;
-  for (const row of rows) {
-    if (row.source !== 'plaid') continue;
-    if (row.state !== 'provisional') continue;
-    if (row.excluded === true) continue;
-    const d = Date.parse(`${row.date ?? ''}T00:00:00Z`);
-    if (!Number.isFinite(d)) continue;
-    const gapDays = Math.round((posted - d) / 86400000);
-    if (gapDays < 0 || gapDays > windowDays) continue;
     return row;
   }
   return null;
