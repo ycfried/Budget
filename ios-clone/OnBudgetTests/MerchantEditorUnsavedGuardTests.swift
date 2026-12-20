@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import OnBudget
 import OnBudgetKit
 
@@ -268,5 +269,97 @@ final class MerchantEditorUnsavedGuardTests: XCTestCase {
             MerchantEditorViewModel.scopeMismatch(saved: ["1636"], sent: nil),
             "a stale stored scope after an all-accounts save is caught"
         )
+    }
+}
+
+/// Save bar layout (owner, Dec 20, 2026 — Save overlapped the
+/// Choose / Upload buttons). The bar used to ride a bottom
+/// safeAreaInset OVER the editor's ScrollView, so the scroll
+/// area ran underneath it and scrolled content sat under Save.
+/// The bar is now a row in the layout under the scroll area:
+/// hosted at a real iPhone sheet size, the scroll view's frame
+/// must end above the bar's reserved height — Save alone
+/// (~52pt + padding), and Save + Remove Rule when a rule
+/// exists (~128pt) — never at the sheet's bottom edge.
+@MainActor
+final class MerchantEditorSaveBarLayoutTests: XCTestCase {
+
+    private func loadedViewModel(withRule: Bool) throws -> MerchantEditorViewModel {
+        let viewModel = MerchantEditorViewModel(
+            client: SupabaseClient(),
+            householdId: UUID(),
+            bankName: "ROSS STORES",
+            transaction: nil,
+            fromTransaction: false,
+            showToast: { _, _ in },
+            onSaved: {},
+            onRemoved: {}
+        )
+        var rules: [MerchantRule] = []
+        if withRule {
+            let json: [String: Any] = [
+                "id": UUID().uuidString,
+                "household_id": UUID().uuidString,
+                "pattern_text": "ROSS STORES",
+                "match_type": "exact",
+                "display_name": "ROSS",
+                "source_merchant": "ROSS STORES",
+            ]
+            let data = try JSONSerialization.data(withJSONObject: json)
+            rules = [try JSONDecoder().decode(MerchantRule.self, from: data)]
+        }
+        viewModel.entry = MerchantEntry(
+            displayName: "ROSS",
+            bankName: "ROSS STORES",
+            originalBankName: "ROSS STORES",
+            rules: rules,
+            aliases: []
+        )
+        viewModel.displayName = "ROSS"
+        viewModel.isLoading = false
+        return viewModel
+    }
+
+    /// The editor's scroll-view frame in window coordinates,
+    /// hosted at an iPhone sheet size (390×700).
+    private func hostedScrollFrame(withRule: Bool) throws -> CGRect {
+        let host = UIHostingController(
+            rootView: MerchantEditorView(viewModel: try loadedViewModel(withRule: withRule)))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        var scrollViews: [UIScrollView] = []
+        func collect(_ candidate: UIView) {
+            if let scrollView = candidate as? UIScrollView {
+                scrollViews.append(scrollView)
+            }
+            candidate.subviews.forEach(collect)
+        }
+        collect(host.view)
+        // The form's scroll view is the tall one (text fields
+        // carry small internal scroll views of their own).
+        let form = scrollViews.max { $0.frame.height < $1.frame.height }
+        let frame = form.map { $0.convert($0.bounds, to: window) } ?? .zero
+        window.isHidden = true
+        window.rootViewController = nil
+        return frame
+    }
+
+    func testScrollAreaEndsAboveSaveBar() throws {
+        let frame = try hostedScrollFrame(withRule: false)
+        XCTAssertGreaterThan(frame.height, 300,
+            "editor scroll area collapsed to \(frame.height)pt")
+        XCTAssertLessThanOrEqual(frame.maxY, 700 - 60,
+            "scroll area runs to \(frame.maxY)pt of 700 — under the Save bar")
+    }
+
+    func testScrollAreaEndsAboveSaveAndRemoveRuleBar() throws {
+        let frame = try hostedScrollFrame(withRule: true)
+        XCTAssertGreaterThan(frame.height, 300,
+            "editor scroll area collapsed to \(frame.height)pt")
+        XCTAssertLessThanOrEqual(frame.maxY, 700 - 115,
+            "scroll area runs to \(frame.maxY)pt of 700 — under the Save + Remove Rule bar")
     }
 }

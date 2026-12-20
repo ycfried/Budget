@@ -385,6 +385,55 @@ final class TransactionIconLookupTests: XCTestCase {
         )
     }
 
+    func testRossStoresResolvesAutomatically() {
+        // Owner, Dec 20, 2026: ROSS STORES gets the
+        // rossstores.com icon automatically — the bare display
+        // name and the full bank name alike, no rule, no
+        // Choose/Upload. Word-boundary matching keeps the
+        // person FRAIDA GROSSMAN icon-less: "ross" inside
+        // "GROSSMAN" is letters, not a word.
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "ROSS"), "rossstores.com")
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "ROSS STORES"), "rossstores.com")
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "ROSS STORES #1042"), "rossstores.com")
+        XCTAssertNil(TransactionIconLookup.merchantDomain(for: "FRAIDA GROSSMAN"))
+    }
+
+    func testFamousMerchantAuditBatchResolves() {
+        // Owner, Dec 20, 2026 famous-merchant audit: a sample
+        // across every added group resolves from the curated
+        // map, and the longest keyword wins where a sub-brand
+        // shares the parent's name.
+        let expected: [(String, String)] = [
+            ("MARSHALLS", "marshalls.com"),
+            ("BURLINGTON", "burlington.com"),
+            ("IKEA", "ikea.com"),
+            ("SEPHORA", "sephora.com"),
+            ("NIKE", "nike.com"),
+            ("OLD NAVY", "oldnavy.com"),
+            ("H&M", "hm.com"),
+            ("HARBOR FREIGHT", "harborfreight.com"),
+            ("LIDL", "lidl.com"),
+            ("SAM'S CLUB", "samsclub.com"),
+            ("POPEYES", "popeyes.com"),
+            ("PANDA EXPRESS", "pandaexpress.com"),
+            ("SHEETZ", "sheetz.com"),
+            ("DOORDASH", "doordash.com"),
+            ("AIRBNB", "airbnb.com"),
+            ("SOUTHWEST AIRLINES", "southwest.com"),
+            ("EBAY", "ebay.com"),
+            ("PLANET FITNESS", "planetfitness.com"),
+            // Longest keyword wins over the parent brand.
+            ("NORDSTROM RACK", "nordstromrack.com"),
+            ("UBER EATS", "ubereats.com"),
+            ("SAKS OFF 5TH", "saksoff5th.com"),
+            ("GOOGLE FI", "fi.google.com"),
+        ]
+        for (merchant, domain) in expected {
+            XCTAssertEqual(
+                TransactionIconLookup.merchantDomain(for: merchant), domain, merchant)
+        }
+    }
+
     func testRuleIconDomainResolvesForPostedRow() {
         // The posted row (display "MACKENZIE", card ••1005,
         // no Plaid logo) resolves through its rule: the rule's

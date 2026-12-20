@@ -1665,10 +1665,17 @@ struct MerchantEditorView: View {
                     .padding()
                 }
                 .scrollDismissesKeyboard(.interactively)
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            if !viewModel.isLoading, viewModel.loadError == nil {
+                // Save bar IN the layout, under the scroll area
+                // (owner, Dec 20, 2026 — Save overlapped the
+                // Choose / Upload buttons). It used to ride a
+                // bottom safeAreaInset over the ScrollView: the
+                // scroll area ran underneath it, so scrolled
+                // content — the icon row's Choose / Upload at
+                // the bottom of the scroll — sat under Save.
+                // As a VStack row the bar reserves its own
+                // height (Save, plus Remove Rule when a rule
+                // exists) and the scroll area ends above it;
+                // nothing can slide under it, keyboard or not.
                 saveBar
             }
         }
