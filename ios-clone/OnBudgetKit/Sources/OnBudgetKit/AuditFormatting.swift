@@ -159,7 +159,12 @@ public enum AuditFormatting {
     /// the rest lower-cased ("7-ELEVEN" → "7-Eleven",
     /// "MCDONALD'S" → "Mcdonald's").
     public static func normalCaseMerchant(_ text: String) -> String {
-        text.split(separator: " ").map { word -> String in
+        // Readable first (Dec 20, 2026): "APLPAY CHARIDY
+        // JEWISLOS ANGELES $180.00" reads "Charidy Jewis Los
+        // Angeles $180.00", "CASH APP*MOTTI BROOK" reads as the
+        // person. Amount/date tokens pass through the cleaner
+        // untouched (not all-letter tokens).
+        MerchantNameCleaning.readable(text).split(separator: " ").map { word -> String in
             var result = ""
             var seenLetter = false
             for ch in word {
