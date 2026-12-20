@@ -107,7 +107,20 @@ function squash(name: string): string {
 // "PYMT*NETFLIX", "THE HOME DEPOT", "STARBUCKS #1234".
 function cleanMerchantName(raw: string): string {
   let name = raw.toUpperCase().trim();
+  // Payment prefixes + P2P wrappers (Dec 20, 2026 — APLPAY /
+  // CASH APP*PERSON): the icon lookup searches the cleaned name,
+  // so "APLPAY CHARIDY JEWISLOS ANGELES" searches CHARIDY, never
+  // APLPAY. Mirrors readableMerchantName in _shared/canonical.ts.
+  name = name.replace(/^(APLPAY|APL\s+PAY|APPLE\s*PAY)[\s*:\-]*/i, '');
+  name = name.replace(/^(CASH\s*APP|PAYPAL|VENMO)\s*\*\s*/i, '');
+  name = name.replace(/^ZELLE\s+(TO|FROM)\s+/i, '');
   name = name.replace(/^(SQ\s*\*|TST\*|PYMT\*|AMZN\s+MKTP(\s+US)?\*?|AMAZON\s+MKTP\*?)\s*/i, '');
+  // Concatenated place tail glued to a truncated name
+  // (YALDBROOKLYN, JEWISLOS ANGELES) — split the known tails so
+  // the search query reads as words. Same conservative list as
+  // canonical.ts; spelling is never invented.
+  name = name.replace(/\b([A-Z]{3,})LOS(\s+ANGELES\b)/g, '$1 LOS$2');
+  name = name.replace(/\b([A-Z]{3,})(BROOKLYN|MANHATTAN|QUEENS|BRONX|ANGELES|JEWISH|YESHIVA|CHABAD|CHARITY|FOUNDATION|SCHOOL|CENTER|CENTRE|TEMPLE|CHURCH|SYNAGOGUE|HOSPITAL|UNIVERSITY|COLLEGE|ACADEMY|INSTITUTE|MARKET|BAKERY|PHARMACY|RESTAURANT|COFFEE|PIZZA|TORAH|YORK)\b/g, '$1 $2');
   name = name.replace(/^THE\s+/i, '');
   // Trailing store / reference numbers: " #1234", " 1234", "*1234".
   name = name.replace(/[#*]?\s*\d{3,}\s*$/, '');
