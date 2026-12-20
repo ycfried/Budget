@@ -1488,6 +1488,25 @@ export async function flagLookalikes(
     //      spray the owner rejected, and guessing one is worse.
     //      Flag none; each pending row still posts/claims on its
     //      own path.
+    //   3. Sole activity (owner, Dec 20, 2026 — WALMART again):
+    //      guard 2 alone still flagged a posted WALMART $11.15
+    //      (Dec 19) against the one plausible provisional WALMART
+    //      $12.65 (Dec 17) on card 1636, because the other WALMART
+    //      purchases fell outside the 7-day predecessor window or
+    //      were already verified/excluded. Different-amount bank
+    //      rows are different purchases unless the predecessor is
+    //      genuinely the only explanation, so the predecessor must
+    //      be the SOLE same-merchant bank activity on that card in
+    //      the 30 days up to the posted date (besides the posted
+    //      row itself). WALMART had eight other live bank rows on
+    //      1636 in that window (Dec 3–10) — a merchant in regular
+    //      use, where a new different-amount charge is just the
+    //      next purchase and the pending row posts on its own.
+    //      MacKenzie-Childs had none — a one-off merchant whose
+    //      orphaned pending row is the only explanation for the
+    //      posted charge. Any other live (provisional/verified,
+    //      unexcluded) Plaid row matching the merchant by the same
+    //      Pass-4 name bar suppresses the flag.
     if (flagged < 5 && newRow.source === 'plaid' && newRow.state === 'verified' && newRow.card_suffix !== '0000') {
       const { data: pendingRows } = await supabaseAdmin.from('transactions')
         .select('id, merchant, source, created_at, excluded, state, card_suffix, amount_cents')
@@ -1506,7 +1525,27 @@ export async function flagLookalikes(
         amountChangedPlausible(newRow.amount_cents, r.amount_cents));
       if (plausible.length === 1) {
         const r = plausible[0];
-        if (!(await alreadyHasCandidate(newRow.id, r.id))) {
+        // Guard 3 (sole activity, Dec 20, 2026): only queried once
+        // a unique plausible predecessor exists, so the extra read
+        // is rare. A failed read returns no rows and the flag
+        // proceeds as before — this guard only ever suppresses.
+        const { data: activityRows } = await supabaseAdmin.from('transactions')
+          .select('id, merchant, source, state, excluded, date')
+          .eq('household_id', householdId)
+          .eq('source', 'plaid').eq('excluded', false)
+          .eq('card_suffix', newRow.card_suffix)
+          .gte('date', addDaysToDate(newRow.date, -30))
+          .lte('date', newRow.date)
+          .neq('id', newRow.id)
+          .order('date', { ascending: false })
+          .limit(200);
+        const otherActivity = (activityRows ?? []).filter((a) =>
+          a.id !== r.id &&
+          a.excluded !== true &&
+          (a.state === 'provisional' || a.state === 'verified') &&
+          !isToiremorgMerchant(a.merchant) &&
+          merchantsAmountChangedPendingPostedMatch(newRow.merchant, a.merchant));
+        if (otherActivity.length === 0 && !(await alreadyHasCandidate(newRow.id, r.id))) {
           if (await insertCandidate(newRow, { id: r.id, merchant: r.merchant, source: r.source, created_at: r.created_at }, 'pending-posted-amount-changed')) flagged += 1;
         }
       }

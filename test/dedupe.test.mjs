@@ -551,3 +551,76 @@ test('pass 4: two plausible predecessors flag NOTHING (ambiguous run of purchase
   assert.equal(n, 0);
   assert.equal(inserted.length, 0);
 });
+
+// --- flagLookalikes pass 4 sole-activity guard (owner, Dec 20, 2026) ---
+// Posted WALMART $11.15 (Dec 19, verified, card 1636) was flagged
+// against the sole plausible provisional WALMART $12.65 (Dec 17):
+// unique within the 7-day predecessor window, but WALMART is in
+// regular use on that card (live bank rows Dec 3/5/6/8/10), so a
+// different-amount posted row is just the next purchase. The
+// predecessor must now be the sole same-merchant bank activity on
+// the card in the 30 days up to the posted date.
+
+const verified = (id, merchant, amount, date) => ({
+  id, household_id: HH, date, merchant, amount_cents: amount,
+  card_suffix: '1636', source: 'plaid', state: 'verified', excluded: false,
+  created_at: `${date}T05:27:34Z`,
+});
+
+test('pass 4: WALMART $11.15 vs sole plausible $12.65 flags NOTHING when merchant is in regular use (owner Dec 20)', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [
+      provisional('w-1265', 'WALMART', 1265, '2026-12-17'),
+      // Other live WALMART bank activity on 1636 inside 30 days,
+      // outside the 7-day predecessor window / already verified:
+      provisional('w-2132', 'WALMART', 2132, '2026-12-08'),
+      verified('w-100', 'WALMART', 100, '2026-12-10'),
+      verified('w-4251', 'WALMART', 4251, '2026-12-03'),
+    ],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'w-1115', merchant: 'WALMART', date: '2026-12-19', amount_cents: 1115,
+    card_suffix: '1636', source: 'plaid', state: 'verified',
+    created_at: '2026-12-20T06:35:47Z',
+  });
+  assert.equal(n, 0);
+  assert.equal(inserted.length, 0);
+});
+
+test('pass 4: sole-activity guard — other-merchant activity does not suppress the MacKenzie flag', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [
+      provisional('mc-pending', 'MACKENZIE-CHILDS', 23369, '2026-12-01'),
+      verified('other-1', 'WALMART', 4251, '2026-12-03'),
+      verified('other-2', 'AMAZON', 1059, '2026-12-04'),
+    ],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'mc-posted', merchant: 'MC KENZIE', date: '2026-12-05', amount_cents: 18250,
+    card_suffix: '1636', source: 'plaid', state: 'verified',
+  });
+  assert.equal(n, 1);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].row.reason, 'pending-posted-amount-changed');
+});
+
+test('pass 4: sole-activity guard — same-merchant activity over 30 days old does not suppress', async () => {
+  const inserted = [];
+  const db = fakeDb({
+    txRows: [
+      provisional('mc-pending', 'MACKENZIE-CHILDS', 23369, '2026-12-01'),
+      verified('mc-old', 'MACKENZIE-CHILDS', 8999, '2026-10-20'),
+    ],
+    inserted,
+  });
+  const n = await flagLookalikes(db, HH, {
+    id: 'mc-posted', merchant: 'MC KENZIE', date: '2026-12-05', amount_cents: 18250,
+    card_suffix: '1636', source: 'plaid', state: 'verified',
+  });
+  assert.equal(n, 1);
+  assert.equal(inserted.length, 1);
+});
