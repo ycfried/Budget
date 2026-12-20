@@ -26,11 +26,12 @@
 // Derivation (mirrors the server engine, no hardcoding):
 //
 //   computeWeek (compute-week/engine.mjs): debtPayment =
-//   min(D, P, B); baseAvailable = B − debtPayment; overBase =
-//   max(0, C − baseAvailable); newDebt = overBase −
-//   min(overBase, T); outgoing = (D − debtPayment) + newDebt.
-//   The set-aside never feeds newDebt — it only shrinks the
-//   surplus (week-close/index.ts: earnedAfterSetAside).
+//   min(D, P, B); baseAvailable = B − debtPayment − S, where S
+//   is the week's set-aside slice (capacity rule, owner Dec 20,
+//   2026, weeks starting Dec 13, 2026+); overBase =
+//   max(0, C − baseAvailable); returns cover next, then temp;
+//   outgoing = (D − debtPayment) + newDebt. Earlier weeks kept
+//   the old surplus-netting model.
 //
 //   Close walk (week-close/index.ts): Dws = max(0, Dchain −
 //   cuts − payments + adjustments), where payments counts only
@@ -173,8 +174,16 @@ public enum WeekBreakdownBuilder {
         let base = week.baseAvailableCents + payment + setAsideDeduction + debtAllowance
         let charges = week.chargesCents
         let temp = week.tempCents
-        let overBase = max(0, charges - (base - payment))
-        let newDebt = overBase - min(overBase, temp)
+        // Capacity rule (owner, Dec 20, 2026): from the week of
+        // Dec 13, 2026 the set-aside slice reduces charge
+        // capacity, exactly as week-close now closes it; fund
+        // returns cover the excess before temp. Earlier weeks
+        // keep the old projection.
+        let slice = week.weekStart >= "2026-12-13" ? setAsideDeduction + debtAllowance : 0
+        let overBase = max(0, charges - (base - payment - slice))
+        let coveredReturn = min(overBase, max(0, week.fundReturnsCents))
+        let overReturn = overBase - coveredReturn
+        let newDebt = overReturn - min(overReturn, temp)
         let end = dws - payment + newDebt
 
         var lines: [WeekBreakdownLine] = []
@@ -280,7 +289,9 @@ public enum WeekBreakdownBuilder {
                 .filter { $0.kind == "allowance_transfer" && $0.weekStart == close.weekStart }
                 .reduce(0) { $0 + $1.amountCents }
             let target = setAsideTargetByWeek[close.weekStart] ?? 0
-            let setAsidePart = max(target, moved)
+            // Additive from the Dec 6, 2026 week (server total
+            // split); Model B max before it.
+            let setAsidePart = close.weekStart >= "2026-12-06" ? target + moved : max(target, moved)
             let debtAllowance = weekPayments
                 .filter { $0.source == "allowance" }
                 .reduce(0) { $0 + $1.amountCents }
@@ -303,9 +314,15 @@ public enum WeekBreakdownBuilder {
                             .filter { $0.kind == "set_aside" && $0.weekStart == currentWeekStart }
                             .reduce(0) { $0 + $1.amountCents }
                         : 0
-                    let clamped = close.surplusCents + surplus == 0 && (allowanceOut > 0 || newWeekTopUp > 0)
+                    // Capacity-rule weeks: the slice is already
+                    // inside earned surplus — nothing was netted,
+                    // so nothing is added back and nothing clamped.
+                    let capacityRule = close.weekStart >= "2026-12-13"
+                    let clamped = !capacityRule && close.surplusCents + surplus == 0 && (allowanceOut > 0 || newWeekTopUp > 0)
                     if !clamped {
-                        let earnedSurplus = close.surplusCents + surplus + allowanceOut + newWeekTopUp
+                        let earnedSurplus = capacityRule
+                            ? close.surplusCents + surplus
+                            : close.surplusCents + surplus + allowanceOut + newWeekTopUp
                         let recovered = (base - payment - deduction) - earnedSurplus
                         if recovered >= 0 { charges = recovered }
                     }
