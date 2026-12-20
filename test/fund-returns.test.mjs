@@ -78,7 +78,7 @@ test('engine: R is a first-class input (defaults to 0) and available includes it
 test('compute-week: reads fund_returns live for the requested week, passes R, returns fund_returns_cents', () => {
   assert.match(computeWeekTs, /\.from\('fund_returns'\)/);
   assert.match(computeWeekTs, /fundReturnSum = \(frRes\.data \?\? \[\]\)/);
-  assert.match(computeWeekTs, /computeWeek\(\{ B, T, R: fundReturnSum, D, C, P,/);
+  assert.match(computeWeekTs, /computeWeek\(\{ B, T, R: fundReturnSum, D, C, S: capacitySliceCents, P,/);
   assert.match(computeWeekTs, /fund_returns_cents: result\.R,/);
   // No snapshot column for R: no close snapshot is ever read for
   // returns (the closes select has no fund_returns column and no
@@ -89,12 +89,12 @@ test('compute-week: reads fund_returns live for the requested week, passes R, re
   assert.equal(closesSelect[1].includes('fund_returns'), false);
   // The set-aside deduction still comes off AFTER R is inside
   // result.available — the return never reduces it.
-  assert.match(computeWeekTs, /available_cents: result\.available - totalAllowanceDeductionCents,/);
+  assert.match(computeWeekTs, /available_cents: result\.available - \(totalAllowanceDeductionCents - capacitySliceCents\),/);
 });
 
 test('week-close: reads fund_returns, passes R in the walk and in the restoration simulation', () => {
   assert.match(weekCloseTs, /\.from\('fund_returns'\)/);
   assert.match(weekCloseTs, /const returnsSum = \(ws: string\) => \(fundReturns \?\? \[\]\)/);
-  assert.match(weekCloseTs, /computeWeek\(\{ B, T, R: returnsSum\(ws\), D: Dws,/);
-  assert.match(weekCloseTs, /week_start: ws, B, T, R: returnsSum\(ws\), charges_cents:/);
+  assert.match(weekCloseTs, /computeWeek\(\{ B, T, R: returnsSum\(ws\), D: Dws, C: Math\.max\(0, Cnet\), S: capacitySlice,/);
+  assert.match(weekCloseTs, /week_start: ws, B, T, R: returnsSum\(ws\), S: capacitySliceForWeek\(ws\), charges_cents:/);
 });

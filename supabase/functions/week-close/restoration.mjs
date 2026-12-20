@@ -139,6 +139,7 @@ export function simulateWeeks(weeks, initialDebtCents, debtRule) {
       B,
       T: int(w.T, 'T'),
       R: int(w.R ?? 0, 'R'),
+      S: int(w.S ?? 0, 'S'),
       D,
       C: int(w.charges_cents, 'charges_cents'),
       ...(P === undefined ? {} : { P }),

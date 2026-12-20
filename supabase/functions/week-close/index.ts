@@ -372,6 +372,24 @@ Deno.serve(async (req) => {
         mode: snap?.mode ?? liveSetAsideMode,
       };
     };
+    // Capacity rule (owner, Dec 20, 2026): from the week of
+    // Dec 13, 2026, the week's OWN set-aside slice (target +
+    // manual transfers + allowance debt payments) reduces the
+    // capacity charges can use — capacity = B - payment - slice.
+    // The old model only netted the NEXT week's top-up and the
+    // allowance outflows out of earned surplus, so an overspent
+    // week never owed its set-aside slice back: week of Dec 13
+    // (B $400, slice $110, charges $393.13) closed with $0 new
+    // debt instead of $103.13. Earlier weeks keep the old model
+    // exactly, so history is never silently rewritten; the
+    // owner's Dec 13 correction was approved on that basis.
+    const CAPACITY_RULE_FROM_WEEK = '2026-12-13';
+    const capacitySliceForWeek = (ws: string) => {
+      if (ws < CAPACITY_RULE_FROM_WEEK) return 0;
+      const own = setAsideForWeek(ws);
+      const target = own.mode === 'on' ? own.amount : 0;
+      return target + (allowanceOutByWeek.get(ws) ?? 0);
+    };
     // Surplus destination (Dec 9, 2026): the household setting in
     // effect when a week closes is stamped onto the release row at
     // close time (see the new-release branch below). Best-effort:
@@ -1187,7 +1205,8 @@ Deno.serve(async (req) => {
       const P = debtRuleMissing ? Dws : debtRulePayment(debtRule, B, Dws);
       // R (Dec 6, 2026): fund returns to Spending for this week.
       // P is computed from the ORIGINAL B and is unaffected by R.
-      const result = computeWeek({ B, T, R: returnsSum(ws), D: Dws, C: Math.max(0, Cnet), P, ...(!debtRuleMissing && debtRule?.mode === 'all' ? { uncappedDebtPayment: true } : {}) });
+      const capacitySlice = capacitySliceForWeek(ws);
+      const result = computeWeek({ B, T, R: returnsSum(ws), D: Dws, C: Math.max(0, Cnet), S: capacitySlice, P, ...(!debtRuleMissing && debtRule?.mode === 'all' ? { uncappedDebtPayment: true } : {}) });
 
       // Weekly set-aside (owner, Dec 3, 2026 — §3.9 as redesigned,
       // as reversed Dec 7, 2026): the set-aside is the first slice
@@ -1210,7 +1229,12 @@ Deno.serve(async (req) => {
       const currentTopUp = currentSetAside.mode === 'on'
         ? currentSetAside.amount
         : 0;
-      const earnedAfterSetAside = opensCurrentWeek
+      // Capacity-rule weeks already paid their own slice inside
+      // the engine (S above): netting the next top-up or the
+      // allowance outflows again would count the slice twice.
+      const earnedAfterSetAside = capacitySlice > 0 || ws >= CAPACITY_RULE_FROM_WEEK
+        ? result.earnedSurplus
+        : opensCurrentWeek
         ? Math.max(0, result.earnedSurplus - currentTopUp)
         : result.earnedSurplus;
 
@@ -1229,6 +1253,8 @@ Deno.serve(async (req) => {
         && !householdWeekAllowance(weekMathFloor, ws, B).surplusAllowed;
       const earnedAfterAllowance = partialFirstWeek
         ? 0
+        : ws >= CAPACITY_RULE_FROM_WEEK
+        ? earnedAfterSetAside
         : Math.max(0, earnedAfterSetAside - (allowanceOutByWeek.get(ws) ?? 0));
 
       // Surplus pays the debt down FIRST (same shortfall-first
@@ -1763,7 +1789,7 @@ Deno.serve(async (req) => {
               charges += linkedSpendingPortionByPurchase(purchaseWeek).get(purchaseId) ?? 0;
             }
             simWeeks.push({
-              week_start: ws, B, T, R: returnsSum(ws), charges_cents: Math.max(0, charges),
+              week_start: ws, B, T, R: returnsSum(ws), S: capacitySliceForWeek(ws), charges_cents: Math.max(0, charges),
               // Debt payment for this simulated week (Carried Debt
               // fund, build 29): a closed week's STORED payment wins
               // (same snapshot rule as weekPolicy's B/T); otherwise

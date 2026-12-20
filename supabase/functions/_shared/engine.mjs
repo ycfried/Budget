@@ -15,6 +15,16 @@
 //   C    normal charges for the week (eligible charges net of linked refunds,
 //        floored at 0; a refund that arrives after a week locks follows A4
 //        refund restoration — it never becomes credit here)
+//   S    set-aside / allowance outflows for the week (Dec 20, 2026
+//        capacity rule): money that left the week's allowance for
+//        Extra Spending (weekly target + manual transfers) or as a
+//        manual debt payment from the allowance. It is a slice of
+//        the SAME base, so it reduces the capacity charges can use:
+//        capacity = B - debt payment - S. Callers pass S only for
+//        weeks starting 2026-12-13 or later (the week the owner
+//        caught the missing overage); earlier weeks keep the old
+//        surplus-netting model so history is never silently
+//        rewritten. Default 0 = old behaviour exactly.
 //
 // There is NO refund-credit model in this engine. There are no
 // carried-in credit, excess-credit, credit-coverage, or outgoing
@@ -44,6 +54,7 @@ export function computeWeek(input) {
   const R = int(input.R);
   const D = int(input.D);
   const C = int(input.C);
+  const S = int(input.S);
   // Unknown fields (including any legacy credit fields a stale caller
   // sends) are deliberately IGNORED, never read into the math. A stale
   // caller therefore cannot reintroduce refund credit through this function.
@@ -77,8 +88,12 @@ export function computeWeek(input) {
   const debtPayment = input.uncappedDebtPayment ? Math.min(D, Praw) : Math.min(D, Praw, B);
   // 1. Debt remaining after this week's payment (before new debt).
   const carriedDebt = D - debtPayment;
-  // 2. Base capacity left after paying debt.
-  const baseAvailable = B - debtPayment;
+  // 2. Base capacity left after paying debt and the set-aside
+  // slice (S). Can go negative when payment + set-aside exceed
+  // the base; the excess is over-base (step 4) and becomes new
+  // debt unless returns/temp cover it — the allocation was
+  // credited to the fund, so the week owes it back.
+  const baseAvailable = B - debtPayment - S;
   // 3. Charges covered by base.
   const coveredBase = Math.min(C, baseAvailable);
   // 4. Charges above base.
@@ -111,7 +126,7 @@ export function computeWeek(input) {
   const available = baseAvailable + T + R - C;
 
   return {
-    B, T, R, D, C,
+    B, T, R, D, C, S,
     debtPayment,
     carriedDebt,
     baseAvailable,
