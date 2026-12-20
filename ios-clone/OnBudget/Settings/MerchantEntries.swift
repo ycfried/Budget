@@ -92,6 +92,17 @@ struct MerchantEntry: Identifiable {
         backingRule?.p2pMethod ?? rules.compactMap(\.p2pMethod).first
     }
 
+    /// Whether this merchant actually is a P2P payment — taught
+    /// Zelle, PayPal, Venmo, or Cash App. A merchant taught
+    /// "Not P2P" (`not_p2p`) has a method value stored, but it
+    /// is the opposite of a P2P payment, so it must never count
+    /// as one (owner, Dec 20, 2026 — the Merchants P2P filter
+    /// listed Not P2P rows). Untaught and unknown values are
+    /// not P2P either.
+    var isP2P: Bool {
+        TransactionIconLookup.normalizedP2PMethod(p2pMethod) != nil
+    }
+
     /// The card suffixes the entry's rule applies to, if it is
     /// scoped (owner, Dec 1, 2026 — merchant-editor rethink): nil
     /// means all accounts (today's behaviour).
@@ -133,7 +144,17 @@ struct MerchantEntry: Identifiable {
     /// rule's icon counts for it (audit, Dec 1, 2026 — the
     /// scope-blind read made a scoped entry look icon-less in
     /// the No Icon filter even when its rows wore an icon).
-    var hasIcon: Bool { TransactionIconLookup.merchantDomain(for: bankName, cardSuffix: scopeSuffixes?.first) != nil }
+    /// The taught P2P method rides along as the marker (owner,
+    /// Dec 20, 2026): a Zelle / Cash App / Venmo / PayPal row
+    /// wears that brand's icon, so it has an icon and stays out
+    /// of No Icon — the marker-blind read listed those rows
+    /// there. "Not P2P" is no marker, so those rows resolve by
+    /// name exactly as before, and an owner-removed brand
+    /// domain still reads as no icon, matching the row.
+    var hasIcon: Bool {
+        TransactionIconLookup.resolvedDomain(
+            for: bankName, marker: p2pMethod, cardSuffix: scopeSuffixes?.first) != nil
+    }
 
     /// Included spellings: every distinct bank-name spelling
     /// this entry's settings cover, besides the entry's own bank
@@ -370,9 +391,14 @@ enum MerchantEntries {
     /// by design — the app only ever suggests, never auto-merges
     /// (same guardrail as duplicates). A pair is suggested when
     /// the names are related by one of:
-    ///  * one squash contains the other (shorter at least 3
+    ///  * one name's whole words appear in the other as a
+    ///    contiguous run of whole words (shorter at least 3
     ///    characters — "SEVEN MILE MARKET" in "SEVEN MILE MARKET
-    ///    #1042" is the squash-equal case below, not this one);
+    ///    #1042" is the squash-equal case below, not this one).
+    ///    Whole words only, never a raw substring (owner,
+    ///    Dec 20, 2026 — "ROSS" sits inside "FRAIDA GROSSMAN"
+    ///    as letters, g-ROSS-man, and the old squash-containment
+    ///    check paired the store with the person);
     ///  * the same first and last word with one name's words a
     ///    subsequence of the other's ("SEVEN MILE MARKET" vs
     ///    "SEVEN MILE FOOD MARKET");
@@ -455,9 +481,26 @@ enum MerchantEntries {
         if strippedSuffixSquash(a) == strippedSuffixSquash(b) {
             return "Same name apart from a store number"
         }
-        // One name contains the other (shorter at least 3 chars).
-        let shorter = sa.count < sb.count ? sa : sb
-        if shorter.count >= 3 && (sa.contains(sb) || sb.contains(sa)) {
+        // One name's whole words appear in the other as a
+        // contiguous run of whole words (owner, Dec 20, 2026).
+        // The old check was raw squash containment — "ROSS" is
+        // a substring of "FRAIDAGROSSMAN" (g-ROSS-man), so the
+        // store ROSS was paired with the person FRAIDA GROSSMAN.
+        // Containment now needs word boundaries on both sides:
+        // the shorter name's tokens must appear, in order and
+        // unbroken, among the longer name's tokens ("ROSS" in
+        // "ROSS STORES" still pairs; "ROSS" in "GROSSMAN" never
+        // does). The shorter name must also be meaningful: at
+        // least 3 characters and not a bare number (a store
+        // number alone, "1042" in "MARKET 1042", is not a name).
+        let tokensA = nameTokens(a)
+        let tokensB = nameTokens(b)
+        let (shorter, longer) = tokensA.count <= tokensB.count
+            ? (tokensA, tokensB) : (tokensB, tokensA)
+        let shorterLength = shorter.reduce(0) { $0 + $1.count }
+        if shorterLength >= 3,
+           shorter.contains(where: { $0.contains(where: { $0.isLetter }) }),
+           containsContiguous(shorter, in: longer) {
             return "One name contains the other"
         }
         // Same first and last word, one a subsequence of the other.
@@ -494,5 +537,29 @@ enum MerchantEntries {
             if index < short.count && word == short[index] { index += 1 }
         }
         return index == short.count
+    }
+
+    /// A name's whole words: the normalized key split on every
+    /// non-alphanumeric run, so "AMAZON.COM" is ["AMAZON",
+    /// "COM"], "7-ELEVEN" is ["7", "ELEVEN"], and "FRAIDA
+    /// GROSSMAN" is ["FRAIDA", "GROSSMAN"] — "ROSS" is not one
+    /// of its words, however the letters line up.
+    private static func nameTokens(_ name: String) -> [String] {
+        MerchantDisplayName.key(name)
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init)
+    }
+
+    /// Whether `short` appears in `long` as a contiguous run of
+    /// whole tokens, in order — the word-boundary containment
+    /// the Possibly Same Merchant suggestion requires.
+    private static func containsContiguous(_ short: [String], in long: [String]) -> Bool {
+        guard !short.isEmpty, short.count <= long.count else { return false }
+        for start in 0...(long.count - short.count) {
+            if Array(long[start..<(start + short.count)]) == short {
+                return true
+            }
+        }
+        return false
     }
 }

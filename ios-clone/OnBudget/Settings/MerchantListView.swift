@@ -58,13 +58,17 @@ final class MerchantListViewModel: ObservableObject {
             case .noIcon:
                 guard !entry.hasIcon else { return false }
             case .p2p:
-                // Could be a P2P payment: has a method set. The
-                // old person-name guess (`isPersonLike`) is gone
-                // (owner, Dec 1, 2026 — it called "INTEREST
-                // DEPOSIT" a person); a merchant with no method
-                // taught is not P2P, however person-like its name
-                // reads.
-                guard entry.p2pMethod != nil else { return false }
+                // Actually a P2P payment: taught Zelle, PayPal,
+                // Venmo, or Cash App. The old person-name guess
+                // (`isPersonLike`) is gone (owner, Dec 1, 2026 —
+                // it called "INTEREST DEPOSIT" a person); a
+                // merchant with no method taught is not P2P,
+                // however person-like its name reads. Neither is
+                // one taught "Not P2P" (owner, Dec 20, 2026 —
+                // `not_p2p` is a stored method value, so the old
+                // `p2pMethod != nil` check listed those rows
+                // here, the opposite of what the filter means).
+                guard entry.isP2P else { return false }
             }
             guard !query.isEmpty else { return true }
             // Same matcher as Transactions search (owner,
