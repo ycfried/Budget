@@ -26,11 +26,52 @@
 // module filters those pairs out before returning suggestions.
 
 // Same normalization as canonical.ts normalizeMerchant: UPPER,
-// trimmed, whitespace collapsed. "AMAZON" and "AMAZON MARKEPLACE
-// NA PA" normalize differently — that is why they are lookalikes,
-// not identical; relatedness (below) is what connects them.
+// trimmed, whitespace collapsed, payment prefix / P2P wrapper
+// stripped and concatenated place/org tails split
+// (readableMerchantName, Dec 20, 2026 — "APLPAY CHARIDY
+// JEWISLOS ANGELES" and "CHARIDY JEWIS LOS ANGELES" normalize
+// identically; "CASH APP*MOTTI BROOK" normalizes to the person).
+// "AMAZON" and "AMAZON MARKEPLACE NA PA" still normalize
+// differently — that is why they are lookalikes, not identical;
+// relatedness (below) is what connects them.
+const CONCATENATED_SUFFIX_WORDS = [
+  'FOUNDATION', 'UNIVERSITY', 'SYNAGOGUE', 'MANHATTAN', 'BROOKLYN',
+  'HOSPITAL', 'INSTITUTE', 'RESTAURANT', 'PHARMACY', 'ACADEMY',
+  'COLLEGE', 'YESHIVA', 'CHARITY', 'JEWISH', 'SCHOOL', 'CENTER',
+  'CENTRE', 'TEMPLE', 'CHURCH', 'MOSQUE', 'MARKET', 'BAKERY',
+  'CHABAD', 'TORAH', 'QUEENS', 'BRONX', 'ANGELES', 'COFFEE',
+  'PIZZA', 'YORK',
+];
+const CONCATENATED_PREFIX_WORDS = ['CHARIDY', 'JEWISH', 'YESHIVA', 'CHABAD'];
+
+function splitConcatenatedToken(token, nextToken) {
+  if (!/^[A-Z]+$/.test(token) || token.length < 7) return token;
+  if (nextToken === 'ANGELES' && token.endsWith('LOS') && token.length - 3 >= 3) {
+    return `${token.slice(0, -3)} LOS`;
+  }
+  for (const suffix of CONCATENATED_SUFFIX_WORDS) {
+    if (token.endsWith(suffix) && token.length - suffix.length >= 3) {
+      return `${splitConcatenatedToken(token.slice(0, -suffix.length), undefined)} ${suffix}`;
+    }
+  }
+  for (const prefix of CONCATENATED_PREFIX_WORDS) {
+    if (token.startsWith(prefix) && token.length - prefix.length >= 3) {
+      return `${prefix} ${splitConcatenatedToken(token.slice(prefix.length), nextToken)}`;
+    }
+  }
+  return token;
+}
+
 export function normalizeMerchant(merchant) {
-  return String(merchant ?? '').toUpperCase().trim().replace(/\s+/g, ' ');
+  let name = String(merchant ?? '').toUpperCase().trim().replace(/\s+/g, ' ');
+  const stripped = name
+    .replace(/^(?:APLPAY|APL\s+PAY|APPLE\s*PAY|SQ\s*\*|TST\s*\*|PYMT\s*\*)[\s*:\-]*/i, '')
+    .replace(/^(?:CASH\s*APP|PAYPAL|VENMO)\s*\*\s*/i, '')
+    .replace(/^ZELLE\s+(?:TO|FROM)\s+/i, '')
+    .trim();
+  if (stripped) name = stripped;
+  const tokens = name.split(' ');
+  return tokens.map((token, i) => splitConcatenatedToken(token, tokens[i + 1])).join(' ');
 }
 
 // Same rule as canonical.ts merchantsRelated: names that differ but

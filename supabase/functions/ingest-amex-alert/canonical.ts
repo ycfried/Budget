@@ -18,8 +18,119 @@
 // match. Two identical real purchases coexist by row/external identity,
 // not by hash.
 
+// --- Readable merchant names (owner, Dec 20, 2026 — APLPAY) -------
+// Bank descriptors glue a payment-method prefix onto the merchant
+// ("APLPAY CHARIDY JEWISLOS ANGELES", "APLPAY 360K FOR
+// YALDBROOKLYN" — both live in the owner's household) and glue a
+// place/org word onto a truncated name with no space
+// (YALDBROOKLYN, JEWISLOS). The stored merchant, the dedupe hash,
+// rule matching and the app display all read the CLEANED name, so
+// the bank row and its email alert hash identically whether or not
+// either carried the prefix. Cleaning is conservative:
+//   * only known payment prefixes strip (APLPAY / APPLE PAY and
+//     the processor prefixes SQ * / TST* / PYMT* the icon lookup
+//     already strips);
+//   * a P2P wrapper strips to the PERSON (owner, Dec 20, 2026):
+//     "CASH APP*MOTTI BROOK" reads MOTTI BROOK, likewise
+//     "PAYPAL *PERSON", "VENMO *PERSON" and "ZELLE TO/FROM
+//     PERSON". The method is not lost: it is stamped on the row
+//     (transactions.p2p_method, detected from the RAW name before
+//     cleaning — plaid-sync, and applyMerchantRuleToMerchant's
+//     fallback for the email paths) and the icon keys off that
+//     marker. A BARE method name ("CASH APP", "VENMO") never
+//     strips — with no person after the *, the method IS the
+//     merchant, and bare CASH APP stays a different merchant
+//     from CASH APP*PERSON (owner ruling, Dec 5, 2026);
+//   * a concatenated token splits only when it ends in a known
+//     place/org word with a real name left in front (YALD +
+//     BROOKLYN, JEWIS + LOS before ANGELES), or starts with a
+//     known charity-platform/org word (CHARIDY + ...). Spelling is
+//     never invented: JEWIS stays JEWIS, it does not become
+//     JEWISH — an uncertain name stays uncertain, just readable;
+//   * cleaning never reclassifies: CHARIDY is a charity HINT for
+//     the app to surface (charityHintForMerchant), not a kind.
+//     CHARITY_PATTERN below is unchanged, so no row's kind moves
+//     because of this cleaning.
+// Mirrored in the app (OnBudgetKit MerchantNameCleaning), in
+// resolve-merchant-domain's cleanMerchantName, in
+// refundSuggestions.mjs, and for the prefix half in SQL
+// merchant_rule_key (supabase/merchant-aplpay-readable-names.sql)
+// — keep every copy in step.
+const PAYMENT_PREFIX_PATTERN =
+  /^(?:APLPAY|APL\s+PAY|APPLE\s*PAY|SQ\s*\*|TST\s*\*|PYMT\s*\*)[\s*:\-]*/i;
+
+// P2P wrappers: method + * + person (Cash App / PayPal / Venmo),
+// or ZELLE TO/FROM + person. The person part must be non-empty.
+const P2P_WRAPPER_PATTERN =
+  /^(?:CASH\s*APP|PAYPAL|VENMO)\s*\*\s*/i;
+const ZELLE_WRAPPER_PATTERN = /^ZELLE\s+(?:TO|FROM)\s+/i;
+
+// Place/org words a truncated descriptor glues onto the name.
+// Longest first so BROOKLYN wins over YORK-style shorter tails.
+const CONCATENATED_SUFFIX_WORDS = [
+  'FOUNDATION', 'UNIVERSITY', 'SYNAGOGUE', 'MANHATTAN', 'BROOKLYN',
+  'HOSPITAL', 'INSTITUTE', 'RESTAURANT', 'PHARMACY', 'ACADEMY',
+  'COLLEGE', 'YESHIVA', 'CHARITY', 'JEWISH', 'SCHOOL', 'CENTER',
+  'CENTRE', 'TEMPLE', 'CHURCH', 'MOSQUE', 'MARKET', 'BAKERY',
+  'CHABAD', 'TORAH', 'QUEENS', 'BRONX', 'ANGELES', 'COFFEE',
+  'PIZZA', 'YORK',
+];
+
+// Org/platform words a descriptor glues onto what follows.
+const CONCATENATED_PREFIX_WORDS = ['CHARIDY', 'JEWISH', 'YESHIVA', 'CHABAD'];
+
+function splitConcatenatedToken(token: string, nextToken: string | undefined): string {
+  if (!/^[A-Z]+$/.test(token) || token.length < 7) return token;
+  // "JEWISLOS ANGELES": the city is LOS ANGELES, glued to the
+  // truncated name in front of it. Only with ANGELES following —
+  // a bare LOS tail is too ambiguous to split on its own.
+  if (nextToken === 'ANGELES' && token.endsWith('LOS') && token.length - 3 >= 3) {
+    return `${token.slice(0, -3)} LOS`;
+  }
+  for (const suffix of CONCATENATED_SUFFIX_WORDS) {
+    if (token.endsWith(suffix) && token.length - suffix.length >= 3) {
+      const head = splitConcatenatedToken(token.slice(0, -suffix.length), undefined);
+      return `${head} ${suffix}`;
+    }
+  }
+  for (const prefix of CONCATENATED_PREFIX_WORDS) {
+    if (token.startsWith(prefix) && token.length - prefix.length >= 3) {
+      return `${prefix} ${splitConcatenatedToken(token.slice(prefix.length), nextToken)}`;
+    }
+  }
+  return token;
+}
+
+/// The readable form of a bank merchant name: payment prefix
+/// stripped, concatenated place/org words split, upper-cased with
+/// whitespace collapsed. A name that is ONLY a prefix ("APLPAY")
+/// keeps the prefix — cleaning never empties a name.
+export function readableMerchantName(merchant: string): string {
+  let name = String(merchant ?? '').toUpperCase().trim().replace(/\s+/g, ' ');
+  const stripped = name
+    .replace(PAYMENT_PREFIX_PATTERN, '')
+    .replace(P2P_WRAPPER_PATTERN, '')
+    .replace(ZELLE_WRAPPER_PATTERN, '')
+    .trim();
+  if (stripped) name = stripped;
+  const tokens = name.split(' ');
+  return tokens
+    .map((token, i) => splitConcatenatedToken(token, tokens[i + 1]))
+    .join(' ');
+}
+
+/// A charity hint for the app to surface — never a classification.
+/// CHARIDY is a charity-fundraising platform, so a money-out row
+/// through it is very likely a gift, but the owner decides: the
+/// hint only labels the Tzedaka action in the app. Returns the
+/// hint word, or null. Uncertain names (a truncated org name, a
+/// place) hint nothing.
+export function charityHintForMerchant(merchant: string): string | null {
+  return /\bCHARIDY\b/.test(readableMerchantName(merchant)) ? 'CHARIDY' : null;
+}
+
 export function normalizeMerchant(merchant: string): string {
-  return String(merchant ?? '').toUpperCase().trim().replace(/\s+/g, ' ');
+  return readableMerchantName(merchant);
 }
 
 export async function sha256Hex(text: string): Promise<string> {
@@ -475,11 +586,13 @@ export async function hmacSha256Hex(secret: string, message: string): Promise<st
 // kind. 'transfer' applies to either sign.
 
 export function merchantRuleKey(name: string): string {
-  return String(name ?? '')
-    .toUpperCase()
-    .trim()
-    .replace(/\s+/g, ' ')
-    .replace(/^[^A-Z0-9]+/, '');
+  // Readable-name cleaning first (Dec 20, 2026): a rule taught on
+  // "CASH APP*MOTTI BROOK" or "APLPAY CHARIDY ..." and a row
+  // stored cleaned (MOTTI BROOK / CHARIDY ...) key identically,
+  // and vice versa. SQL merchant_rule_key mirrors the prefix
+  // half (supabase/merchant-aplpay-readable-names.sql); the app
+  // mirror is MerchantDisplayName.key.
+  return readableMerchantName(name).replace(/^[^A-Z0-9]+/, '');
 }
 
 export function merchantRuleSquash(name: string): string {
@@ -602,7 +715,14 @@ export function applyMerchantRuleToMerchant(
   cardSuffix?: string | null,
 ): { merchant: string; kindOverride: string | null; p2pMethod: string | null; p2pTaught: boolean; expenseFrequency: string | null } {
   const rule = matchMerchantRule(rules, merchant, cardSuffix);
-  if (!rule) return { merchant: normalizeMerchant(merchant), kindOverride: null, p2pMethod: null, p2pTaught: false, expenseFrequency: null };
+  // No rule: the merchant is stored cleaned (readableMerchantName
+  // strips APLPAY / P2P wrappers), so the method must be detected
+  // from the name as it arrived, before cleaning — otherwise a
+  // "CASH APP*MOTTI BROOK" email row would store MOTTI BROOK with
+  // no Cash App marker and lose its method/icon. Plaid already
+  // detects from the raw description; this covers gmail-poll /
+  // ingest-amex-alert, which only had the rule fallback.
+  if (!rule) return { merchant: normalizeMerchant(merchant), kindOverride: null, p2pMethod: detectP2PMethod(merchant), p2pTaught: false, expenseFrequency: null };
   const kindOverride = fixedKindApplies(rule.fixed_kind ?? null, amountCents)
     ? String(rule.fixed_kind)
     : null;
@@ -610,7 +730,9 @@ export function applyMerchantRuleToMerchant(
   return {
     merchant: normalizeMerchant(rule.display_name),
     kindOverride,
-    p2pMethod: taughtMethod === 'not_p2p' ? null : taughtMethod,
+    // A taught method (or taught 'not_p2p') always wins; with no
+    // taught answer, detect from the arriving name as above.
+    p2pMethod: taughtMethod === 'not_p2p' ? null : (taughtMethod ?? detectP2PMethod(merchant)),
     p2pTaught: taughtMethod !== null,
     expenseFrequency: kindOverride === 'expense' ? (rule.expense_frequency ?? null) : null,
   };
