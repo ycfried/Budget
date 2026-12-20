@@ -1498,7 +1498,7 @@ export async function flagLookalikes(
     //      genuinely the only explanation, so the predecessor must
     //      be the SOLE same-merchant bank activity on that card in
     //      the 30 days up to the posted date (besides the posted
-    //      row itself). WALMART had eight other live bank rows on
+    //      row itself). WALMART had five other live bank rows on
     //      1636 in that window (Dec 3–10) — a merchant in regular
     //      use, where a new different-amount charge is just the
     //      next purchase and the pending row posts on its own.
