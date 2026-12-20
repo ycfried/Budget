@@ -321,6 +321,10 @@ public enum TransactionIconLookup {
         ("oreilly", "oreillyauto.com"),
         ("advance auto", "advanceautoparts.com"),
         ("discount tire", "discounttire.com"),
+        // Just Tires (owner, Dec 20, 2026): automatic curated
+        // logo — multi-word keyword, word-boundary matched, so
+        // a plain "tires" word never wears the brand.
+        ("just tires", "justtires.com"),
         ("jiffy lube", "jiffylube.com"),
         ("valvoline", "valvoline.com"),
         ("firestone", "firestonecompleteautocare.com"),

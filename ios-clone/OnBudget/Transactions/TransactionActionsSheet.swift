@@ -299,6 +299,42 @@ public struct TransactionActionsSheet: View {
     /// custom name when stored, else the default.
     private var charityName: String { FundSectionID.charity.displayName(customNames: fundNames) }
 
+    /// The Extra Spending display name: the household's custom
+    /// fund name when stored ("Extra Spending"), else the
+    /// savings fund row's own name, else the default.
+    private var extraFundName: String {
+        if let custom = fundNames[FundSectionID.fund.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            return custom
+        }
+        return viewModel.savingsFund?.name ?? FundSectionID.fund.displayName(customNames: fundNames)
+    }
+
+    /// The Extra Spending row's subline (owner, Dec 20, 2026 —
+    /// WHITE HOUSE $113.88): balance and shortfall in plain
+    /// words, ALWAYS — an insufficient cap never hides the
+    /// option. Static + pure so the wording is unit-testable.
+    /// `remainingCents` nil = balance not loaded yet: the plain
+    /// what-it-does line, never a made-up $0.
+    static func extraSpendingSubline(amountCents: Int, remainingCents: Int?, isCurrent: Bool) -> String {
+        if isCurrent { return "Current — against the fund, not spending" }
+        guard let remainingCents else { return "Against the fund, not spending" }
+        if amountCents > remainingCents {
+            return "\(MoneyFormat.formatCents(remainingCents)) left · \(MoneyFormat.formatCents(amountCents - remainingCents)) short"
+        }
+        return "\(MoneyFormat.formatCents(remainingCents)) left"
+    }
+
+    /// Whether the Spending Fund section shows (owner, Dec 20,
+    /// 2026): every admin purchase — including an EXCLUDED one
+    /// (tagging restores it; excluding was the workaround when
+    /// no label showed) and including when the household has
+    /// no savings fund row yet or the cap is short. Only a
+    /// reversed or auto-merged shell row has no fund choice.
+    /// Static + pure so the rule is unit-testable.
+    static func showsSpendingFundSection(isAdmin: Bool, kind: TransactionKind, state: TransactionState, isAutoMergedShell: Bool) -> Bool {
+        isAdmin && kind == .charge && state != .reversed && !isAutoMergedShell
+    }
+
     // MARK: - Action table (build 54 — two groups, no "Other")
 
     /// One group in the single Actions sheet: Group 1 ("How It
@@ -670,9 +706,9 @@ public struct TransactionActionsSheet: View {
     /// Spending" row). Savings is first in the picker (owner,
     /// Dec 1, 2026 — Savings is a spending fund now).
     private var showEventFundSection: Bool {
-        guard transaction.kind == .charge, isAdmin,
-              transaction.state != .reversed, !transaction.isInTrash else { return false }
-        return !viewModel.pickerEventFunds.isEmpty || transaction.eventFundId != nil
+        Self.showsSpendingFundSection(
+            isAdmin: isAdmin, kind: transaction.kind,
+            state: transaction.state, isAutoMergedShell: transaction.isAutoMergedShell)
     }
 
     /// One event-fund row in the section below: the fund name, what
@@ -682,11 +718,11 @@ public struct TransactionActionsSheet: View {
     /// the sheet dismisses and the toast confirms); tapping
     /// "Regular Spending" untags it.
     @ViewBuilder
-    private func eventFundRow(fund: EventFund?, isCurrent: Bool) -> some View {
-        let label = fund?.name ?? "Regular Spending"
-        let subline = fund == nil
+    private func eventFundRow(fund: EventFund?, isCurrent: Bool, labelOverride: String? = nil, sublineOverride: String? = nil) -> some View {
+        let label = labelOverride ?? fund?.name ?? "Regular Spending"
+        let subline = sublineOverride ?? (fund == nil
             ? "Counts against weekly spending"
-            : "Against the fund, not spending"
+            : "Against the fund, not spending")
         let chip = ZStack {
             RoundedRectangle(cornerRadius: 7)
                 .fill(DesignTokens.ink.opacity(0.12))
@@ -799,14 +835,67 @@ public struct TransactionActionsSheet: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(DesignTokens.muted)
                 VStack(spacing: 0) {
-                    let funds = viewModel.pickerEventFunds
-                    ForEach(funds) { fund in
-                        eventFundRow(fund: fund, isCurrent: transaction.eventFundId == fund.id)
-                        if fund.id != funds.last?.id || transaction.eventFundId != nil {
-                            Divider()
+                    // Extra Spending FIRST and ALWAYS (owner,
+                    // Dec 20, 2026): even when the cap is short
+                    // (balance + shortfall in the subline), even
+                    // on an excluded row, and even when the
+                    // household's savings fund row is missing —
+                    // the option is never hidden.
+                    let savings = viewModel.savingsFund
+                    let isExtraCurrent = savings != nil && transaction.eventFundId == savings?.id
+                    if let savings {
+                        eventFundRow(
+                            fund: savings, isCurrent: isExtraCurrent,
+                            labelOverride: extraFundName,
+                            sublineOverride: Self.extraSpendingSubline(
+                                amountCents: transaction.amountCents,
+                                remainingCents: viewModel.extraSpendingRemainingCents,
+                                isCurrent: isExtraCurrent))
+                    } else {
+                        Button {
+                            viewModel.extraSpendingUnavailableTap(transaction, fundName: extraFundName)
+                        } label: {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .fill(DesignTokens.ink.opacity(0.12))
+                                        .frame(width: 30, height: 30)
+                                    Image(systemName: "calendar")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(DesignTokens.ink)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(extraFundName)
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(DesignTokens.ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                    Text(Self.extraSpendingSubline(
+                                        amountCents: transaction.amountCents,
+                                        remainingCents: viewModel.extraSpendingRemainingCents,
+                                        isCurrent: false))
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(DesignTokens.muted)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(DesignTokens.muted)
+                            }
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                    }
+                    let funds = viewModel.activeEventFunds
+                    ForEach(funds) { fund in
+                        Divider()
+                        eventFundRow(fund: fund, isCurrent: transaction.eventFundId == fund.id)
                     }
                     if transaction.eventFundId != nil {
+                        Divider()
                         eventFundRow(fund: nil, isCurrent: false)
                     }
                 }
@@ -1351,19 +1440,24 @@ public struct TransactionActionsSheet: View {
             // Group 1 + the More row.
             // Owner, Dec 1, 2026 — order: counting → Remove →
             // More → Spending Fund (Savings first in the picker).
-            ForEach(actionGroups.indices, id: \.self) { groupIndex in
-                groupView(actionGroups[groupIndex])
-            }
+            // Everyday actions visible, never under "More"
+            // (owner, Dec 20, 2026): counting rows, then the
+            // Spending Fund picker (Extra Spending first), then
+            // Remove, then the collapsed More kinds last. The
+            // fund picker used to sit below More, where it read
+            // as hidden.
+            let everydayGroups = actionGroups.filter { !$0.isMore && $0.label != "Remove" }
+            let removeGroups = actionGroups.filter { $0.label == "Remove" }
+            let moreGroups = actionGroups.filter { $0.isMore }
+            ForEach(everydayGroups.indices, id: \.self) { groupView(everydayGroups[$0]) }
+            eventFundSection
+            ForEach(removeGroups.indices, id: \.self) { groupView(removeGroups[$0]) }
+            ForEach(moreGroups.indices, id: \.self) { groupView(moreGroups[$0]) }
             if showsNonCountingNote {
                 Text("Doesn't count toward weekly spending.")
                     .font(.system(size: 14))
                     .foregroundStyle(DesignTokens.muted)
             }
-            // Event funds (owner, Nov 28, 2026 — core): the fund
-            // picker lives below the counting actions, in its own
-            // section — tagging a purchase is a counting choice,
-            // and it sits next to the other math-driving actions.
-            eventFundSection
         }
         .coordinateSpace(name: "actionsListContent")
         .background(

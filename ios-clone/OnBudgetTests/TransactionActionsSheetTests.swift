@@ -219,6 +219,64 @@ final class TransactionActionsSheetTests: XCTestCase {
         XCTAssertFalse(dismissed.value)
     }
 
+    // MARK: - Extra Spending always visible (owner, Dec 20, 2026)
+    // WHITE HOUSE $113.88: no Extra Spending label showed — the
+    // row was excluded, the household's savings fund row was
+    // missing, and the picker sat below "More". The option must
+    // never hide; a short cap shows balance + shortfall plainly.
+
+    func testExtraSpendingSublineShowsBalanceAndShortfall() {
+        // $113.88 purchase, $75.00 left -> $38.88 short, in words.
+        XCTAssertEqual(
+            TransactionActionsSheet.extraSpendingSubline(amountCents: 11388, remainingCents: 7500, isCurrent: false),
+            "$75.00 left \u{00B7} $38.88 short"
+        )
+    }
+
+    func testExtraSpendingSublineShowsBalanceWhenCapCovers() {
+        XCTAssertEqual(
+            TransactionActionsSheet.extraSpendingSubline(amountCents: 5000, remainingCents: 7500, isCurrent: false),
+            "$75.00 left"
+        )
+        XCTAssertEqual(
+            TransactionActionsSheet.extraSpendingSubline(amountCents: 7500, remainingCents: 7500, isCurrent: false),
+            "$75.00 left"
+        )
+    }
+
+    func testExtraSpendingSublineNeverInventsABalance() {
+        // Balance not loaded yet: plain line, never a made-up $0.
+        XCTAssertEqual(
+            TransactionActionsSheet.extraSpendingSubline(amountCents: 11388, remainingCents: nil, isCurrent: false),
+            "Against the fund, not spending"
+        )
+        XCTAssertEqual(
+            TransactionActionsSheet.extraSpendingSubline(amountCents: 11388, remainingCents: 7500, isCurrent: true),
+            "Current \u{2014} against the fund, not spending"
+        )
+    }
+
+    func testSpendingFundSectionShowsForExcludedPurchase() {
+        // The WHITE HOUSE row itself: excluded charge, admin.
+        XCTAssertTrue(TransactionActionsSheet.showsSpendingFundSection(
+            isAdmin: true, kind: .charge, state: .excluded, isAutoMergedShell: false))
+        XCTAssertTrue(TransactionActionsSheet.showsSpendingFundSection(
+            isAdmin: true, kind: .charge, state: .verified, isAutoMergedShell: false))
+        XCTAssertTrue(TransactionActionsSheet.showsSpendingFundSection(
+            isAdmin: true, kind: .charge, state: .provisional, isAutoMergedShell: false))
+    }
+
+    func testSpendingFundSectionHiddenOnlyWhenNoFundChoiceExists() {
+        XCTAssertFalse(TransactionActionsSheet.showsSpendingFundSection(
+            isAdmin: false, kind: .charge, state: .verified, isAutoMergedShell: false))
+        XCTAssertFalse(TransactionActionsSheet.showsSpendingFundSection(
+            isAdmin: true, kind: .income, state: .verified, isAutoMergedShell: false))
+        XCTAssertFalse(TransactionActionsSheet.showsSpendingFundSection(
+            isAdmin: true, kind: .charge, state: .reversed, isAutoMergedShell: false))
+        XCTAssertFalse(TransactionActionsSheet.showsSpendingFundSection(
+            isAdmin: true, kind: .charge, state: .excluded, isAutoMergedShell: true))
+    }
+
     /// After the delay both the reload and the dismiss have run
     /// (the reload is fire-and-forget, so the dismiss is never
     /// blocked by the fetch — both land in the same window).

@@ -398,6 +398,16 @@ final class TransactionIconLookupTests: XCTestCase {
         XCTAssertNil(TransactionIconLookup.merchantDomain(for: "FRAIDA GROSSMAN"))
     }
 
+    func testJustTiresResolvesAutomatically() {
+        // Owner, Dec 20, 2026: JUST TIRES gets the
+        // justtires.com curated logo automatically — full bank
+        // name and store-number variants alike. The multi-word
+        // keyword means a plain "tires" word wears no brand.
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "JUST TIRES"), "justtires.com")
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "JUST TIRES #1234"), "justtires.com")
+        XCTAssertNil(TransactionIconLookup.merchantDomain(for: "TIRES PLUS"))
+    }
+
     func testRemovedAutoIconSuppressesUntilUserChooses() {
         // Owner, Dec 20, 2026: Remove Icon on an AUTO icon
         // (curated ROSS STORES) must stick — monogram fallback,

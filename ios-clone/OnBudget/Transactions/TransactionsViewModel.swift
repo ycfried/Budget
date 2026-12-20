@@ -121,6 +121,15 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         eventFunds.first(where: \.isSavings)
     }
 
+    /// Extra Spending money left (owner, Dec 20, 2026 — the
+    /// WHITE HOUSE $113.88 row): the Actions sheet ALWAYS shows
+    /// the Extra Spending option for a purchase, with the
+    /// balance and any shortfall in plain words — insufficient
+    /// cap must never hide the option. Nil until the detached
+    /// row-data load lands it (the sheet then shows the plain
+    /// "against the fund" line, never a made-up $0).
+    public var extraSpendingRemainingCents: Int?
+
     /// The funds the Actions sheet's Spending Fund picker offers:
     /// Savings first, then the active event funds. Admin-only and
     /// charge-only at the sheet (see `showEventFundSection`).
@@ -2221,7 +2230,16 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             async let decidedFetch = self.client.postgrest.decidedSplitRefundReviewItems(householdId: self.householdId)
             async let destinationsFetch = self.client.postgrest.refundDestinationDecisions(householdId: self.householdId)
             if let rows = try? await splitsFetch { self.splitParts = Self.splitPartsMap(from: rows) }
-            if let funds = try? await fundsFetch { self.eventFunds = funds }
+            if let funds = try? await fundsFetch {
+                self.eventFunds = funds
+                // Extra Spending balance for the Actions sheet
+                // subline (Dec 20, 2026): fresh ledger-based
+                // remaining, best-effort — a failed read keeps
+                // the previous figure, never a false $0.
+                if let remaining = try? await self.savingsRemainingCentsFresh() {
+                    self.extraSpendingRemainingCents = remaining
+                }
+            }
             if let pending = try? await pendingFetch, let decided = try? await decidedFetch {
                 let decisions = (try? await destinationsFetch) ?? []
                 self.refundDestinations = Dictionary(uniqueKeysWithValues: decisions.map { ($0.refundId, $0) })
@@ -2607,12 +2625,31 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
         if let fund, fund.isSavings {
             do {
                 let remaining = try await savingsRemainingCentsFresh()
+                extraSpendingRemainingCents = remaining
                 if transaction.amountCents > remaining {
-                    confirmError("Not enough in \(fund.name) — \(MoneyFormat.formatCents(remaining)) left")
+                    confirmError("Not enough in \(fund.name) — \(MoneyFormat.formatCents(remaining)) left, \(MoneyFormat.formatCents(transaction.amountCents - remaining)) short")
                     return false
                 }
             } catch {
                 // Fresh read failed — let the server decide.
+            }
+        }
+        // Excluded row (owner, Dec 20, 2026 — WHITE HOUSE
+        // $113.88, excluded as "Long term spending" because no
+        // Extra Spending label showed): tagging it IS the
+        // decision, so restore first, then tag. The cap guard
+        // above already ran, so an insufficient balance never
+        // un-excludes the row. The server refuses to tag a
+        // trashed row, hence restore-then-tag, in that order.
+        if fund != nil, transaction.isInTrash, !transaction.isAutoMergedShell {
+            do {
+                try await client.rpcs.restoreTransaction(txnId: transaction.id)
+            } catch let error as OnBudgetError {
+                fail(title: "Could Not Move Purchase", message: error.displayMessage)
+                return false
+            } catch {
+                fail(title: "Could Not Move Purchase", message: OnBudgetError.displayMessage(for: error))
+                return false
             }
         }
         let previousFundId = transaction.eventFundId
@@ -2638,6 +2675,20 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             }
         }
         return true
+    }
+
+    /// Extra Spending tapped when the household has no savings
+    /// fund row yet (owner, Dec 20, 2026 — his household was the
+    /// one the Dec 2 backfill missed, so the option vanished
+    /// entirely): the option still shows, and the tap says
+    /// plainly why it cannot tag yet — balance and shortfall
+    /// first when the cap is short. Never a silent no-op.
+    public func extraSpendingUnavailableTap(_ transaction: Transaction, fundName: String) {
+        if let remaining = extraSpendingRemainingCents, transaction.amountCents > remaining {
+            confirmError("Not enough in \(fundName) — \(MoneyFormat.formatCents(remaining)) left, \(MoneyFormat.formatCents(transaction.amountCents - remaining)) short")
+        } else {
+            confirmError("\(fundName) is not set up yet — please try again shortly")
+        }
     }
 
     /// The Extra Spending remaining cap, read fresh from the server:
