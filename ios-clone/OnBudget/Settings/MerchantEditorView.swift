@@ -855,6 +855,14 @@ final class MerchantEditorViewModel: ObservableObject {
             return false
         }
         let iconValue = effectiveIconDomain
+        if iconValue != nil {
+            // Saving an icon (Website / pick / upload) ends an
+            // earlier removal — suppressed only until the user
+            // chooses (owner, Dec 20, 2026).
+            TransactionIconLookup.clearIconSuppressed(forMerchant: bankName)
+            TransactionIconLookup.clearIconSuppressed(forMerchant: displayName)
+            if let entry { TransactionIconLookup.clearIconSuppressed(forMerchant: entry.displayName) }
+        }
         let methodValue = selectedMethod?.ruleValue
         /// The scope this save carries, captured up front: the
         /// favicon check below awaits, and the scope buttons
@@ -1429,6 +1437,10 @@ final class MerchantEditorViewModel: ObservableObject {
     /// set; the pick shows once the method is cleared.)
     func chooseIcon(domain: String) {
         TransactionIconLookup.recordPickedIconDomain(domain, forMerchant: bankName)
+        // Choosing ends an earlier removal under either name
+        // rows wear (bank name above, display name here).
+        TransactionIconLookup.clearIconSuppressed(forMerchant: displayName)
+        if let entry { TransactionIconLookup.clearIconSuppressed(forMerchant: entry.displayName) }
         iconDomain = domain
         website = domain
         showInSheetToast("Icon updated.", .success)
@@ -1484,6 +1496,9 @@ final class MerchantEditorViewModel: ObservableObject {
             TransactionIconLookup.recordCustomIconDomain(target.domain, forMerchant: target.merchant)
         }
         TransactionIconLookup.clearRemovedIconDomain(target.domain)
+        TransactionIconLookup.clearIconSuppressed(forMerchant: target.merchant)
+        TransactionIconLookup.clearIconSuppressed(forMerchant: displayName)
+        if let entry { TransactionIconLookup.clearIconSuppressed(forMerchant: entry.displayName) }
         if let url = TransactionIconLookup.iconURL(for: target.merchant, cardSuffix: iconCardSuffix) {
             FaviconImageLoader.shared.evict(url: url)
         }
@@ -1501,62 +1516,52 @@ final class MerchantEditorViewModel: ObservableObject {
     }
 
     func removeIcon() async {
-        // A picked icon (Choose) clears with one tap — there is no
-        // bucket file to delete for it. The merchant then falls
-        // back to its curated icon, if it has one; tapping Remove
-        // again removes that one the usual way. The rule's icon
-        // clears with it, so Save carries the removal onto the
-        // rule instead of the rule re-applying the icon to the
-        // rows on the next load.
-        if TransactionIconLookup.pickedIconDomain(for: bankName) != nil {
-            TransactionIconLookup.clearPickedIconDomain(forMerchant: bankName)
-            iconDomain = nil
-            website = ""
-            showInSheetToast("Icon removed.", .success)
-            refreshIconLists()
-            return
+        // One tap removes the icon whatever its source — pick,
+        // rule, upload, or AUTO (curated / server / lookup /
+        // Plaid) — and the merchant shows the monogram from
+        // then on, permanently, until the user chooses or
+        // uploads an icon again (owner, Dec 20, 2026).
+        //
+        // Diagnosis of the old failure on auto icons: removal
+        // deleted the shared Storage file for the curated
+        // domain and gated success on that delete — no token
+        // or storage rules refusing a shared seed file meant
+        // "Couldn't remove the icon" and the icon stayed. A
+        // picked/rule icon also fell back to the auto icon, so
+        // one tap never reached the monogram. And the removal
+        // was recorded against the DOMAIN, poisoning every
+        // merchant sharing it. Now: no bucket delete gates an
+        // auto icon (the shared seed is not this merchant's to
+        // delete), and suppression is per merchant, under both
+        // names rows wear (bank name and display name).
+        let domain = TransactionIconLookup.merchantDomain(for: bankName, cardSuffix: iconCardSuffix)
+        let iconURL = TransactionIconLookup.iconURL(for: bankName, cardSuffix: iconCardSuffix)
+        // An uploaded slug's bucket file is this merchant's own
+        // — delete it best-effort. Failure never blocks the
+        // removal: suppression hides the icon regardless, and
+        // a later upload overwrites the file.
+        if let domain, !domain.contains(".") {
+            isUploadingIcon = true
+            _ = await FaviconImageLoader.deleteIcon(domain: domain)
+            isUploadingIcon = false
         }
-        guard let domain = TransactionIconLookup.merchantDomain(for: bankName, cardSuffix: iconCardSuffix) else {
-            showInSheetToast("That merchant has no icon to remove.", .error)
-            return
+        TransactionIconLookup.clearPickedIconDomain(forMerchant: bankName)
+        TransactionIconLookup.recordIconSuppressed(forMerchant: bankName)
+        TransactionIconLookup.recordIconSuppressed(forMerchant: displayName)
+        if let entry {
+            TransactionIconLookup.recordIconSuppressed(forMerchant: entry.displayName)
+            TransactionIconLookup.recordIconSuppressed(forMerchant: entry.bankName)
         }
-        // A rule-taught real domain (Website field, or a pick
-        // saved earlier) clears WITHOUT the bucket delete and
-        // WITHOUT the removed-domain record: recording it removed
-        // would suppress the curated icon for that domain
-        // device-wide, and the rule icon is not a bucket file.
-        // The rule's icon clears on Save; the curated icon, if
-        // any, shows again. An upload's slug takes the usual
-        // path below — its bucket file and per-device record are
-        // what must go, and the slug is merchant-specific, so
-        // recording it removed poisons nothing else.
-        if domain.contains("."), domain == entry?.iconDomain {
-            iconDomain = nil
-            website = ""
-            if let iconURL = TransactionIconLookup.iconURL(for: bankName, cardSuffix: iconCardSuffix) {
-                FaviconImageLoader.shared.evict(url: iconURL)
-            }
+        if let domain {
+            TransactionIconLookup.clearConfirmedIconDomain(domain)
             if let googleURL = TransactionIconLookup.faviconURL(forDomain: domain) {
                 FaviconImageLoader.shared.evict(url: googleURL)
             }
-            showInSheetToast("Icon removed.", .success)
-            refreshIconLists()
-            return
         }
-        let iconURL = TransactionIconLookup.iconURL(for: bankName, cardSuffix: iconCardSuffix)
-        let googleURL = TransactionIconLookup.faviconURL(forDomain: domain)
-        isUploadingIcon = true
-        defer { isUploadingIcon = false }
-        let deleted = await FaviconImageLoader.deleteIcon(domain: domain)
-        guard deleted else {
-            showInSheetToast("Couldn't remove the icon. Try again.", .error)
-            return
-        }
-        TransactionIconLookup.recordRemovedIconDomain(domain)
-        TransactionIconLookup.clearConfirmedIconDomain(domain)
         if let iconURL { FaviconImageLoader.shared.evict(url: iconURL) }
-        if let googleURL { FaviconImageLoader.shared.evict(url: googleURL) }
-        TransactionIconLookup.recordNeedsIcon(bankName)
+        // The rule's icon clears with it, so Save carries the
+        // removal onto the rule; closing without Save still
+        // leaves the suppression in place.
         iconDomain = nil
         website = ""
         showInSheetToast("Icon removed.", .success)

@@ -448,7 +448,11 @@ public enum TransactionFormatting {
     /// render site routes through this (or through `rowTitle`,
     /// which calls it). Names only, never other app text.
     public static func displayMerchant(_ merchant: String) -> String {
-        merchant.uppercased()
+        // P2P wrapper (owner, Dec 20, 2026): "CASH APP*MOTTI
+        // BROOK" displays the person — the wrapper is the
+        // payment method, not the merchant. Stored value and
+        // search are untouched (the bank name still matches).
+        P2PWrapper.displayName(for: merchant).uppercased()
     }
 
     // MARK: - Transfer row titles (build 42, owner Nov 17, 2026)

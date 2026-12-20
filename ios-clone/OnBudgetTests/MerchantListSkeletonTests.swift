@@ -1,4 +1,6 @@
 import XCTest
+import SwiftUI
+import UIKit
 @testable import OnBudget
 
 /// The Merchants list skeleton must fill the visible page (owner,
@@ -58,5 +60,41 @@ final class MerchantListSkeletonTests: XCTestCase {
         XCTAssertEqual(
             MerchantListView.skeletonRowCount(previousEntryCount: 16, isRegularWidth: true),
             16)
+    }
+}
+
+
+/// Merchants header (owner, Dec 20, 2026): filters beside the
+/// title, above search, compact on iPhone and iPad. Hosted at
+/// real content widths (sheet width minus the page padding):
+/// iPad keeps title + chips on ONE row; narrow iPhone either
+/// fits one row or stacks chips under the title — never
+/// wider than the page, never squeezed.
+@MainActor
+final class MerchantListHeaderLayoutTests: XCTestCase {
+    private func hostedHeaderSize(contentWidth: CGFloat) -> CGSize {
+        let host = UIHostingController(
+            rootView: MerchantListHeader(filter: .constant(.all)))
+        return host.sizeThatFits(in: CGSize(width: contentWidth, height: 200))
+    }
+
+    func testIPadHeaderIsOneRow() {
+        // iPad sheet 540pt - 32pt page padding.
+        let size = hostedHeaderSize(contentWidth: 508)
+        XCTAssertLessThanOrEqual(size.width, 508)
+        XCTAssertLessThanOrEqual(size.height, 50,
+            "iPad header height \(size.height)pt — title and filters should share one row")
+    }
+
+    func testIPhoneHeaderNeverOverflows() {
+        // iPhone 390pt - 32pt page padding.
+        let size = hostedHeaderSize(contentWidth: 358)
+        XCTAssertLessThanOrEqual(size.width, 358,
+            "iPhone header width \(size.width)pt overflows the page")
+        // One row (~41pt) or title over chips (~79pt) — never
+        // a squeezed/wrapped third shape.
+        XCTAssertLessThanOrEqual(size.height, 85,
+            "iPhone header height \(size.height)pt")
+        XCTAssertGreaterThan(size.height, 30)
     }
 }

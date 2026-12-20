@@ -172,3 +172,83 @@ final class MerchantEntriesRegressionTests: XCTestCase {
         XCTAssertTrue(entry("AMAZON").hasIcon)
     }
 }
+
+/// Remove Icon on an auto icon (owner, Dec 20, 2026): one tap
+/// in the editor, no network, no bucket delete gating it, and
+/// the merchant — under both names rows wear — shows the
+/// monogram until the user chooses an icon again. The list
+/// entry reads icon-less at once (No Icon filter sync).
+extension MerchantEntriesRegressionTests {
+    func testEditorRemoveAutoIconSuppressesBothNames() async throws {
+        defer {
+            TransactionIconLookup.clearIconSuppressed(forMerchant: "ROSS STORES")
+            TransactionIconLookup.clearIconSuppressed(forMerchant: "ROSS")
+            TransactionIconLookup.clearPickedIconDomain(forMerchant: "ROSS STORES")
+        }
+        let viewModel = MerchantEditorViewModel(
+            client: SupabaseClient(),
+            householdId: UUID(),
+            bankName: "ROSS STORES",
+            transaction: nil,
+            fromTransaction: false,
+            showToast: { _, _ in },
+            onSaved: {},
+            onRemoved: {}
+        )
+        viewModel.entry = entry("ROSS STORES")
+        viewModel.displayName = "ROSS"
+        XCTAssertTrue(viewModel.hasRemovableIcon)
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "ROSS STORES"), "rossstores.com")
+
+        await viewModel.removeIcon()
+
+        XCTAssertNil(TransactionIconLookup.merchantDomain(for: "ROSS STORES"))
+        XCTAssertNil(TransactionIconLookup.merchantDomain(for: "ROSS"))
+        XCTAssertNil(TransactionIconLookup.iconURL(for: "ROSS STORES"))
+        XCTAssertFalse(viewModel.hasRemovableIcon)
+        // The Merchants list entry syncs immediately: icon-less
+        // now, so it joins No Icon without a reload.
+        XCTAssertFalse(entry("ROSS STORES").hasIcon)
+        XCTAssertEqual(filteredNames([entry("ROSS STORES")], filter: .noIcon), ["ROSS STORES"])
+    }
+}
+
+/// P2P wrappers (owner, Dec 20, 2026): CASH APP*PERSON /
+/// VENMO*PERSON / PAYPAL*PERSON display the person, carry the
+/// method and brand icon, and the merchant entry is the
+/// person — before any rule exists. The bare service is a
+/// different merchant (Dec 5 ruling) and never pairs with
+/// the person.
+extension MerchantEntriesRegressionTests {
+    func testWrapperEntryIsThePersonWithMethodAndIcon() {
+        let entries = MerchantEntries.build(
+            merchants: ["CASH APP*MOTTI BROOK", "VENMO*ELLA SELLEI", "PAYPAL*JOSEPH SUFRIN"],
+            rules: [],
+            aliases: []
+        )
+        XCTAssertEqual(entries.map(\.displayName),
+                       ["ELLA SELLEI", "JOSEPH SUFRIN", "MOTTI BROOK"])
+        let motti = entries.first { $0.displayName == "MOTTI BROOK" }
+        XCTAssertEqual(motti?.bankName, "CASH APP*MOTTI BROOK")
+        XCTAssertEqual(motti?.p2pMethod, "cash_app")
+        XCTAssertEqual(motti?.isP2P, true)
+        XCTAssertEqual(motti?.hasIcon, true)
+        XCTAssertEqual(motti?.detailLine, "Cash App · No rule yet")
+        // Filters agree: in P2P, out of No Icon.
+        XCTAssertEqual(filteredNames(entries, filter: .p2p).count, 3)
+        XCTAssertTrue(filteredNames(entries, filter: .noIcon).isEmpty)
+    }
+
+    func testWrapperDisplayAndNoFalsePair() {
+        XCTAssertEqual(
+            TransactionFormatting.displayMerchant("CASH APP*MOTTI BROOK"),
+            "MOTTI BROOK")
+        XCTAssertEqual(
+            TransactionFormatting.displayMerchant("VENMO*ELLA SELLEI"),
+            "ELLA SELLEI")
+        // Bare service vs person: Separate, never a pair.
+        XCTAssertTrue(candidates(["CASH APP", "CASH APP*MOTTI BROOK"]).isEmpty)
+        // Same person, two methods: not a spelling pair.
+        XCTAssertTrue(candidates(["VENMO*MOTTI BROOK", "CASH APP*MOTTI BROOK"]).isEmpty)
+    }
+}

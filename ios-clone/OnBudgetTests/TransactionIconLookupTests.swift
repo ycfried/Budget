@@ -398,6 +398,38 @@ final class TransactionIconLookupTests: XCTestCase {
         XCTAssertNil(TransactionIconLookup.merchantDomain(for: "FRAIDA GROSSMAN"))
     }
 
+    func testRemovedAutoIconSuppressesUntilUserChooses() {
+        // Owner, Dec 20, 2026: Remove Icon on an AUTO icon
+        // (curated ROSS STORES) must stick — monogram fallback,
+        // permanently, until the user chooses an icon again.
+        // Per merchant, never domain-wide: AMAZON is untouched,
+        // and a Plaid logo cannot resurrect the removed icon.
+        defer {
+            TransactionIconLookup.clearIconSuppressed(forMerchant: "ROSS STORES")
+            TransactionIconLookup.clearPickedIconDomain(forMerchant: "ROSS STORES")
+        }
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "ROSS STORES"), "rossstores.com")
+        TransactionIconLookup.recordIconSuppressed(forMerchant: "ROSS STORES")
+        XCTAssertNil(TransactionIconLookup.merchantDomain(for: "ROSS STORES"))
+        XCTAssertNil(TransactionIconLookup.resolvedDomain(for: "ROSS STORES"))
+        XCTAssertNil(TransactionIconLookup.iconURL(for: "ROSS STORES"))
+        XCTAssertNil(TransactionIconLookup.iconURL(
+            for: "ROSS STORES", marker: nil,
+            logoURL: URL(string: "https://example.com/ross.png")))
+        // Store variants share the removal; other merchants
+        // sharing nothing with it keep their icons.
+        XCTAssertNil(TransactionIconLookup.merchantDomain(for: "ROSS STORES #1042"))
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "AMAZON"), "amazon.com")
+        // A P2P method's brand tile is not the auto merchant
+        // icon — it still resolves (it leaves with the method).
+        XCTAssertEqual(
+            TransactionIconLookup.resolvedDomain(for: "ROSS STORES", marker: "zelle"),
+            "zellepay.com")
+        // Choosing an icon ends the removal.
+        TransactionIconLookup.recordPickedIconDomain("rossstores.com", forMerchant: "ROSS STORES")
+        XCTAssertEqual(TransactionIconLookup.merchantDomain(for: "ROSS STORES"), "rossstores.com")
+    }
+
     func testFamousMerchantAuditBatchResolves() {
         // Owner, Dec 20, 2026 famous-merchant audit: a sample
         // across every added group resolves from the curated
