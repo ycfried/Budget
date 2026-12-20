@@ -894,7 +894,13 @@ Deno.serve(async (req) => {
     // live above. P is computed from the ORIGINAL B and is
     // unaffected by R — a return never pays the incoming debt down,
     // it only adds to this week's capacity.
-    const result = computeWeek({ B, T, R: fundReturnSum, D, C, P, ...(uncapped ? { uncappedDebtPayment: true } : {}) });
+    // Capacity rule (owner, Dec 20, 2026): from the week of
+    // Dec 13, 2026 the set-aside slice is inside the engine
+    // (S), matching week-close exactly; the response fields
+    // below then must NOT subtract the deduction a second time.
+    // Earlier weeks keep the old response-side netting.
+    const capacitySliceCents = weekStart >= '2026-12-13' ? totalAllowanceDeductionCents : 0;
+    const result = computeWeek({ B, T, R: fundReturnSum, D, C, S: capacitySliceCents, P, ...(uncapped ? { uncappedDebtPayment: true } : {}) });
 
     // Response shape: the fields above plus unlinked_excess_cents
     // (Nov 5, 2026) — the part of unlinked refunds that exceeded the
@@ -905,7 +911,7 @@ Deno.serve(async (req) => {
       // Effective base B (owner, Dec 14, 2026): snapshot/override-
       // aware, the seven-row sheet's first line.
       base_cents: B,
-      base_available_cents: result.baseAvailable - totalAllowanceDeductionCents,
+      base_available_cents: result.baseAvailable - (totalAllowanceDeductionCents - capacitySliceCents),
       temp_cents: result.T,
       // Dec 6, 2026: money returned from the Extra Spending fund
       // to Spending this week (fund_returns rows for the week).
@@ -922,7 +928,7 @@ Deno.serve(async (req) => {
       // Weekly sheet can show Spent / Refund / Net reconciling.
       gross_charges_cents: result.C + refundAppliedCents,
       refund_applied_cents: refundAppliedCents,
-      available_cents: result.available - totalAllowanceDeductionCents,
+      available_cents: result.available - (totalAllowanceDeductionCents - capacitySliceCents),
       weekly_set_aside_cents: setAsideCents,
       allowance_out_cents: allowanceOutCents,
       // Additive set-aside (owner, Dec 7, 2026 — reversal of Model B):
