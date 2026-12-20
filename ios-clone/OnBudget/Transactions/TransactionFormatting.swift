@@ -448,11 +448,17 @@ public enum TransactionFormatting {
     /// render site routes through this (or through `rowTitle`,
     /// which calls it). Names only, never other app text.
     public static func displayMerchant(_ merchant: String) -> String {
-        // P2P wrapper (owner, Dec 20, 2026): "CASH APP*MOTTI
-        // BROOK" displays the person — the wrapper is the
-        // payment method, not the merchant. Stored value and
-        // search are untouched (the bank name still matches).
-        P2PWrapper.displayName(for: merchant).uppercased()
+        // Readable form (owner, Dec 20, 2026 — APLPAY /
+        // CASH APP*PERSON): "APLPAY CHARIDY JEWISLOS ANGELES"
+        // reads CHARIDY JEWIS LOS ANGELES and "CASH APP*MOTTI
+        // BROOK" reads as the person, on every surface that
+        // renders a merchant name through here. Display only —
+        // the stored merchant is unchanged, and the Cash App /
+        // PayPal / Venmo method + icon ride on the row's
+        // p2p_method marker (wrapper keyword as fallback), never
+        // on this string. Mirrors canonical.ts
+        // readableMerchantName via MerchantNameCleaning.
+        MerchantNameCleaning.readable(merchant)
     }
 
     // MARK: - Transfer row titles (build 42, owner Nov 17, 2026)

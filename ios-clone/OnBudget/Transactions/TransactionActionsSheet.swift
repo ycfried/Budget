@@ -473,9 +473,19 @@ public struct TransactionActionsSheet: View {
 
     private var actionGroups: [ActionGroup] {
         let isVerified = transaction.state == .verified
-        let charitySubline = isVerified
-            ? "Counts as a gift, out of spending"
-            : "Counts as a charity gift"
+        // Charity hint (owner, Dec 20, 2026): a CHARIDY row is
+        // very likely a gift, so the Tzedaka action says so —
+        // a hint only. Nothing reclassifies on its own; the
+        // owner's tap is still the decision, and an uncertain
+        // name hints nothing.
+        let charityHint = transaction.kind == .charge
+            ? MerchantNameCleaning.charityHint(for: transaction.merchant)
+            : nil
+        let charitySubline = charityHint != nil
+            ? "Looks like \(charityName) — tap to count as a gift"
+            : (isVerified
+                ? "Counts as a gift, out of spending"
+                : "Counts as a charity gift")
         let deleteSubline = transaction.source == .manual
             ? "Permanently deletes this row"
             : "Moves this row to the Trash"

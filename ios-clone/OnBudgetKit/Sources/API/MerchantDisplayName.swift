@@ -55,14 +55,14 @@ public enum MerchantDisplayName {
         return value
     }
 
-    /// `merchantRuleKey`: upper-case, collapse whitespace runs to
-    /// one space, strip leading non-alphanumerics ("=TENYAD…" →
-    /// "TENYAD…").
+    /// `merchantRuleKey`: readable-name cleaning first (Dec 20,
+    /// 2026 — APLPAY / CASH APP*PERSON: a rule taught on
+    /// "CASH APP*MOTTI BROOK" and a row stored or shown as
+    /// MOTTI BROOK key identically, and vice versa), then strip
+    /// leading non-alphanumerics ("=TENYAD…" → "TENYAD…").
+    /// Mirrors the server's merchantRuleKey.
     public static func key(_ name: String) -> String {
-        let collapsed = name.uppercased()
-            .split(whereSeparator: { $0.isWhitespace })
-            .joined(separator: " ")
-        return String(collapsed.drop(while: { !isAlphanumeric($0) }))
+        String(MerchantNameCleaning.readable(name).drop(while: { !isAlphanumeric($0) }))
     }
 
     /// `merchantRuleSquash`: the key with every non-alphanumeric
@@ -83,7 +83,14 @@ public enum MerchantDisplayName {
     /// scoped to this card beats an unscoped one. Callers without
     /// a row pass none and the behaviour is exactly as before.
     public static func displayName(for merchant: String, rules: [MerchantRule], aliases: [MerchantAlias] = [], cardSuffix: String? = nil) -> String {
-        matchingRule(for: merchant, rules: rules, aliases: aliases, cardSuffix: cardSuffix)?.displayName ?? merchant
+        // No rule: the readable form (Dec 20, 2026) — an existing
+        // stored "APLPAY CHARIDY JEWISLOS ANGELES" row reads
+        // CHARIDY JEWIS LOS ANGELES and a "CASH APP*MOTTI BROOK"
+        // row (and its Merchants-list entry) reads as the person,
+        // with no stored row rewritten. A rule's own display name
+        // is the owner's label and returns as taught.
+        matchingRule(for: merchant, rules: rules, aliases: aliases, cardSuffix: cardSuffix)?.displayName
+            ?? MerchantNameCleaning.readable(merchant)
     }
 
     /// The alias counterpart spellings of a merchant — the OTHER

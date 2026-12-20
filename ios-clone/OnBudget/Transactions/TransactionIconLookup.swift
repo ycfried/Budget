@@ -250,6 +250,11 @@ public enum TransactionIconLookup {
         // Cafe monograms in the demo household.
         ("delta air", "delta.com"),
         ("chabad", "chabad.org"),
+        // Charidy (owner, Dec 20, 2026): the charity-fundraising
+        // platform behind "APLPAY CHARIDY JEWISLOS ANGELES" —
+        // curated so the cleaned name resolves its real logo
+        // synchronously instead of a monogram / internet lookup.
+        ("charidy", "charidy.com"),
         ("united way", "unitedway.org"),
         ("adp", "adp.com"),
         ("greystar", "greystar.com"),
@@ -688,24 +693,39 @@ public enum TransactionIconLookup {
         // matters: a scoped rule's icon applies only to its
         // accounts. Cleared by every icon-state mutation.
         memoValue(&rawDomainMemo, key: merchant + "\u{1}" + (cardSuffix ?? "")) {
-            if let picked = pickedIconDomain(for: merchant) {
+            // Readable name (owner, Dec 20, 2026 — APLPAY /
+            // CASH APP*PERSON): icon lookup runs from the
+            // CLEANED name as well as the stored one. The stored
+            // spelling is tried first for picked / rule / curated
+            // (a "CASH APP*MOTTI BROOK" bank name still resolves
+            // the Cash App mark, a rule taught on the wrapper
+            // still matches), then the cleaned spelling
+            // ("CHARIDY JEWIS LOS ANGELES" resolves charidy.com
+            // even though the stored row says APLPAY ...).
+            let cleaned = MerchantNameCleaning.readable(merchant)
+            if let picked = pickedIconDomain(for: merchant) ?? pickedIconDomain(for: cleaned) {
                 return picked
             }
-            if let rule = ruleIconDomain(for: merchant, cardSuffix: cardSuffix) {
+            if let rule = ruleIconDomain(for: merchant, cardSuffix: cardSuffix)
+                ?? ruleIconDomain(for: cleaned, cardSuffix: cardSuffix) {
                 return rule
             }
-            if let domain = MerchantKeywordMatch.bestMatch(in: merchant, sortedByLengthDescending: serverCuratedEntries) {
+            if let domain = MerchantKeywordMatch.bestMatch(in: merchant, sortedByLengthDescending: serverCuratedEntries)
+                ?? MerchantKeywordMatch.bestMatch(in: cleaned, sortedByLengthDescending: serverCuratedEntries) {
                 return domain
             }
-            if let domain = MerchantKeywordMatch.bestMatch(in: merchant, sortedByLengthDescending: merchantDomainEntries) {
+            if let domain = MerchantKeywordMatch.bestMatch(in: merchant, sortedByLengthDescending: merchantDomainEntries)
+                ?? MerchantKeywordMatch.bestMatch(in: cleaned, sortedByLengthDescending: merchantDomainEntries) {
                 return domain
             }
-            let squashKey = MerchantDisplayName.squash(merchant)
+            let squashKey = MerchantDisplayName.squash(cleaned)
             if !squashKey.isEmpty, let domain = lookupFoundDomains[squashKey] {
                 return domain
             }
-            let key = customIconKey(for: merchant)
-            return customIconDomains()[key]
+            if let custom = customIconDomains()[customIconKey(for: merchant)] {
+                return custom
+            }
+            return customIconDomains()[customIconKey(for: cleaned)]
         }
     }
 
@@ -1231,6 +1251,11 @@ public enum TransactionIconLookup {
     /// stays. Called by the view models for merchants with no
     /// icon from any other source, never by the row renderer.
     public static func lookupDomain(for merchant: String, client: SupabaseClient) async -> String? {
+        // Search the cleaned name (Dec 20, 2026): "APLPAY
+        // CHARIDY JEWISLOS ANGELES" searches CHARIDY JEWIS LOS
+        // ANGELES, never APLPAY; the found domain caches under
+        // the cleaned squash rawMerchantDomain reads.
+        let merchant = MerchantNameCleaning.readable(merchant)
         let key = MerchantDisplayName.squash(merchant)
         guard !key.isEmpty else { return nil }
         if let found = lookupFoundDomains[key] { return found }

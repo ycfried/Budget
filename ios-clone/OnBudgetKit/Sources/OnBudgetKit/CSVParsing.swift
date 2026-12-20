@@ -81,12 +81,14 @@ public enum CSVParsing {
         return (negative || number < 0) ? -cents : cents
     }
 
-    /// Upper-cased, whitespace-collapsed merchant (live.js
-    /// `normalizeMerchant`).
+    /// Upper-cased, whitespace-collapsed merchant, payment
+    /// prefix / P2P wrapper stripped and concatenated tails
+    /// split (Dec 20, 2026 — mirrors canonical.ts
+    /// normalizeMerchant / readableMerchantName, so a CSV
+    /// "APLPAY CHARIDY JEWISLOS ANGELES" or "CASH APP*MOTTI
+    /// BROOK" row dedupes against the bank row stored cleaned).
     public static func normalizeMerchant(_ merchant: String) -> String {
-        merchant.uppercased().trimmingCharacters(in: .whitespaces)
-            .components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-            .joined(separator: " ")
+        MerchantNameCleaning.readable(merchant)
     }
 
     /// Canonical preview dedupe key: normalized merchant with
