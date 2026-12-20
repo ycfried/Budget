@@ -128,6 +128,37 @@ final class DebtLedgerTests: XCTestCase {
         XCTAssertEqual(DebtLedger.totalCents(entries), 355816)
     }
 
+    /// Running balance after each row (owner, Dec 20, 2026):
+    /// the live reconciliation — $377.87 came in Dec 13, Extra
+    /// payments of $75 + $148 + $49.12 + $35 = $307.12 paid it
+    /// down, $70.75 remains. Each row's balance-after must
+    /// walk exactly that path and land on the current debt.
+    /// (The Dec 13 week's charges vs allowance question is a
+    /// money-math question for the owner — this display
+    /// derivation changes no math.)
+    func testRunningBalancesReconcileToCurrentDebt() {
+        let adjustments = [
+            adjustment(amountCents: 37787, balanceAfterCents: 37787, kind: "add",
+                       weekStart: "2026-12-13", createdAt: "2026-12-13 10:00:00+00"),
+        ]
+        let payments = [
+            payment(amountCents: 7500, source: "extra_fund", weekStart: "2026-12-13", createdAt: "2026-12-14 10:00:00+00"),
+            payment(amountCents: 14800, source: "extra_fund", weekStart: "2026-12-13", createdAt: "2026-12-15 10:00:00+00"),
+            payment(amountCents: 4912, source: "extra_fund", weekStart: "2026-12-13", createdAt: "2026-12-16 10:00:00+00"),
+            payment(amountCents: 3500, source: "extra_fund", weekStart: "2026-12-13", createdAt: "2026-12-17 10:00:00+00"),
+        ]
+        let entries = DebtLedger.build(closes: [], payments: payments, adjustments: adjustments)
+        let balances = DebtLedger.runningBalances(entries)
+        XCTAssertEqual(entries.map { balances[$0.id] },
+                       [37787, 30287, 15487, 10575, 7075])
+        XCTAssertEqual(DebtLedger.totalCents(entries), 7075)
+        // Balance at a moment between payments (a rule-change
+        // row there moves no money).
+        XCTAssertEqual(
+            DebtLedger.balance(at: "2026-12-15 12:00:00+00", entries: entries),
+            15487)
+    }
+
     /// No closes, no payments, no adjustments: an empty ledger
     /// totalling zero — never a fabricated row.
     func testEmptyLedger() {

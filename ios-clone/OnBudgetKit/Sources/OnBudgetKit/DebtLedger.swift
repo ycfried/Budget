@@ -210,4 +210,42 @@ public enum DebtLedger {
     public static func totalCents(_ entries: [DebtLedgerEntry]) -> Int {
         entries.reduce(0) { $0 + $1.amountCents }
     }
+
+    /// Running balance after each entry, keyed by entry id
+    /// (owner, Dec 20, 2026 — Debt Activity rows show the
+    /// balance after them, reconciling to the current debt:
+    /// $377.87 in on Dec 13, Extra payments of $75 + $148 +
+    /// $49.12 + $35 = $307.12, leaving $70.75). Entries are
+    /// chronological as built; the last balance is the total.
+    /// Display only — no money math changes here.
+    public static func runningBalances(_ entries: [DebtLedgerEntry]) -> [String: Int] {
+        var balance = 0
+        var out: [String: Int] = [:]
+        for entry in entries {
+            balance += entry.amountCents
+            out[entry.id] = balance
+        }
+        return out
+    }
+
+    /// The running balance at a moment (an ISO timestamp):
+    /// every entry known by then, summed. For rows that move
+    /// no money themselves (a rule change) — the balance after
+    /// them is the balance at their date.
+    public static func balance(at timestamp: String, entries: [DebtLedgerEntry]) -> Int {
+        entries
+            .filter { knownAt($0) <= timestamp }
+            .reduce(0) { $0 + $1.amountCents }
+    }
+
+    /// When an entry became known — the same key the ledger
+    /// sorts by: a week at its close, a payment/adjustment at
+    /// its creation, week start as the fallback.
+    public static func knownAt(_ entry: DebtLedgerEntry) -> String {
+        switch entry.kind {
+        case .week: return entry.weekClose?.createdAt ?? entry.weekStart
+        case .payment: return entry.payment?.createdAt ?? entry.weekStart
+        case .adjustment: return entry.adjustment?.createdAt ?? entry.weekStart
+        }
+    }
 }

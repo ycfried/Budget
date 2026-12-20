@@ -136,6 +136,13 @@ final class MerchantListViewModel: ObservableObject {
 struct MerchantListView: View {
     let context: SettingsContext
     @ObservedObject var toast: ToastState
+    /// Icon state changes (Remove / Choose / Upload in the
+    /// editor) bump this shared counter; observing it here
+    /// re-renders the rows and re-runs the filters at once —
+    /// a removed icon leaves the row and joins No Icon
+    /// immediately, no reload (owner, Dec 20, 2026; the
+    /// Dec 6 icon-lag rule).
+    @ObservedObject private var iconRefresh = TransactionIconLookup.iconRefresh
     let onBack: () -> Void
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -156,10 +163,20 @@ struct MerchantListView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Merchants")
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
-                    .foregroundStyle(DesignTokens.ink)
+                // Filters beside the title, above search (owner,
+                // Dec 20, 2026) — compact chips, one row where
+                // they fit (iPad, larger iPhones), stacked
+                // title-over-chips where they do not. Shown in
+                // every admin state so the header never jumps
+                // when the list lands.
+                if context.isAdmin {
+                    MerchantListHeader(filter: $viewModel.filter)
+                } else {
+                    Text("Merchants")
+                        .font(.largeTitle)
+                        .fontWeight(.bold)
+                        .foregroundStyle(DesignTokens.ink)
+                }
                 if !context.isAdmin {
                     // Admin-only (members see nothing, as today):
                     // the chip that reaches here is admin-gated,
@@ -181,7 +198,6 @@ struct MerchantListView: View {
                         .foregroundStyle(DesignTokens.muted)
                 } else {
                     searchField
-                    filterChips
                     if viewModel.filteredEntries.isEmpty {
                         Text("No merchants match.")
                             .font(.system(size: 15))
@@ -265,32 +281,6 @@ struct MerchantListView: View {
                 .stroke(DesignTokens.border, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10))
-    }
-
-    /// The four filters (owner, Nov 30, 2026 — recommendations):
-    /// All / No Rule / No Icon / P2P. No fifth "Needs Review"
-    /// filter — the Review queue already surfaces the unsure
-    /// ones.
-    private var filterChips: some View {
-        HStack(spacing: 8) {
-            ForEach(MerchantListViewModel.Filter.allCases, id: \.self) { filter in
-                Button(filter.rawValue) {
-                    viewModel.filter = filter
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(viewModel.filter == filter ? DesignTokens.primaryFill : DesignTokens.surface)
-                .foregroundStyle(viewModel.filter == filter ? .white : DesignTokens.ink)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(viewModel.filter == filter ? Color.clear : DesignTokens.border, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .buttonStyle(.plain)
-            }
-            Spacer()
-        }
     }
 
     // MARK: - Rows
@@ -397,5 +387,65 @@ struct MerchantListView: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .disabled(true)
+    }
+}
+
+/// Merchants header (owner, Dec 20, 2026): the title with the
+/// four filters beside it, above search — compact chips
+/// (13pt, tight padding) so title + filters share one row on
+/// iPad and larger iPhones; where they cannot fit (narrow
+/// iPhone, large Dynamic Type) ViewThatFits stacks the chips
+/// under the title, still above search, never squeezed or
+/// wrapping. The four filters (owner, Nov 30, 2026): All /
+/// No Rule / No Icon / P2P — no fifth "Needs Review" filter,
+/// the Review queue already surfaces the unsure ones.
+struct MerchantListHeader: View {
+    @Binding var filter: MerchantListViewModel.Filter
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) {
+                title
+                Spacer(minLength: 0)
+                filterChips
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                title
+                filterChips
+            }
+        }
+    }
+
+    private var title: some View {
+        Text("Merchants")
+            .font(.largeTitle)
+            .fontWeight(.bold)
+            .foregroundStyle(DesignTokens.ink)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var filterChips: some View {
+        HStack(spacing: 6) {
+            ForEach(MerchantListViewModel.Filter.allCases, id: \.self) { chip in
+                Button(chip.rawValue) {
+                    filter = chip
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(filter == chip ? DesignTokens.primaryFill : DesignTokens.surface)
+                .foregroundStyle(filter == chip ? .white : DesignTokens.ink)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(filter == chip ? Color.clear : DesignTokens.border, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .buttonStyle(.plain)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 }

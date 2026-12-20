@@ -89,7 +89,14 @@ struct MerchantEntry: Identifiable {
     /// one — the backing rule's first, else any rule's. Nil when
     /// no rule teaches a method.
     var p2pMethod: String? {
+        // A taught method wins — including "Not P2P", which
+        // overrules the wrapper. With nothing taught, a
+        // wrapper bank name ("CASH APP*PERSON") carries its
+        // method in the name (owner, Dec 20, 2026), so the
+        // entry reads as that P2P payment with its brand icon
+        // before any rule exists.
         backingRule?.p2pMethod ?? rules.compactMap(\.p2pMethod).first
+            ?? P2PWrapper.method(for: bankName)
     }
 
     /// Whether this merchant actually is a P2P payment — taught
@@ -197,7 +204,16 @@ struct MerchantEntry: Identifiable {
     /// spellings adds " · N spellings" (mockup: "Purchase ·
     /// 2 spellings").
     var detailLine: String {
-        guard hasRule else { return "No rule yet" }
+        guard hasRule else {
+            // A wrapper entry has no rule yet but already knows
+            // its method: "Cash App · No rule yet".
+            if let method = p2pMethod,
+               let choice = P2PMethodChoice(rawValue: method),
+               choice != .notP2P {
+                return "\(choice.label) · No rule yet"
+            }
+            return "No rule yet"
+        }
         var parts: [String] = []
         if let method = p2pMethod,
            let choice = P2PMethodChoice(rawValue: method) {
@@ -326,6 +342,19 @@ enum MerchantEntries {
         for rule in rules {
             rulesByGroup[groupKey(displayName: rule.displayName, scopeSuffixes: rule.scopeSuffixes), default: []].append(rule)
         }
+        // The display a merchant entry wears: its rule's
+        // display, else — for a P2P wrapper with no rule
+        // ("CASH APP*MOTTI BROOK") — the PERSON, never the
+        // wrapper (owner, Dec 20, 2026). The bank name stays
+        // the wrapper string rows actually carry.
+        func effectiveDisplay(for merchant: String) -> String {
+            let display = MerchantDisplayName.displayName(for: merchant, rules: rules, aliases: aliases)
+            if MerchantDisplayName.key(display) == MerchantDisplayName.key(merchant),
+               let wrapper = P2PWrapper.parse(merchant) {
+                return wrapper.person
+            }
+            return display
+        }
         // Every group that needs an entry: one per rule group,
         // plus one unscoped entry per merchant whose display has
         // no rule group at all.
@@ -336,7 +365,7 @@ enum MerchantEntries {
             // too, so a COMCAST row reads under its XFINITY rule's
             // display and groups into that rule's entry instead of
             // a second "No rule yet" entry.
-            let display = MerchantDisplayName.displayName(for: merchant, rules: rules, aliases: aliases)
+            let display = effectiveDisplay(for: merchant)
             guard !ruledDisplayKeys.contains(MerchantDisplayName.key(display)) else { continue }
             groupDisplays[groupKey(displayName: display, scopeSuffixes: nil)] = display
         }
@@ -351,7 +380,7 @@ enum MerchantEntries {
             // (a transaction merchant resolving to this display);
             // else the backing rule's source or pattern.
             let bankName = merchants.first {
-                MerchantDisplayName.key(MerchantDisplayName.displayName(for: $0, rules: rules, aliases: aliases)) == MerchantDisplayName.key(display)
+                MerchantDisplayName.key(effectiveDisplay(for: $0)) == MerchantDisplayName.key(display)
             } ?? groupRules.first?.sourceMerchant ?? groupRules.first?.patternText ?? display
             let original = groupRules.first(where: {
                 MerchantDisplayName.key($0.patternText) == MerchantDisplayName.key(bankName)
@@ -433,7 +462,15 @@ enum MerchantEntries {
                 let key = pairKey(a.bankName, b.bankName)
                 if aliasKeys.contains(key) || separatedKeys.contains(key) { continue }
                 if a.backingRule?.fixedKind == "charity" || b.backingRule?.fixedKind == "charity" { continue }
-                guard let reason = similarityReason(a.bankName, b.bankName) else { continue }
+                // Compare the PERSON for wrapper entries, never
+                // the wrapper (owner, Dec 20, 2026; Dec 5
+                // ruling): CASH APP vs CASH APP*PERSON are
+                // Separate, and VENMO*PERSON vs CASH APP*PERSON
+                // is one person under two methods, not a
+                // spelling pair to merge.
+                guard let reason = similarityReason(
+                    P2PWrapper.displayName(for: a.bankName),
+                    P2PWrapper.displayName(for: b.bankName)) else { continue }
                 // The survivor: the entry with a rule wins; else
                 // the shorter spelling (the base name); else
                 // alphabetical. The surviving display name is what

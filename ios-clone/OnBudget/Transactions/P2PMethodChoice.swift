@@ -58,7 +58,13 @@ public enum P2PMethodChoice: String, CaseIterable, Identifiable {
     /// the row itself unmarked, so it also reads as nil here —
     /// the rule, not the row, remembers that answer.
     public static func current(for transaction: Transaction) -> P2PMethodChoice? {
-        guard let slug = TransactionIconLookup.normalizedP2PMethod(transaction.p2pMethod) else { return nil }
+        if let slug = TransactionIconLookup.normalizedP2PMethod(transaction.p2pMethod) {
+            return P2PMethodChoice(rawValue: slug)
+        }
+        // No server marker: a wrapper name ("CASH APP*PERSON",
+        // "VENMO*PERSON", "PAYPAL*PERSON") carries its method
+        // in the name itself (owner, Dec 20, 2026).
+        guard let slug = P2PWrapper.method(for: transaction.merchant) else { return nil }
         return P2PMethodChoice(rawValue: slug)
     }
 }

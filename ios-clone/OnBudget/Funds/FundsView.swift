@@ -3218,6 +3218,30 @@ public struct DebtActivityView: View {
         let id: String
         let title: String
         let detail: String
+        /// Running balance after this row (owner, Dec 20,
+        /// 2026), from the debt ledger's cumulative sum — the
+        /// newest row reconciles to the current debt.
+        let balanceAfterCents: Int?
+        /// "Balance after" normally; a closed week's weekly
+        /// payment reads "Week ended at" (its figure is the
+        /// week's outgoing balance, not a mid-week moment).
+        var balanceLabel: String = "Balance after"
+        /// Plain source: Extra Spending / Surplus / Weekly
+        /// allowance / Manual adjustment / Rule change.
+        let source: String
+    }
+
+    /// The ledger behind the running balances: its rows
+    /// telescope to the current debt, so a payment's balance
+    /// after is its cumulative sum there.
+    private var ledgerEntries: [DebtLedgerEntry] {
+        DebtLedger.build(
+            closes: viewModel.debtHistory,
+            payments: viewModel.debtPayments,
+            adjustments: viewModel.debtAdjustments,
+            debtName: debtName,
+            extraFundName: fundName
+        )
     }
 
     private var entries: [Entry] {
@@ -3229,26 +3253,34 @@ public struct DebtActivityView: View {
         // appear in the feed — no "Weekly Payment $0.00" noise.
         // (Rule changes and manual Add/Set adjustments are not
         // payments, so they are unaffected.)
+        let balances = DebtLedger.runningBalances(ledgerEntries)
         var dated: [(Entry, String)] = viewModel.debtPayments.filter { $0.amountCents != 0 }.map { payment in
             let label: String
+            let source: String
             switch payment.source {
-            case "extra_fund": label = "Paid from \(fundName)"
-            case "surplus": label = "Paid from Surplus"
-            case "clear": label = "\(debtName) Cleared"
-            default: label = "\(debtName) Payment"
+            case "extra_fund": label = "Paid from \(fundName)"; source = fundName
+            case "surplus": label = "Paid from Surplus"; source = "Surplus"
+            case "clear": label = "\(debtName) Cleared"; source = "Cleared"
+            default: label = "\(debtName) Payment"; source = "Payment"
             }
             let detail = "\(payment.createdAt.map { MoneyFormat.displayDay($0) } ?? "") · Week of \(MoneyFormat.fmtLong(payment.weekStart))\(payment.note.isEmpty ? "" : " · \(payment.note)")"
             return (Entry(
                 id: "payment-\(payment.id.uuidString)",
                 title: "\(label) \(MoneyFormat.formatCents(payment.amountCents))",
-                detail: detail
+                detail: detail,
+                balanceAfterCents: balances["payment-\(payment.id.uuidString)"],
+                source: source
             ), payment.createdAt ?? "")
         }
         dated += viewModel.debtRuleAudit.map { row in
             (Entry(
                 id: "audit-\(row.id.uuidString)",
                 title: "Rule Changed",
-                detail: "\(MoneyFormat.displayDay(row.createdAt)) · \(row.detail)"
+                detail: "\(MoneyFormat.displayDay(row.createdAt)) · \(row.detail)",
+                // A rule change moves no money: the balance
+                // after it is the running balance at its date.
+                balanceAfterCents: DebtLedger.balance(at: row.createdAt, entries: ledgerEntries),
+                source: "Rule change"
             ), row.createdAt)
         }
         // Weekly rule payments (owner, Dec 2, 2026 — "show
@@ -3268,7 +3300,9 @@ public struct DebtActivityView: View {
             dated.append((Entry(
                 id: "weekly-payment-\(week.weekStart)",
                 title: "Weekly Payment \(MoneyFormat.formatCents(payment))",
-                detail: "Week of \(MoneyFormat.fmtLong(week.weekStart))"
+                detail: "Week of \(MoneyFormat.fmtLong(week.weekStart))",
+                balanceAfterCents: viewModel.debtBalanceCents,
+                source: "Weekly allowance"
             ), week.weekStart))
         }
         dated += viewModel.debtHistory.compactMap { close in
@@ -3277,7 +3311,10 @@ public struct DebtActivityView: View {
             return (Entry(
                 id: "weekly-payment-\(close.weekStart)",
                 title: "Weekly Payment \(MoneyFormat.formatCents(payment))",
-                detail: "Week of \(MoneyFormat.fmtLong(close.weekStart))"
+                detail: "Week of \(MoneyFormat.fmtLong(close.weekStart))",
+                balanceAfterCents: close.outgoingDebtCents,
+                balanceLabel: "Week ended at",
+                source: "Weekly allowance"
             ), close.weekStart)
         }
         // Manual changes (build 41 — Add/Set debt): an Add shows
@@ -3295,7 +3332,9 @@ public struct DebtActivityView: View {
             return (Entry(
                 id: "adjustment-\(adj.id.uuidString)",
                 title: title,
-                detail: detail
+                detail: detail,
+                balanceAfterCents: balances["adjustment-\(adj.id.uuidString)"] ?? adj.balanceAfterCents,
+                source: "Manual adjustment"
             ), adj.createdAt ?? "")
         }
         return dated.sorted { $0.1 > $1.1 }.map(\.0)
@@ -3308,6 +3347,21 @@ public struct DebtActivityView: View {
             } else if entries.isEmpty {
                 FundsMuted("No debt payments yet.")
             } else {
+                // Reconcile line (owner, Dec 20, 2026): the
+                // current balance the rows' running balances
+                // lead to. When the ledger total differs from
+                // the live balance (a not-yet-closed change is
+                // not in these rows), say so plainly with both
+                // figures — display only, no math is adjusted
+                // to force them equal.
+                if let now = viewModel.debtBalanceCents {
+                    let ledgerTotal = DebtLedger.totalCents(ledgerEntries)
+                    if ledgerTotal == now {
+                        FundsMuted("Balance now: \(MoneyFormat.formatCents(now)) — each row shows the balance after it.")
+                    } else {
+                        FundsMuted("Balance now: \(MoneyFormat.formatCents(now)). These rows add up to \(MoneyFormat.formatCents(ledgerTotal)); the \(MoneyFormat.formatCents(now - ledgerTotal)) difference is not in these rows yet.")
+                    }
+                }
                 // Build 68 (item 25b): the feed is a finished list
                 // in a bordered card — a small blue icon, the title
                 // in ink, the date/week/note below it in muted
@@ -3353,6 +3407,11 @@ public struct DebtActivityView: View {
                 Text(entry.detail)
                     .font(.system(size: 13))
                     .foregroundStyle(DesignTokens.muted)
+                if let balance = entry.balanceAfterCents {
+                    Text("\(entry.balanceLabel): \(MoneyFormat.formatCents(balance)) · Source: \(entry.source)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesignTokens.muted)
+                }
             }
             Spacer()
         }

@@ -579,6 +579,7 @@ public enum TransactionIconLookup {
         pickedIconDomainsCache = nil
         customIconDomainsCache = nil
         removedIconDomainsCache = nil
+        iconSuppressedMerchantsCache = nil
         confirmedIconDomainsCache = nil
         needsIconCache = nil
         invalidateResolutionMemo()
@@ -667,6 +668,11 @@ public enum TransactionIconLookup {
     /// no entry, so a merchant the owner gave an icon to resolves
     /// even without a curated domain.
     public static func merchantDomain(for merchant: String, cardSuffix: String? = nil) -> String? {
+        // Owner-removed for THIS merchant (Dec 20, 2026): the
+        // monogram, whatever the source — curated, server list,
+        // internet lookup, rule, or pick. See
+        // `recordIconSuppressed`.
+        if isIconSuppressed(forMerchant: merchant) { return nil }
         guard let domain = rawMerchantDomain(for: merchant, cardSuffix: cardSuffix) else { return nil }
         return removedIconDomains().contains(domain) ? nil : domain
     }
@@ -885,6 +891,9 @@ public enum TransactionIconLookup {
             guard !removedIconDomains().contains(domain) else { return nil }
             return faviconURL(forDomain: domain)
         }
+        // Owner-removed for this merchant (Dec 20, 2026): a
+        // Plaid logo never resurrects a removed icon either.
+        if isIconSuppressed(forMerchant: merchant) { return nil }
         // Perf (Dec 14, 2026 — tab-switch freeze): resolve the
         // raw domain ONCE and thread it through. The old shape
         // re-ran the whole resolution (picked/rule/server/
@@ -975,6 +984,9 @@ public enum TransactionIconLookup {
     /// override URL) — the override check runs only after the
     /// removed-domain check.
     public static func iconURL(for merchant: String, cardSuffix: String? = nil) -> URL? {
+        // Owner-removed for this merchant (Dec 20, 2026):
+        // suppresses even a curated override URL.
+        if isIconSuppressed(forMerchant: merchant) { return nil }
         let raw = rawMerchantDomain(for: merchant, cardSuffix: cardSuffix)
         if let raw, removedIconDomains().contains(raw) {
             return nil
@@ -1297,6 +1309,10 @@ public enum TransactionIconLookup {
         UserDefaults.standard.set(stored, forKey: pickedIconDomainsKey)
         invalidateResolutionMemo()
         clearRemovedIconDomain(domain)
+        // Choosing an icon ends an earlier removal (owner,
+        // Dec 20, 2026 — suppressed until the user chooses).
+        clearIconSuppressed(forMerchant: merchant)
+        bumpIconRefresh()
     }
 
     public static func clearPickedIconDomain(forMerchant merchant: String) {
@@ -1305,6 +1321,7 @@ public enum TransactionIconLookup {
         pickedIconDomainsCache = stored
         UserDefaults.standard.set(stored, forKey: pickedIconDomainsKey)
         invalidateResolutionMemo()
+        bumpIconRefresh()
     }
 
     /// Every icon the app already knows, for the editor's Choose
@@ -1377,6 +1394,7 @@ public enum TransactionIconLookup {
         removedIconDomainsCache = stored
         UserDefaults.standard.set(Array(stored).sorted(), forKey: removedIconDomainsKey)
         invalidateResolutionMemo()
+        bumpIconRefresh()
     }
 
     public static func clearRemovedIconDomain(_ domain: String) {
@@ -1385,6 +1403,58 @@ public enum TransactionIconLookup {
         removedIconDomainsCache = stored
         UserDefaults.standard.set(Array(stored).sorted(), forKey: removedIconDomainsKey)
         invalidateResolutionMemo()
+        bumpIconRefresh()
+    }
+
+    /// Merchants whose icon the owner REMOVED (owner, Dec 20,
+    /// 2026 — Remove Icon failed on auto icons). The old path
+    /// deleted the shared Storage file for the curated domain
+    /// and recorded the DOMAIN removed: the delete could fail
+    /// (no token, storage rules refuse a shared seed file), so
+    /// the icon stayed with an error toast; and a domain-wide
+    /// record poisons every merchant sharing that domain.
+    /// Removal is per MERCHANT now: this set suppresses the
+    /// auto icon — curated, server-curated, internet lookup,
+    /// rule, pick, curated override, Plaid logo — permanently,
+    /// until the user chooses or uploads an icon for that
+    /// merchant (`recordPickedIconDomain` /
+    /// `recordCustomIconDomain` clear it). The row shows the
+    /// monogram meanwhile. Keyed like the pick/custom maps
+    /// (store number stripped), so store variants share one
+    /// removal; the editor records both the bank name and the
+    /// display name, since rows wear either. A P2P method's
+    /// brand tile is not an auto merchant icon and is not
+    /// suppressed here — it leaves with the method.
+    private static let iconSuppressedMerchantsKey = "hb-merchant-icon-suppressed"
+    private static var iconSuppressedMerchantsCache: Set<String>?
+
+    public static func iconSuppressedMerchants() -> Set<String> {
+        if let cached = iconSuppressedMerchantsCache { return cached }
+        let loaded = Set(UserDefaults.standard.stringArray(forKey: iconSuppressedMerchantsKey) ?? [])
+        iconSuppressedMerchantsCache = loaded
+        return loaded
+    }
+
+    public static func isIconSuppressed(forMerchant merchant: String) -> Bool {
+        iconSuppressedMerchants().contains(customIconKey(for: merchant))
+    }
+
+    public static func recordIconSuppressed(forMerchant merchant: String) {
+        var stored = iconSuppressedMerchants()
+        stored.insert(customIconKey(for: merchant))
+        iconSuppressedMerchantsCache = stored
+        UserDefaults.standard.set(Array(stored).sorted(), forKey: iconSuppressedMerchantsKey)
+        invalidateResolutionMemo()
+        bumpIconRefresh()
+    }
+
+    public static func clearIconSuppressed(forMerchant merchant: String) {
+        var stored = iconSuppressedMerchants()
+        guard stored.remove(customIconKey(for: merchant)) != nil else { return }
+        iconSuppressedMerchantsCache = stored
+        UserDefaults.standard.set(Array(stored).sorted(), forKey: iconSuppressedMerchantsKey)
+        invalidateResolutionMemo()
+        bumpIconRefresh()
     }
 
     /// Domains whose icon the owner CONFIRMED ("Known Icons" →
@@ -1459,7 +1529,10 @@ public enum TransactionIconLookup {
     public static func recordCustomIconDomain(_ slug: String, forMerchant merchant: String) -> Bool {
         let key = customIconKey(for: merchant)
         var stored = customIconDomains()
-        if stored[key] == slug { return true }
+        if stored[key] == slug {
+            clearIconSuppressed(forMerchant: merchant)
+            return true
+        }
         if stored.contains(where: { $0.value == slug && $0.key != key }) {
             return false
         }
@@ -1467,6 +1540,9 @@ public enum TransactionIconLookup {
         customIconDomainsCache = stored
         UserDefaults.standard.set(stored, forKey: customIconDomainsKey)
         invalidateResolutionMemo()
+        // Uploading an icon ends an earlier removal.
+        clearIconSuppressed(forMerchant: merchant)
+        bumpIconRefresh()
         return true
     }
 
@@ -1558,6 +1634,9 @@ public enum TransactionIconLookup {
         let checkKey = normalizedMerchant(merchant) + "\u{1}" + (cardSuffix ?? "")
         guard !needsIconAlreadyChecked(checkKey) else { return }
         guard merchantDomain(for: merchant, cardSuffix: cardSuffix) == nil else { return }
+        // Removed on purpose (Dec 20, 2026) is not "needs an
+        // icon" — never re-suggest or re-look-up a removed one.
+        guard !isIconSuppressed(forMerchant: merchant) else { return }
         let display = stripStoreNumber(merchant.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !display.isEmpty else { return }
         var stored = needsIconStored()
@@ -1600,7 +1679,7 @@ public enum TransactionIconLookup {
     /// as a later build maps it.
     public static func needsIconMerchants() -> [String] {
         needsIconStored().filter {
-            merchantDomain(for: $0) == nil
+            merchantDomain(for: $0) == nil && !isIconSuppressed(forMerchant: $0)
         }
     }
 }
