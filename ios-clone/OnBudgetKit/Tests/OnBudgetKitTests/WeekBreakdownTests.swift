@@ -258,6 +258,29 @@ final class WeekBreakdownTests: XCTestCase {
         ))
     }
 
+    /// Capacity rule (owner, Dec 20, 2026): week of Dec 13,
+    /// $400 base, $110 set-aside slice ($75 target + $35 manual),
+    /// $393.13 charges, $70.75 debt after payments. Capacity is
+    /// $290, so Overspent is $103.13 and the week ends $173.88 —
+    /// the projection must match how week-close now closes it.
+    func testCurrentWeekCapacityRuleSetAsideFeedsOverspend() {
+        let result = week(
+            weekStart: "2026-12-13", baseAvailableCents: 29000, tempCents: 0,
+            carriedDebtCents: 7075, chargesCents: 39313, availableCents: -10313,
+            debtPaymentCents: 0, weeklySetAsideCents: 7500,
+            allowanceOutCents: 3500, allowanceToFundCents: 3500
+        )
+        let breakdown = WeekBreakdownBuilder.currentWeek(
+            week: result, startCents: 37787, payments: [], adjustments: []
+        )
+        XCTAssertNotNil(breakdown)
+        let lines = linesDict(breakdown!)
+        XCTAssertEqual(lines["Base Allowance"], 40000)
+        XCTAssertEqual(lines["Set Aside for Extra Spending"], 11000)
+        XCTAssertEqual(lines["Overspent"], 10313)
+        XCTAssertEqual(lines["Debt at End of Week"], 17388)
+    }
+
     /// Past weeks from the live stored closes (Dec 2, 2026):
     /// Nov 22 ends $236.57 (recomputed), Nov 15 ends $1,110.93,
     /// Nov 8 ends $3,878.17, Nov 1 ends $4,058.16. No payment
