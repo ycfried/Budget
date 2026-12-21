@@ -21,10 +21,14 @@
 //        manual debt payment from the allowance. It is a slice of
 //        the SAME base, so it reduces the capacity charges can use:
 //        capacity = B - debt payment - S. Callers pass S only for
-//        weeks starting 2026-12-13 or later (the week the owner
-//        caught the missing overage); earlier weeks keep the old
-//        surplus-netting model so history is never silently
-//        rewritten. Default 0 = old behaviour exactly.
+//        weeks starting 2026-11-29 or later (owner, Dec 20, 2026:
+//        the Dec 13 correction extended to the Nov 29 and Dec 6
+//        weeks, whose slices were likewise missing from capacity;
+//        Nov 29's slice is Model B max(target, moved), Dec 6+ is
+//        additive target + moved, plus allowance debt payments).
+//        Earlier weeks keep the old surplus-netting model so
+//        history is never silently rewritten. Default 0 = old
+//        behaviour exactly.
 //
 // There is NO refund-credit model in this engine. There are no
 // carried-in credit, excess-credit, credit-coverage, or outgoing

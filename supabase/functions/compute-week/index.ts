@@ -895,11 +895,43 @@ Deno.serve(async (req) => {
     // unaffected by R — a return never pays the incoming debt down,
     // it only adds to this week's capacity.
     // Capacity rule (owner, Dec 20, 2026): from the week of
-    // Dec 13, 2026 the set-aside slice is inside the engine
+    // Nov 29, 2026 the set-aside slice is inside the engine
     // (S), matching week-close exactly; the response fields
     // below then must NOT subtract the deduction a second time.
-    // Earlier weeks keep the old response-side netting.
-    const capacitySliceCents = weekStart >= '2026-12-13' ? totalAllowanceDeductionCents : 0;
+    // Earlier weeks keep the old response-side netting. The
+    // slice is the week's own set-aside total under its own
+    // model (Nov 29 Model B max(target, moved) — the stored
+    // close total for a closed week — Dec 6+ additive) plus
+    // manual debt payments from the allowance. A closed week's
+    // allowance outflows are not read above (frozen), so its
+    // allowance debt payments are read here; without them a
+    // closed capacity week's available/newDebt would not match
+    // its stored close.
+    let closedDebtAllowanceCents = 0;
+    if (thisClose && weekStart >= '2026-11-29') {
+      const closedAllowPayRes = await supabase
+        .from('debt_payments')
+        .select('amount_cents')
+        .eq('household_id', householdId)
+        .eq('source', 'allowance')
+        .eq('week_start', weekStart);
+      if (!closedAllowPayRes.error) {
+        closedDebtAllowanceCents = (closedAllowPayRes.data ?? [])
+          .reduce((sum: number, pay: any) => sum + (pay.amount_cents ?? 0), 0);
+      }
+    }
+    const capacitySliceCents = weekStart >= '2026-11-29'
+      ? setAsideTotalCents + (thisClose ? closedDebtAllowanceCents : debtAllowanceCents)
+      : 0;
+    // What the response fields subtract beyond the engine: an
+    // open week subtracts its full allowance deduction (the
+    // part of it not already inside S — $50 on a Model B week
+    // whose manual transfer counted toward the target); a
+    // closed week's deduction IS the slice, already inside S,
+    // so nothing more comes off.
+    const responseDeductionCents = thisClose
+      ? capacitySliceCents
+      : totalAllowanceDeductionCents;
     const result = computeWeek({ B, T, R: fundReturnSum, D, C, S: capacitySliceCents, P, ...(uncapped ? { uncappedDebtPayment: true } : {}) });
 
     // Response shape: the fields above plus unlinked_excess_cents
@@ -911,7 +943,7 @@ Deno.serve(async (req) => {
       // Effective base B (owner, Dec 14, 2026): snapshot/override-
       // aware, the seven-row sheet's first line.
       base_cents: B,
-      base_available_cents: result.baseAvailable - (totalAllowanceDeductionCents - capacitySliceCents),
+      base_available_cents: result.baseAvailable - (responseDeductionCents - capacitySliceCents),
       temp_cents: result.T,
       // Dec 6, 2026: money returned from the Extra Spending fund
       // to Spending this week (fund_returns rows for the week).
@@ -928,7 +960,7 @@ Deno.serve(async (req) => {
       // Weekly sheet can show Spent / Refund / Net reconciling.
       gross_charges_cents: result.C + refundAppliedCents,
       refund_applied_cents: refundAppliedCents,
-      available_cents: result.available - (totalAllowanceDeductionCents - capacitySliceCents),
+      available_cents: result.available - (responseDeductionCents - capacitySliceCents),
       weekly_set_aside_cents: setAsideCents,
       allowance_out_cents: allowanceOutCents,
       // Additive set-aside (owner, Dec 7, 2026 — reversal of Model B):

@@ -89,7 +89,7 @@ test('compute-week: reads fund_returns live for the requested week, passes R, re
   assert.equal(closesSelect[1].includes('fund_returns'), false);
   // The set-aside deduction still comes off AFTER R is inside
   // result.available — the return never reduces it.
-  assert.match(computeWeekTs, /available_cents: result\.available - \(totalAllowanceDeductionCents - capacitySliceCents\),/);
+  assert.match(computeWeekTs, /available_cents: result\.available - \(responseDeductionCents - capacitySliceCents\),/);
 });
 
 test('week-close: reads fund_returns, passes R in the walk and in the restoration simulation', () => {

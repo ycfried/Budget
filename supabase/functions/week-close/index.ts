@@ -373,22 +373,34 @@ Deno.serve(async (req) => {
       };
     };
     // Capacity rule (owner, Dec 20, 2026): from the week of
-    // Dec 13, 2026, the week's OWN set-aside slice (target +
-    // manual transfers + allowance debt payments) reduces the
+    // Nov 29, 2026, the week's OWN set-aside slice reduces the
     // capacity charges can use — capacity = B - payment - slice.
     // The old model only netted the NEXT week's top-up and the
     // allowance outflows out of earned surplus, so an overspent
     // week never owed its set-aside slice back: week of Dec 13
     // (B $400, slice $110, charges $393.13) closed with $0 new
-    // debt instead of $103.13. Earlier weeks keep the old model
-    // exactly, so history is never silently rewritten; the
-    // owner's Dec 13 correction was approved on that basis.
-    const CAPACITY_RULE_FROM_WEEK = '2026-12-13';
+    // debt instead of $103.13. The owner then approved the same
+    // correction for the Nov 29 and Dec 6 weeks (slices $75 and
+    // $125 on his household, debt +$200 in the chain). The slice
+    // follows each week's own set-aside model, exactly like the
+    // stored close total: Nov 29 is Model B max(target, moved)
+    // — his $50 manual transfer counted TOWARD the $75 target,
+    // so the slice is $75, never $125 — and Dec 6+ is additive
+    // target + moved. Manual debt payments from the allowance
+    // are a separate outflow and always add in full. Earlier
+    // weeks keep the old model exactly, so history before
+    // Nov 29 is never silently rewritten.
+    const CAPACITY_RULE_FROM_WEEK = '2026-11-29';
     const capacitySliceForWeek = (ws: string) => {
       if (ws < CAPACITY_RULE_FROM_WEEK) return 0;
       const own = setAsideForWeek(ws);
       const target = own.mode === 'on' ? own.amount : 0;
-      return target + (allowanceOutByWeek.get(ws) ?? 0);
+      const moved = setAsideMovedByWeek.get(ws) ?? 0;
+      const setAsidePart = ws >= '2026-12-06'
+        ? target + moved
+        : Math.max(target, moved);
+      const debtAllowance = (allowanceOutByWeek.get(ws) ?? 0) - moved;
+      return setAsidePart + debtAllowance;
     };
     // Surplus destination (Dec 9, 2026): the household setting in
     // effect when a week closes is stamped onto the release row at
