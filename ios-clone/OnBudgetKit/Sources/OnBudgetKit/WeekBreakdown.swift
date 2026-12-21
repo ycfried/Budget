@@ -28,7 +28,8 @@
 //   computeWeek (compute-week/engine.mjs): debtPayment =
 //   min(D, P, B); baseAvailable = B − debtPayment − S, where S
 //   is the week's set-aside slice (capacity rule, owner Dec 20,
-//   2026, weeks starting Dec 13, 2026+); overBase =
+//   2026, weeks starting Nov 29, 2026+; Nov 29 Model B
+//   max(target, moved), Dec 6+ additive); overBase =
 //   max(0, C − baseAvailable); returns cover next, then temp;
 //   outgoing = (D − debtPayment) + newDebt. Earlier weeks kept
 //   the old surplus-netting model.
@@ -175,11 +176,13 @@ public enum WeekBreakdownBuilder {
         let charges = week.chargesCents
         let temp = week.tempCents
         // Capacity rule (owner, Dec 20, 2026): from the week of
-        // Dec 13, 2026 the set-aside slice reduces charge
+        // Nov 29, 2026 the set-aside slice reduces charge
         // capacity, exactly as week-close now closes it; fund
         // returns cover the excess before temp. Earlier weeks
-        // keep the old projection.
-        let slice = week.weekStart >= "2026-12-13" ? setAsideDeduction + debtAllowance : 0
+        // keep the old projection. (The current week is always
+        // additive-era, so setAsideDeduction is target + moved;
+        // the Nov 29 Model B slice lives in pastWeeks below.)
+        let slice = week.weekStart >= "2026-11-29" ? setAsideDeduction + debtAllowance : 0
         let overBase = max(0, charges - (base - payment - slice))
         let coveredReturn = min(overBase, max(0, week.fundReturnsCents))
         let overReturn = overBase - coveredReturn
@@ -317,7 +320,7 @@ public enum WeekBreakdownBuilder {
                     // Capacity-rule weeks: the slice is already
                     // inside earned surplus — nothing was netted,
                     // so nothing is added back and nothing clamped.
-                    let capacityRule = close.weekStart >= "2026-12-13"
+                    let capacityRule = close.weekStart >= "2026-11-29"
                     let clamped = !capacityRule && close.surplusCents + surplus == 0 && (allowanceOut > 0 || newWeekTopUp > 0)
                     if !clamped {
                         let earnedSurplus = capacityRule

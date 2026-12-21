@@ -18,12 +18,15 @@ import XCTest
 final class WeekBreakdownTests: XCTestCase {
     private let householdId = UUID(uuidString: "647d1f23-606f-43af-92e5-1de2f1f34377")!
 
-    private func close(weekStart: String, outgoingDebtCents: Int, createdAt: String) -> WeekClose {
+    private func close(
+        weekStart: String, outgoingDebtCents: Int, createdAt: String,
+        debtPaymentCents: Int? = nil
+    ) -> WeekClose {
         WeekClose(
             id: UUID(), householdId: householdId, weekStart: weekStart,
             surplusCents: 0, outgoingDebtCents: outgoingDebtCents, outgoingCreditCents: 0,
             baseAllowanceCents: 40000, tempIncreaseCents: 0, lateAdjustmentCents: 0,
-            debtPaymentCents: nil, createdAt: createdAt
+            debtPaymentCents: debtPaymentCents, createdAt: createdAt
         )
     }
 
@@ -279,6 +282,49 @@ final class WeekBreakdownTests: XCTestCase {
         XCTAssertEqual(lines["Set Aside for Extra Spending"], 11000)
         XCTAssertEqual(lines["Overspent"], 10313)
         XCTAssertEqual(lines["Debt at End of Week"], 17388)
+    }
+
+    /// Capacity gate moved to Nov 29 (owner, Dec 20, 2026):
+    /// corrected live chain Nov 29 ends $153.95 (Model B slice
+    /// $75 — $50 manual counted toward the target, Set Aside
+    /// line $75 not $125), Dec 6 ends $577.87 (additive slice
+    /// $125), Dec 13 ends $386.57 after $307.12 Extra payments
+    /// (slice $110). Overspent lines carry each slice.
+    func testPastWeeksCapacityGateNov29ModelB() {
+        let closes = [
+            close(weekStart: "2026-11-22", outgoingDebtCents: 0, createdAt: "2026-11-29 10:42:47.62306+00"),
+            close(weekStart: "2026-11-29", outgoingDebtCents: 15395, createdAt: "2026-12-06 15:19:21.372057+00", debtPaymentCents: 0),
+            close(weekStart: "2026-12-06", outgoingDebtCents: 57787, createdAt: "2026-12-13 10:46:11.183555+00", debtPaymentCents: 0),
+            close(weekStart: "2026-12-13", outgoingDebtCents: 38657, createdAt: "2026-12-20 10:51:02.836664+00", debtPaymentCents: 0),
+        ]
+        let payments = [
+            payment(amountCents: 30712, source: "extra_fund", weekStart: "2026-12-13", createdAt: "2026-12-20 04:09:56.558052+00"),
+        ]
+        let fundLedger = [
+            ledger(kind: "allowance_transfer", amountCents: 5000, weekStart: "2026-11-29"),
+            ledger(kind: "allowance_transfer", amountCents: 5000, weekStart: "2026-12-06"),
+            ledger(kind: "allowance_transfer", amountCents: 3500, weekStart: "2026-12-13"),
+        ]
+        let weeks = WeekBreakdownBuilder.pastWeeks(
+            closes: closes, payments: payments, adjustments: [],
+            setAsideTargetByWeek: ["2026-11-29": 7500, "2026-12-06": 7500, "2026-12-13": 7500],
+            fundLedger: fundLedger, currentWeekStart: "2026-12-20"
+        )
+        let dec13 = linesDict(weeks[0])
+        XCTAssertEqual(dec13["Debt at Start of Week"], 57787)
+        XCTAssertEqual(dec13["Paid from Extra Fund"], -30712)
+        XCTAssertEqual(dec13["Set Aside for Extra Spending"], 11000)
+        XCTAssertEqual(dec13["Overspent"], 11582)
+        XCTAssertEqual(dec13["Debt at End of Week"], 38657)
+        let dec6 = linesDict(weeks[1])
+        XCTAssertEqual(dec6["Set Aside for Extra Spending"], 12500)
+        XCTAssertEqual(dec6["Overspent"], 42392)
+        XCTAssertEqual(dec6["Debt at End of Week"], 57787)
+        let nov29 = linesDict(weeks[2])
+        XCTAssertEqual(nov29["Set Aside for Extra Spending"], 7500)
+        XCTAssertEqual(nov29["Spending So Far"], 47895)
+        XCTAssertEqual(nov29["Overspent"], 15395)
+        XCTAssertEqual(nov29["Debt at End of Week"], 15395)
     }
 
     /// Past weeks from the live stored closes (Dec 2, 2026):
