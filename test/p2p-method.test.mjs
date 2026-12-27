@@ -19,6 +19,7 @@ import {
   canonicalHash,
   detectP2PMethod,
   detectP2PMethodFromPlaidTx,
+  rawDescriptorForPlaidTx,
   readableMerchantName,
 } from '../supabase/functions/_shared/canonical.ts';
 
@@ -139,4 +140,16 @@ test('plaid tx: method found in original_description when name is clean', () => 
     payment_meta: {},
     counterparties: [{ name: 'Royal Farms', type: 'merchant' }],
   }), null);
+});
+
+test('raw descriptor preserved separately from clean merchant', () => {
+  const tx = {
+    name: 'FAMILY INVESTMENT TRUST LLC',
+    merchant_name: 'Family Investment Trust LLC',
+    original_description: 'Zelle Payment To Abba Friedman TD Bank',
+  };
+  assert.equal(rawDescriptorForPlaidTx(tx), 'Zelle Payment To Abba Friedman TD Bank');
+  assert.equal(detectP2PMethodFromPlaidTx(tx), 'zelle');
+  assert.equal(rawDescriptorForPlaidTx({ name: 'ROYAL FARMS' }), 'ROYAL FARMS');
+  assert.equal(rawDescriptorForPlaidTx({}), null);
 });
