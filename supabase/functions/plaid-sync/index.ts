@@ -182,7 +182,7 @@
 // file; no new auth flow is invented.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { accrueCharityForIncomeTx, addDaysToDate, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, detectP2PMethodFromPlaidTx, EMAIL_SOURCES, flagLookalikes, flagP2PReviewItem, isPersonLikeMerchant, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, pickPlaidWindowClaim, plaidCategoryIndicatesTransfer, PLAID_PENDING_POST_WINDOW_DAYS, resolvePlaidPayeeName, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
+import { accrueCharityForIncomeTx, addDaysToDate, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, detectP2PMethodFromPlaidTx, EMAIL_SOURCES, flagLookalikes, flagP2PReviewItem, isPersonLikeMerchant, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, pickPlaidWindowClaim, plaidCategoryIndicatesTransfer, rawDescriptorForPlaidTx, PLAID_PENDING_POST_WINDOW_DAYS, resolvePlaidPayeeName, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -1133,7 +1133,10 @@ async function upsertPlaidTx(
   // Provenance (supabase/add-plaid-raw-name-column.sql): the raw bank
   // description Plaid sent, so a resolved merchant can be traced back
   // to it. Set at insert only, like kind.
-  const plaidRawName = String(tx.name ?? '').slice(0, 200) || null;
+  // Preserve the bank's raw descriptor separately (Dec 26,
+  // 2026): original_description carries "Zelle Payment To ..."
+  // when tx.name is already clean.
+  const plaidRawName = rawDescriptorForPlaidTx(tx);
   // P2P marker (owner, Nov 29, 2026): detect from the RAW Plaid
   // description (tx.name) and merchant name BEFORE rules clean it.
   // tx.name is the raw bank description ("ZELLE TO CHONI MARASOW");

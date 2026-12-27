@@ -483,6 +483,23 @@ export function detectP2PMethodFromPlaidTx(
   return detectP2PMethod(parts.join(' '));
 }
 
+// The raw bank descriptor to preserve on the row
+// (transactions.plaid_raw_name, provenance): original_description
+// is the bank's own words ("Zelle Payment To Abba ...") and is
+// the only place the method survives when tx.name /
+// merchant_name arrive clean — discarding it made the Dec 26
+// Family Investment row untraceable. Prefer it; fall back to
+// tx.name. Display merchant stays the clean name; this is
+// provenance only, never shown as the merchant.
+export function rawDescriptorForPlaidTx(
+  tx: Record<string, unknown>,
+): string | null {
+  const original = String(tx.original_description ?? '').trim();
+  if (original) return original.slice(0, 200);
+  const name = String(tx.name ?? '').trim();
+  return name ? name.slice(0, 200) : null;
+}
+
 // --- P2P review queue (owner, Nov 30, 2026 — layer 2) ---
 // A payment gets flagged for a human tap only when the bank's raw
 // name carries no P2P word AND no rule teaches one. Two signals,
