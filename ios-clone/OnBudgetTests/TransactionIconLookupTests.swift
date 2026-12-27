@@ -567,6 +567,24 @@ final class TransactionIconLookupTests: XCTestCase {
         TransactionIconLookup.clearRemovedIconDomain("amazon.com")
     }
 
+    /// Owner-removed icon stays removed (Dec 26, 2026): the
+    /// internet lookup must not run for a suppressed merchant —
+    /// no network call, no found domain resurrecting the icon.
+    /// The client here has no session/transport stub, so any
+    /// attempted invoke would be a real call; the guard returns
+    /// before it and the merchant is not marked looked-up.
+    func testSuppressedMerchantNeverLooksUp() async {
+        let merchant = "KEREN SIMCHAS CHOSSON V'KALLAH"
+        TransactionIconLookup.recordIconSuppressed(forMerchant: merchant)
+        defer { TransactionIconLookup.clearIconSuppressed(forMerchant: merchant) }
+        let result = await TransactionIconLookup.lookupDomain(
+            for: merchant, client: SupabaseClient(store: InMemorySessionStore()))
+        XCTAssertNil(result)
+        XCTAssertFalse(
+            TransactionIconLookup.lookedUpThisSession.contains(
+                MerchantDisplayName.squash(merchant)))
+    }
+
     func testBankLookupAndKnownIconsUnchanged() {
         XCTAssertEqual(TransactionIconLookup.bankDomain(for: "American Express"), "americanexpress.com")
         XCTAssertEqual(TransactionIconLookup.bankDomain(for: "Chase"), "chase.com")
