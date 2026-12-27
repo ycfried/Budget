@@ -18,6 +18,8 @@ import {
   buildBankClaimUpdate,
   canonicalHash,
   detectP2PMethod,
+  detectP2PMethodFromPlaidTx,
+  readableMerchantName,
 } from '../supabase/functions/_shared/canonical.ts';
 
 // --- detectP2PMethod: the live merchant names ------------------------
@@ -96,4 +98,45 @@ test('claim: no p2pMethod derived means the key is absent (stored value kept)', 
     },
   );
   assert.equal('p2p_method' in update, false);
+});
+
+// --- TD Bank ZEL abbreviation + raw-field scan (Dec 26, 2026) ---
+// Owner: $1,261 Dec 24 FAMILY INVESTMENT TRUST LLC excluded
+// purchase; TD Bank app says "Zelle Payment To Abba ..." but the
+// row showed no Zelle/P2P. Plaid name/raw were already clean;
+// 48 live rows carried the "ZEL TO ..." abbreviation undetected.
+
+test('zel: TD Bank abbreviation detects, bare zel does not', () => {
+  assert.equal(detectP2PMethod('ZEL TO CHAI FRIEDMAN'), 'zelle');
+  assert.equal(detectP2PMethod('ZEL FROM GILA LITVIN'), 'zelle');
+  assert.equal(detectP2PMethod('ZEL TO FAMILY INVESTMENT TRUST L'), 'zelle');
+  assert.equal(detectP2PMethod('ZELDA BAKERY'), null);
+  assert.equal(detectP2PMethod('ZEL'), null);
+});
+
+test('zel: wrapper strips to the person', () => {
+  assert.equal(readableMerchantName('ZEL TO CHAI FRIEDMAN'), 'CHAI FRIEDMAN');
+  assert.equal(readableMerchantName('Zelle Payment To Abba Friedman'), 'ABBA FRIEDMAN');
+  assert.equal(readableMerchantName('ZELLE TO CHONI MARASOW'), 'CHONI MARASOW');
+});
+
+test('plaid tx: method found in original_description when name is clean', () => {
+  assert.equal(detectP2PMethodFromPlaidTx({
+    name: 'FAMILY INVESTMENT TRUST LLC',
+    merchant_name: 'Family Investment Trust LLC',
+    original_description: 'Zelle Payment To Abba Friedman TD Bank',
+  }), 'zelle');
+  assert.equal(detectP2PMethodFromPlaidTx({
+    name: 'FAMILY INVESTMENT TRUST LLC',
+    merchant_name: null,
+    original_description: 'FAMILY INVESTMENT TRUST LLC',
+    payment_meta: { payee: null, payment_method: 'Zelle' },
+  }), 'zelle');
+  assert.equal(detectP2PMethodFromPlaidTx({
+    name: 'ROYAL FARMS',
+    merchant_name: 'Royal Farms',
+    original_description: 'ROYAL FARMS #123',
+    payment_meta: {},
+    counterparties: [{ name: 'Royal Farms', type: 'merchant' }],
+  }), null);
 });

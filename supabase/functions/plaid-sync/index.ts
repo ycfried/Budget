@@ -182,7 +182,7 @@
 // file; no new auth flow is invented.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { accrueCharityForIncomeTx, addDaysToDate, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, detectP2PMethod, EMAIL_SOURCES, flagLookalikes, flagP2PReviewItem, isPersonLikeMerchant, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, pickPlaidWindowClaim, plaidCategoryIndicatesTransfer, PLAID_PENDING_POST_WINDOW_DAYS, resolvePlaidPayeeName, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
+import { accrueCharityForIncomeTx, addDaysToDate, applyMerchantRuleToMerchant, buildBankClaimUpdate, canonicalHash, classifyKind, decideRemovedRow, detectP2PMethodFromPlaidTx, EMAIL_SOURCES, flagLookalikes, flagP2PReviewItem, isPersonLikeMerchant, loadMerchantRules, normalizeMerchant, pickPlaidHashClaim, pickPlaidWindowClaim, plaidCategoryIndicatesTransfer, PLAID_PENDING_POST_WINDOW_DAYS, resolvePlaidPayeeName, type MerchantRule, type RemovedReplacement, type SyncArrivalLike } from './canonical.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -1143,7 +1143,10 @@ async function upsertPlaidTx(
   // fallback (owner, Nov 30, 2026): Plaid strips the marker from
   // some descriptions (Amex checking Zelle arrives as just
   // "ELLA SELLEI"), so the rule is the only memory for those.
-  const keywordP2P = detectP2PMethod(`${String(tx.name ?? '')} ${String(tx.merchant_name ?? '')}`);
+  // Every raw field, not just name+merchant_name (Dec 26, 2026):
+  // TD Bank's "Zelle Payment To ..." survives only in
+  // original_description when name is already clean.
+  const keywordP2P = detectP2PMethodFromPlaidTx(tx);
   // Build 30 (merchant rules): the rule's display name is what is
   // stored AND hashed, so the bank row and its email alert (ruled
   // the same way) hash identically. A rule's fixed kind overrides
