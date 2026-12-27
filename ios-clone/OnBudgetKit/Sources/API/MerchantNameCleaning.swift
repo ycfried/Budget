@@ -102,7 +102,9 @@ public enum MerchantNameCleaning {
         )
         result = replacingPrefix(
             in: result,
-            pattern: #"^ZELLE\s+(?:TO|FROM)\s+"#
+            // TD Bank: "ZEL TO PERSON" / "Zelle Payment To ..."
+            // (owner, Dec 26, 2026) strip to the person too.
+            pattern: #"^(?:ZELLE(?:\s+PAYMENT)?|ZEL)\s+(?:TO|FROM)\s+"#
         )
         return result.trimmingCharacters(in: .whitespaces)
     }
