@@ -142,4 +142,22 @@ final class MerchantNameCleaningTests: XCTestCase {
             "Motti Brook"
         )
     }
+
+    /// TD Bank Zelle forms (owner, Dec 26, 2026): "ZEL TO
+    /// PERSON" and "Zelle Payment To ..." read as the person;
+    /// the Zelle icon/method rides on p2p_method.
+    func testZelWrapperStripsToPerson() {
+        XCTAssertEqual(
+            MerchantNameCleaning.readable("ZEL TO CHAI FRIEDMAN"),
+            "CHAI FRIEDMAN"
+        )
+        XCTAssertEqual(
+            MerchantNameCleaning.readable("Zelle Payment To Abba Friedman"),
+            "ABBA FRIEDMAN"
+        )
+        XCTAssertEqual(
+            MerchantNameCleaning.readable("ZELDA BAKERY"),
+            "ZELDA BAKERY"
+        )
+    }
 }
