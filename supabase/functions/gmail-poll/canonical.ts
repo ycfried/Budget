@@ -63,7 +63,10 @@ const PAYMENT_PREFIX_PATTERN =
 // or ZELLE TO/FROM + person. The person part must be non-empty.
 const P2P_WRAPPER_PATTERN =
   /^(?:CASH\s*APP|PAYPAL|VENMO)\s*\*\s*/i;
-const ZELLE_WRAPPER_PATTERN = /^ZELLE\s+(?:TO|FROM)\s+/i;
+// TD Bank abbreviates to "ZEL TO/FROM PERSON" and its app reads
+// "Zelle Payment To ..." (owner, Dec 26, 2026 — $1,261 FAMILY
+// INVESTMENT TRUST LLC row carried no Zelle marker at all).
+const ZELLE_WRAPPER_PATTERN = /^(?:ZELLE(?:\s+PAYMENT)?|ZEL)\s+(?:TO|FROM)\s+/i;
 
 // Place/org words a truncated descriptor glues onto the name.
 // Longest first so BROOKLYN wins over YORK-style shorter tails.
@@ -410,6 +413,11 @@ export type P2PMethod = 'zelle' | 'paypal' | 'venmo' | 'cash_app';
 
 const P2P_KEYWORDS: Array<{ keyword: string; method: P2PMethod }> = [
   { keyword: 'zelle', method: 'zelle' },
+  // TD Bank's abbreviation (Dec 26, 2026): "ZEL TO CHAI FRIEDMAN"
+  // sat undetected on 48 live rows. TO/FROM required — a bare
+  // "zel" is a name, not a method.
+  { keyword: 'zel to', method: 'zelle' },
+  { keyword: 'zel from', method: 'zelle' },
   { keyword: 'paypal', method: 'paypal' },
   { keyword: 'venmo', method: 'venmo' },
   { keyword: 'cash app', method: 'cash_app' },
@@ -442,6 +450,37 @@ export function detectP2PMethod(rawText: string | null | undefined): P2PMethod |
     if (!best || entry.keyword.length > best.keyword.length) best = entry;
   }
   return best ? best.method : null;
+}
+
+// Detect the method from EVERY raw Plaid field that can carry it
+// (owner, Dec 26, 2026): tx.name / merchant_name are often
+// already clean ("FAMILY INVESTMENT TRUST LLC") while the bank's
+// own description — "Zelle Payment To Abba ..." in the TD Bank
+// app — survives only in original_description (requested via
+// include_original_description) or payment_meta / counterparties.
+// Scanning only name+merchant_name missed that row entirely.
+// Keyword detection only; no field here can invent a method.
+export function detectP2PMethodFromPlaidTx(
+  tx: Record<string, unknown>,
+): P2PMethod | null {
+  const parts: string[] = [
+    String(tx.name ?? ''),
+    String(tx.merchant_name ?? ''),
+    String(tx.original_description ?? ''),
+  ];
+  const meta = tx.payment_meta as Record<string, unknown> | null | undefined;
+  if (meta && typeof meta === 'object') {
+    for (const key of ['payee', 'payer', 'by_order_of', 'payment_method', 'reference_number']) {
+      const value = meta[key];
+      if (typeof value === 'string') parts.push(value);
+    }
+  }
+  const counterparties = Array.isArray(tx.counterparties) ? tx.counterparties : [];
+  for (const entry of counterparties) {
+    const rec = entry as Record<string, unknown> | null;
+    if (rec && typeof rec.name === 'string') parts.push(rec.name);
+  }
+  return detectP2PMethod(parts.join(' '));
 }
 
 // --- P2P review queue (owner, Nov 30, 2026 — layer 2) ---
