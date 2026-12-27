@@ -103,6 +103,27 @@ final class MerchantListViewModel: ObservableObject {
             TransactionIconLookup.setRuleIconRules(rules)
             entries = MerchantEntries.build(merchants: merchants, rules: rules, aliases: aliases)
             loadError = nil
+            // No-icon merchants look themselves up (owner,
+            // Dec 26, 2026 — KEREN SIMCHAS CHOSSON V'KALLAH
+            // should find kscvk.org on its own): detached and
+            // capped like Transactions, so the list never waits
+            // and a found icon bumps the shared refresh, landing
+            // on the row (and out of No Icon) without a reload.
+            // Suppressed (owner-removed) icons never look up.
+            let noIconNames = entries
+                .filter { !$0.hasIcon && !$0.isP2P }
+                .map(\.bankName)
+            let client = context.client
+            Task.detached {
+                await TransactionIconLookup.refreshServerIconLists(client: client)
+                var lookups = 0
+                for name in noIconNames {
+                    guard lookups < 10 else { break }
+                    guard !TransactionIconLookup.isIconSuppressed(forMerchant: name) else { continue }
+                    lookups += 1
+                    _ = await TransactionIconLookup.lookupDomain(for: name, client: client)
+                }
+            }
         } catch {
             loadError = OnBudgetError.displayMessage(for: error)
         }

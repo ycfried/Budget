@@ -2017,6 +2017,9 @@ public final class TransactionsViewModel: ClosedWeekConfirming {
             let key = MerchantDisplayName.squash(row.merchant)
             guard !key.isEmpty, seen.insert(key).inserted else { continue }
             guard TransactionIconLookup.iconURL(for: row.merchant, marker: row.p2pMethod, logoURL: row.plaidLogoURL, cardSuffix: row.cardSuffix) == nil else { continue }
+            // Owner-removed icon: no lookup, and it must not
+            // spend one of the 10 slots (Dec 26, 2026).
+            guard !TransactionIconLookup.isIconSuppressed(forMerchant: row.merchant) else { continue }
             lookups += 1
             _ = await TransactionIconLookup.lookupDomain(for: row.merchant, client: client)
         }

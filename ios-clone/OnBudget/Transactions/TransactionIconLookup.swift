@@ -1255,11 +1255,18 @@ public enum TransactionIconLookup {
     /// stays. Called by the view models for merchants with no
     /// icon from any other source, never by the row renderer.
     public static func lookupDomain(for merchant: String, client: SupabaseClient) async -> String? {
+        // Owner-removed icon (Dec 20, 2026) stays removed: never
+        // spend a lookup on a suppressed merchant, and never let
+        // a found domain resurrect it. Checked under both the
+        // bank name and the cleaned name, the two keys the
+        // editor records suppression under.
+        guard !isIconSuppressed(forMerchant: merchant) else { return nil }
         // Search the cleaned name (Dec 20, 2026): "APLPAY
         // CHARIDY JEWISLOS ANGELES" searches CHARIDY JEWIS LOS
         // ANGELES, never APLPAY; the found domain caches under
         // the cleaned squash rawMerchantDomain reads.
         let merchant = MerchantNameCleaning.readable(merchant)
+        guard !isIconSuppressed(forMerchant: merchant) else { return nil }
         let key = MerchantDisplayName.squash(merchant)
         guard !key.isEmpty else { return nil }
         if let found = lookupFoundDomains[key] { return found }
