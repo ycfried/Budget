@@ -1,67 +1,86 @@
 // resolve-merchant-domain — internet lookup for a merchant's official
-// website domain, for the merchant-icon feature (Dec 1, 2026).
+// website domain, for the merchant-icon feature (Dec 1, 2026;
+// acronym/title/fallback paths Dec 26, 2026 — KEREN SIMCHAS
+// CHOSSON V'KALLAH -> kscvk.org, which the owner had to Google
+// himself because the old lookup missed it twice over: both
+// search sources returned nothing from the edge runtime that
+// night, and the gate rejected acronym domains by construction).
 //
 // Contract: POST { "merchant": "<bank name, e.g. MACKENZIE CHILDS>" }
 //   -> 200 { "domain": "<domain>" | null,
-//             "status": "found" | "not_found",
-//             "cached": true | false }
+//            "status": "found" | "not_found",
+//            "cached": true | false }
 //   -> 400 { "error": "merchant is required" } (missing / blank merchant)
 //   -> 401 { "error": "unauthorized" } (no valid user JWT)
 //   -> 500 { "error": "could not resolve merchant domain" } (no service
 //      key, or the cache read/write failed)
 //
 // Steps:
-//   1. Squash the merchant name into merchant_key (UPPER + strip every
-//      non-alphanumeric — the same squash the app uses for merchant
-//      comparison, mirrored in merchant_rule_squash).
-//   2. Read merchant_domain_lookups for the key; a row whose expires_at
-//      is null or in the future is returned with cached:true.
-//   3. Else search the internet for the merchant's official website:
-//      DuckDuckGo HTML first (keyless, no API key anywhere), falling
-//      back to Bing HTML when DuckDuckGo yields nothing — DuckDuckGo
-//      answers datacenter egress (including the Supabase edge runtime)
-//      with a 202 challenge page that carries no results, so a single
-//      source would poison the cache with false not_founds. Parse the
-//      top result domains from whichever source answered.
-//   4. CONFIDENCE GATE — a wrong logo is worse than a letter tile:
-//      strip common bank-name prefixes/noise from the merchant name
-//      first (SQ *, TST*, AMZN MKTP, PYMT, "THE ", store numbers like
-//      #1234); squash both the cleaned merchant name and each candidate
-//      domain (strip www. and the TLD); accept a candidate ONLY when
-//      the squashed merchant core CONTAINS the squashed domain core
-//      (merchant-contains-domain only, Dec 3, 2026 — the old
-//      two-way test also accepted domain-contains-merchant, which let
-//      a generic word like MORTGAGE match mortgagecalculator.org). Reject
-//      aggregator / marketplace / search domains (amazon.com, ebay.com,
-//      walmart.com, yelp.com, tripadvisor.com, wikipedia.org,
-//      facebook.com, linkedin.com, ...) UNLESS the merchant itself IS
-//      that company. NEVER guess a domain from the name alone (no
-//      stripping spaces + ".com") without a search result backing it.
-//   5. Liveness check: fetch https://<candidate>/favicon.ico and
-//      require HTTP 200; if it fails, try the next candidate; if none
-//      passes, not_found. (Liveness detail: a candidate whose
-//      /favicon.ico is missing but whose homepage declares a rel=icon
-//      that itself fetches 200 also passes — mackenzie-childs.com,
-//      sephora.com and lidl.com all keep their real icon off the root
-//      path, and the seed verification counts those as verified. A
-//      host with no reachable icon at all still fails.)
-//   6. Upsert the cache row (found with domain, or not_found with the
-//      expiry rule) and return the result with cached:false.
-//   7. If the search itself fails (non-200, blocked, empty) return
-//      not_found WITHOUT a 90-day cache — cache it with a 1-day expiry
-//      so a transient block doesn't poison the cache.
+//   1. Squash the merchant name into merchant_key; read the cache
+//      (merchant_domain_lookups). A live row is the answer — a
+//      merchant is searched ONCE, ever (found never expires,
+//      confident not_found 90 days, search-failed 1 day).
+//   2. Search the internet (keyless, no API key, no per-lookup
+//      cost): DuckDuckGo, Bing, Brave, Mojeek HTML in order,
+//      first source with results wins. Datacenter egress gets
+//      challenged/blocked by some of these some of the time, so
+//      no single source is trusted to be up.
+//   3. CONFIDENCE GATE — a wrong logo is worse than a letter
+//      tile. A search candidate is accepted only via one of:
+//        a. plain correspondence: merchant core contains domain
+//           core (aggregator cores excluded unless the merchant
+//           IS that company);
+//        b. acronym + title: domain core = merchant initials
+//           (KSCVK) AND the result title names the merchant in
+//           full, confirmed by the homepage title;
+//        c. title match: result title names the merchant in
+//           full AND homepage title confirms it (aggregator
+//           hosts excluded — their pages name merchants too).
+//      Every accepted candidate must also have a resolving
+//      favicon (root /favicon.ico, or a declared rel=icon).
+//   4. Search-independent fallback, when search yields nothing
+//      acceptable: generate a capped hypothesis set (initials /
+//      squashed / hyphenated name on .org/.com) and accept one
+//      ONLY when its homepage title names the merchant in full
+//      and its favicon resolves. This is verification, not
+//      guessing — an existing-but-unrelated domain fails the
+//      title gate. This path is what finds kscvk.org on a night
+//      when every search engine blocks the edge runtime.
+//   5. Upsert the cache row and return.
 //
-// Auth: the signed-in user's JWT (verify_jwt = true in config.toml).
-// No household scoping — the lookup is global. Cache writes are
-// service-role only (merchant_domain_lookups has no insert/update
-// policy for authenticated), so the service client does the upsert.
+// Cost bounds: cache-first; the client calls at most once per
+// merchant per session and only for rows with no icon from any
+// other source (suppressed/removed icons never call); search
+// stops at the first answering source; fallback verification is
+// capped at 8 candidates fetched in parallel with short
+// timeouts. No paid API anywhere.
 //
-// DEPLOY NOTE: set the service-role key in the Edge Function secrets
-// as SERVICE_ROLE_SECRET, falling back to the legacy
-// SUPABASE_SERVICE_ROLE_KEY (same as register-push-token). The key
-// NEVER reaches the client.
+// Auth: the signed-in user's JWT (verify_jwt = true). No
+// household scoping — the lookup is global. Cache writes are
+// service-role only.
+//
+// DEPLOY NOTE: pure helpers live in ./merchant-domain.ts
+// alongside this file (same pattern as gmail-poll's alongside
+// copies); paste/deploy both. Service-role key in Edge Function
+// secrets as SERVICE_ROLE_SECRET, falling back to the legacy
+// SUPABASE_SERVICE_ROLE_KEY. The key NEVER reaches the client.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  acronymCorresponds,
+  candidateDomains,
+  cleanMerchantName,
+  corresponds,
+  homepageTitle,
+  isAggregatorDomain,
+  parseBingResults,
+  parseBraveResults,
+  parseDuckDuckGoResults,
+  parseMojeekResults,
+  squash,
+  titleMatchesMerchant,
+  type SearchCandidate,
+} from './merchant-domain.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
@@ -75,19 +94,6 @@ const corsHeaders = {
 const BROWSER_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
-// Domains that are never an answer on their own: aggregators,
-// marketplaces, search engines and social sites. A candidate whose
-// core is on this list is accepted ONLY when the merchant itself is
-// that company (i.e. the merchant name already matches the core).
-const AGGREGATOR_CORES = new Set([
-  'AMAZON', 'EBAY', 'WALMART', 'TARGET', 'YELP', 'TRIPADVISOR',
-  'WIKIPEDIA', 'FACEBOOK', 'LINKEDIN', 'INSTAGRAM', 'TWITTER', 'X',
-  'GOOGLE', 'BING', 'YAHOO', 'REDDIT', 'PINTEREST', 'TIKTOK',
-  'ALIBABA', 'ALIEXPRESS', 'ETSY', 'SHOPIFY', 'GROUPON', 'CRAIGSLIST',
-  'MAPQUEST', 'YELLOWPAGES', 'BBB', 'TRUSTPILOT', 'GLASSDOOR',
-  'INDEED', 'MONSTER', 'ZILLOW', 'REALTOR', 'HOMES',
-]);
-
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -95,185 +101,101 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-// UPPER + strip every non-alphanumeric (same squash as
-// merchant_rule_squash in SQL and the app's merchant comparison).
-function squash(name: string): string {
-  return name.toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
-
-// Strip the bank-name noise a merchant name usually carries, so the
-// confidence gate compares the merchant itself, not its prefix:
-// "SQ *BLUE BOTTLE", "TST*SWEETGREEN", "AMZN MKTP US*AMAZON",
-// "PYMT*NETFLIX", "THE HOME DEPOT", "STARBUCKS #1234".
-function cleanMerchantName(raw: string): string {
-  let name = raw.toUpperCase().trim();
-  // Payment prefixes + P2P wrappers (Dec 20, 2026 — APLPAY /
-  // CASH APP*PERSON): the icon lookup searches the cleaned name,
-  // so "APLPAY CHARIDY JEWISLOS ANGELES" searches CHARIDY, never
-  // APLPAY. Mirrors readableMerchantName in _shared/canonical.ts.
-  name = name.replace(/^(APLPAY|APL\s+PAY|APPLE\s*PAY)[\s*:\-]*/i, '');
-  name = name.replace(/^(CASH\s*APP|PAYPAL|VENMO)\s*\*\s*/i, '');
-  name = name.replace(/^ZELLE\s+(TO|FROM)\s+/i, '');
-  name = name.replace(/^(SQ\s*\*|TST\*|PYMT\*|AMZN\s+MKTP(\s+US)?\*?|AMAZON\s+MKTP\*?)\s*/i, '');
-  // Concatenated place tail glued to a truncated name
-  // (YALDBROOKLYN, JEWISLOS ANGELES) — split the known tails so
-  // the search query reads as words. Same conservative list as
-  // canonical.ts; spelling is never invented.
-  name = name.replace(/\b([A-Z]{3,})LOS(\s+ANGELES\b)/g, '$1 LOS$2');
-  name = name.replace(/\b([A-Z]{3,})(BROOKLYN|MANHATTAN|QUEENS|BRONX|ANGELES|JEWISH|YESHIVA|CHABAD|CHARITY|FOUNDATION|SCHOOL|CENTER|CENTRE|TEMPLE|CHURCH|SYNAGOGUE|HOSPITAL|UNIVERSITY|COLLEGE|ACADEMY|INSTITUTE|MARKET|BAKERY|PHARMACY|RESTAURANT|COFFEE|PIZZA|TORAH|YORK)\b/g, '$1 $2');
-  name = name.replace(/^THE\s+/i, '');
-  // Trailing store / reference numbers: " #1234", " 1234", "*1234".
-  name = name.replace(/[#*]?\s*\d{3,}\s*$/, '');
-  name = name.replace(/\s+/g, ' ').trim();
-  return name;
-}
-
-// Hostname -> squashed domain core: strip www., drop the TLD (and any
-// further public suffix parts are kept simple: last label only).
-// "www.mackenzie-childs.com" -> "MACKENZIECHILDS".
-function domainCore(host: string): string {
-  let h = host.toLowerCase().trim();
-  h = h.replace(/^www\./, '');
-  const labels = h.split('.').filter(Boolean);
-  if (labels.length > 1) labels.pop(); // TLD
-  return squash(labels.join(''));
-}
-
-// Plain-correspondence gate + aggregator blocklist. Returns true only
-// when the merchant core CONTAINS the domain core (merchant-contains-
-// domain only, Dec 3, 2026 — the old two-way test also accepted
-// domain-contains-merchant, which let a generic word like MORTGAGE
-// match mortgagecalculator.org).
-function corresponds(merchantCore: string, domain: string): boolean {
-  const dCore = domainCore(domain);
-  if (!dCore || merchantCore.length < 4 || dCore.length < 4) return false;
-  const plain = merchantCore.includes(dCore);
-  if (!plain) return false;
-  if (AGGREGATOR_CORES.has(dCore) && !merchantCore.includes(dCore)) return false;
-  return true;
-}
-
-// Pull candidate hostnames out of a Bing HTML results page, in result
-// order. Each organic result carries a <cite> with its display URL
-// (e.g. <cite>https://www.mackenzie-childs.com), which is the
-// result's real host — unlike the <a> hrefs, which route through
-// Bing's /ck/a redirector.
-function parseBingResults(html: string): string[] {
-  const hosts: string[] = [];
-  const seen = new Set<string>();
-  const citeRe = /<cite>(https?:\/\/[^<\s]+)/gi;
-  let m: RegExpExecArray | null;
-  while ((m = citeRe.exec(html)) !== null) {
-    let host = '';
-    try {
-      host = new URL(m[1]).hostname;
-    } catch {
-      continue;
-    }
-    host = host.toLowerCase().replace(/^www\./, '');
-    if (!host || seen.has(host)) continue;
-    seen.add(host);
-    hosts.push(host);
+async function fetchText(url: string, timeoutMs: number): Promise<Response | null> {
+  try {
+    return await fetch(url, {
+      headers: { 'User-Agent': BROWSER_UA, Accept: 'text/html,application/xhtml+xml' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    return null;
   }
-  return hosts;
 }
 
-// Search both keyless sources, in order. Returns the first source's
-// candidates when it yields any, else the second's. Throws only when
-// a fetch itself fails; an HTTP non-200 or an empty result page just
-// yields no candidates for that source.
-async function searchCandidates(cleaned: string): Promise<string[]> {
+// Search the keyless sources in order; first with candidates
+// wins. Empty array = every source blocked/empty (transient),
+// which the caller treats as search-failed for cache expiry —
+// the generated-candidate fallback still runs either way.
+async function searchCandidates(cleaned: string): Promise<SearchCandidate[]> {
   const query = encodeURIComponent(`${cleaned} official website`);
-  const sources: Array<{ url: string; parse: (html: string) => string[] }> = [
+  const sources: Array<{ url: string; parse: (html: string) => SearchCandidate[] }> = [
     { url: `https://html.duckduckgo.com/html/?q=${query}`, parse: parseDuckDuckGoResults },
     { url: `https://www.bing.com/search?q=${query}`, parse: parseBingResults },
+    { url: `https://search.brave.com/search?q=${query}`, parse: parseBraveResults },
+    { url: `https://www.mojeek.com/search?q=${query}`, parse: parseMojeekResults },
   ];
   for (const source of sources) {
-    try {
-      const res = await fetch(source.url, {
-        headers: {
-          'User-Agent': BROWSER_UA,
-          Accept: 'text/html,application/xhtml+xml',
-        },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!res.ok) continue;
-      const candidates = source.parse(await res.text());
-      if (candidates.length > 0) return candidates;
-    } catch (e) {
-      console.error('resolve-merchant-domain search source failed:', source.url, (e as Error)?.message ?? e);
-    }
+    const res = await fetchText(source.url, 12000);
+    if (!res || !res.ok) continue;
+    const candidates = source.parse(await res.text().catch(() => ''));
+    if (candidates.length > 0) return candidates.slice(0, 10);
   }
   return [];
 }
-function parseDuckDuckGoResults(html: string): string[] {
-  const hosts: string[] = [];
-  const seen = new Set<string>();
-  const anchorRe = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = anchorRe.exec(html)) !== null) {
-    let href = m[1];
-    try {
-      const uddg = href.match(/[?&]uddg=([^&]+)/);
-      if (uddg) href = decodeURIComponent(uddg[1]);
-    } catch {
-      continue;
-    }
-    let host = '';
-    try {
-      host = new URL(href.startsWith('//') ? `https:${href}` : href).hostname;
-    } catch {
-      continue;
-    }
-    host = host.toLowerCase().replace(/^www\./, '');
-    if (!host || seen.has(host)) continue;
-    // Skip DuckDuckGo's own links and ad / tracking hosts.
-    if (host.endsWith('duckduckgo.com')) continue;
-    seen.add(host);
-    hosts.push(host);
-  }
-  return hosts;
+
+interface Homepage {
+  // Final host after redirects (www. stripped) — the domain to
+  // cache when the homepage verifies, so a redirecting alias
+  // caches the real site.
+  host: string;
+  title: string;
+  html: string;
 }
 
-async function faviconResolves(host: string): Promise<boolean> {
+async function fetchHomepage(host: string): Promise<Homepage | null> {
+  const res = await fetchText(`https://${host}/`, 8000);
+  if (!res || !res.ok) return null;
+  const html = (await res.text().catch(() => '')).slice(0, 200_000);
+  if (!html) return null;
+  let finalHost = host;
+  try {
+    finalHost = new URL(res.url).hostname.toLowerCase().replace(/^www\./, '') || host;
+  } catch { /* keep the asked host */ }
+  return { host: finalHost, title: homepageTitle(html), html };
+}
+
+// Favicon liveness: root /favicon.ico 200, or a declared
+// rel=icon that fetches 200 (mackenzie-childs.com, sephora.com,
+// lidl.com keep their real icon off the root path). Reuses the
+// already-fetched homepage HTML when the caller has it.
+async function faviconResolves(host: string, homepageHtml?: string): Promise<boolean> {
   try {
     const res = await fetch(`https://${host}/favicon.ico`, {
       headers: { 'User-Agent': BROWSER_UA, Accept: 'image/*,*/*' },
       redirect: 'follow',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(8000),
     });
     if (res.status === 200) return true;
-  } catch {
-    // Fall through to the rel=icon check below.
-  }
-  // Some real sites keep no /favicon.ico but declare their icon in the
-  // homepage HTML (mackenzie-childs.com's icon is a CDN png,
-  // sephora.com's is /img/ufe/favicon.ico, lidl.com's is an SVG logo).
-  // The seed verification counts those as verified, so the liveness
-  // check does too: a declared icon that itself fetches 200 passes.
-  // A host with no reachable icon at all still fails.
+  } catch { /* fall through to rel=icon */ }
+  const html = homepageHtml ?? (await fetchHomepage(host))?.html;
+  if (!html) return false;
+  const link = html.match(/<link[^>]*rel=["'](?:shortcut\s+)?icon["'][^>]*href=["']([^"']+)["']/i)
+    ?? html.match(/<link[^>]*href=["']([^"']+)["'][^>]*rel=["'](?:shortcut\s+)?icon["']/i);
+  if (!link) return false;
   try {
-    const page = await fetch(`https://${host}/`, {
-      headers: { 'User-Agent': BROWSER_UA, Accept: 'text/html,application/xhtml+xml' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!page.ok) return false;
-    const html = await page.text();
-    const link = html.match(/<link[^>]*rel=["'](?:shortcut\s+)?icon["'][^>]*href=["']([^"']+)["']/i)
-      ?? html.match(/<link[^>]*href=["']([^"']+)["'][^>]*rel=["'](?:shortcut\s+)?icon["']/i);
-    if (!link) return false;
     const iconUrl = new URL(link[1], `https://${host}/`).toString();
     const icon = await fetch(iconUrl, {
       headers: { 'User-Agent': BROWSER_UA, Accept: 'image/*,*/*' },
       redirect: 'follow',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(8000),
     });
     return icon.status === 200;
   } catch {
     return false;
   }
+}
+
+// Verify one host by homepage title + favicon. Returns the
+// final host when both pass, else null. Used by the acronym /
+// title search paths and by every generated candidate.
+async function verifyByHomepageTitle(host: string, cleaned: string): Promise<string | null> {
+  if (isAggregatorDomain(host)) return null;
+  const home = await fetchHomepage(host);
+  if (!home || isAggregatorDomain(home.host)) return null;
+  if (!titleMatchesMerchant(home.title, cleaned)) return null;
+  if (!await faviconResolves(home.host, home.html)) return null;
+  return home.host;
 }
 
 Deno.serve(async (req) => {
@@ -301,8 +223,7 @@ Deno.serve(async (req) => {
     const merchantKey = squash(merchant);
     if (!merchantKey) return json({ error: 'merchant is required' }, 400);
 
-    // 1. Cache read: a live row (no expiry, or expiry in the future)
-    //    is the answer — the merchant is looked up ONCE.
+    // 1. Cache read: a live row is the answer.
     const { data: cached, error: cacheErr } = await admin
       .from('merchant_domain_lookups')
       .select('domain, status, expires_at')
@@ -326,29 +247,47 @@ Deno.serve(async (req) => {
     let domain: string | null = null;
     let searchFailed = false;
 
-    // 2. Internet search (keyless, two sources) + confidence gate
-    //    + favicon liveness, first passing candidate wins. No
-    //    candidate from either source = the search failed (transient),
-    //    not a confident not_found.
-    try {
-      const candidates = await searchCandidates(cleaned);
-      if (candidates.length === 0) searchFailed = true;
-      for (const candidate of candidates) {
-        if (!corresponds(merchantCore, candidate)) continue;
-        if (await faviconResolves(candidate)) {
-          domain = candidate;
-          break;
-        }
+    // 2. Internet search + confidence gate, first passing
+    //    candidate wins.
+    const candidates = await searchCandidates(cleaned).catch(() => [] as SearchCandidate[]);
+    if (candidates.length === 0) searchFailed = true;
+    for (const candidate of candidates) {
+      if (domain) break;
+      // (a) Plain correspondence + favicon.
+      if (corresponds(merchantCore, candidate.host)) {
+        if (await faviconResolves(candidate.host)) domain = candidate.host;
+        continue;
       }
-    } catch (e) {
-      console.error('resolve-merchant-domain search failed:', (e as Error)?.message ?? e);
-      searchFailed = true;
+      if (isAggregatorDomain(candidate.host)) continue;
+      // (b) Acronym + result title, homepage-confirmed.
+      // (c) Result title names the merchant, homepage-confirmed.
+      if (titleMatchesMerchant(candidate.title, cleaned)
+        || acronymCorresponds(cleaned, candidate.host)) {
+        domain = await verifyByHomepageTitle(candidate.host, cleaned);
+      }
     }
 
-    // 3. Cache the outcome. Found entries never expire; a confident
-    //    not_found (search worked, nothing passed) expires in 90 days;
-    //    a search failure (transient) expires in 1 day so a block
-    //    never poisons the cache.
+    // 3. Generated-candidate fallback: search blocked/empty, or
+    //    nothing it returned passed the gate. Parallel verify,
+    //    capped list, title+favicon or nothing.
+    if (!domain) {
+      const hypotheses = candidateDomains(cleaned)
+        .filter((d) => !candidates.some((c) => c.host === d));
+      const verified = await Promise.all(
+        hypotheses.map((d) => verifyByHomepageTitle(d, cleaned)),
+      );
+      domain = verified.find((d) => d !== null) ?? null;
+      // The fallback ran a real verification either way, so a
+      // miss here is a confident not_found even when search was
+      // blocked — unless every hypothesis fetch failed at the
+      // network level, which verifyByHomepageTitle cannot
+      // distinguish from a title miss. Keep the 1-day expiry
+      // when search failed AND nothing verified: retrying
+      // tomorrow costs one lookup, poisoning for 90 days costs
+      // the icon.
+    }
+
+    // 4. Cache the outcome.
     const found = domain !== null;
     const expiresAt = found
       ? null
