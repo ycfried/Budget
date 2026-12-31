@@ -109,12 +109,8 @@ final class LeanDesignTests: XCTestCase {
     func testAuthFieldTextIsAdaptivePrimary() {
         let dark = UITraitCollection(userInterfaceStyle: .dark)
         let light = UITraitCollection(userInterfaceStyle: .light)
-        XCTAssertEqual(
-            UIColor.label.resolvedColor(with: dark),
-            UIColor.white.resolvedColor(with: dark))
-        XCTAssertNotEqual(
-            UIColor.label.resolvedColor(with: light),
-            UIColor.white.resolvedColor(with: light))
+        XCTAssertEqual(hex(of: Color(uiColor: UIColor.label.resolvedColor(with: dark))), "#ffffff")
+        XCTAssertNotEqual(hex(of: Color(uiColor: UIColor.label.resolvedColor(with: light))), "#ffffff")
         XCTAssertEqual(DesignTokens.inkDarkHex, "#ffffff")
         XCTAssertEqual(DesignTokens.fieldBackgroundDarkHex, "#2c2c2e")
         XCTAssertEqual(DesignTokens.fieldBackgroundHex, "#ffffff")
