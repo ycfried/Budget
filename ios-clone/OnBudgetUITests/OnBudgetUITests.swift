@@ -97,7 +97,7 @@ final class OnBudgetUITests: XCTestCase {
     private var app: XCUIApplication!
 
     // TEST BACKEND ONLY — Proof Household 2 invite code.
-    private let testInviteCode = "Q6GFME"
+    private let testInviteCode = "PRF192"
     /// TEST BACKEND ONLY — the household the shared preambles join
     /// ("Proof Household 2", invite Q6GFME). Home's title is the
     /// household NAME — the hero card is titled by the fund name
@@ -233,8 +233,7 @@ final class OnBudgetUITests: XCTestCase {
         // burning the 60s auth wait in signUpFreshAccount.
         let homeTab = app.buttons["pageSelect.home"]
         if !homeTab.waitForExistence(timeout: 10) {
-            let inviteField = app.textFields["household.inviteCode"]
-            if inviteField.waitForExistence(timeout: 10) {
+            if app.buttons["household.signOut"].waitForExistence(timeout: 10) {
                 app.buttons["household.signOut"].tap()
             } else {
                 XCTFail("Neither the auth screen, the signed-in Home, nor the Household screen appeared within ~30s of launch — cannot start from a known state")
@@ -822,6 +821,7 @@ final class OnBudgetUITests: XCTestCase {
         signInWithAccount(email: account.email, password: account.password)
 
         // Join the test household (videoHouseholdName) as a member.
+        selectJoinHousehold()
         let inviteField = app.textFields["household.inviteCode"]
         waitForElement(
             inviteField, timeout: 90, screenshotName: "video-household-missing",
@@ -1033,6 +1033,7 @@ final class OnBudgetUITests: XCTestCase {
         signInWithAccount(email: account.email, password: account.password)
 
         // Join the test household (videoHouseholdName) as a member (same as testVideoScreens).
+        selectJoinHousehold()
         let inviteField = app.textFields["household.inviteCode"]
         waitForElement(
             inviteField, timeout: 90, screenshotName: "video-household-missing",
@@ -1299,6 +1300,7 @@ final class OnBudgetUITests: XCTestCase {
         signInWithAccount(email: account.email, password: account.password)
 
         // Join the test household (videoHouseholdName) as a member (same as testVideoScreens).
+        selectJoinHousehold()
         let inviteField = app.textFields["household.inviteCode"]
         waitForElement(
             inviteField, timeout: 90, screenshotName: "tour-household-missing",
@@ -1732,7 +1734,7 @@ final class OnBudgetUITests: XCTestCase {
         if app.buttons["Sign In Again"].exists {
             return "session-expired screen is showing"
         }
-        if app.textFields["household.inviteCode"].exists {
+        if app.buttons["household.signOut"].exists {
             return "still on the Household screen (join did not complete — the invite field is showing; visible text: \(visibleErrorText()))"
         }
         // Home's title is the household NAME (either household the
@@ -1762,6 +1764,21 @@ final class OnBudgetUITests: XCTestCase {
     /// 44963752823) — failing the test before the wait even began.
     /// Lazy, the diagnostic only runs after the wait has actually
     /// failed, when the screen has been stable for the whole timeout.
+    private func selectJoinHousehold() {
+        let join = app.buttons["Join Household"].firstMatch
+        if join.waitForExistence(timeout: 90) { tapCoordinate(join) }
+    }
+    private func approveHouseholdCreation(email: String) {
+        guard let serviceKey = Self.uiTestServiceKey(), !serviceKey.isEmpty else { return }
+        var request = URLRequest(url: URL(string: "https://tnkhvdkmwmwiogiienee.supabase.co/rest/v1/household_creation_approvals")!)
+        request.httpMethod = "POST"
+        request.setValue(serviceKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(serviceKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("resolution=ignore-duplicates", forHTTPHeaderField: "Prefer")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["email": email.lowercased()])
+        _ = performAdminRequest(request)
+    }
     private func waitForElement(_ element: XCUIElement, timeout: TimeInterval, screenshotName: String, message: @autoclosure () -> String) {
         if element.waitForExistence(timeout: timeout) { return }
         attachScreenshot(named: screenshotName)
@@ -1784,6 +1801,7 @@ final class OnBudgetUITests: XCTestCase {
         signInWithAccount(email: account.email, password: account.password)
 
         // Join Proof Household 2 as a member.
+        selectJoinHousehold()
         let inviteField = app.textFields["household.inviteCode"]
         waitForElement(
             inviteField, timeout: 90, screenshotName: "03-household-missing",
@@ -1829,12 +1847,11 @@ final class OnBudgetUITests: XCTestCase {
         signInWithAccount(email: account.email, password: account.password)
 
         let householdName = "Cash Gift Test"
-        let createButton = app.buttons["household.createHousehold"]
+        approveHouseholdCreation(email: account.email)
         waitForElement(
-            createButton, timeout: 90, screenshotName: "cashgift-household-missing",
+            app.textFields["household.nameField"], timeout: 90, screenshotName: "cashgift-household-missing",
             message: "Household screen did not appear after sign-in (\(diagnosePostSignInState()))"
         )
-        tapCoordinate(createButton)
         let nameField = app.textFields["household.nameField"]
         XCTAssertTrue(
             nameField.waitForExistence(timeout: 15),
@@ -1865,6 +1882,7 @@ final class OnBudgetUITests: XCTestCase {
         signUpFreshAccount()
 
         // -- 4. Join Proof Household 2 as a member -----------------------
+        selectJoinHousehold()
         let inviteField = app.textFields["household.inviteCode"]
         waitForElement(
             inviteField, timeout: 90, screenshotName: "03-household-missing",
@@ -1973,18 +1991,17 @@ final class OnBudgetUITests: XCTestCase {
         // tapCoordinate (plain .tap() risks the AX scroll-to-
         // visible failure). The Sandbox drive helper
         // (drivePlaidSandbox) is restored below with it.
-        signUpFreshAccount()
+        let plaidEmail = signUpFreshAccount()
+        approveHouseholdCreation(email: plaidEmail)
 
         // -- Create a FRESH household (this account is its admin) --------
         // Proof Household 2 cannot be used here: only an admin can
         // connect a bank, and the test admin's password is lost.
-        let createButton = app.buttons["household.createHousehold"]
         XCTAssertTrue(
-            createButton.waitForExistence(timeout: 90),
+            app.textFields["household.nameField"].waitForExistence(timeout: 90),
             "Household screen did not appear after sign-up (account creation or boot failed)"
         )
         attachScreenshot(named: "plaid-01-household")
-        tapCoordinate(createButton)
         let nameField = app.textFields["household.nameField"]
         XCTAssertTrue(
             nameField.waitForExistence(timeout: 30),
@@ -2129,7 +2146,7 @@ final class OnBudgetUITests: XCTestCase {
     /// no Admin-API confirm is needed. The @example.com address
     /// can never receive email, which is fine because none is
     /// ever sent.
-    private func signUpFreshAccount() {
+    @discardableResult private func signUpFreshAccount() -> String {
         // -- 1. Auth screen renders -------------------------------------
         let emailField = app.textFields["auth.email"]
         XCTAssertTrue(
@@ -2137,6 +2154,8 @@ final class OnBudgetUITests: XCTestCase {
             "Auth screen did not appear: no email field within 60s of launch"
         )
         attachScreenshot(named: "01-auth")
+        let signUpTab = app.buttons["Sign Up"].firstMatch
+        if signUpTab.waitForExistence(timeout: 10) { tapCoordinate(signUpTab) }
 
         // -- 2. Sign up a fresh account ---------------------------------
         // Random email per run so re-runs never collide with a previous
@@ -2187,11 +2206,11 @@ final class OnBudgetUITests: XCTestCase {
         // actual error text — the 429 gate was blamed for 8
         // failures with no rate-limit string in the log, because no
         // failure ever captured it.
-        let inviteField = app.textFields["household.inviteCode"]
-        if !inviteField.waitForExistence(timeout: 60) {
+        if !app.buttons["household.signOut"].waitForExistence(timeout: 60) {
             attachScreenshot(named: "02-signup-failed")
             XCTFail("Household screen did not appear after Create Account (sign-up may have failed; confirmation is OFF so there is no 'Check Your Email' step); visible text: \(visibleErrorText())")
         }
+        return email
     }
 
     /// Service-role key for the Admin-API confirm path. The UI test
