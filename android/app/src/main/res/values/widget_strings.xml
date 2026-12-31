@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget strings. Labels/hints mirror WidgetText in
+     widget/WidgetSnapshot.kt (the provider sets amounts + hint at
+     runtime; these are the layout/preview defaults). Keep in sync. -->
+<resources>
+    <string name="widget_title">S.T.A.G.E.</string>
+    <string name="widget_description">Spending left and Tzedaka available, at a glance.</string>
+    <string name="widget_spending_label">Spending left</string>
+    <string name="widget_tzedaka_label">Tzedaka available</string>
+    <string name="widget_open_app_hint">Open STAGE to see your budget</string>
+</resources>

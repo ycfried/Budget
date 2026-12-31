@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget colours (dark), matching ui/theme/Theme.kt dark scheme.
+     Title uses the pale dark-mode primary #7AA5FF as TEXT only —
+     never as a solid fill. -->
+<resources>
+    <color name="widget_background">#111A2E</color>
+    <color name="widget_border">#334155</color>
+    <color name="widget_title">#7AA5FF</color>
+    <color name="widget_label">#B6C2D9</color>
+    <color name="widget_amount">#F1F5F9</color>
+    <color name="widget_negative">#F87171</color>
+</resources>

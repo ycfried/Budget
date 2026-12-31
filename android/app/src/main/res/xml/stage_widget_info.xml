@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- updatePeriodMillis is only a cache re-read (no network in the
+     widget); the app repaints immediately via writeCache whenever it
+     loads fresh figures. 1 hour keeps a placed widget from sitting
+     on a pre-midnight week figure all day. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_description"
+    android:initialLayout="@layout/widget_stage"
+    android:minWidth="180dp"
+    android:minHeight="150dp"
+    android:minResizeWidth="150dp"
+    android:minResizeHeight="120dp"
+    android:previewLayout="@layout/widget_stage"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="3"
+    android:targetCellHeight="3"
+    android:updatePeriodMillis="3600000"
+    android:widgetCategory="home_screen" />

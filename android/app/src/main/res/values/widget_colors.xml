@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget colours (light). Brand blue #2F6BFF is the fixed solid
+     brand colour; ink #0F172A matches values/colors.xml. -->
+<resources>
+    <color name="widget_background">#FFFFFF</color>
+    <color name="widget_border">#E5E7EB</color>
+    <color name="widget_title">#2F6BFF</color>
+    <color name="widget_label">#475569</color>
+    <color name="widget_amount">#0F172A</color>
+    <color name="widget_negative">#DC2626</color>
+</resources>
