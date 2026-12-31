@@ -88,6 +88,11 @@ public struct HouseholdView: View {
     /// the panel keeps showing Try Again + a muted line instead.
     @State private var bootErrorBoxHidden = false
     @State private var busy: String?
+    /// Pending-account deletion (Dec 30, 2026): signed up but
+    /// no household yet — Delete Account must be available
+    /// here, not only inside a household (Guideline 5.1.1(v)).
+    @State private var deleteStep: DeleteAccountStep?
+    @State private var isDeletingAccount = false
 
     public init(appState: AppViewModel) { self.appState = appState }
 
@@ -229,6 +234,33 @@ public struct HouseholdView: View {
             // (Was the blue outline from the build-74 restyle.)
             FundsDangerButton("Sign Out") { Task { await appState.signOut() } }
                 .accessibilityIdentifier("household.signOut")
+                .disabled(isDeletingAccount)
+            // Solid red, distinct from soft-red Sign Out above
+            // (same treatment as Profile Delete Account).
+            Button {
+                deleteStep = .confirmDelete
+            } label: {
+                Text(isDeletingAccount ? "Deleting…" : "Delete Account")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .padding(.horizontal, 18)
+                    .background(Color(hex: DesignTokens.errorTextHex))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .disabled(isDeletingAccount)
+            .opacity(isDeletingAccount ? 0.6 : 1)
+            .accessibilityIdentifier("household.deleteAccount")
+        }
+        .appConfirmDialog(item: $deleteStep) { step in
+            AccountDeletion.dialogConfig(
+                step: step,
+                hasHousehold: false,
+                onStepOne: { deleteStep = .confirmEverything },
+                onStepTwo: { Task { await confirmDeleteAccount() } }
+            )
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 16)
@@ -241,7 +273,7 @@ public struct HouseholdView: View {
             Text("Your Household")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)
-            Text("Create a household as its owner, or join one with an invite code.")
+            Text("Your account is pending until you create a household as its owner, or join one with an invite code.")
                 .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.muted)
 
@@ -358,6 +390,22 @@ public struct HouseholdView: View {
                 messageIsError = true
             }
         )
+    }
+
+    private func confirmDeleteAccount() async {
+        guard !isDeletingAccount else { return }
+        deleteStep = nil
+        isDeletingAccount = true
+        let deleted = await AccountDeletion.perform(
+            client: appState.client,
+            unregisterPushToken: { await appState.unregisterPushToken() },
+            onAccountDeleted: { _ in
+                Task { await appState.accountDeleted() }
+            })
+        isDeletingAccount = false
+        if !deleted {
+            deleteStep = .failed
+        }
     }
 
     // MARK: Join

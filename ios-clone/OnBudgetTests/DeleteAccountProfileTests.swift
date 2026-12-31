@@ -73,6 +73,45 @@ final class DeleteAccountProfileTests: XCTestCase {
         XCTAssertNil(deletedMessage)
     }
 
+    /// Household-less pending account (Dec 30, 2026): wording
+    /// must not claim a household, and deletion runs with no
+    /// SettingsContext/household at all.
+    func testHouseholdlessDeleteWordingAndPerform() async {
+        let first = AccountDeletion.dialogConfig(
+            step: .confirmDelete, hasHousehold: false, onStepOne: {}, onStepTwo: {})
+        XCTAssertTrue(first.message.contains("not created or joined a household"))
+        let second = AccountDeletion.dialogConfig(
+            step: .confirmEverything, hasHousehold: false, onStepOne: {}, onStepTwo: {})
+        XCTAssertFalse(second.message.contains("household"))
+
+        let transport = DeleteStubTransport()
+        let client = SupabaseClient(store: InMemorySessionStore(), transport: transport)
+        client.restoreSession(AuthSession(
+            accessToken: "test-access", refreshToken: "test-refresh",
+            tokenType: "bearer", expiresAt: Date().addingTimeInterval(3600),
+            user: AuthUser(id: UUID(), email: "pending@example.com")))
+        var deletedMessage: String?
+        let deleted = await AccountDeletion.perform(client: client) { deletedMessage = $0 }
+        XCTAssertTrue(deleted)
+        XCTAssertTrue(transport.paths.contains { $0.contains("delete-account") })
+        XCTAssertEqual(deletedMessage, "Your account was deleted.")
+        XCTAssertFalse(client.isSignedIn)
+    }
+
+    func testHouseholdlessDeleteFailureKeepsSession() async {
+        let transport = DeleteStubTransport(deleted: false)
+        let client = SupabaseClient(store: InMemorySessionStore(), transport: transport)
+        client.restoreSession(AuthSession(
+            accessToken: "test-access", refreshToken: "test-refresh",
+            tokenType: "bearer", expiresAt: Date().addingTimeInterval(3600),
+            user: AuthUser(id: UUID(), email: "pending@example.com")))
+        var deletedMessage: String?
+        let deleted = await AccountDeletion.perform(client: client) { deletedMessage = $0 }
+        XCTAssertFalse(deleted)
+        XCTAssertNil(deletedMessage)
+        XCTAssertTrue(client.isSignedIn)
+    }
+
     private func makeProfileViewModel(
         transport: DeleteStubTransport,
         onAccountDeleted: @escaping (String) -> Void = { _ in }
