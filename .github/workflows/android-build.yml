@@ -161,15 +161,15 @@ jobs:
             # 1=Home overview, 18=Transactions, 35=Funds overview.
             adb shell am force-stop com.getstag.app
             adb shell am start -n com.getstag.app/.MainActivity --ei tour_step 1
-            sleep 6
+            sleep 15
             adb exec-out screencap -p > screenshots/02-tour-home.png
             adb shell am force-stop com.getstag.app
             adb shell am start -n com.getstag.app/.MainActivity --ei tour_step 18
-            sleep 6
+            sleep 15
             adb exec-out screencap -p > screenshots/03-tour-transactions.png
             adb shell am force-stop com.getstag.app
             adb shell am start -n com.getstag.app/.MainActivity --ei tour_step 35
-            sleep 6
+            sleep 15
             adb exec-out screencap -p > screenshots/04-tour-funds.png
             adb shell pidof com.getstag.app
       - name: Upload screenshots
