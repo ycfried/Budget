@@ -81,7 +81,7 @@ public struct HouseholdView: View {
     @ObservedObject var appState: AppViewModel
 
     @State private var joinCode = ""
-    @State private var showNamePanel = false
+    @State private var mode: HouseholdMode = .create
     @State private var message: String?
     @State private var messageIsError = false
     /// The boot-failure red box dismissed itself (4s timer / tap) —
@@ -120,8 +120,6 @@ public struct HouseholdView: View {
                         AuthBrandHeader()
                         if let bootError = appState.bootError {
                             bootErrorPanel(bootError)
-                        } else if showNamePanel {
-                            namePanel
                         } else {
                             choicePanel
                         }
@@ -145,28 +143,9 @@ public struct HouseholdView: View {
                     // the header's height even when the form fits.
                     // (Build 129: the inset is 64pt tall now — 4pt
                     // top padding + the 60pt back-button hit area.)
-                    .frame(minHeight: showNamePanel ? geometry.size.height - 64 : geometry.size.height)
+                    .frame(minHeight: geometry.size.height)
                     .popupSheetWidth()
                     Spacer(minLength: 0)
-                }
-            }
-            .safeAreaInset(edge: .top) {
-                if showNamePanel {
-                    // Pinned page header (owner, Nov 30, 2026 —
-                    // whole-app audit): the shared PinnedPageHeader
-                    // above the ScrollView — never as its first row.
-                    // 12/4 padding keeps the chevron exactly where
-                    // the old 20/12 inset put it (12 + 30 = 42,
-                    // 4 + 30 = 34). On iPad the chevron now sits at
-                    // the screen's top-left, like every other
-                    // pinned header, instead of aligned with the
-                    // 600pt content column — the old inset centred
-                    // the back row with the content; the shared
-                    // header does not.
-                    PinnedPageHeader(horizontalPadding: 12, topPadding: 4) {
-                        showNamePanel = false
-                        message = nil
-                    }
                 }
             }
             .background(DesignTokens.background)
@@ -267,87 +246,55 @@ public struct HouseholdView: View {
 
     // MARK: Choice panel
 
+    private enum HouseholdMode { case create, join }
+
     private var choicePanel: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Your Household")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)
-            Text("Your account is pending until you create a household as its owner, or join one with an invite code.")
+            Text("Your account is pending until you create or join a household.")
                 .font(.system(size: 15))
                 .foregroundStyle(DesignTokens.muted)
-
-            Button(busy == "create" ? "Creating…" : "Create Household") {
-                showNamePanel = true
-                message = nil
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .accessibilityIdentifier("household.createHousehold")
-            .disabled(busy != nil)
+            SegmentedPill(selection: $mode, options: [
+                (.create, "Create Household"),
+                (.join, "Join Household"),
+            ])
+            .onChange(of: mode) { message = nil }
+            .accessibilityIdentifier("household.mode")
             .padding(.top, 4)
 
-            // Build 74 (owner, Nov 24, 2026 — "Your Household"
-            // restyle): "Or Join a Household" used to sit cramped
-            // right against the Create button. The two paths are
-            // now separated by a proper "or" divider with real
-            // breathing room, and the join section gets its own
-            // label + field label like the sign-in fields.
-            orDivider
-                .padding(.vertical, 12)
-
-            // Owner follow-up, Nov 24 (~23:45): centre the
-            // section label — the footer text is centred, so the
-            // Join heading is too, instead of sitting left while
-            // everything below the card is centred.
-            Text("Join a Household")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(DesignTokens.ink)
-                .frame(maxWidth: .infinity, alignment: .center)
-            FieldLabel("Invite Code", required: true, weight: .bold)
-            TextField("Invite Code from the Owner", text: $joinCode)
-                // Dark Mode (owner's father, Nov 26, 2026): the
-                // field background is hardcoded white, so the typed
-                // text must be explicit ink — the system default is
-                // white in Dark Mode and invisible on white.
-                .foregroundColor(DesignTokens.ink)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .accessibilityIdentifier("household.inviteCode")
-                // Same 48pt field as the sign-in fields (build 68,
-                // item 7/13): exactly 48pt tall, 14pt leading
-                // padding — the trailing padding is permanently
-                // reserved for the clear × (audit, Dec 1, 2026),
-                // so typed text never runs underneath it.
-                .padding(.leading, 14)
-                .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
-                .frame(height: 48, alignment: .leading)
-                .background(DesignTokens.fieldBackground)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .fieldClearButton(text: $joinCode, label: "Clear invite code")
-                .onChange(of: joinCode) { message = nil }
-
-            // Build 74: the old grey-fill tertiary read as a flat
-            // grey slab under the solid blue Create button. Join is
-            // now the distinct outline treatment (white bg,
-            // brand-blue border + text) — the two buttons no longer
-            // share a slab look (owner button rule, Nov 3–4).
-            Button(busy == "join" ? "Joining…" : "Join as Member") { Task { await join() } }
-                .buttonStyle(OutlineButtonStyle())
-                .accessibilityIdentifier("household.joinAsMember")
-                .disabled(busy != nil)
-                .padding(.top, 4)
-
-            // The message sits under the Join button, next to the
-            // field that caused it (audit F-P2-7; web renders
-            // #householdMsg below Join too).
-            if let message {
-                if messageIsError { DismissableErrorBox(message) { self.message = nil } } else { InfoBox(message) }
+            if mode == .create {
+                namePanel
+            } else {
+                Text("Join an existing household with the invite code from its owner. Joining is free.")
+                    .font(.system(size: 15))
+                    .foregroundStyle(DesignTokens.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                FieldLabel("Invite Code", required: true, weight: .bold)
+                TextField("Invite Code from the Owner", text: $joinCode)
+                    .foregroundColor(.primary)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("household.inviteCode")
+                    .padding(.leading, 14)
+                    .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
+                    .frame(height: DesignTokens.primaryButtonHeight, alignment: .leading)
+                    .background(DesignTokens.fieldBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .fieldClearButton(text: $joinCode, label: "Clear invite code")
+                    .onChange(of: joinCode) { message = nil }
+                Button(busy == "join" ? "Joining…" : "Join Household") { Task { await join() } }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .accessibilityIdentifier("household.joinAsMember")
+                    .disabled(busy != nil)
+                    .padding(.top, 8)
+                if let message {
+                    if messageIsError { DismissableErrorBox(message) { self.message = nil } } else { InfoBox(message) }
+                }
             }
         }
-        // Build 74 replan: the panel sits in a white card sized
-        // to what it holds — the fund-card language (white,
-        // hairline border, soft shadow), 16pt radius for a form
-        // card — instead of floating loose on the background.
         .padding(20)
         .background(DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -356,21 +303,6 @@ public struct HouseholdView: View {
                 .stroke(DesignTokens.border, lineWidth: 1)
         )
         .fundCardShadow()
-    }
-
-    /// "— or —" divider between the Create and Join paths.
-    private var orDivider: some View {
-        HStack(spacing: 12) {
-            Rectangle()
-                .fill(DesignTokens.border)
-                .frame(height: 1)
-            Text("or")
-                .font(.system(size: 13))
-                .foregroundStyle(DesignTokens.muted)
-            Rectangle()
-                .fill(DesignTokens.border)
-                .frame(height: 1)
-        }
     }
 
     // MARK: Name panel
@@ -387,7 +319,8 @@ public struct HouseholdView: View {
             onError: { text in
                 message = text
                 messageIsError = true
-            }
+            },
+            embedded: true
         )
     }
 
@@ -489,10 +422,12 @@ public struct HouseholdNamePanel: View {
 
     let onCreated: (UUID) -> Void
     let onError: (String) -> Void
+    var embedded = false
 
-    public init(onCreated: @escaping (UUID) -> Void, onError: @escaping (String) -> Void) {
+    public init(onCreated: @escaping (UUID) -> Void, onError: @escaping (String) -> Void, embedded: Bool = false) {
         self.onCreated = onCreated
         self.onError = onError
+        self.embedded = embedded
     }
 
     public var body: some View {
@@ -501,9 +436,11 @@ public struct HouseholdNamePanel: View {
             // pinned safeAreaInset above this card (owner, Nov 30,
             // 2026 — it scrolled off-screen with the keyboard up
             // when it was the first row here).
-            Text("Name Your Household")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(DesignTokens.ink)
+            if !embedded {
+                Text("Name Your Household")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(DesignTokens.ink)
+            }
             // Invite-only creation (Dec 30, 2026), in plain words
             // right where the code is asked for. Joining an
             // existing household stays as it was — no code.
@@ -517,7 +454,7 @@ public struct HouseholdNamePanel: View {
                 // field background is hardcoded white, so the typed
                 // text must be explicit ink — the system default is
                 // white in Dark Mode and invisible on white.
-                .foregroundColor(DesignTokens.ink)
+                .foregroundColor(.primary)
                 .accessibilityIdentifier("household.nameField")
                 .onChange(of: householdName) { _, newValue in
                     if newValue.count > 80 { householdName = String(newValue.prefix(80)) }
@@ -529,7 +466,7 @@ public struct HouseholdNamePanel: View {
                 // runs underneath it.
                 .padding(.leading, 14)
                 .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
-                .frame(height: 48, alignment: .leading)
+                .frame(height: DesignTokens.primaryButtonHeight, alignment: .leading)
                 .background(DesignTokens.fieldBackground)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -538,7 +475,7 @@ public struct HouseholdNamePanel: View {
             TextField("Invitation Code", text: $invitationCode)
                 // Same Dark Mode rule as the name field above:
                 // explicit ink on the hardcoded field background.
-                .foregroundColor(DesignTokens.ink)
+                .foregroundColor(.primary)
                 // Codes are typed or pasted as issued — hyphens
                 // and spaces stay, the server normalizes. No
                 // autocorrect rewriting the code under the user.
@@ -550,7 +487,7 @@ public struct HouseholdNamePanel: View {
                 // two fields match in height and treatment.
                 .padding(.leading, 14)
                 .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
-                .frame(height: 48, alignment: .leading)
+                .frame(height: DesignTokens.primaryButtonHeight, alignment: .leading)
                 .background(DesignTokens.fieldBackground)
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -558,6 +495,7 @@ public struct HouseholdNamePanel: View {
             if let localError { ErrorBox(localError) }
             Button(busy ? "Creating…" : "Create Household") { Task { await create() } }
                 .buttonStyle(PrimaryButtonStyle())
+                .padding(.top, 8)
                 .accessibilityIdentifier("household.createConfirm")
                 .disabled(busy)
         }
@@ -565,14 +503,13 @@ public struct HouseholdNamePanel: View {
         // sized to what it holds, so the name screen reads as a
         // complete card instead of one field floating on a vast
         // background. The Back chevron sits top-left inside it.
-        .padding(20)
-        .background(DesignTokens.surface)
+        .padding(embedded ? 0 : 20)
+        .background(embedded ? Color.clear : DesignTokens.surface)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(
             RoundedRectangle(cornerRadius: 16)
-                .stroke(DesignTokens.border, lineWidth: 1)
+                .stroke(embedded ? Color.clear : DesignTokens.border, lineWidth: 1)
         )
-        .fundCardShadow()
     }
 
     private func create() async {
