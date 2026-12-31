@@ -32,7 +32,7 @@ final class CreateHouseholdInvitationTests: XCTestCase {
     func testInviteOnlyLineAndEmptyCodeMessageAreExact() {
         XCTAssertEqual(
             CreateHouseholdInvitation.inviteOnlyLine,
-            "STAGE is invite-only. Enter your invitation code to create a household.")
+            "STAGE is invite-only. Only people invited by STAGE can create a household. Enter your invitation code from STAGE.")
         XCTAssertEqual(
             CreateHouseholdInvitation.emptyCodeMessage,
             "Enter your invitation code.")
