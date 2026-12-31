@@ -791,7 +791,7 @@ public struct NameStepView: View {
                     // × appears or disappears.
                     .padding(.leading, 14)
                     .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
-                    .padding(.vertical, 14)
+                    .frame(height: DesignTokens.primaryButtonHeight)
                     .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -815,7 +815,7 @@ public struct NameStepView: View {
                     // × appears or disappears.
                     .padding(.leading, 14)
                     .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
-                    .padding(.vertical, 14)
+                    .frame(height: DesignTokens.primaryButtonHeight)
                     .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -824,6 +824,7 @@ public struct NameStepView: View {
                 if let message { DismissableErrorBox(message) { self.message = nil } }
                 Button(busy ? "Creating Account…" : "Create Account") { Task { await createAccount() } }
                     .buttonStyle(PrimaryButtonStyle())
+                    .padding(.top, 8)
                     .accessibilityIdentifier("auth.createAccountConfirm")
                     .disabled(busy)
         }
@@ -995,7 +996,7 @@ public struct ForgotPasswordSheet: View {
                     // never runs underneath it.
                     .padding(.leading, 14)
                     .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
-                    .padding(.vertical, 14)
+                    .frame(height: DesignTokens.primaryButtonHeight)
                     .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))

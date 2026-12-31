@@ -58,8 +58,7 @@ public struct FundsPrimaryButton: View {
         Button(action: action) {
             Text(TitleCase.apply(to: label))
                 .font(.system(size: isLarge ? 17 : 15, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, isLarge ? 16 : 13)
+                .frame(maxWidth: .infinity, minHeight: DesignTokens.primaryButtonHeight)
                 .padding(.horizontal, 18)
                 // Build 63 (Lean): the one filled primary in an
                 // action group. Build 74 (B3): the one primary
@@ -95,8 +94,7 @@ public struct FundsTertiaryButton: View {
         Button(action: action) {
             Text(TitleCase.apply(to: label))
                 .font(.system(size: isLarge ? 17 : 15, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, isLarge ? 16 : 13)
+                .frame(maxWidth: .infinity, minHeight: DesignTokens.primaryButtonHeight)
                 .padding(.horizontal, 18)
                 .background(DesignTokens.tertiary)
                 .foregroundStyle(DesignTokens.ink)
@@ -129,8 +127,7 @@ public struct FundsDangerButton: View {
         Button(action: action) {
             Text(TitleCase.apply(to: label))
                 .font(.system(size: isLarge ? 17 : 15, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, isLarge ? 16 : 13)
+                .frame(maxWidth: .infinity, minHeight: DesignTokens.primaryButtonHeight)
                 .padding(.horizontal, 18)
                 .background(DesignTokens.errorBackground)
                 .foregroundStyle(DesignTokens.errorText)
@@ -164,8 +161,7 @@ public struct FundsPaleButton: View {
         Button(action: action) {
             Text(TitleCase.apply(to: label))
                 .font(.system(size: isLarge ? 17 : 15, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, isLarge ? 16 : 13)
+                .frame(maxWidth: .infinity, minHeight: DesignTokens.primaryButtonHeight)
                 .padding(.horizontal, 18)
                 // Build 63 (Lean, Between-style): a pale
                 // soft-blue fill (#e9effe) with a hairline
@@ -387,8 +383,7 @@ public struct FundsDangerOutlineButton: View {
         Button(action: action) {
             Text(TitleCase.apply(to: label))
                 .font(.system(size: isLarge ? 17 : 15, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, isLarge ? 16 : 13)
+                .frame(maxWidth: .infinity, minHeight: DesignTokens.primaryButtonHeight)
                 .padding(.horizontal, 18)
                 .background(DesignTokens.surface)
                 .foregroundStyle(DesignTokens.errorText)
@@ -420,8 +415,7 @@ public struct FundsSlateOutlineButton: View {
         Button(action: action) {
             Text(TitleCase.apply(to: label))
                 .font(.system(size: isLarge ? 17 : 15, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, isLarge ? 16 : 13)
+                .frame(maxWidth: .infinity, minHeight: DesignTokens.primaryButtonHeight)
                 .padding(.horizontal, 18)
                 .background(DesignTokens.surface)
                 .foregroundStyle(DesignTokens.outlineSlate)
@@ -464,8 +458,7 @@ public struct FundsBlueOutlineButton: View {
         Button(action: action) {
             Text(TitleCase.apply(to: label))
                 .font(.system(size: isLarge ? 17 : 15, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, isLarge ? 16 : 13)
+                .frame(maxWidth: .infinity, minHeight: DesignTokens.primaryButtonHeight)
                 .padding(.horizontal, 18)
                 .background(DesignTokens.surface)
                 .foregroundStyle(DesignTokens.primary)

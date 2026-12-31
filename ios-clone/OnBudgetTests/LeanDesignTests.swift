@@ -120,6 +120,10 @@ final class LeanDesignTests: XCTestCase {
         XCTAssertEqual(DesignTokens.fieldBackgroundHex, "#ffffff")
     }
 
+    func testPrimaryButtonHeightMatchesAuthFields() {
+        XCTAssertEqual(DesignTokens.primaryButtonHeight, 52)
+    }
+
     func testLeanDeepPrimaryIsDeepBlue() {
         // The one filled primary in a Lean action group is the
         // deep blue, not the brighter primary blue.
