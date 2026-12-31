@@ -47,11 +47,20 @@
 // Out link (audit F-P1-4): without them a wrong-account sign-in is
 // a dead end with no escape and no way to tell which account it is.
 //
-// Name panel: heading "Name Your Household", Household Name field
-// (max 80, placeholder "Household"), button row ← Back +
-// Create Household (primary). Household name is REQUIRED (owner,
-// Nov 4): blank fails before any call, no fallback to the default
-// "Household". Create calls RPC create_household(p_name) — the ONLY
+// Name panel: heading "Name Your Household", the invite-only line
+// ("STAGE is invite-only. Enter your invitation code to create a
+// household."), Household Name field (max 80, placeholder
+// "Household"), Invitation Code field, Create Household (primary).
+// Household name is REQUIRED (owner, Nov 4): blank fails before
+// any call, no fallback to the default "Household". The invitation
+// code is REQUIRED too (invite-only creation, Dec 30, 2026):
+// empty shows "Enter your invitation code." before any call; the
+// code is sent trimmed (hyphens/spaces kept, the server
+// normalizes) and the server's plain refusals show exactly
+// (CreateHouseholdInvitation); anything unknown shows only
+// "Could not create household. Try again." Joining an existing
+// household is unchanged and needs no invitation code. Create
+// calls RPC create_household(p_name, p_invitation_code) — the ONLY
 // path to admin; on success the client sets membership directly
 // (it does NOT re-read membership).
 //
@@ -420,11 +429,14 @@ public struct HouseholdView: View {
     }
 }
 
-/// Name panel: "Name Your Household" + Household Name field +
-/// ← Back + Create Household (primary).
+/// Name panel: "Name Your Household" + invite-only line +
+/// Household Name field + Invitation Code field + Create
+/// Household (primary). The back button is the household
+/// screen's pinned header above this card.
 public struct HouseholdNamePanel: View {
     @EnvironmentObject private var appState: AppViewModel
     @State private var householdName = ""
+    @State private var invitationCode = ""
     @State private var localError: String?
     @State private var busy = false
 
@@ -445,6 +457,13 @@ public struct HouseholdNamePanel: View {
             Text("Name Your Household")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(DesignTokens.ink)
+            // Invite-only creation (Dec 30, 2026), in plain words
+            // right where the code is asked for. Joining an
+            // existing household stays as it was — no code.
+            Text(CreateHouseholdInvitation.inviteOnlyLine)
+                .font(.system(size: 15))
+                .foregroundStyle(DesignTokens.muted)
+                .fixedSize(horizontal: false, vertical: true)
             FieldLabel("Household Name", required: true, weight: .bold)
             TextField("Household", text: $householdName)
                 // Dark Mode (owner's father, Nov 26, 2026): the
@@ -468,6 +487,27 @@ public struct HouseholdNamePanel: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .fieldClearButton(text: $householdName, label: "Clear household name")
+            FieldLabel("Invitation Code", required: true, weight: .bold)
+            TextField("Invitation Code", text: $invitationCode)
+                // Same Dark Mode rule as the name field above:
+                // explicit ink on the hardcoded field background.
+                .foregroundColor(DesignTokens.ink)
+                // Codes are typed or pasted as issued — hyphens
+                // and spaces stay, the server normalizes. No
+                // autocorrect rewriting the code under the user.
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("household.invitationCode")
+                .onChange(of: invitationCode) { localError = nil }
+                // Same 48pt field as Household Name above — the
+                // two fields match in height and treatment.
+                .padding(.leading, 14)
+                .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
+                .frame(height: 48, alignment: .leading)
+                .background(DesignTokens.fieldBackground)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .fieldClearButton(text: $invitationCode, label: "Clear invitation code")
             if let localError { ErrorBox(localError) }
             Button(busy ? "Creating…" : "Create Household") { Task { await create() } }
                 .buttonStyle(PrimaryButtonStyle())
@@ -493,19 +533,29 @@ public struct HouseholdNamePanel: View {
             localError = error
             return
         }
+        // Invite-only (Dec 30, 2026): an empty code is a clear
+        // local message before any call, never a generic failure.
+        if let error = AuthValidation.invitationCodeError(invitationCode) {
+            localError = error
+            return
+        }
         busy = true
         localError = nil
         do {
             let id = try await appState.client.rpcs.createHousehold(
-                pName: householdName.trimmingCharacters(in: .whitespacesAndNewlines))
+                pName: householdName.trimmingCharacters(in: .whitespacesAndNewlines),
+                invitationCode: invitationCode)
             busy = false
             // Success message (live.js:2622-2720); the app moves
             // straight to the app + refresh.
             appState.showToast("Household created — share the invite code.", kind: .success)
             onCreated(id)
         } catch {
-            localError = "Could not create household. Try again."
-            onError("Could not create household. Try again.")
+            // The server's plain invitation-code sentences show
+            // exactly; anything unknown stays generic.
+            let message = CreateHouseholdInvitation.displayMessage(for: error)
+            localError = message
+            onError(message)
             busy = false
         }
     }

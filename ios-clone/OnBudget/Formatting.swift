@@ -185,6 +185,14 @@ public enum AuthValidation {
             ? "Enter a household name." : nil
     }
 
+    /// Invite-only household creation (Dec 30, 2026): the
+    /// invitation code is REQUIRED to create a household — empty
+    /// fails before any call with a clear message. Joining an
+    /// existing household needs no invitation code.
+    public static func invitationCodeError(_ code: String) -> String? {
+        CreateHouseholdInvitation.validationError(for: code)
+    }
+
     /// Reset-password completion (reset.html, verified Nov 9, 2026).
     public static func newPasswordError(password: String, confirm: String) -> String? {
         if password.isEmpty || password.count < 8 {
