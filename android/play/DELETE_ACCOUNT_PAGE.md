@@ -6,16 +6,18 @@ account deletion web link). The URL entered in Play Console is
 login wall blocking the request, name the app and developer, and
 give a working request route for people who no longer have the app.
 
-Status: **draft copy only — page not yet published.** Publish it on
-getstag.us (Cloudflare Worker) before submitting the Data safety
-form; Play reviewers do open this link.
+Status: **PUBLISHED Dec 31, 2026** at https://getstag.us/delete-account
+(verified live 200, www 301s to apex; PR #217, Cloudflare Worker
+redeploy). Support email resolved to the existing privacy/terms
+contact ycfried1@gmail.com. Use this URL in Play Console → Data
+safety → account deletion.
 
 ## Decisions needed before publishing (owner)
 
 - [ ] **Request route:** a monitored email address or a web form.
   No public support email is decided yet (`STORE_LISTING.md` still
   carries the placeholder; privacy/terms contact is also TBD).
-  Replace every `[SUPPORT EMAIL]` below with the real, monitored
+  Replace every `ycfried1@gmail.com` below with the real, monitored
   address — the same one used on the Play listing — or swap the
   email steps for a form that collects the same fields. Do not
   publish with the placeholder.
@@ -53,7 +55,7 @@ This works even if you never created or joined a household.
 
 ## Request deletion on the web
 
-If you no longer have the app, email **[SUPPORT EMAIL]** from the
+If you no longer have the app, email **ycfried1@gmail.com** from the
 email address on your S.T.A.G.E. account, with the subject
 **"Delete my STAGE account"**. Include:
 
@@ -66,7 +68,7 @@ account within 30 days and email you when it is done. There is no
 charge.
 
 If you cannot email from the account address, write to
-[SUPPORT EMAIL] anyway and explain — we will verify your identity
+ycfried1@gmail.com anyway and explain — we will verify your identity
 another way before deleting.
 
 ## What is deleted
@@ -93,7 +95,7 @@ app; your account and household will be there when you return.
 
 ## Questions
 
-Email [SUPPORT EMAIL], or see our
+Email ycfried1@gmail.com, or see our
 [privacy policy](https://getstag.us/privacy) and
 [terms of use](https://getstag.us/terms).
 

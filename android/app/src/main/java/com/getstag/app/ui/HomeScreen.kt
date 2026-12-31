@@ -51,6 +51,7 @@ import com.getstag.app.data.Transaction
 import com.getstag.app.data.TransactionKinds
 import com.getstag.app.data.TransactionStates
 import com.getstag.app.data.WeekResult
+import com.getstag.app.ui.notices.HomeNoticesSection
 import com.getstag.app.ui.theme.StageBrandBlue
 import com.getstag.app.widget.StageWidgetProvider
 import java.time.LocalDate
@@ -224,6 +225,22 @@ fun HomeScreen(
                 }
             }
             Spacer(Modifier.height(16.dp))
+
+            // Notice banner (owner, Dec 15, 2026 — no silent money
+            // moves): an unlinked refund first, else the week's
+            // grouped automatic moves, above the cards. Best-effort
+            // and independent of the card load below — a failed
+            // notice read never blanks Home, and the Review card
+            // stays whatever Later/dismiss does here.
+            HomeNoticesSection(
+                client = client,
+                householdId = householdId,
+                reloadTick = reloadTick,
+                hasDebt = (data?.week?.carriedDebtCents ?: 0) > 0,
+                onOpenFunds = onOpenFunds,
+                onOpenTransactions = onOpenTransactions,
+                onChanged = { reloadTick++ },
+            )
 
             val current = data
             if (current == null) {

@@ -1215,6 +1215,60 @@ data class SurplusNotice(
     }
 }
 
+/** One late charge inside a money-move notice's `detail.late_charges`. */
+data class MoneyMoveLateCharge(
+    val id: String,
+    val merchant: String,
+    val amountCents: Int,
+    val date: String,
+    val kind: String,
+) {
+    companion object {
+        fun fromJson(json: JSONObject) = MoneyMoveLateCharge(
+            id = json.str("id"),
+            merchant = json.str("merchant"),
+            amountCents = json.int("amount_cents"),
+            date = json.str("date"),
+            kind = json.str("kind"),
+        )
+    }
+}
+
+/**
+ * The `detail` jsonb on a money-move notice (iOS `MoneyMoveDetail`):
+ * only the fields the kind carries; everything optional so an
+ * older/newer server row still decodes.
+ */
+data class MoneyMoveDetail(
+    val destination: String? = null,
+    val destinationFundId: String? = null,
+    val surplusCents: Int? = null,
+    val shortfallCents: Int? = null,
+    val fellBack: Boolean? = null,
+    val fallbackReason: String? = null,
+    val oldOutgoingDebtCents: Int? = null,
+    val newOutgoingDebtCents: Int? = null,
+    val lateCharges: List<MoneyMoveLateCharge>? = null,
+) {
+    companion object {
+        fun fromJson(json: JSONObject) = MoneyMoveDetail(
+            destination = json.optStringOrNull("destination"),
+            destinationFundId = json.optStringOrNull("destination_fund_id"),
+            surplusCents = json.intOrNull("surplus_cents"),
+            shortfallCents = json.intOrNull("shortfall_cents"),
+            fellBack = json.boolOrNull("fell_back"),
+            fallbackReason = json.optStringOrNull("fallback_reason"),
+            oldOutgoingDebtCents = json.intOrNull("old_outgoing_debt_cents"),
+            newOutgoingDebtCents = json.intOrNull("new_outgoing_debt_cents"),
+            lateCharges = json.optJSONArray("late_charges")?.let { array ->
+                List(array.length()) { index ->
+                    MoneyMoveLateCharge.fromJson(array.optJSONObject(index) ?: JSONObject())
+                }
+            },
+        )
+    }
+}
+
 data class MoneyMoveNotice(
     val id: String,
     val householdId: String,
@@ -1229,6 +1283,8 @@ data class MoneyMoveNotice(
     val sourceId: String?,
     val createdAt: String?,
     val dismissedAt: String?,
+    /** Parsed [detailJson] (iOS `MoneyMoveDetail`); null when absent. */
+    val detail: MoneyMoveDetail? = null,
 ) {
     companion object {
         const val SELECT_COLUMNS =
@@ -1248,6 +1304,7 @@ data class MoneyMoveNotice(
             sourceId = json.optStringOrNull("source_id"),
             createdAt = json.optStringOrNull("created_at"),
             dismissedAt = json.optStringOrNull("dismissed_at"),
+            detail = json.optJSONObject("detail")?.let(MoneyMoveDetail::fromJson),
         )
     }
 }

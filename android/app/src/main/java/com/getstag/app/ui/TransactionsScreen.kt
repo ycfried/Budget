@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -48,9 +49,13 @@ import com.getstag.app.data.StageException
 import com.getstag.app.data.SupabaseClient
 import com.getstag.app.data.Transaction
 import com.getstag.app.data.TransactionKinds
+import com.getstag.app.export.ExportShare
+import com.getstag.app.export.ExportTransactionsDialog
 import com.getstag.app.ui.theme.StageBrandBlue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
@@ -146,6 +151,16 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
     var query by remember(householdId) { mutableStateOf("") }
     var selected by remember(householdId) { mutableStateOf<Transaction?>(null) }
     var showAdd by remember(householdId) { mutableStateOf(false) }
+    // Export popup state: null rows = the full filtered set is
+    // still loading (the list only holds 25-row pages, so export
+    // fetches every matching row — never just the loaded page).
+    var showExport by remember(householdId) { mutableStateOf(false) }
+    var exportRows by remember(householdId) {
+        mutableStateOf<List<Transaction>?>(null)
+    }
+    var exportError by remember(householdId) { mutableStateOf<String?>(null) }
+    var exportGenerating by remember(householdId) { mutableStateOf(false) }
+    val context = LocalContext.current
     var busy by remember(householdId) { mutableStateOf(false) }
     // Set when the server refuses with the closed-week guard: the
     // confirm dialog re-runs this with confirmClosedWeek = true.
@@ -197,6 +212,32 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
             error = StageException.displayMessageFor(e)
         } finally {
             loadingMore = false
+        }
+    }
+
+    suspend fun fetchAllForExport() {
+        exportRows = null
+        exportError = null
+        try {
+            val all = mutableListOf<Transaction>()
+            val seen = mutableSetOf<String>()
+            var offset = 0
+            while (true) {
+                val page = client.postgrest.transactionsPage(
+                    householdId = householdId,
+                    pageSize = 100,
+                    offset = offset,
+                    serverFilters = searchFilters(query),
+                )
+                offset += page.rows.size
+                for (row in page.rows) {
+                    if (!row.isAutoMergedShell && seen.add(row.id)) all += row
+                }
+                if (!page.hasMore || page.rows.isEmpty()) break
+            }
+            exportRows = all
+        } catch (e: Exception) {
+            exportError = StageException.displayMessageFor(e)
         }
     }
 
@@ -267,7 +308,21 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
-        TxnPrimaryButton("Add Purchase", enabled = !busy) { showAdd = true }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.weight(1f)) {
+                TxnPrimaryButton("Add Purchase", enabled = !busy) {
+                    showAdd = true
+                }
+            }
+            Box(Modifier.weight(1f)) {
+                // Outlined, not blue — adjacent buttons never share
+                // a colour.
+                TxnSecondaryButton("Export", enabled = !busy) {
+                    showExport = true
+                    scope.launch { fetchAllForExport() }
+                }
+            }
+        }
         message?.let {
             Spacer(Modifier.height(10.dp))
             Text(it, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
@@ -319,6 +374,47 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
                 }
             }
         }
+    }
+
+    if (showExport) {
+        ExportTransactionsDialog(
+            rows = exportRows,
+            error = exportError,
+            filterLine = query.trim().takeIf { it.isNotEmpty() }
+                ?.let { "Search: $it" },
+            generating = exportGenerating,
+            onShare = { format ->
+                val rowsToExport = exportRows.orEmpty()
+                if (!exportGenerating && rowsToExport.isNotEmpty()) {
+                    exportGenerating = true
+                    val filterLine = query.trim()
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { "Search: $it" }
+                    scope.launch {
+                        try {
+                            val file = withContext(Dispatchers.IO) {
+                                ExportShare.writeExportFile(
+                                    context = context,
+                                    format = format,
+                                    transactions = rowsToExport,
+                                    // The screen is not given the
+                                    // household name; iOS falls back
+                                    // to "Household" the same way.
+                                    householdName = "Household",
+                                    filterLine = filterLine,
+                                )
+                            }
+                            ExportShare.shareExportFile(context, format, file)
+                        } catch (e: Exception) {
+                            exportError = StageException.displayMessageFor(e)
+                        } finally {
+                            exportGenerating = false
+                        }
+                    }
+                }
+            },
+            onDismiss = { if (!exportGenerating) showExport = false },
+        )
     }
 
     selected?.let { txn ->

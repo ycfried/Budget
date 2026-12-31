@@ -18,8 +18,10 @@ support rather than shipping a claim the app cannot back up.
 - **Contains ads:** No
 - **In-app purchases:** No
 - **Developer name:** Harbor Wash LLC (organization account)
-- **Support email:** [BUSINESS SUPPORT EMAIL — decide before submission;
-  this address is shown publicly on the listing]
+- **Support email:** ycfried1@gmail.com (existing privacy/terms contact,
+  resolved Dec 31, 2026; shown publicly on the listing — swap here,
+  privacy, terms and delete-account together if a business address
+  replaces it)
 - **Support website:** https://getstag.us/
 - **Privacy policy:** https://getstag.us/privacy
 - **Terms of use:** https://getstag.us/terms (link from listing/app

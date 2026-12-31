@@ -69,6 +69,10 @@ import com.getstag.app.data.StageException
 import com.getstag.app.data.SupabaseClient
 import com.getstag.app.ui.theme.StageBrandBlue
 import com.getstag.app.ui.theme.StageInk
+import com.getstag.app.ui.tour.WalkthroughOffer
+import com.getstag.app.ui.tour.WalkthroughOverlay
+import com.getstag.app.ui.tour.WalkthroughSettingsCard
+import com.getstag.app.ui.tour.rememberWalkthrough
 import java.text.NumberFormat
 import java.util.Locale
 import kotlinx.coroutines.launch
@@ -479,6 +483,9 @@ fun StageApp() {
 
 @Composable
 private fun MemberShell(client: SupabaseClient, householdId: String) {
+    // Walkthrough (seeded demo): first-run offer once the household
+    // is set, Replay + off switch in Settings. See ui/tour/.
+    val walkthrough = rememberWalkthrough(householdId)
     var page by remember(householdId) { mutableStateOf(StagePage.Home) }
     var profileOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -502,6 +509,7 @@ private fun MemberShell(client: SupabaseClient, householdId: String) {
         page == StagePage.Transactions ||
         page == StagePage.Funds
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             Surface(color = MaterialTheme.colorScheme.background) {
@@ -679,13 +687,40 @@ private fun MemberShell(client: SupabaseClient, householdId: String) {
                     client = client,
                     householdId = householdId,
                 )
-                StagePage.Settings -> SettingsScreen(
-                    client = client,
-                    householdId = householdId,
-                    onSignOut = { scope.launch { client.signOut() } },
-                )
+                StagePage.Settings -> Column(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        SettingsScreen(
+                            client = client,
+                            householdId = householdId,
+                            onSignOut = { scope.launch { client.signOut() } },
+                        )
+                    }
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        WalkthroughSettingsCard(
+                            enabled = walkthrough.enabled,
+                            onEnabledChange = { walkthrough.setEnabled(it) },
+                            onReplay = { walkthrough.replay() },
+                        )
+                    }
+                }
             }
         }
+    }
+    // Full-screen above the shell (tabs included): the demo is not
+    // tappable, only Back / Skip tour / Next respond.
+    if (walkthrough.progress.active) {
+        WalkthroughOverlay(
+            progress = walkthrough.progress,
+            onNext = { walkthrough.next() },
+            onBack = { walkthrough.back() },
+            onSkip = { walkthrough.skip() },
+        )
+    } else if (walkthrough.offerVisible) {
+        WalkthroughOffer(
+            onStart = { walkthrough.start() },
+            onNotNow = { walkthrough.dismissOffer() },
+        )
+    }
     }
 }
 

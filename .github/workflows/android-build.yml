@@ -105,3 +105,61 @@ jobs:
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 14
+
+  emulator-proof:
+    # Manual only: boots an emulator, installs the debug APK, launches
+    # the app and captures screenshots (auth + walkthrough demo data —
+    # no real household data) as artifacts for Play listing + proof.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Emulator launch + screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          working-directory: android
+          script: |
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -n com.getstag.app/.MainActivity
+            sleep 8
+            mkdir -p screenshots
+            adb exec-out screencap -p > screenshots/01-launch.png
+            adb shell dumpsys activity activities | grep -i -m1 -A2 "mResumedActivity" || true
+            adb shell pidof com.getstag.app
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-emulator-screenshots
+          path: android/screenshots/
+          if-no-files-found: error
+          retention-days: 14
