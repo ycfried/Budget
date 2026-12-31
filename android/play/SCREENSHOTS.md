@@ -47,3 +47,11 @@ data is the default here unless he directs otherwise.)
 - [ ] Files named and kept with the release records
       (e.g. `play-phone-01-home.png`) so the next release can refresh
       the same set.
+
+## Captured Dec 31, 2026 (emulator, demo data only)
+`android/play/assets/`: 01-sign-in.png, 02-tour-home.png,
+03-tour-transactions.png, 04-tour-funds.png (1080x2400, seeded demo
+walkthrough — no real data), feature-graphic-1024x500.png,
+play-icon-512.png. CI: workflow_dispatch android-build.yml
+emulator-proof job (debug-only tour_step intent). Recapture from the
+final signed build before submission if UI changes.
