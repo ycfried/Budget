@@ -159,12 +159,18 @@ jobs:
             adb exec-out screencap -p > screenshots/01-sign-in.png
             # Seeded demo walkthrough steps (debug-only tour_step):
             # 1=Home overview, 18=Transactions, 35=Funds overview.
-            for step in 1 18 35; do
-              adb shell am force-stop com.getstag.app
-              adb shell am start -n com.getstag.app/.MainActivity --ei tour_step $step
-              sleep 6
-              adb exec-out screencap -p > screenshots/02-tour-step-$step.png
-            done
+            adb shell am force-stop com.getstag.app
+            adb shell am start -n com.getstag.app/.MainActivity --ei tour_step 1
+            sleep 6
+            adb exec-out screencap -p > screenshots/02-tour-home.png
+            adb shell am force-stop com.getstag.app
+            adb shell am start -n com.getstag.app/.MainActivity --ei tour_step 18
+            sleep 6
+            adb exec-out screencap -p > screenshots/03-tour-transactions.png
+            adb shell am force-stop com.getstag.app
+            adb shell am start -n com.getstag.app/.MainActivity --ei tour_step 35
+            sleep 6
+            adb exec-out screencap -p > screenshots/04-tour-funds.png
             adb shell pidof com.getstag.app
       - name: Upload screenshots
         uses: actions/upload-artifact@v4
