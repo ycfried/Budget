@@ -143,6 +143,11 @@ jobs:
       # PopupSheetSizingTests (owner, Dec 17, 2026 — popup
       # audit: hosted sheet widths at compact 390/540 +
       # regular 600, no network) rides it too.
+      # Invite-only creation, Dec 30, 2026:
+      # CreateHouseholdInvitationAppTests rides it too — empty-code
+      # local message + rendered Create Household panel at iPhone/
+      # iPad widths, no network, no UI. (Kit-side code passing +
+      # exact error mapping run in the kit step above.)
       # BannerSlotTests (owner, Dec 16, 2026 — banner reserved
       # slot, no layout shift on Home + Transactions) rides it
       # too — pure logic + hosted height, no network, no UI.
@@ -195,4 +200,5 @@ jobs:
             -only-testing:OnBudgetTests/HistoryCacheSharingTests \
             -only-testing:OnBudgetTests/LoadNecessaryReviewMutationsTests \
             -only-testing:OnBudgetTests/TransactionsPreloadTests \
+            -only-testing:OnBudgetTests/CreateHouseholdInvitationAppTests \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= test-without-building

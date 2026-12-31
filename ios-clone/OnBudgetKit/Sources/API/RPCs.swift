@@ -1126,12 +1126,19 @@ extension RPCClient {
 // MARK: - Household & members
 
 extension RPCClient {
-    /// `create_household(p_name)` — the ONLY path to admin; on success
-    /// the client sets membership directly (it does NOT re-read
-    /// membership). Restored Nov 24, 2026: the owner removed the
-    /// invite-only block on household creation.
-    public func createHousehold(pName: String) async throws -> UUID {
-        try await callScalar(name: "create_household", params: ["p_name": pName])
+    /// `create_household(p_name, p_invitation_code)` — the ONLY
+    /// path to admin; on success the client sets membership
+    /// directly (it does NOT re-read membership). Invite-only
+    /// (Dec 30, 2026): creating a household needs an invitation
+    /// code; joining one does not. The code is sent trimmed only
+    /// (hyphens/spaces kept — the server normalizes), and the
+    /// server's plain refusals surface exactly via
+    /// `CreateHouseholdInvitation`.
+    public func createHousehold(pName: String, invitationCode: String) async throws -> UUID {
+        try await callScalar(name: "create_household", params: [
+            "p_name": pName,
+            "p_invitation_code": CreateHouseholdInvitation.trimmedCode(invitationCode),
+        ])
     }
 
     /// `join_household_by_code(code)` (`n13-invite-rate-limit.sql:90-142`).

@@ -194,6 +194,16 @@ public enum OnBudgetError: Error, Equatable, LocalizedError {
     /// Edge Function `error` string, PostgREST `message`) into the
     /// most specific case, preserving the text verbatim.
     public static func classifyServerMessage(_ message: String, status: Int? = nil) -> OnBudgetError {
+        // Invitation-code refusals (invite-only household creation,
+        // Dec 30, 2026): the server's plain sentences are shown
+        // EXACTLY, whatever HTTP status PostgREST wraps them in —
+        // classify before the status switch so a 403/409 wrapping
+        // can never turn one into a generic display message. The
+        // canonical text is returned, so stray server whitespace
+        // never reaches the screen either.
+        if let plain = CreateHouseholdInvitation.plainMessage(matching: message) {
+            return .validationFailed(plain)
+        }
         let lower = message.lowercased()
         if lower.contains("admin only") { return .adminOnly(message) }
         if lower.contains("week is locked") { return .weekLocked(message) }
@@ -309,6 +319,70 @@ public enum OnBudgetError: Error, Equatable, LocalizedError {
         // shown to the user (owner, Nov 11, 2026). The status code is
         // kept on the case for logging, never in the message.
         return .serverError(status: status, message: "Could not complete the request. Try again.")
+    }
+}
+
+/// Invite-only household creation (Dec 30, 2026): creating a
+/// household needs an invitation code —
+/// `create_household(p_name, p_invitation_code)`. Joining an
+/// existing household is unchanged and needs no invitation code
+/// (the household owner's invite code, as before).
+///
+/// The server refuses with one of these plain sentences; the app
+/// shows that sentence EXACTLY. Anything else is an unknown
+/// failure and shows only the generic line — raw server text
+/// never reaches this screen.
+public enum CreateHouseholdInvitation {
+    /// Shown on the Create Household panel, under the heading.
+    public static let inviteOnlyLine =
+        "STAGE is invite-only. Enter your invitation code to create a household."
+
+    /// Local message for an empty code — shown before any call.
+    public static let emptyCodeMessage = "Enter your invitation code."
+
+    /// Generic line for every failure that is not one of the
+    /// server's plain invitation-code sentences.
+    public static let genericFailureMessage = "Could not create household. Try again."
+
+    /// The server's plain refusal sentences, verbatim.
+    public static let plainMessages: [String] = [
+        "STAGE is invite-only. Enter an invitation code to create a household.",
+        "That invitation code is not valid.",
+        "That invitation code has already been used.",
+        "That invitation code has expired.",
+        "That invitation code is no longer active.",
+        "That invitation code was issued for a different email.",
+    ]
+
+    /// The code as sent: trimmed only. Hyphens and inner spaces
+    /// stay — the server normalizes the code itself.
+    public static func trimmedCode(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Local check before any call: an empty (or whitespace-only)
+    /// code fails here with a clear message, never generically.
+    public static func validationError(for rawCode: String) -> String? {
+        trimmedCode(rawCode).isEmpty ? emptyCodeMessage : nil
+    }
+
+    /// The canonical plain sentence `message` carries, or nil when
+    /// it is not one of them (surrounding whitespace ignored).
+    public static func plainMessage(matching message: String) -> String? {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return plainMessages.first { $0 == trimmed }
+    }
+
+    /// The exact text the Create Household panel shows for a
+    /// failed create: the server's plain sentence verbatim, or
+    /// the generic line for anything unknown.
+    public static func displayMessage(for error: Error) -> String {
+        guard let onBudgetError = error as? OnBudgetError,
+              case .validationFailed(let message) = onBudgetError,
+              let plain = plainMessage(matching: message) else {
+            return genericFailureMessage
+        }
+        return plain
     }
 }
 
