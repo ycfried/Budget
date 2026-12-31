@@ -52,6 +52,7 @@ import com.getstag.app.data.TransactionKinds
 import com.getstag.app.data.TransactionStates
 import com.getstag.app.data.WeekResult
 import com.getstag.app.ui.theme.StageBrandBlue
+import com.getstag.app.widget.StageWidgetProvider
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -99,9 +100,18 @@ fun HomeScreen(
     var syncMessage by remember { mutableStateOf<String?>(null) }
     var syncIsError by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(householdId, reloadTick) {
         data = loadHome(client, householdId)
+        val loaded = data
+        if (loaded?.week != null && loaded.charity != null) {
+            StageWidgetProvider.writeCache(
+                context,
+                loaded.week.availableCents,
+                loaded.charity.availableCents,
+            )
+        }
     }
 
     fun sync() {
