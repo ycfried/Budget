@@ -348,7 +348,7 @@ public struct AuthView: View {
                 // field background is hardcoded white, so the typed
                 // text must be explicit ink — the system default is
                 // white in Dark Mode and invisible on white.
-                .foregroundColor(DesignTokens.ink)
+                .foregroundColor(.primary)
                 // Password AutoFill (owner, Nov 11, 2026): the email
                 // field is the username field, so iOS offers to save
                 // the login to the passwords app on sign-in and offers
@@ -380,9 +380,11 @@ public struct AuthView: View {
                 Group {
                     if showPassword {
                         TextField("Password", text: $password)
+                            .foregroundColor(.primary)
                             .accessibilityIdentifier("auth.password")
                     } else {
                         SecureField("Password", text: $password)
+                            .foregroundColor(.primary)
                             .accessibilityIdentifier("auth.password")
                     }
                 }
@@ -390,7 +392,7 @@ public struct AuthView: View {
                 // field background is hardcoded white, so the typed
                 // text must be explicit ink — the system default is
                 // white in Dark Mode and invisible on white.
-                .foregroundColor(DesignTokens.ink)
+                .foregroundColor(.primary)
                 .textContentType(.password)
                 // Eye icon, not "Show"/"Hide" text (owner, Nov 12,
                 // 2026). The 12pt spacing keeps it clear of the
@@ -461,7 +463,7 @@ public struct AuthView: View {
                                     .accessibilityIdentifier("auth.confirmPassword")
                             }
                         }
-                        .foregroundColor(DesignTokens.ink)
+                        .foregroundColor(.primary)
                         .textContentType(.newPassword)
                         Button { showConfirmPassword.toggle() } label: {
                             Image(systemName: showConfirmPassword ? "eye.slash" : "eye")
@@ -778,7 +780,7 @@ public struct NameStepView: View {
                     // the typed text must be explicit ink — the
                     // system default is white in Dark Mode and
                     // invisible on white.
-                    .foregroundColor(DesignTokens.ink)
+                    .foregroundColor(.primary)
                     .textContentType(.givenName)
                     .textInputAutocapitalization(.words)
                     .accessibilityIdentifier("auth.firstName")
@@ -789,7 +791,7 @@ public struct NameStepView: View {
                     // × appears or disappears.
                     .padding(.leading, 14)
                     .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
-                    .padding(.vertical, 14)
+                    .frame(height: DesignTokens.primaryButtonHeight)
                     .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -802,7 +804,7 @@ public struct NameStepView: View {
                     // the typed text must be explicit ink — the
                     // system default is white in Dark Mode and
                     // invisible on white.
-                    .foregroundColor(DesignTokens.ink)
+                    .foregroundColor(.primary)
                     .textContentType(.familyName)
                     .textInputAutocapitalization(.words)
                     .accessibilityIdentifier("auth.lastName")
@@ -813,7 +815,7 @@ public struct NameStepView: View {
                     // × appears or disappears.
                     .padding(.leading, 14)
                     .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
-                    .padding(.vertical, 14)
+                    .frame(height: DesignTokens.primaryButtonHeight)
                     .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -822,6 +824,7 @@ public struct NameStepView: View {
                 if let message { DismissableErrorBox(message) { self.message = nil } }
                 Button(busy ? "Creating Account…" : "Create Account") { Task { await createAccount() } }
                     .buttonStyle(PrimaryButtonStyle())
+                    .padding(.top, 8)
                     .accessibilityIdentifier("auth.createAccountConfirm")
                     .disabled(busy)
         }
@@ -980,7 +983,7 @@ public struct ForgotPasswordSheet: View {
                     // the typed text must be explicit ink — the
                     // system default is white in Dark Mode and
                     // invisible on white.
-                    .foregroundColor(DesignTokens.ink)
+                    .foregroundColor(.primary)
                     .textContentType(.emailAddress)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
@@ -993,7 +996,7 @@ public struct ForgotPasswordSheet: View {
                     // never runs underneath it.
                     .padding(.leading, 14)
                     .padding(.trailing, DesignTokens.fieldClearTextTrailingPadding)
-                    .padding(.vertical, 14)
+                    .frame(height: DesignTokens.primaryButtonHeight)
                     .background(DesignTokens.fieldBackground)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -1290,15 +1293,17 @@ public struct ResetPasswordView: View {
                 Group {
                     if showing.wrappedValue {
                         TextField(label, text: text)
+                            .foregroundColor(.primary)
                     } else {
                         SecureField(label, text: text)
+                            .foregroundColor(.primary)
                     }
                 }
                 // Dark Mode (owner's father, Nov 26, 2026): the
                 // field background is hardcoded white, so the typed
                 // text must be explicit ink — the system default is
                 // white in Dark Mode and invisible on white.
-                .foregroundColor(DesignTokens.ink)
+                .foregroundColor(.primary)
                 .textContentType(.newPassword)
                 // Eye icon, not "Show"/"Hide" text (audit A-P2-4):
                 // the reset fields match the sign-in field. 44pt hit

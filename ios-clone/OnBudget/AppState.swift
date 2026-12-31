@@ -1007,6 +1007,14 @@ public final class AppViewModel: ObservableObject {
     /// signing in the user landed on Home instead of the tab they
     /// were on. The tab is remembered so boot() returns there, and
     /// the auth screen explains why the user is signing in.
+    /// After account deletion from any state: land on sign-in
+    /// with the deleted notice (signOut clears authNotice, so
+    /// set it after).
+    public func accountDeleted() async {
+        await signOut()
+        authNotice = "Your account was deleted."
+    }
+
     public func showSessionExpired() {
         returnTabAfterSignIn = selectedTab
         authNotice = "Your sign-in expired — sign in again."

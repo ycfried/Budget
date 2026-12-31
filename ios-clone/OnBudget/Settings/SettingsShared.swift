@@ -121,6 +121,7 @@ enum AccountDeletion {
     /// confirm-everything; `onStepTwo` runs the deletion.
     static func dialogConfig(
         step: DeleteAccountStep,
+        hasHousehold: Bool = true,
         onStepOne: @escaping () -> Void,
         onStepTwo: @escaping () -> Void
     ) -> AppConfirmDialog.Config {
@@ -128,7 +129,9 @@ enum AccountDeletion {
         case .confirmDelete:
             return AppConfirmDialog.Config(
                 title: "Delete Account",
-                message: "Delete your account and remove yourself from this household? If you are the last member, the household is deleted too. This cannot be undone.",
+                message: hasHousehold
+                    ? "Delete your account and remove yourself from this household? If you are the last member, the household is deleted too. This cannot be undone."
+                    : "Delete your account? You have not created or joined a household yet. This cannot be undone.",
                 primaryTitle: "Delete Account",
                 tone: .destructive,
                 onPrimary: onStepOne
@@ -136,7 +139,9 @@ enum AccountDeletion {
         case .confirmEverything:
             return AppConfirmDialog.Config(
                 title: "Delete Everything?",
-                message: "This permanently deletes your account and, if you are the last member, the whole household. Are you sure?",
+                message: hasHousehold
+                    ? "This permanently deletes your account and, if you are the last member, the whole household. Are you sure?"
+                    : "This permanently deletes your account. Are you sure?",
                 primaryTitle: "Delete Everything",
                 tone: .destructive,
                 onPrimary: onStepTwo
@@ -157,20 +162,33 @@ enum AccountDeletion {
     /// the user signed in with nothing deleted.
     @MainActor
     static func perform(context: SettingsContext) async -> Bool {
+        await perform(
+            client: context.client,
+            unregisterPushToken: context.unregisterPushToken,
+            onAccountDeleted: context.onAccountDeleted)
+    }
+
+    /// Household-less form (Dec 30, 2026): a signed-up account
+    /// that never created/joined a household is pending, not
+    /// stranded — the same server deletion runs with no
+    /// household context (the function derives membership from
+    /// the caller; zero memberships deletes just the auth user).
+    @MainActor
+    static func perform(
+        client: SupabaseClient,
+        unregisterPushToken: (() async -> Void)? = nil,
+        onAccountDeleted: @escaping (String) -> Void
+    ) async -> Bool {
         do {
-            let result = try await context.client.functions.deleteAccount()
+            let result = try await client.functions.deleteAccount()
             guard result.deleted else { return false }
-            // Push-token unregister, best-effort: never blocks the
-            // sign-out, and a missing token store is not a failure.
-            if let unregister = context.unregisterPushToken {
-                await unregister()
+            if let unregisterPushToken {
+                await unregisterPushToken()
             }
-            await context.client.signOut()
-            context.onAccountDeleted("Your account was deleted.")
+            await client.signOut()
+            onAccountDeleted("Your account was deleted.")
             return true
         } catch {
-            // The server restores the membership first on failure —
-            // nothing was deleted. The user stays signed in.
             return false
         }
     }

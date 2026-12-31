@@ -572,8 +572,7 @@ struct ProfileSettingsView: View {
                 Text(viewModel.isDeletingAccount ? "Deleting…" : "Delete Account")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
+                    .frame(maxWidth: .infinity, minHeight: DesignTokens.primaryButtonHeight)
                     .padding(.horizontal, 18)
                     // Fixed #dc2626 fill in both modes (the
                     // primaryFill pattern): errorText lightens to

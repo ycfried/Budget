@@ -300,6 +300,10 @@ public enum DesignTokens {
     // frame, an 18pt glyph. Clear-× callers reserve
     // fieldClearTextTrailingPadding of trailing text padding so
     // typed text never runs under the button.
+    /// Full-width primary/secondary buttons match auth fields:
+    /// 52pt, never slimmer than the fields above them
+    /// (owner, Dec 30, 2026 — Choose Your Name Create Account).
+    public static let primaryButtonHeight: Double = 52
     public static let fieldHorizontalPadding: Double = 14
     public static let fieldTrailingIconButtonSize: Double = 44
     public static let fieldTrailingIconGlyphSize: Double = 18

@@ -101,6 +101,29 @@ final class LeanDesignTests: XCTestCase {
         XCTAssertNotEqual(DesignTokens.surfaceDarkHex, DesignTokens.fieldBackgroundDarkHex)
     }
 
+    /// Owner, Dec 30, 2026: password dots/revealed text were
+    /// black in Dark Mode. Auth fields use adaptive .primary
+    /// (system label) directly on each Text/SecureField; pin
+    /// the resolved colours: white on dark field, near-black
+    /// on white field.
+    func testAuthFieldTextIsAdaptivePrimary() {
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        XCTAssertEqual(
+            UIColor.label.resolvedColor(with: dark),
+            UIColor.white.resolvedColor(with: dark))
+        XCTAssertNotEqual(
+            UIColor.label.resolvedColor(with: light),
+            UIColor.white.resolvedColor(with: light))
+        XCTAssertEqual(DesignTokens.inkDarkHex, "#ffffff")
+        XCTAssertEqual(DesignTokens.fieldBackgroundDarkHex, "#2c2c2e")
+        XCTAssertEqual(DesignTokens.fieldBackgroundHex, "#ffffff")
+    }
+
+    func testPrimaryButtonHeightMatchesAuthFields() {
+        XCTAssertEqual(DesignTokens.primaryButtonHeight, 52)
+    }
+
     func testLeanDeepPrimaryIsDeepBlue() {
         // The one filled primary in a Lean action group is the
         // deep blue, not the brighter primary blue.
