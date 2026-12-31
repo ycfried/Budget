@@ -267,12 +267,12 @@ public struct HouseholdView: View {
             if mode == .create {
                 namePanel
             } else {
-                Text("Join an existing household with the invite code from its owner. Joining is free.")
+                Text("Join an existing household. Ask the household owner for their invite code. Joining is free.")
                     .font(.system(size: 15))
                     .foregroundStyle(DesignTokens.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                FieldLabel("Invite Code", required: true, weight: .bold)
-                TextField("Invite Code from the Owner", text: $joinCode)
+                FieldLabel("Invite Code from Household Owner", required: true, weight: .bold)
+                TextField("Invite Code from Household Owner", text: $joinCode)
                     .foregroundColor(.primary)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -471,8 +471,8 @@ public struct HouseholdNamePanel: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(DesignTokens.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .fieldClearButton(text: $householdName, label: "Clear household name")
-            FieldLabel("Invitation Code", required: true, weight: .bold)
-            TextField("Invitation Code", text: $invitationCode)
+            FieldLabel("Invitation Code from STAGE", required: true, weight: .bold)
+            TextField("Invitation Code from STAGE", text: $invitationCode)
                 // Same Dark Mode rule as the name field above:
                 // explicit ink on the hardcoded field background.
                 .foregroundColor(.primary)
