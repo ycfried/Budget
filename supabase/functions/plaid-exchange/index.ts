@@ -53,6 +53,13 @@ Deno.serve(async (req) => {
       .maybeSingle();
     if (!membership) return json({ error: 'not a household member' }, 403);
     if (membership.role !== 'admin') return json({ error: 'bank linking is admin-only' }, 403);
+    // Invite-only gate (owner, Dec 30, 2026): only households that
+    // existed at gate time or were owner-approved may connect Plaid.
+    const { data: gateHousehold } = await supabase
+      .from('households').select('plaid_approved').eq('id', householdId).maybeSingle();
+    if (!gateHousehold?.plaid_approved) {
+      return json({ error: 'STAGE is invite-only right now. Bank connections need an invitation.' }, 403);
+    }
     // Coordinator integration: admin membership verified above via the
     // caller JWT. All DB access below uses the service-role key (server-side
     // only, never in the browser) because member JWTs lost direct table/RPC

@@ -352,6 +352,13 @@ Deno.serve(async (req) => {
     // access in the S1 RLS hardening.
     if (!serviceKey) return json({ error: 'service key not configured' }, 503);
     const supabaseAdmin = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey);
+    // Invite-only gate (owner, Dec 30, 2026): never spend Plaid
+    // calls syncing a household that is not approved.
+    const { data: gateHousehold } = await supabaseAdmin
+      .from('households').select('plaid_approved').eq('id', householdId).maybeSingle();
+    if (!gateHousehold?.plaid_approved) {
+      return json({ error: 'STAGE is invite-only right now. Bank connections need an invitation.' }, 403);
+    }
 
     // Build 44 (item 3): overlap lock — claim right after auth /
     // household validation, before loading items. A held lock is a
