@@ -1420,7 +1420,7 @@ class PostgrestClient internal constructor(
         fromDate: String? = null,
         toDate: String? = null,
     ): Pair<List<AuditLogEntry>, Int?> {
-        val filters = mutableListOf(PostgrestFilter.householdId(householdId))
+        val filters = mutableListOf<PostgrestFilter>(PostgrestFilter.householdId(householdId))
         if (fromDate != null) filters += PostgrestFilter.GreaterThanOrEqual("created_at", fromDate)
         if (toDate != null) filters += PostgrestFilter.LessThanOrEqual("created_at", toDate)
         return fetchWithCount(

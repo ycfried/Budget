@@ -318,7 +318,6 @@ private fun CreateHouseholdPanel(
         Spacer(Modifier.height(18.dp))
         DialogPrimaryButton(
             text = if (busy) "Creating…" else "Create Household",
-            busy = busy,
             onClick = { create() },
         )
     }
@@ -397,7 +396,6 @@ private fun JoinHouseholdPanel(
         Spacer(Modifier.height(18.dp))
         DialogPrimaryButton(
             text = if (busy) "Joining…" else "Join Household",
-            busy = busy,
             onClick = { join() },
         )
     }
