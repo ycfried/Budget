@@ -23,7 +23,15 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    StageApp()
+                    // Debug builds only: `am start --ei tour_step N`
+                    // renders the seeded demo walkthrough at step N
+                    // for emulator screenshots. Release ignores it.
+                    val tourStep = if (BuildConfig.DEBUG) {
+                        intent.getIntExtra("tour_step", -1)
+                    } else {
+                        -1
+                    }
+                    StageApp(demoTourStep = tourStep.takeIf { it >= 0 })
                 }
             }
         }

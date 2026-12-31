@@ -72,6 +72,7 @@ import com.getstag.app.ui.theme.StageInk
 import com.getstag.app.ui.tour.WalkthroughOffer
 import com.getstag.app.ui.tour.WalkthroughOverlay
 import com.getstag.app.ui.tour.WalkthroughSettingsCard
+import com.getstag.app.ui.tour.TourProgress
 import com.getstag.app.ui.tour.rememberWalkthrough
 import java.text.NumberFormat
 import java.util.Locale
@@ -393,7 +394,23 @@ private sealed interface MembershipState {
 }
 
 @Composable
-fun StageApp() {
+fun StageApp(demoTourStep: Int? = null) {
+    if (demoTourStep != null) {
+        // Screenshot/demo mode (debug only, gated in MainActivity):
+        // seeded walkthrough, no account, no network.
+        var progress by remember {
+            mutableStateOf(TourProgress(active = true, stepIndex = demoTourStep))
+        }
+        if (progress.active) {
+            WalkthroughOverlay(
+                progress = progress,
+                onNext = { progress = progress.next() },
+                onBack = { progress = progress.back() },
+                onSkip = { progress = progress.end() },
+            )
+            return
+        }
+    }
     val context = LocalContext.current
     val client = remember { SupabaseClient(context.applicationContext) }
     val session by client.sessionState.collectAsState()
