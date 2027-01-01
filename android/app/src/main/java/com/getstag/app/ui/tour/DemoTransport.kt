@@ -254,7 +254,7 @@ class DemoTransport : HttpTransport {
                     .put("amount_cents", 2_500)
                     .put("gift_date", today.minusDays(4).toString())
                     .put("note", "Cash donation")
-                    .put("status", "given")
+                    .put("status", "active")
                     .put("created_by", DemoHouseholdIds.USER_ID)
                     .put("created_at", "${today.minusDays(4)}T12:00:00Z"),
             ),
