@@ -4122,13 +4122,16 @@ enum CalculatorCompactBar {
 /// The Calculator redesign breakdown (owner, Dec 14, 2026 —
 /// separate branch, droppable): every figure the redesigned
 /// Calculator shows, derived in ONE place from the same inputs
-/// and the SAME formula as before — presentation only, the math
-/// is unchanged: (income − charity − recurring) × 12/52, minus
-/// the kept-back percent, minus the set-aside (when on), minus
-/// the Savings plan. The rows reconcile top-to-bottom:
-/// leftover − set-aside − savings − kept back = suggested, and
-/// needed each month = Tzedaka + bills + Extra Spending +
-/// savings + affordable spending. Kept back is NOT needed
+/// formula: (income − charity − recurring) × 12/52, minus
+/// the kept-back percent, minus the Savings plan. The weekly
+/// spending headline INCLUDES the Extra Spending set-aside
+/// (owner voice, Jan 1, 2027 — Extra is part of regular
+/// spending, never counted again on top): leftover − savings
+/// − kept back = total spending, of which the set-aside is
+/// the Extra portion and the rest is regular spending.
+/// Needed each month = Tzedaka + bills + savings + total
+/// spending (Extra counted once, inside spending). Kept
+/// back is NOT needed
 /// (owner, Jan 1, 2027 — "the holdback isn't needed on your
 /// account"): holding back more lowers spending AND Needed.
 /// Pure math, no view state — pinned by
@@ -4145,6 +4148,8 @@ struct CalculatorBreakdown: Equatable {
     let setAsideWeeklyCents: Int
     let savingsPlanWeeklyCents: Int
     let keptBackWeeklyCents: Int
+    /// Total weekly spending you can afford, INCLUDING the
+    /// Extra Spending set-aside portion (owner, Jan 1, 2027).
     let suggestedWeeklyCents: Int
     let perPersonWeeklyCents: Int
     let monthlySpendingCents: Int
@@ -4169,20 +4174,26 @@ struct CalculatorBreakdown: Equatable {
         let leftoverWeekly = Int((Double(remainder) * 12.0 / 52.0).rounded())
         let afterHoldback = Int((Double(leftoverWeekly) * (1.0 - holdbackPercent / 100.0)).rounded())
         let keptBack = max(0, leftoverWeekly - afterHoldback)
-        // Affordable spending floors at $0 (owner, Jan 1,
-        // 2027) — never a negative suggested allowance.
-        let suggested = max(0, afterHoldback - setAsideWeeklyCents - savingsPlanWeeklyCents)
+        // Total affordable spending floors at $0 (owner,
+        // Jan 1, 2027) — never negative. The Extra set-aside
+        // is NOT subtracted here: it is a portion OF this
+        // total (see regularWeeklyCents), not on top of it.
+        let suggested = max(0, afterHoldback - savingsPlanWeeklyCents)
         let perPerson = householdSize > 0
             ? Int((Double(suggested) / Double(householdSize)).rounded())
             : suggested
         let monthlySpending = Int((Double(max(0, suggested)) * 52.0 / 12.0).rounded())
         // Needed = what the month actually needs, monthly
-        // (Jan 1, 2027): charity + bills + Extra (set-aside) +
-        // savings plan + affordable spending. Kept back is
-        // excluded — it is not needed, so a bigger holdback
-        // lowers spending and lowers Needed with it.
-        let allocations = monthlySpending + monthlyChargesCents + charityCents
-            + monthlyFromWeekly(setAsideWeeklyCents)
+        // (Jan 1, 2027): charity + bills + savings plan +
+        // total affordable spending, with Extra counted
+        // ONCE inside that spending. Only when the total
+        // cannot even cover the fixed Extra set-aside does
+        // the uncovered Extra stand on its own — that is
+        // the red shortfall case. Kept back is excluded —
+        // it is not needed, so a bigger holdback lowers
+        // spending and lowers Needed with it.
+        let spendingAllocMonthly = monthlyFromWeekly(max(suggested, setAsideWeeklyCents))
+        let allocations = spendingAllocMonthly + monthlyChargesCents + charityCents
             + monthlyFromWeekly(savingsPlanWeeklyCents)
         // Needed > income only when FIXED allocations exceed
         // income (spending already floored at $0). A <=$1
@@ -4243,6 +4254,13 @@ struct CalculatorBreakdown: Equatable {
     static func monthlyFromWeekly(_ cents: Int) -> Int {
         Int((Double(cents) * 52.0 / 12.0).rounded())
     }
+
+    /// The Extra Spending portion inside the weekly total
+    /// (never more than the total itself).
+    var extraPortionWeeklyCents: Int { min(setAsideWeeklyCents, suggestedWeeklyCents) }
+    /// Regular weekly spending: the total minus its Extra
+    /// Spending portion.
+    var regularWeeklyCents: Int { suggestedWeeklyCents - extraPortionWeeklyCents }
 
     var incomeWeeklyCents: Int { Self.weeklyFromMonthly(monthlyIncomeCents) }
     var charityWeeklyCents: Int { Self.weeklyFromMonthly(charityCents) }
@@ -5112,7 +5130,7 @@ public struct WeeklyBudgetCalculatorContent: View {
         .alert(TitleCase.apply(to: "Weekly Allowance Calculator"), isPresented: $showFormulaInfo) {
             Button("OK") {}
         } message: {
-            Text("We start with your monthly income, take off \(charityName) and recurring bills, then split what's left into weeks. \(fundName), savings, and your Spending Style come off that. This only suggests an amount — your allowance doesn't change.")
+            Text("We start with your monthly income, take off \(charityName) and recurring bills, then split what's left into weeks. Savings and your Spending Style come off that. The weekly spending includes the \(fundName) set-aside — it is part of spending, not extra on top. This only suggests an amount — your allowance doesn't change.")
         }
     }
 
@@ -5166,6 +5184,12 @@ public struct WeeklyBudgetCalculatorContent: View {
                         .foregroundStyle(DesignTokens.muted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
+                    if breakdown.setAsideWeeklyCents > 0 && suggestedWeeklyCents > 0 {
+                        Text("Includes \(MoneyFormat.formatCents(breakdown.extraPortionWeeklyCents))/wk set aside for \(fundName)")
+                            .font(.system(size: 15))
+                            .foregroundStyle(DesignTokens.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if suggestedWeeklyCents <= 0 {
                         FundsMuted("That leaves nothing for the week — add your expected income below, or reduce the recurring expenses, the set-aside, or the planned savings.")
                     }
@@ -5178,8 +5202,8 @@ public struct WeeklyBudgetCalculatorContent: View {
     }
 
     /// What the month needs (owner, Jan 1, 2027): Tzedaka +
-    /// bills + Extra + savings + affordable spending. Kept
-    /// back is not needed, so it is not counted here.
+    /// bills + savings + total spending (Extra inside it,
+    /// counted once). Kept back is not needed.
     private var neededCard: some View {
         SettingsCard(title: nil) {
             VStack(alignment: .leading, spacing: 6) {
@@ -5207,7 +5231,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                         .foregroundStyle(DesignTokens.errorText)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("\(charityName) + bills + \(fundName) + savings + spending")
+                    Text("\(charityName) + bills + savings + spending (incl. \(fundName))")
                         .font(.system(size: 15))
                         .foregroundStyle(DesignTokens.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -5255,12 +5279,6 @@ public struct WeeklyBudgetCalculatorContent: View {
                     explanation: "Your recurring bills each month, split into weeks."
                 ))
                 breakdownRow(CalculatorBreakdownDetail(
-                    label: "\(fundName) set aside",
-                    weeklyCents: -breakdown.setAsideWeeklyCents,
-                    monthlyCents: -CalculatorBreakdown.monthlyFromWeekly(breakdown.setAsideWeeklyCents),
-                    explanation: "Set aside for \(fundName) each week."
-                ))
-                breakdownRow(CalculatorBreakdownDetail(
                     label: "Savings plan",
                     weeklyCents: -breakdown.savingsPlanWeeklyCents,
                     monthlyCents: -CalculatorBreakdown.monthlyFromWeekly(breakdown.savingsPlanWeeklyCents),
@@ -5278,7 +5296,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                         label: "Spending you can afford",
                         weeklyCents: breakdown.suggestedWeeklyCents,
                         monthlyCents: CalculatorBreakdown.monthlyFromWeekly(breakdown.suggestedWeeklyCents),
-                        explanation: "Income, minus \(charityName), bills, \(fundName), savings and kept back — what is left is the spending you can afford. This only suggests an amount — your allowance does not change."
+                        explanation: "Income, minus \(charityName), bills, savings and kept back — what is left is the spending you can afford, including the \(fundName) set-aside. This only suggests an amount — your allowance does not change."
                     )
                 } label: {
                     HStack {
@@ -5299,6 +5317,20 @@ public struct WeeklyBudgetCalculatorContent: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Spending you can afford, \(signedCents(breakdown.suggestedWeeklyCents)) a week. Monthly detail")
+                if breakdown.setAsideWeeklyCents > 0 {
+                    breakdownRow(CalculatorBreakdownDetail(
+                        label: "Of that, \(fundName) set aside",
+                        weeklyCents: breakdown.extraPortionWeeklyCents,
+                        monthlyCents: CalculatorBreakdown.monthlyFromWeekly(breakdown.extraPortionWeeklyCents),
+                        explanation: "Part of the weekly spending above, set aside for \(fundName) — not counted again on top."
+                    ))
+                    breakdownRow(CalculatorBreakdownDetail(
+                        label: "Regular spending",
+                        weeklyCents: breakdown.regularWeeklyCents,
+                        monthlyCents: CalculatorBreakdown.monthlyFromWeekly(breakdown.regularWeeklyCents),
+                        explanation: "The weekly spending above, minus the \(fundName) portion."
+                    ))
+                }
             }
         }
     }

@@ -9,8 +9,9 @@ import org.junit.Test
  * Weekly Allowance Calculator math (owner, Jan 1, 2027 —
  * Android parity with iOS CalculatorBreakdown): Tzedaka comes
  * off FIRST, spending is the residual you can afford, "Needed
- * each month" is Tzedaka + bills + Extra + savings + affordable
- * spending — kept back is NOT needed, so holding back more
+ * each month" is Tzedaka + bills + savings + total spending
+ * (Extra once, inside spending) — kept back is NOT needed,
+ * so holding back more
  * lowers spending AND Needed. Removing Tzedaka never raises
  * Needed. Needed exceeds income only when fixed allocations
  * already exceed it (red, shortfall named, spending $0).
@@ -34,9 +35,13 @@ class CalculatorLogicTest {
     fun `needed excludes kept back and stays under income`() {
         val result = breakdown(charityCents = 100_000) // 10% of income
         assertEquals(900_000, result.afterCharityMonthlyCents)
-        assertEquals(119_039, result.suggestedWeeklyCents)
-        assertEquals(515_836, result.monthlySpendingCents)
-        // Needed = Tzedaka + bills + Extra + savings +
+        // Weekly spending includes the $75 Extra portion:
+        // total $1,265.39, regular $1,190.39.
+        assertEquals(126_539, result.suggestedWeeklyCents)
+        assertEquals(7_500, result.extraPortionWeeklyCents)
+        assertEquals(119_039, result.regularWeeklyCents)
+        assertEquals(548_336, result.monthlySpendingCents)
+        // Needed = Tzedaka + bills + savings + total
         // spending; the $69.23/wk kept back is not needed,
         // so Needed sits ~$300/mo below income.
         assertEquals(6_923, result.keptBackWeeklyCents)
@@ -149,7 +154,7 @@ class CalculatorLogicTest {
     @Test
     fun `per person splits the affordable spending`() {
         val result = breakdown(charityCents = 100_000)
-        assertEquals(59_520, result.perPersonWeeklyCents)
+        assertEquals(63_270, result.perPersonWeeklyCents)
         assertEquals("10%", result.charityPercentText)
         val noIncome = CalculatorBreakdown.make(
             monthlyIncomeCents = 0,
@@ -182,5 +187,26 @@ class CalculatorLogicTest {
         assertTrue(custom.suggestedWeeklyCents < regular.suggestedWeeklyCents)
         assertTrue(custom.neededMonthlyCents < regular.neededMonthlyCents)
         assertEquals(0, custom.shortfallMonthlyCents)
+    }
+
+    @Test
+    fun `extra set aside is a portion not on top`() {
+        // Owner voice, Jan 1, 2027: raising Extra moves money
+        // from regular spending into the Extra portion — total
+        // spending and Needed do not move.
+        val base = breakdown(charityCents = 100_000)
+        val moreExtra = CalculatorBreakdown.make(
+            monthlyIncomeCents = 1_000_000,
+            charityCents = 100_000,
+            monthlyChargesCents = 300_000,
+            holdbackPercent = 5.0,
+            setAsideWeeklyCents = 10_000,
+            savingsPlanWeeklyCents = 5_000,
+            householdSize = 2,
+        )
+        assertEquals(base.suggestedWeeklyCents, moreExtra.suggestedWeeklyCents)
+        assertEquals(10_000, moreExtra.extraPortionWeeklyCents)
+        assertEquals(base.regularWeeklyCents - 2_500, moreExtra.regularWeeklyCents)
+        assertEquals(base.neededMonthlyCents, moreExtra.neededMonthlyCents)
     }
 }

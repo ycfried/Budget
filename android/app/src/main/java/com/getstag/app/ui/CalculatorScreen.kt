@@ -409,6 +409,14 @@ fun CalculatorScreen(
                         fontSize = 15.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (breakdown.setAsideWeeklyCents > 0 &&
+                        breakdown.suggestedWeeklyCents > 0
+                    ) {
+                        CalcMuted(
+                            "Includes ${calcMoney(breakdown.extraPortionWeeklyCents)}/wk " +
+                                "set aside for $extraName",
+                        )
+                    }
                     if (breakdown.suggestedWeeklyCents <= 0) {
                         CalcMuted(
                             "That leaves nothing for the week — add your expected income " +
@@ -444,7 +452,7 @@ fun CalculatorScreen(
                         },
                     )
                     CalcMuted(
-                        "$charityName + bills + $extraName + savings + spending",
+                        "$charityName + bills + savings + spending (incl. $extraName)",
                     )
                     if (breakdown.shortfallMonthlyCents > 0) {
                         Text(
@@ -500,13 +508,6 @@ fun CalculatorScreen(
                         "Your recurring bills each month, split into weeks.",
                     )
                     BreakdownRow(billsDetail) { detail = billsDetail }
-                    val extraDetail = CalcDetail(
-                        "$extraName set aside",
-                        -breakdown.setAsideWeeklyCents,
-                        -CalculatorBreakdown.monthlyFromWeekly(breakdown.setAsideWeeklyCents),
-                        "Set aside for $extraName each week.",
-                    )
-                    BreakdownRow(extraDetail) { detail = extraDetail }
                     val savingsDetail = CalcDetail(
                         "Savings plan",
                         -breakdown.savingsPlanWeeklyCents,
@@ -528,11 +529,33 @@ fun CalculatorScreen(
                         "Spending you can afford",
                         breakdown.suggestedWeeklyCents,
                         CalculatorBreakdown.monthlyFromWeekly(breakdown.suggestedWeeklyCents),
-                        "Income, minus $charityName, bills, $extraName, savings and " +
-                            "kept back — what is left is the spending you can afford. " +
+                        "Income, minus $charityName, bills, savings and " +
+                            "kept back — what is left is the spending you can afford, " +
+                            "including the $extraName set-aside. " +
                             "This only suggests an amount — your allowance does not change.",
                     )
                     BreakdownRow(spendingDetail, bold = true) { detail = spendingDetail }
+                    if (breakdown.setAsideWeeklyCents > 0) {
+                        val portionDetail = CalcDetail(
+                            "Of that, $extraName set aside",
+                            breakdown.extraPortionWeeklyCents,
+                            CalculatorBreakdown.monthlyFromWeekly(
+                                breakdown.extraPortionWeeklyCents,
+                            ),
+                            "Part of the weekly spending above, set aside for " +
+                                "$extraName — not counted again on top.",
+                        )
+                        BreakdownRow(portionDetail) { detail = portionDetail }
+                        val regularDetail = CalcDetail(
+                            "Regular spending",
+                            breakdown.regularWeeklyCents,
+                            CalculatorBreakdown.monthlyFromWeekly(
+                                breakdown.regularWeeklyCents,
+                            ),
+                            "The weekly spending above, minus the $extraName portion.",
+                        )
+                        BreakdownRow(regularDetail) { detail = regularDetail }
+                    }
                 }
             }
 
@@ -853,9 +876,11 @@ fun CalculatorScreen(
 
             CalcMuted(
                 "We start with your monthly income, take off $charityName and " +
-                    "recurring bills, then split what's left into weeks. $extraName, " +
-                    "savings, and your Spending Style come off that. This only " +
-                    "suggests an amount — your allowance doesn't change.",
+                    "recurring bills, then split what's left into weeks. Savings " +
+                    "and your Spending Style come off that. The weekly spending " +
+                    "includes the $extraName set-aside — part of spending, not " +
+                    "extra on top. This only suggests an amount — your allowance " +
+                    "doesn't change.",
             )
             Spacer(Modifier.height(20.dp))
         }

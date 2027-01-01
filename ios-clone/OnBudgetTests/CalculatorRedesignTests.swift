@@ -33,17 +33,23 @@ final class CalculatorRedesignTests: XCTestCase {
         XCTAssertEqual(b.afterCharityMonthlyCents, 780_000 - 78_000)
         XCTAssertEqual(b.leftoverWeeklyCents, 77_563)
         XCTAssertEqual(b.keptBackWeeklyCents, 3_878)
-        XCTAssertEqual(b.suggestedWeeklyCents, 56_185)
+        // Weekly spending INCLUDES the $75 Extra set-aside
+        // (owner voice, Jan 1, 2027): total $636.85, of
+        // which Extra $75 and regular $561.85.
+        XCTAssertEqual(b.suggestedWeeklyCents, 63_685)
+        XCTAssertEqual(b.extraPortionWeeklyCents, 7_500)
+        XCTAssertEqual(b.regularWeeklyCents, 56_185)
         // The breakdown rows sum top-to-bottom.
         XCTAssertEqual(
-            b.leftoverWeeklyCents - b.setAsideWeeklyCents
+            b.leftoverWeeklyCents
                 - b.savingsPlanWeeklyCents - b.keptBackWeeklyCents,
             b.suggestedWeeklyCents
         )
-        XCTAssertEqual(b.perPersonWeeklyCents, 18_728)
-        XCTAssertEqual(b.monthlySpendingCents, 243_468)
-        // Needed = Tzedaka + bills + Extra + savings +
-        // affordable spending. Kept back is NOT needed
+        XCTAssertEqual(b.perPersonWeeklyCents, 21_228)
+        XCTAssertEqual(b.monthlySpendingCents, 275_968)
+        // Needed = Tzedaka + bills + savings + total
+        // spending (Extra once, inside spending). Kept back
+        // is NOT needed
         // (owner, Jan 1, 2027), so Needed sits below income
         // by the monthly kept-back amount.
         XCTAssertEqual(b.neededMonthlyCents, 763_196)
@@ -54,18 +60,18 @@ final class CalculatorRedesignTests: XCTestCase {
 
     func testHeadlineWholeDollars() {
         let b = ownersBreakdown()
-        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.suggestedWeeklyCents), "$562")
-        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.perPersonWeeklyCents), "$187")
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.suggestedWeeklyCents), "$637")
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.perPersonWeeklyCents), "$212")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.neededMonthlyCents), "$7,632")
-        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.monthlySpendingCents), "$2,435")
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.monthlySpendingCents), "$2,760")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.monthlyChargesCents), "$3,659")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(0), "$0")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(-12_340), "-$123")
     }
 
-    /// The derivation is the pre-redesign formula exactly:
-    /// (income − charity − recurring) × 12/52 × (1 − holdback)
-    /// − set-aside − savings, across varied inputs.
+    /// The derivation: (income − charity − recurring)
+    /// × 12/52 × (1 − holdback) − savings. The set-aside is
+    /// a portion of the result, never subtracted from it.
     func testMatchesPreRedesignFormula() {
         let cases: [(income: Int, charity: Int, charges: Int, pct: Double, setAside: Int, savings: Int)] = [
             (780_000, 78_000, 365_895, 5, 7_500, 10_000),
@@ -77,7 +83,7 @@ final class CalculatorRedesignTests: XCTestCase {
         for c in cases {
             let weeklyBefore = Int((Double(c.income - c.charity - c.charges) * 12.0 / 52.0).rounded())
             let expected = max(0, Int((Double(weeklyBefore) * (1.0 - c.pct / 100.0)).rounded())
-                - c.setAside - c.savings)
+                - c.savings)
             let b = CalculatorBreakdown.make(
                 monthlyIncomeCents: c.income,
                 charityCents: c.charity,
@@ -105,14 +111,19 @@ final class CalculatorRedesignTests: XCTestCase {
             householdSize: 3
         )
         XCTAssertEqual(moreSavings.suggestedWeeklyCents, base.suggestedWeeklyCents - 5_000)
-        // Set-aside off: suggestion rises by the $75.
+        // Set-aside off: total spending is unchanged — the
+        // $75 just becomes regular spending instead of the
+        // Extra portion.
         let setAsideOff = CalculatorBreakdown.make(
             monthlyIncomeCents: 780_000, charityCents: 78_000,
             monthlyChargesCents: 365_895, holdbackPercent: 5,
             setAsideWeeklyCents: 0, savingsPlanWeeklyCents: 10_000,
             householdSize: 3
         )
-        XCTAssertEqual(setAsideOff.suggestedWeeklyCents, base.suggestedWeeklyCents + 7_500)
+        XCTAssertEqual(setAsideOff.suggestedWeeklyCents, base.suggestedWeeklyCents)
+        XCTAssertEqual(setAsideOff.extraPortionWeeklyCents, 0)
+        XCTAssertEqual(setAsideOff.regularWeeklyCents, base.suggestedWeeklyCents)
+        XCTAssertEqual(setAsideOff.neededMonthlyCents, base.neededMonthlyCents)
         // Household size only moves the per-person figure.
         let biggerHousehold = CalculatorBreakdown.make(
             monthlyIncomeCents: 780_000, charityCents: 78_000,
@@ -121,7 +132,7 @@ final class CalculatorRedesignTests: XCTestCase {
             householdSize: 4
         )
         XCTAssertEqual(biggerHousehold.suggestedWeeklyCents, base.suggestedWeeklyCents)
-        XCTAssertEqual(biggerHousehold.perPersonWeeklyCents, 14_046)
+        XCTAssertEqual(biggerHousehold.perPersonWeeklyCents, 15_921)
         // Back to the original inputs: identical breakdown.
         XCTAssertEqual(ownersBreakdown(), base)
     }
@@ -214,7 +225,7 @@ final class CalculatorRedesignTests: XCTestCase {
         XCTAssertEqual(b.charityWeeklyCents, 18_000)
         XCTAssertEqual(b.chargesWeeklyCents, 84_437)
         XCTAssertEqual(b.leftoverWeeklyCents, 77_563)
-        XCTAssertEqual(CalculatorBreakdown.monthlyFromWeekly(b.suggestedWeeklyCents), 243_468)
+        XCTAssertEqual(CalculatorBreakdown.monthlyFromWeekly(b.suggestedWeeklyCents), 275_968)
         XCTAssertEqual(CalculatorBreakdown.weeklyFromMonthly(336_105), 77_563)
         XCTAssertEqual(CalculatorBreakdown.monthlyFromWeekly(7_500), 32_500)
     }
@@ -244,10 +255,27 @@ final class CalculatorRedesignTests: XCTestCase {
             setAsideWeeklyCents: 7_500, savingsPlanWeeklyCents: 10_000,
             householdSize: 3)
         XCTAssertEqual(custom.keptBackWeeklyCents, 15_513)
-        XCTAssertEqual(custom.suggestedWeeklyCents, 44_550)
+        XCTAssertEqual(custom.suggestedWeeklyCents, 52_050)
         XCTAssertEqual(custom.neededMonthlyCents, 712_778)
         XCTAssertLessThan(custom.suggestedWeeklyCents, regular.suggestedWeeklyCents)
         XCTAssertLessThan(custom.neededMonthlyCents, regular.neededMonthlyCents)
         XCTAssertEqual(custom.shortfallMonthlyCents, 0)
+    }
+
+    /// Extra counted once (owner voice, Jan 1, 2027):
+    /// raising the set-aside moves money from regular
+    /// spending into the Extra portion — total spending
+    /// and Needed do not move.
+    func testExtraSetAsideIsPortionNotOnTop() {
+        let base = ownersBreakdown()
+        let moreExtra = CalculatorBreakdown.make(
+            monthlyIncomeCents: 780_000, charityCents: 78_000,
+            monthlyChargesCents: 365_895, holdbackPercent: 5,
+            setAsideWeeklyCents: 10_000, savingsPlanWeeklyCents: 10_000,
+            householdSize: 3)
+        XCTAssertEqual(moreExtra.suggestedWeeklyCents, base.suggestedWeeklyCents)
+        XCTAssertEqual(moreExtra.extraPortionWeeklyCents, 10_000)
+        XCTAssertEqual(moreExtra.regularWeeklyCents, base.regularWeeklyCents - 2_500)
+        XCTAssertEqual(moreExtra.neededMonthlyCents, base.neededMonthlyCents)
     }
 }

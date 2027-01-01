@@ -12,12 +12,16 @@ import kotlin.math.roundToInt
  * after everything else — never an independent "need":
  *
  *   income − Tzedaka (off FIRST) − recurring bills
- *          − Extra Spending set-aside − savings plan
- *          − kept back (Spending Style)
- *          = spending you can afford
+ *          − savings plan − kept back (Spending Style)
+ *          = total spending you can afford
  *
- * "Needed each month" is Tzedaka + bills + Extra + savings +
- * affordable spending. Kept back is NOT needed (owner, Jan 1,
+ * The weekly spending headline INCLUDES the Extra Spending
+ * set-aside (owner voice, Jan 1, 2027 — Extra is part of
+ * regular spending, never counted again on top): of the
+ * total, the set-aside is the Extra portion and the rest is
+ * regular spending. "Needed each month" is Tzedaka + bills
+ * + savings + total spending (Extra once, inside spending).
+ * Kept back is NOT needed (owner, Jan 1,
  * 2027 — "the holdback isn't needed on your account"), so
  * holding back more lowers spending AND Needed. Removing
  * Tzedaka moves that money into spending, it never RAISES
@@ -148,8 +152,8 @@ fun parsePercent(raw: String): Double? {
  * Every figure the Calculator shows, derived in ONE place from
  * the same inputs and the same formula as iOS. The rows
  * reconcile top-to-bottom in presentation order: Income,
- * Tzedaka, Left after Tzedaka, recurring bills, Extra Spending
- * set aside, savings plan, kept back, Spending you can afford.
+ * Tzedaka, Left after Tzedaka, recurring bills, savings plan,
+ * kept back, Spending you can afford (incl. Extra portion).
  */
 data class CalculatorBreakdown(
     val monthlyIncomeCents: Int,
@@ -162,14 +166,14 @@ data class CalculatorBreakdown(
     val setAsideWeeklyCents: Int,
     val savingsPlanWeeklyCents: Int,
     val keptBackWeeklyCents: Int,
-    /** Spending you can afford each week; negative when short. */
+    /** Total weekly spending incl. the Extra set-aside portion. */
     val suggestedWeeklyCents: Int,
     val perPersonWeeklyCents: Int,
     val monthlySpendingCents: Int,
     /**
-     * What the month needs — Tzedaka + bills + Extra +
-     * savings + affordable spending. Kept back excluded:
-     * it is not needed.
+     * What the month needs — Tzedaka + bills + savings +
+     * total spending (Extra once, inside spending). Kept
+     * back excluded: it is not needed.
      */
     val neededMonthlyCents: Int,
     /**
@@ -179,6 +183,14 @@ data class CalculatorBreakdown(
      */
     val shortfallMonthlyCents: Int,
 ) {
+    /** The Extra portion inside the weekly total. */
+    val extraPortionWeeklyCents: Int
+        get() = minOf(setAsideWeeklyCents, suggestedWeeklyCents)
+
+    /** Regular weekly spending: total minus its Extra portion. */
+    val regularWeeklyCents: Int
+        get() = suggestedWeeklyCents - extraPortionWeeklyCents
+
     val incomeWeeklyCents: Int get() = weeklyFromMonthly(monthlyIncomeCents)
     val charityWeeklyCents: Int get() = weeklyFromMonthly(charityCents)
     val chargesWeeklyCents: Int get() = weeklyFromMonthly(monthlyChargesCents)
@@ -219,22 +231,26 @@ data class CalculatorBreakdown(
             val afterHoldback =
                 (leftoverWeekly * (1.0 - holdbackPercent / 100.0)).roundToInt()
             val keptBack = maxOf(0, leftoverWeekly - afterHoldback)
-            // Affordable spending floors at $0 (owner refined,
-            // Jan 1, 2027) — never negative.
-            val suggested = maxOf(0, afterHoldback - setAsideWeeklyCents - savingsPlanWeeklyCents)
+            // Total affordable spending floors at $0 (owner,
+            // Jan 1, 2027) — never negative. The Extra
+            // set-aside is NOT subtracted: it is a portion OF
+            // this total, not on top of it.
+            val suggested = maxOf(0, afterHoldback - savingsPlanWeeklyCents)
             val perPerson = if (householdSize > 0) {
                 (suggested.toDouble() / householdSize).roundToInt()
             } else {
                 suggested
             }
             val monthlySpending = monthlyFromWeekly(maxOf(0, suggested))
-            // Needed = what the month actually needs: Tzedaka
-            // + bills + Extra (set-aside) + savings plan +
-            // affordable spending. Kept back excluded — a
-            // bigger holdback lowers spending and Needed.
-            val allocationsMonthly = monthlySpending + monthlyChargesCents +
+            // Needed = Tzedaka + bills + savings plan + total
+            // spending, Extra counted ONCE inside spending.
+            // Only when the total cannot cover the fixed Extra
+            // set-aside does the uncovered Extra stand alone
+            // (the red shortfall case). Kept back excluded.
+            val spendingAllocMonthly =
+                monthlyFromWeekly(maxOf(suggested, setAsideWeeklyCents))
+            val allocationsMonthly = spendingAllocMonthly + monthlyChargesCents +
                 charityCents +
-                monthlyFromWeekly(setAsideWeeklyCents) +
                 monthlyFromWeekly(savingsPlanWeeklyCents)
             // Needed > income ONLY when fixed allocations
             // exceed income (spending floored at $0) — then it
