@@ -84,4 +84,28 @@ final class GmailErrorBannerTests: XCTestCase {
         XCTAssertEqual(GmailErrorBanner.errorConnections(in: connections).count, 2)
         XCTAssertEqual(GmailErrorBanner.errorConnections(in: [connection(status: "connected")]).count, 0)
     }
+
+    // MARK: - Bank sync failure wording (Dec 31, 2026)
+
+    func testBankTimeoutNamesBankNotUserConnection() {
+        let text = BankSyncFailureMessage.text(for: .timedOut)
+        XCTAssertTrue(text.hasPrefix("Bank sync timed out"), text)
+        XCTAssertFalse(text.lowercased().contains("check your connection"), text)
+    }
+
+    func testBankOfflineNamesConnection() {
+        let text = BankSyncFailureMessage.text(for: .networkOffline)
+        XCTAssertTrue(text.contains("offline"), text)
+        XCTAssertTrue(text.contains("Check your connection"), text)
+    }
+
+    func testBankServerErrorNamesServer() {
+        let text = BankSyncFailureMessage.text(for: .serverError(status: 502, message: "boom"))
+        XCTAssertTrue(text.contains("server"), text)
+        XCTAssertFalse(text.contains("boom"), text)
+    }
+
+    func testEmailCapTextSaysBankFinished() {
+        XCTAssertTrue(BankSyncFailureMessage.emailTimedOut.contains("bank sync still finished"))
+    }
 }

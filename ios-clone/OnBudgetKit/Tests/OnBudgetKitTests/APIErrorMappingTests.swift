@@ -222,6 +222,33 @@ final class APIErrorMappingTests: XCTestCase {
         }
     }
 
+    /// Dec 31, 2026: compute-week must NOT retry a timeout —
+    /// the first attempt already burned the 30s client timeout
+    /// (28.2s server time that morning); retrying doubled the
+    /// Home skeleton wait. Exactly one request goes out.
+    func testComputeWeekTimeoutIsNotRetried() async throws {
+        final class TimeoutTransport: HTTPTransport, @unchecked Sendable {
+            private(set) var count = 0
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                count += 1
+                throw OnBudgetError.timedOut
+            }
+        }
+        let transport = TimeoutTransport()
+        let client = EdgeFunctionsClient(
+            configuration: testConfiguration(),
+            tokenProvider: testTokenProvider(),
+            transport: transport
+        )
+        do {
+            _ = try await client.computeWeek(householdId: UUID()) as WeekResult
+            XCTFail("expected a timeout")
+        } catch let error as OnBudgetError {
+            XCTAssertEqual(error, .timedOut)
+        }
+        XCTAssertEqual(transport.count, 1)
+    }
+
     func testPlaidSync502ParsesPartialFailure() async throws {
         let transport = StubTransport(handler: { _ in
             StubTransport.json([

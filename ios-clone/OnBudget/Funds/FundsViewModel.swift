@@ -1016,7 +1016,11 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // the history fetch no longer sits on the critical path
         // before the cards can even start.
         if afterMutation { historyCache.invalidate() }
-        async let transactionsLoad: Void = loadTransactions(forceRefresh: forceHistory)
+        // A Task (not async let) so the charity load below can
+        // await it at assembly time while its own fetches run
+        // alongside the history (Dec 31, 2026).
+        let transactionsTask = Task { await loadTransactions(forceRefresh: forceHistory) }
+        async let transactionsLoad: Void = transactionsTask.value
         // The four card loads + the supporting loads, all at once.
         async let fundLoad: Void = loadFund()
         async let topupsLoad: Void = loadTopups()
@@ -1034,11 +1038,17 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         // too, so it is ready before the Calculator opens (no flash
         // of "Nothing added yet" while it fetches).
         async let calculatorIncomeLoad: Void = loadCalculatorIncome()
-        // The charity summary derives from the transactions, and so
-        // do the refund suggestions inside the review load — those
-        // two start once the history lands.
+        // The charity summary ASSEMBLES from the transactions,
+        // but its nine fetches are independent of the history
+        // (Dec 31, 2026 — Funds skeletons): they used to start
+        // only after the whole-history load landed, adding a
+        // full second wave of latency behind it while the page
+        // skeletoned. They now run alongside the history;
+        // loadCharity awaits the history task before assembling,
+        // so the figures are identical. The refund suggestions
+        // inside the review load still start once it lands.
+        async let charityLoad: Void = loadCharity(historyTask: transactionsTask)
         await transactionsLoad
-        async let charityLoad: Void = loadCharity()
         // Review queues only on the instance that shows them
         // (see loadsReviewOnRefresh) — never on the Funds page.
         async let reviewLoad: Void = loadReviewIfNeeded(rulesTask: merchantRulesTask)
@@ -1895,7 +1905,7 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         )
     }
 
-    private func loadCharity() async {
+    private func loadCharity(historyTask: Task<Void, Never>? = nil) async {
         // The six reads are independent — fetch them together
         // (Dec 1, 2026 — Funds 15s: the old shape ran them as a
         // five-deep waterfall — splits, then the trio, then cash
@@ -1926,6 +1936,11 @@ public final class FundsViewModel: ObservableObject, ClosedWeekConfirming {
         async let surplusNoticesLoad = (try? await context.client.postgrest.surplusNotices(householdId: context.householdId)) ?? []
         do {
             await splitsLoad
+            // Assembly reads allTransactions (Dec 31, 2026):
+            // when the caller overlapped this load with the
+            // history fetch, wait for it here — after this
+            // load's own fetches, before any figure is built.
+            if let historyTask { await historyTask.value }
             let incomeRows = try await income
             let settingsValue = try await settings
             let givenAmounts = try await given

@@ -177,7 +177,7 @@ public final class ToastManager {
         dismissTask?.cancel()
         toast = Toast(message: message, kind: kind)
         dismissTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds))
+            try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds(kind: kind, message: message)))
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 self?.toast = nil

@@ -226,4 +226,45 @@ final class PopupSheetSizingTests: XCTestCase {
         XCTAssertEqual(PendingCentsConfirm(cents: 7_500), PendingCentsConfirm(cents: 7_500))
         XCTAssertNotEqual(PendingCentsConfirm(cents: 7_500), PendingCentsConfirm(cents: 7_501))
     }
+
+    /// Add Transaction chooser (owner, Dec 31, 2026): small
+    /// fitted height, not full-screen; forms large; CSV
+    /// medium/large so the preview can grow.
+    func testAddTransactionDetents() {
+        XCTAssertEqual(AddTransactionView.detents(step: .options, isAdmin: true), [.height(470)])
+        XCTAssertEqual(AddTransactionView.detents(step: .options, isAdmin: false), [.height(200)])
+        XCTAssertEqual(AddTransactionView.detents(step: .upload, isAdmin: true), [.medium, .large])
+        XCTAssertEqual(AddTransactionView.detents(step: .purchase, isAdmin: true), [.large])
+        XCTAssertEqual(AddTransactionView.detents(step: .donation, isAdmin: true), [.large])
+        XCTAssertEqual(AddTransactionView.detents(step: .income, isAdmin: true), [.large])
+    }
+
+    /// CSV Confirm only exists when it can import (owner,
+    /// Dec 31, 2026): no file = no button.
+    func testCSVConfirmOnlyWhenNewRows() {
+        let vm = CSVImportViewModel(
+            context: SettingsContext(client: SupabaseClient(), householdId: UUID(), isAdmin: true),
+            toast: ToastState()
+        )
+        XCTAssertFalse(vm.canConfirmImport)
+        XCTAssertFalse(vm.hasFile)
+    }
+
+    /// Error toasts wrap to the full message, never truncate
+    /// (owner, Dec 31, 2026); success stays one slim line.
+    /// Errors also stay up longer to be read.
+    func testErrorToastWrapsFullMessage() {
+        let long = "Sync failed: the bank connection timed out while checking for new transactions. Your existing transactions are unchanged. Try Sync again in a few minutes."
+        for (sizeClass, proposed) in sheetProposals {
+            let error = hostedSize(ToastBanner(toast: Toast(message: long, kind: .error), onDismiss: {}),
+                                   sizeClass: sizeClass, proposed: proposed)
+            let success = hostedSize(ToastBanner(toast: Toast(message: "Saved.", kind: .success), onDismiss: {}),
+                                     sizeClass: sizeClass, proposed: proposed)
+            XCTAssertGreaterThan(error.height, success.height + 20,
+                "error toast did not wrap at \(proposed.width)pt: \(error.height) vs \(success.height)")
+            XCTAssertLessThanOrEqual(error.width, proposed.width + 1)
+        }
+        XCTAssertGreaterThan(ToastStyle.autoDismissSeconds(kind: .error, message: long), 4)
+        XCTAssertEqual(ToastStyle.autoDismissSeconds(kind: .success, message: long), 4)
+    }
 }

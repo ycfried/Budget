@@ -111,6 +111,19 @@ public enum HomeLoadResilience {
     /// `showingLastKnown` — some figures on screen are from the
     /// previous load, and the banner says so instead of letting
     /// stale numbers pass as fresh.
+    /// Skeleton ceiling for the automatic retry (Dec 31, 2026):
+    /// the retry only helps a FAST transient failure. When the
+    /// first attempt already took this long, the server is
+    /// saturated — a second full load doubles the skeleton wait
+    /// (and the load on the server), so the failure reveals
+    /// instead: last-known figures or the one banner, with the
+    /// user's own pull-to-refresh as the retry.
+    public static let retryCeilingSeconds: TimeInterval = 12
+
+    public static func shouldRetry(elapsedSeconds: TimeInterval) -> Bool {
+        elapsedSeconds < retryCeilingSeconds
+    }
+
     public static func bannerMessage(errors: [OnBudgetError], showingLastKnown: Bool) -> String? {
         guard !errors.isEmpty else { return nil }
         if errors.allSatisfy({ $0 == .networkOffline }) {
@@ -995,18 +1008,6 @@ public final class HomeViewModel: ObservableObject {
         let splitAllocationsTask = Task<[SplitAllocation], Never> {
             (try? await client.postgrest.splitAllocations(householdId: householdId)) ?? []
         }
-        let merchantRulesTask = Task<[MerchantRule]?, Never> {
-            try? await client.postgrest.merchantRules(householdId: householdId)
-        }
-        let merchantAliasesTask = Task<[MerchantAlias]?, Never> {
-            try? await client.postgrest.merchantAliases(householdId: householdId)
-        }
-        // Late-charge notices (Dec 6, 2026): best-effort like the
-        // merchant names — a failed fetch leaves the previous
-        // list, never fails Home.
-        let lateChargeNoticesTask = Task<[LateChargeNotice]?, Never> {
-            try? await client.postgrest.lateChargeNotices(householdId: householdId)
-        }
         // Surplus notices (owner, Dec 9, 2026): best-effort like
         // the late-charge notices — a failed fetch leaves the
         // previous list, never fails Home.
@@ -1025,34 +1026,6 @@ public final class HomeViewModel: ObservableObject {
         let surplusNoticesTask = Task<[SurplusNotice]?, Never> {
             guard let all = await allSurplusNoticesTask.value else { return nil }
             return Array(all.filter { $0.dismissedAt == nil }.prefix(10))
-        }
-        // Automatic money-move notices (owner, Dec 15, 2026):
-        // sync derives any new notices from the source rows
-        // (idempotent, $0 suppressed, dismissal never resurrects),
-        // then read the undismissed ones. Best-effort — a failure
-        // leaves the previous list and the older banners show.
-        let moneyMoveNoticesTask = Task<[MoneyMoveNotice]?, Never> {
-            _ = try? await client.rpcs.syncMoneyMoveNotices(pHouseholdId: householdId)
-            return try? await client.postgrest.moneyMoveNotices(householdId: householdId)
-        }
-        // Unlinked refunds (owner, Dec 15, 2026): one filtered
-        // read (kind=refund, no purchase link) plus the destination
-        // decisions, so a decided refund never banners. Best-effort.
-        let unlinkedRefundsTask = Task<[Transaction]?, Never> {
-            do {
-                async let refundsLoad: [Transaction] = client.postgrest.fetch(PostgrestQuery(
-                    table: "transactions", columns: Transaction.selectColumns,
-                    filters: [.householdId(householdId), .equal("kind", "refund"),
-                              .isNull("original_purchase_id", true), .equal("excluded", "false")],
-                    orders: [PostgrestOrder("date", ascending: false)],
-                    limit: 50))
-                let refunds = try await refundsLoad
-                guard let decisions = await refundDecisionsTask.value else { return nil }
-                let decided = Set(decisions.map(\.refundId))
-                return UnlinkedRefundHome.eligible(refunds: refunds, decidedRefundIds: decided)
-            } catch {
-                return nil
-            }
         }
         let splitCharityTask = Task<(given: Int, pending: Int, refundCredit: Int, surplusCredit: Int), Never> {
             do {
@@ -1151,18 +1124,6 @@ public final class HomeViewModel: ObservableObject {
                 return (0, 0, 0, 0)
             }
         }
-        // The same split list as a lookup for the recent rows'
-        // "· Split" labels (owner, Dec 1, 2026). Shares the fetch
-        // above — the charity task keeps its own copy so its
-        // parents join stays one task.
-        let splitPartsTask = Task<[UUID: [SplitAllocation]], Never> {
-            let splits = await splitAllocationsTask.value
-            var map: [UUID: [SplitAllocation]] = [:]
-            for row in splits {
-                map[row.transactionId, default: []].append(row)
-            }
-            return map
-        }
         let fundLedgerTask = Task<[FundLedgerEntry], Error> {
             try await client.postgrest.fundLedger(householdId: householdId)
         }
@@ -1172,92 +1133,6 @@ public final class HomeViewModel: ObservableObject {
         let fundShortfallTask = Task<Int, Error> {
             try await client.postgrest.fundShortfallCents(householdId: householdId)
         }
-        // Pending top-ups (build 43, owner Nov 17, 2026): saved but
-        // not yet confirmed in checking — folded into the expanded
-        // Savings Pending row below (see fundRows), matching
-        // FundsViewModel.savingsPendingCents. Separate task so its
-        // failure never cancels the ledger fetches.
-        let fundTopupsTask = Task<Int, Error> {
-            let topups = try await client.postgrest.fundTopups(householdId: householdId)
-            return topups.filter { $0.isPending }.reduce(0) { $0 + $1.amountCents }
-        }
-        let plaidTask = Task<[String: String], Error> {
-            // Suffix → institution map for bank icons (best-effort).
-            // Masks need the item ids, so institutions then masks
-            // stay sequential inside this one task.
-            let pairs = try await client.postgrest.plaidItemInstitutions(householdId: householdId)
-            let masks = try await client.postgrest.plaidAccountMasks(
-                itemIds: pairs.map(\.itemId))
-            var map: [String: String] = [:]
-            for (itemId, mask) in masks {
-                guard let mask,
-                      let pair = pairs.first(where: { $0.itemId == itemId }),
-                      let name = pair.institutionName else { continue }
-                map[mask] = name
-            }
-            return map
-        }
-        // Gmail connections (build 49, owner Nov 19, 2026): the Home
-        // banner needs the connection state — a connection in error
-        // state means email alerts have stopped. Best-effort, like
-        // the Plaid map: a failed fetch leaves no banner rather than
-        // failing Home.
-        let emailTask = Task<[EmailConnectionPublic], Error> {
-            try await client.postgrest.emailConnections(householdId: householdId)
-        }
-        // Active event spending funds (owner, Nov 29, 2026 — a fund
-        // must pop up on Home as soon as it exists): the funds list
-        // plus, per fund, its tagged charges (eventFundTransactions)
-        // and the household's refunds — the refunds themselves are
-        // not tagged, so spent needs both (EventFund.spentCents).
-        // One small fetch when no fund is active; best-effort like
-        // the Plaid map (a failed fetch leaves the previous list).
-        // Owner, Dec 1, 2026 (Savings is a spending fund): the
-        // Savings row is fetched the same way for its Spent figure,
-        // but it never joins the active list — it has its own card.
-        let eventFundsTask = Task<(pairs: [(fund: EventFund, spentCents: Int)], bannerPairs: [(fund: EventFund, spentCents: Int)], allFunds: [EventFund], savingsSpentCents: Int), Error> {
-            let funds = try await client.postgrest.eventFunds(householdId: householdId)
-            let today = TransactionFormatting.nyTodayString()
-            let active = funds.filter { !$0.isSavings && $0.isActive(asOf: today) }
-            // Owner, Dec 14, 2026: the card leaves Home once the
-            // fund's time is up, but the over-cap popup may stay
-            // for a week — so recently ended funds still load
-            // their spent figure for the banner, active first.
-            let recentlyEnded = funds
-                .filter { !$0.isActive(asOf: today) && $0.isOverCapBannerEligible(asOf: today) }
-                .sorted { ($0.endsOn ?? "") > ($1.endsOn ?? "") }
-            let bannerFunds = active + recentlyEnded
-            let savings = funds.first(where: \.isSavings)
-            guard !bannerFunds.isEmpty || savings != nil else { return (pairs: [], bannerPairs: [], allFunds: funds, savingsSpentCents: 0) }
-            let refunds = try await client.postgrest.refundRows(householdId: householdId)
-            // Build 140 (Home slow load): each fund's tagged rows
-            // were fetched SEQUENTIALLY — one round trip per fund,
-            // plus one for Savings, all on the reveal's critical
-            // path. They now fetch together in a task group; the
-            // result is re-assembled in fund order.
-            var spentById: [UUID: Int] = [:]
-            try await withThrowingTaskGroup(of: (UUID, Int).self) { group in
-                for fund in bannerFunds {
-                    group.addTask {
-                        let tagged = try await self.client.postgrest.eventFundTransactions(fundId: fund.id)
-                        return (fund.id, EventFund.spentCents(transactions: tagged + refunds, fundId: fund.id))
-                    }
-                }
-                if let savings {
-                    group.addTask {
-                        let tagged = try await self.client.postgrest.eventFundTransactions(fundId: savings.id)
-                        return (savings.id, EventFund.spentCents(transactions: tagged + refunds, fundId: savings.id))
-                    }
-                }
-                for try await (id, spent) in group {
-                    spentById[id] = spent
-                }
-            }
-            let pairs = active.map { (fund: $0, spentCents: spentById[$0.id] ?? 0) }
-            let bannerPairs = bannerFunds.map { (fund: $0, spentCents: spentById[$0.id] ?? 0) }
-            return (pairs: pairs, bannerPairs: bannerPairs, allFunds: funds, savingsSpentCents: savings.map { spentById[$0.id] ?? 0 } ?? 0)
-        }
-
         // Collect every result FIRST, then assign all sections
         // TOGETHER (owner, Nov 16, 2026 — build 38): the old code
         // assigned each section as its task finished, so the cards
@@ -1407,7 +1282,9 @@ public final class HomeViewModel: ObservableObject {
         // pending), failed sections keep whatever they had —
         // loaded figures or skeletons — with no error shown.
         let coreErrors = [weekError, allowanceErrorValue, txError, charityError, fundError].compactMap { $0 }
-        if !revealFailures, coreErrors.contains(where: HomeLoadResilience.isRetryable) {
+        if !revealFailures,
+           HomeLoadResilience.shouldRetry(elapsedSeconds: Date().timeIntervalSince(loadStart)),
+           coreErrors.contains(where: HomeLoadResilience.isRetryable) {
             // Still apply the sections that DID load, so the
             // retry only has to heal the rest.
             if let weekResult, week != .loaded(weekResult) { week = .loaded(weekResult) }
@@ -1493,6 +1370,157 @@ public final class HomeViewModel: ObservableObject {
         if loadIssue != newLoadIssue { loadIssue = newLoadIssue }
         hasCompletedLoad = true
         writeCache()
+        // Tail fetches start HERE, after the core reveal
+        // (Dec 31, 2026 — first-open slow load): these best-effort
+        // reads (merchant names, notice banners, event funds,
+        // Plaid/Gmail banner state, pending top-ups, split labels)
+        // used to launch alongside the core fetches, so ~24
+        // requests hit the server at once and every one queued
+        // ~12s behind the others (measured in the Dec 31 logs:
+        // 24 REST reads at 11:54:42 EST, each 11.5-13.1s origin
+        // time, compute-week 28.2s). The cards never waited on
+        // these values — only on the shared server capacity they
+        // consumed. Starting them after the reveal keeps the
+        // core burst to the ~13 reads the cards actually need;
+        // the tail groups below assign exactly as before.
+        let merchantRulesTask = Task<[MerchantRule]?, Never> {
+            try? await client.postgrest.merchantRules(householdId: householdId)
+        }
+        let merchantAliasesTask = Task<[MerchantAlias]?, Never> {
+            try? await client.postgrest.merchantAliases(householdId: householdId)
+        }
+        // Late-charge notices (Dec 6, 2026): best-effort like the
+        // merchant names — a failed fetch leaves the previous
+        // list, never fails Home.
+        let lateChargeNoticesTask = Task<[LateChargeNotice]?, Never> {
+            try? await client.postgrest.lateChargeNotices(householdId: householdId)
+        }
+        // Automatic money-move notices (owner, Dec 15, 2026):
+        // sync derives any new notices from the source rows
+        // (idempotent, $0 suppressed, dismissal never resurrects),
+        // then read the undismissed ones. Best-effort — a failure
+        // leaves the previous list and the older banners show.
+        let moneyMoveNoticesTask = Task<[MoneyMoveNotice]?, Never> {
+            _ = try? await client.rpcs.syncMoneyMoveNotices(pHouseholdId: householdId)
+            return try? await client.postgrest.moneyMoveNotices(householdId: householdId)
+        }
+        // Unlinked refunds (owner, Dec 15, 2026): one filtered
+        // read (kind=refund, no purchase link) plus the destination
+        // decisions, so a decided refund never banners. Best-effort.
+        let unlinkedRefundsTask = Task<[Transaction]?, Never> {
+            do {
+                async let refundsLoad: [Transaction] = client.postgrest.fetch(PostgrestQuery(
+                    table: "transactions", columns: Transaction.selectColumns,
+                    filters: [.householdId(householdId), .equal("kind", "refund"),
+                              .isNull("original_purchase_id", true), .equal("excluded", "false")],
+                    orders: [PostgrestOrder("date", ascending: false)],
+                    limit: 50))
+                let refunds = try await refundsLoad
+                guard let decisions = await refundDecisionsTask.value else { return nil }
+                let decided = Set(decisions.map(\.refundId))
+                return UnlinkedRefundHome.eligible(refunds: refunds, decidedRefundIds: decided)
+            } catch {
+                return nil
+            }
+        }
+        // The same split list as a lookup for the recent rows'
+        // "· Split" labels (owner, Dec 1, 2026). Shares the fetch
+        // above — the charity task keeps its own copy so its
+        // parents join stays one task.
+        let splitPartsTask = Task<[UUID: [SplitAllocation]], Never> {
+            let splits = await splitAllocationsTask.value
+            var map: [UUID: [SplitAllocation]] = [:]
+            for row in splits {
+                map[row.transactionId, default: []].append(row)
+            }
+            return map
+        }
+        // Pending top-ups (build 43, owner Nov 17, 2026): saved but
+        // not yet confirmed in checking — folded into the expanded
+        // Savings Pending row below (see fundRows), matching
+        // FundsViewModel.savingsPendingCents. Separate task so its
+        // failure never cancels the ledger fetches.
+        let fundTopupsTask = Task<Int, Error> {
+            let topups = try await client.postgrest.fundTopups(householdId: householdId)
+            return topups.filter { $0.isPending }.reduce(0) { $0 + $1.amountCents }
+        }
+        let plaidTask = Task<[String: String], Error> {
+            // Suffix → institution map for bank icons (best-effort).
+            // Masks need the item ids, so institutions then masks
+            // stay sequential inside this one task.
+            let pairs = try await client.postgrest.plaidItemInstitutions(householdId: householdId)
+            let masks = try await client.postgrest.plaidAccountMasks(
+                itemIds: pairs.map(\.itemId))
+            var map: [String: String] = [:]
+            for (itemId, mask) in masks {
+                guard let mask,
+                      let pair = pairs.first(where: { $0.itemId == itemId }),
+                      let name = pair.institutionName else { continue }
+                map[mask] = name
+            }
+            return map
+        }
+        // Gmail connections (build 49, owner Nov 19, 2026): the Home
+        // banner needs the connection state — a connection in error
+        // state means email alerts have stopped. Best-effort, like
+        // the Plaid map: a failed fetch leaves no banner rather than
+        // failing Home.
+        let emailTask = Task<[EmailConnectionPublic], Error> {
+            try await client.postgrest.emailConnections(householdId: householdId)
+        }
+        // Active event spending funds (owner, Nov 29, 2026 — a fund
+        // must pop up on Home as soon as it exists): the funds list
+        // plus, per fund, its tagged charges (eventFundTransactions)
+        // and the household's refunds — the refunds themselves are
+        // not tagged, so spent needs both (EventFund.spentCents).
+        // One small fetch when no fund is active; best-effort like
+        // the Plaid map (a failed fetch leaves the previous list).
+        // Owner, Dec 1, 2026 (Savings is a spending fund): the
+        // Savings row is fetched the same way for its Spent figure,
+        // but it never joins the active list — it has its own card.
+        let eventFundsTask = Task<(pairs: [(fund: EventFund, spentCents: Int)], bannerPairs: [(fund: EventFund, spentCents: Int)], allFunds: [EventFund], savingsSpentCents: Int), Error> {
+            let funds = try await client.postgrest.eventFunds(householdId: householdId)
+            let today = TransactionFormatting.nyTodayString()
+            let active = funds.filter { !$0.isSavings && $0.isActive(asOf: today) }
+            // Owner, Dec 14, 2026: the card leaves Home once the
+            // fund's time is up, but the over-cap popup may stay
+            // for a week — so recently ended funds still load
+            // their spent figure for the banner, active first.
+            let recentlyEnded = funds
+                .filter { !$0.isActive(asOf: today) && $0.isOverCapBannerEligible(asOf: today) }
+                .sorted { ($0.endsOn ?? "") > ($1.endsOn ?? "") }
+            let bannerFunds = active + recentlyEnded
+            let savings = funds.first(where: \.isSavings)
+            guard !bannerFunds.isEmpty || savings != nil else { return (pairs: [], bannerPairs: [], allFunds: funds, savingsSpentCents: 0) }
+            let refunds = try await client.postgrest.refundRows(householdId: householdId)
+            // Build 140 (Home slow load): each fund's tagged rows
+            // were fetched SEQUENTIALLY — one round trip per fund,
+            // plus one for Savings, all on the reveal's critical
+            // path. They now fetch together in a task group; the
+            // result is re-assembled in fund order.
+            var spentById: [UUID: Int] = [:]
+            try await withThrowingTaskGroup(of: (UUID, Int).self) { group in
+                for fund in bannerFunds {
+                    group.addTask {
+                        let tagged = try await self.client.postgrest.eventFundTransactions(fundId: fund.id)
+                        return (fund.id, EventFund.spentCents(transactions: tagged + refunds, fundId: fund.id))
+                    }
+                }
+                if let savings {
+                    group.addTask {
+                        let tagged = try await self.client.postgrest.eventFundTransactions(fundId: savings.id)
+                        return (savings.id, EventFund.spentCents(transactions: tagged + refunds, fundId: savings.id))
+                    }
+                }
+                for try await (id, spent) in group {
+                    spentById[id] = spent
+                }
+            }
+            let pairs = active.map { (fund: $0, spentCents: spentById[$0.id] ?? 0) }
+            let bannerPairs = bannerFunds.map { (fund: $0, spentCents: spentById[$0.id] ?? 0) }
+            return (pairs: pairs, bannerPairs: bannerPairs, allFunds: funds, savingsSpentCents: savings.map { spentById[$0.id] ?? 0 } ?? 0)
+        }
+
         // Tail (speed, Dec 15, 2026 — render storm): the
         // best-effort sections used to assign one by one,
         // each assignment separated by an await — every
@@ -1697,6 +1725,48 @@ public final class HomeViewModel: ObservableObject {
 
     // MARK: - Bank sync
 
+    /// Capped wait for the email half of a sync (Dec 31, 2026 —
+    /// spinner spun long over loaded content): Gmail must never
+    /// hold the bank result or the sync spinner hostage. The
+    /// poll itself is NOT cancelled when the cap wins — it keeps
+    /// running server-side, its rows land for the next refresh,
+    /// and the 5-minute scheduled poll is the backstop. An
+    /// expired Gmail grant answers fast (the banner carries
+    /// that); this cap is for a poll stuck behind a saturated
+    /// server (10.3s measured Dec 31, racing the cron polls).
+    private enum EmailPollWait {
+        case finished(Result<GmailPollResult, Error>)
+        case timedOut
+    }
+
+    private func waitForEmailPoll(
+        _ task: Task<GmailPollResult, Error>, capSeconds: Double = 8
+    ) async -> EmailPollWait {
+        final class Once: @unchecked Sendable {
+            private let lock = NSLock()
+            private var done = false
+            func claim() -> Bool {
+                lock.lock(); defer { lock.unlock() }
+                if done { return false }
+                done = true
+                return true
+            }
+        }
+        let once = Once()
+        return await withCheckedContinuation { continuation in
+            Task {
+                let result: Result<GmailPollResult, Error>
+                do { result = .success(try await task.value) }
+                catch { result = .failure(error) }
+                if once.claim() { continuation.resume(returning: .finished(result)) }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(capSeconds * 1_000_000_000))
+                if once.claim() { continuation.resume(returning: .timedOut) }
+            }
+        }
+    }
+
     /// Plaid refresh on app open (build 50, owner Nov 20, 2026):
     /// STAGE used to refresh Plaid only on the hourly cron and on
     /// a manual sync tap — Copilot's background sync picked up new
@@ -1739,13 +1809,14 @@ public final class HomeViewModel: ObservableObject {
             return
         }
         isSyncing = true
-        defer { isSyncing = false }
+        // No defer (Dec 31, 2026): the spinner clears explicitly
+        // once the bank+email halves settle, BEFORE the refresh
+        // below — it used to spin through the whole ~30-fetch
+        // Home reload over already-loaded content.
         // Bank + email in parallel (Dec 14, 2026): the two edge
         // calls are independent, and running them in series
         // doubled the wait for whichever landed second.
-        let emailTask = Task { () -> GmailPollResult? in
-            try? await client.functions.gmailPoll(householdId: householdId)
-        }
+        let emailTask = Task { try await client.functions.gmailPoll(householdId: householdId) }
         do {
             let outcome = try await client.functions.plaidSyncAllowingPartialFailure(householdId: householdId)
             // Dec 3, 2026 — H-H8: the throttle window starts
@@ -1754,7 +1825,12 @@ public final class HomeViewModel: ObservableObject {
             // consumed the whole window and the next open skipped
             // the retry.
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
-            let email = await emailTask.value
+            // Email capped (see waitForEmailPoll): a stuck Gmail
+            // poll never holds the spinner or the bank result.
+            var email: GmailPollResult?
+            if case .finished(.success(let poll)) = await waitForEmailPoll(emailTask) {
+                email = poll
+            }
             // Speed (owner, Dec 15, 2026): the sync results were
             // discarded and Home re-ran its full ~30-fetch
             // refresh even when bank+email added nothing — a
@@ -1768,6 +1844,7 @@ public final class HomeViewModel: ObservableObject {
             }
             let changed = bankResult.added + bankResult.updated + bankResult.reversed > 0
                 || (email?.stored ?? 0) > 0
+            isSyncing = false
             if changed {
                 // Bank/email rows landed: drop the shared
                 // whole-history cache so Funds/Review/
@@ -1779,7 +1856,9 @@ public final class HomeViewModel: ObservableObject {
                 await refreshIfStale()
             }
         } catch {
-            _ = await emailTask.value
+            // Bank half failed: do not wait on email at all —
+            // it keeps running on its own (see waitForEmailPoll).
+            isSyncing = false
             // Silent: the hourly cron is the backstop, and the
             // manual sync button surfaces errors. A failed
             // background refresh must never toast on open. The
@@ -1810,7 +1889,9 @@ public final class HomeViewModel: ObservableObject {
     public func syncBank() async {
         guard !isSyncing else { return }
         isSyncing = true
-        defer { isSyncing = false }
+        // No defer (Dec 31, 2026): cleared explicitly when the
+        // bank+email halves settle, before the refresh — the
+        // spinner must not spin through the reload.
         // Email half starts NOW, in parallel with the bank half
         // (perf, Dec 14, 2026): the two edge calls are
         // independent, and the old series shape made the toast
@@ -1820,7 +1901,7 @@ public final class HomeViewModel: ObservableObject {
         // half fails, the email check may still have imported
         // alerts; they show on the next refresh, and the toast
         // still names the bank failure.
-        async let emailPoll = client.functions.gmailPoll(householdId: householdId)
+        let emailTask = Task { try await client.functions.gmailPoll(householdId: householdId) }
         // Bank half: the existing Plaid sync. A 403 here is the
         // pre-deploy server (auth relax not live yet) — plain
         // words, no reload, no technical text.
@@ -1835,11 +1916,16 @@ public final class HomeViewModel: ObservableObject {
             } else if error == .sessionExpired {
                 appState.showSessionExpired()
             } else {
-                appState.showToast("Sync failed: \(error.displayMessage)", kind: .error)
+                // Specific, not connection-blaming (Dec 31, 2026):
+                // a timeout names the bank/server, only a real
+                // offline error mentions the connection.
+                appState.showToast(BankSyncFailureMessage.text(for: error), kind: .error)
             }
+            isSyncing = false
             return
         } catch {
-            appState.showToast("Sync failed: the server did not answer.", kind: .error)
+            appState.showToast("Bank sync failed — the server did not answer. Try again in a minute.", kind: .error)
+            isSyncing = false
             return
         }
         // Email half: the parallel poll started above. A throw
@@ -1847,8 +1933,17 @@ public final class HomeViewModel: ObservableObject {
         // email check didn't run.
         let emailText: String?
         var emailFailed = false
-        do {
-            let poll = try await emailPoll
+        // Email capped at 8s (see waitForEmailPoll): the bank
+        // result and the spinner never wait on a stuck Gmail
+        // poll; it keeps running and alerts catch up.
+        switch await waitForEmailPoll(emailTask) {
+        case .timedOut:
+            emailFailed = true
+            emailText = BankSyncFailureMessage.emailTimedOut
+        case .finished(.failure):
+            emailFailed = true
+            emailText = "Email check didn't run — bank sync still finished."
+        case .finished(.success(let poll)):
             let (text, isError) = EmailCheckMessage.text(
                 topLevelError: nil,
                 firstConnectionError: poll.firstError?.error,
@@ -1863,9 +1958,6 @@ public final class HomeViewModel: ObservableObject {
             // failed — a quiet "0 added" line adds nothing.
             emailFailed = isError
             emailText = (isError || poll.stored > 0) ? text : nil
-        } catch {
-            emailFailed = true
-            emailText = "Email check didn't run — bank sync still finished."
         }
         // ONE combined toast for both halves.
         let bankText: String
@@ -1911,6 +2003,10 @@ public final class HomeViewModel: ObservableObject {
         } else {
             appState.showToast(bankText, kind: bankKind)
         }
+        // Spinner off NOW (Dec 31, 2026): both halves have
+        // settled and the toast is up; the refresh behind it is
+        // ordinary loading over last-known figures, not syncing.
+        isSyncing = false
         // The sync may have landed rows: drop the shared
         // whole-history cache before refreshing (speed,
         // Dec 15, 2026).
@@ -5274,7 +5370,10 @@ private struct HomeCardSkeletonBody: View {
                     }
                     if let gmailError {
                         Button {
-                            appState.showSettings = true
+                            // One tap to the Reconnect button
+                            // (Dec 31, 2026): Connections inside
+                            // Settings, not the hub.
+                            appState.openSettings(section: .connections)
                         } label: {
                             HStack(alignment: .top, spacing: 8) {
                                 Text(gmailError)
@@ -5282,7 +5381,7 @@ private struct HomeCardSkeletonBody: View {
                                     .foregroundStyle(DesignTokens.errorText)
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                Text("Settings")
+                                Text("Reconnect")
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(DesignTokens.primary)
                             }
@@ -5295,7 +5394,7 @@ private struct HomeCardSkeletonBody: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(gmailError) Open Settings to reconnect.")
+                        .accessibilityLabel("\(gmailError) Tap to reconnect your email.")
                     }
                 }
                 .background(bannerSlotHeightProbe)

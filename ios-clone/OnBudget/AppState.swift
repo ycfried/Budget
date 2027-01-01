@@ -259,6 +259,11 @@ public final class AppViewModel: ObservableObject {
     /// Settings is not a tab (CLONE_SPEC §2.2): the profile menu
     /// opens it as a full-screen cover over the current tab.
     @Published public var showSettings = false
+    /// Deep-link target inside Settings (Dec 31, 2026): the Home
+    /// Gmail banner must land on Connections (the Reconnect
+    /// button), not the hub — set before `showSettings`, the
+    /// shell consumes it into its section state and clears it.
+    @Published var pendingSettingsSection: SettingsSubpage?
     @Published public var toast: Toast?
 
     /// The signed-in user's membership, once known.
@@ -1064,6 +1069,13 @@ public final class AppViewModel: ObservableObject {
     /// The tab underneath is left alone so dismissing Settings
     /// returns to where the user was.
     public func openSettings() {
+        showSettings = true
+    }
+
+    /// Open Settings drilled into one section (Dec 31, 2026 —
+    /// Gmail banner → Connections/Reconnect in one tap).
+    func openSettings(section: SettingsSubpage) {
+        pendingSettingsSection = section
         showSettings = true
     }
 

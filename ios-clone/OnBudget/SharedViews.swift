@@ -1072,7 +1072,7 @@ public struct DismissableErrorBox: View {
         ErrorBox(message)
             .onTapGesture(perform: onDismiss)
             .task(id: message) {
-                try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds))
+                try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds(kind: .error, message: message)))
                 // A cancelled sleep (message changed, view gone) must
                 // NOT dismiss the replacement message — the guard is
                 // the whole point of the id: task.
@@ -1838,19 +1838,22 @@ public struct ToastBanner: View {
         }
     }
     public var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: toast.kind == .error ? .top : .center, spacing: 10) {
             Image(systemName: iconName)
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(bannerText)
                 .accessibilityHidden(true)
-            // One line only (owner, Dec 1, 2026): no wrapping, no
-            // max-width stretch — the pill hugs the message and
-            // truncates what does not fit.
+            // Success/info: one line only (owner, Dec 1, 2026).
+            // Errors wrap to the FULL message (owner, Dec 31,
+            // 2026 — a sync error truncated with an ellipsis
+            // could not be read at all). Never truncate an error.
             Text(toast.message)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(bannerText)
-                .lineLimit(1)
+                .lineLimit(toast.kind == .error ? nil : 1)
                 .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: toast.kind == .error ? .infinity : nil, alignment: .leading)
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
@@ -1974,7 +1977,7 @@ public final class ToastWindowPresenter {
         window?.isHidden = false
         dismissTask?.cancel()
         dismissTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds))
+            try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds(kind: toast.kind, message: toast.message)))
             guard !Task.isCancelled else { return }
             self?.requestDismiss()
         }
@@ -2087,7 +2090,7 @@ public struct ToastOverlayModifier: ViewModifier {
             }
             .task(id: toast?.id) {
                 guard enabled, let toast else { return }
-                try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds))
+                try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds(kind: toast.kind, message: toast.message)))
                 if self.toast?.id == toast.id { self.toast = nil }
             }
     }

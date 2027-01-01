@@ -243,7 +243,7 @@ final class ToastState: ObservableObject {
         dismissTask?.cancel()
         current = Toast(message: message, kind: kind)
         dismissTask = Task {
-            try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds))
+            try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds(kind: kind, message: message)))
             guard !Task.isCancelled else { return }
             current = nil
         }

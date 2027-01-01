@@ -608,14 +608,16 @@ public struct TransactionsView: View {
                         // in its own window above every sheet, so
                         // this sheet needs no toast attachment.)
                 }
-                // Build 43 (owner, Nov 17, 2026 — item 17): full-screen
-                // cover, not a detent sheet. AddTransactionView sets no
-                // sizing itself any more — the cover is full-screen on
-                // both steps; the forms are ScrollViews, so they start at
-                // the top, and the options step top-anchors with its own
-                // trailing Spacer (build 43, item 18).
-                .fullScreenCover(isPresented: $showingAdd) {
+                // Owner, Dec 31, 2026: the Add chooser was a huge
+                // full-screen cover, mostly empty on iPad. It is a
+                // detent sheet now — AddTransactionView picks a
+                // small fitted height for the chooser/CSV steps and
+                // large for the forms, content top-anchored.
+                .sheet(isPresented: $showingAdd) {
                     AddTransactionView(viewModel: viewModel, appState: appState, onDismiss: { showingAdd = false })
+                        .presentationBackground(DesignTokens.surface)
+                        .presentationDragIndicator(.visible)
+                        .interactiveDismissDisabled(appState.tour.isActive)
                         // (Owner, Dec 2, 2026 — the toast window: the
                         // Add save confirmation fires through the view
                         // model into the app-shell toast, which the

@@ -600,4 +600,24 @@ final class TransactionIconLookupTests: XCTestCase {
             "https://www.google.com/s2/favicons?sz=128&domain=chase.com"
         )
     }
+
+    /// Hi-res site icons (owner, Jan 1, 2027 — KSCVK blurry):
+    /// homepage icon links + manifest are found for the
+    /// largest-icon upgrade; tiny favicons fail the gate.
+    func testHiResIconLinkParsingAndQualityGate() {
+        let html = """
+        <link rel="apple-touch-icon" sizes="180x180" href="/touch.png">
+        <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+        <link rel="manifest" href="/site.webmanifest">
+        <meta property="og:image" content="https://kscvk.org/logo.png">
+        """
+        let base = URL(string: "https://kscvk.org/")!
+        let urls = FaviconImageLoader.iconLinkURLs(inHTML: html, base: base).map(\.absoluteString)
+        XCTAssertTrue(urls.contains("https://kscvk.org/touch.png"))
+        XCTAssertTrue(urls.contains("https://kscvk.org/favicon-32.png"))
+        XCTAssertTrue(urls.contains("https://kscvk.org/logo.png"))
+        XCTAssertEqual(FaviconImageLoader.manifestURL(inHTML: html, base: base)?.absoluteString,
+                       "https://kscvk.org/site.webmanifest")
+        XCTAssertEqual(FaviconImageLoader.minimumIconPixels, 32)
+    }
 }

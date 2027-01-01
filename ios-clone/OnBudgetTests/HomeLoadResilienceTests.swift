@@ -30,6 +30,15 @@ final class HomeLoadResilienceTests: XCTestCase {
         XCTAssertFalse(HomeLoadResilience.isRetryable(.sessionExpired))
     }
 
+    /// Dec 31, 2026: a slow first attempt reveals its failure
+    /// instead of paying a second full load behind skeletons.
+    func testRetryOnlyAfterFastFailure() {
+        XCTAssertTrue(HomeLoadResilience.shouldRetry(elapsedSeconds: 2))
+        XCTAssertTrue(HomeLoadResilience.shouldRetry(elapsedSeconds: 11.9))
+        XCTAssertFalse(HomeLoadResilience.shouldRetry(elapsedSeconds: 12))
+        XCTAssertFalse(HomeLoadResilience.shouldRetry(elapsedSeconds: 28))
+    }
+
     func testBannerMessageSinglePlainLine() {
         XCTAssertNil(HomeLoadResilience.bannerMessage(errors: [], showingLastKnown: false))
         // Timeout never blames the user's connection.
