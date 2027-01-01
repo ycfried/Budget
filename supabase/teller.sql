@@ -50,7 +50,7 @@ begin
   if v_values is null or array_length(v_values, 1) is null then
     raise exception 'could not read transactions_source_check values; widen manually';
   end if;
-  v_values := v_values || 'teller';
+  v_values := array_append(v_values, 'teller');
   alter table transactions drop constraint if exists transactions_source_check;
   execute format(
     'alter table transactions add constraint transactions_source_check check (source in (%s))',

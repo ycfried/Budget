@@ -134,7 +134,7 @@ final class TellerConnectedAccountsTests: XCTestCase {
             let path = request.url?.path ?? ""
             if path.hasSuffix("teller-exchange") {
                 exchanged = true
-                return Self.json(["connected": true, "enrollment_id": "enr_1"])
+                return Self.json(["connected": true, "enrollment_id": "enr_1"] as [String: Any])
             }
             if path.hasSuffix("teller_enrollments_public") {
                 let payload: Any = exchanged ? [[
@@ -185,7 +185,7 @@ final class TellerConnectedAccountsTests: XCTestCase {
             let path = request.url?.path ?? ""
             if path.hasSuffix("teller-disconnect") {
                 disconnected = true
-                return Self.json(["disconnected": true, "enrollment_id": "enr_1"])
+                return Self.json(["disconnected": true, "enrollment_id": "enr_1"] as [String: Any])
             }
             if path.hasSuffix("teller_enrollments_public") {
                 let payload: Any = disconnected ? [Any]() : [[
