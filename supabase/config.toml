@@ -74,3 +74,22 @@ verify_jwt = false
 
 [functions.gmail-disconnect]
 verify_jwt = true
+
+# Teller (teller.io) bank connections — see docs/TELLER.md.
+# verify_jwt=false only where the function does its own auth:
+# teller-sync (member JWT or service bearer, like plaid-sync) and
+# teller-webhook (Teller-Signature HMAC verified inside).
+[functions.teller-connect-config]
+verify_jwt = true
+
+[functions.teller-exchange]
+verify_jwt = true
+
+[functions.teller-sync]
+verify_jwt = false
+
+[functions.teller-disconnect]
+verify_jwt = true
+
+[functions.teller-webhook]
+verify_jwt = false
