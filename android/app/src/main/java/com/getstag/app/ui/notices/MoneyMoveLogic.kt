@@ -3,6 +3,7 @@ package com.getstag.app.ui.notices
 import com.getstag.app.data.EventFund
 import com.getstag.app.data.MoneyMoveNotice
 import com.getstag.app.data.RefundDestinations
+import com.getstag.app.data.SurplusDestinations
 import com.getstag.app.data.Transaction
 import com.getstag.app.data.TransactionKinds
 import com.getstag.app.data.TransactionStates
@@ -124,6 +125,117 @@ val MoneyMoveNotice.firstLateChargeId: String?
     get() = detail?.lateCharges?.firstOrNull()?.id
 
 /**
+ * The exact Funds card a banner deep link lands on. [key] is the
+ * stable card identity the Funds list scrolls to and highlights —
+ * never a display name (names are household-customizable).
+ */
+sealed interface NoticeFundTarget {
+    val key: String
+
+    data object Tzedaka : NoticeFundTarget {
+        override val key: String = "tzedaka"
+    }
+
+    data object ExtraSpending : NoticeFundTarget {
+        override val key: String = "extra_spending"
+    }
+
+    data object Debt : NoticeFundTarget {
+        override val key: String = "debt"
+    }
+
+    data class EventFund(val fundId: String) : NoticeFundTarget {
+        override val key: String = "event:$fundId"
+    }
+}
+
+/**
+ * Where tapping through a Home notice lands: the exact
+ * transaction (opened + highlighted in Transactions) or the exact
+ * fund card (scrolled to + highlighted in Funds) — never just the
+ * tab, which read as a dead tap (iOS jumpToTransaction/openFund).
+ */
+sealed interface NoticeDeepLink {
+    data class Transaction(val transactionId: String) : NoticeDeepLink
+    data class Fund(val target: NoticeFundTarget) : NoticeDeepLink
+}
+
+/** The exact place one money move belongs. */
+val MoneyMoveNotice.deepLink: NoticeDeepLink
+    get() = when (kindEnum) {
+        // View Charge lands ON the late charge itself; with no
+        // charge id recorded, Debt is where its effect lives.
+        MoneyMoveKind.LATE_ADJUSTMENT -> firstLateChargeId
+            ?.takeIf { it.isNotBlank() }
+            ?.let { NoticeDeepLink.Transaction(it) }
+            ?: NoticeDeepLink.Fund(NoticeFundTarget.Debt)
+        MoneyMoveKind.DEBT_PAYMENT ->
+            NoticeDeepLink.Fund(NoticeFundTarget.Debt)
+        MoneyMoveKind.SET_ASIDE, MoneyMoveKind.FUND_RETURN,
+        MoneyMoveKind.SHORTFALL_COVER,
+        -> NoticeDeepLink.Fund(NoticeFundTarget.ExtraSpending)
+        MoneyMoveKind.SURPLUS -> NoticeDeepLink.Fund(surplusFundTarget)
+        // Unknown kind: Funds is where every money rule lives.
+        null -> NoticeDeepLink.Fund(NoticeFundTarget.ExtraSpending)
+    }
+
+/**
+ * A surplus move's destination fund, from the notice detail. A
+ * fund-gone fallback actually landed in Extra Spending, whatever
+ * destination was chosen; an event-fund destination with no fund
+ * id cannot land exactly, so Extra Spending (its fallback home).
+ */
+private val MoneyMoveNotice.surplusFundTarget: NoticeFundTarget
+    get() {
+        if (detail?.fellBack == true && detail?.fallbackReason == "fund_gone") {
+            return NoticeFundTarget.ExtraSpending
+        }
+        return when (detail?.destination) {
+            SurplusDestinations.DEBT -> NoticeFundTarget.Debt
+            SurplusDestinations.TZEDAKA -> NoticeFundTarget.Tzedaka
+            SurplusDestinations.EVENT_FUND -> detail?.destinationFundId
+                ?.takeIf { it.isNotBlank() }
+                ?.let { NoticeFundTarget.EventFund(it) }
+                ?: NoticeFundTarget.ExtraSpending
+            else -> NoticeFundTarget.ExtraSpending
+        }
+    }
+
+/** An unlinked refund's deep link is the refund row itself. */
+fun refundDeepLink(refund: Transaction): NoticeDeepLink =
+    NoticeDeepLink.Transaction(refund.id)
+
+/**
+ * Index of a focused fund card in the Funds list, whose layout is
+ * Tzedaka, Extra Spending, [Fund Requests], Debt, [Event Funds
+ * header, each event fund]. Null when the exact event fund is no
+ * longer in the list (deleted since the notice) — the caller
+ * says so plainly instead of landing on a wrong card.
+ */
+fun focusedFundCardIndex(
+    focusKey: String,
+    hasFundRequests: Boolean,
+    eventFundIds: List<String>,
+): Int? {
+    val requestsSlot = if (hasFundRequests) 1 else 0
+    return when {
+        focusKey == NoticeFundTarget.Tzedaka.key -> 0
+        focusKey == NoticeFundTarget.ExtraSpending.key -> 1
+        focusKey == NoticeFundTarget.Debt.key -> 2 + requestsSlot
+        focusKey.startsWith("event:") -> {
+            val fundIndex = eventFundIds.indexOf(focusKey.removePrefix("event:"))
+            if (fundIndex < 0) {
+                null
+            } else {
+                // +1 for the Event Funds header above the cards.
+                3 + requestsSlot + 1 + fundIndex
+            }
+        }
+        else -> null
+    }
+}
+
+/**
  * One week's automatic moves, grouped: routine weekly moves
  * (set-aside, debt payment) happen every week, so Home shows ONE
  * banner per week and the popup lists every move. Newest week
@@ -162,6 +274,15 @@ data class MoneyMoveGroup(
      */
     val actions: List<MoneyMoveAction>
         get() = notices.map { it.action }.distinct()
+
+    /**
+     * The exact landing for a popup action: the first move that
+     * produced that action decides — a late charge opens its own
+     * transaction, a surplus opens the fund it actually went to.
+     */
+    fun deepLinkFor(action: MoneyMoveAction): NoticeDeepLink =
+        notices.firstOrNull { it.action == action }?.deepLink
+            ?: NoticeDeepLink.Fund(NoticeFundTarget.ExtraSpending)
 
     companion object {
         /**

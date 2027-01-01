@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,7 +24,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,7 +62,6 @@ import com.getstag.app.data.Transaction
 import com.getstag.app.data.TransactionKinds
 import com.getstag.app.ui.StageErrorBox
 import com.getstag.app.ui.StageInfoBox
-import com.getstag.app.ui.stageErrorMessage
 import com.getstag.app.ui.stageMoney
 import com.getstag.app.ui.theme.StageBrandBlue
 import java.time.LocalDate
@@ -86,7 +83,9 @@ import kotlinx.coroutines.launch
  * Best-effort like iOS: a failed notice fetch leaves the previous
  * list and never fails Home. [reloadTick] refetches with Home
  * (e.g. after a manual Sync); [onChanged] asks Home to reload its
- * figures after a refund is linked or decided.
+ * figures after a refund is linked or decided. Tapping through a
+ * banner lands on the exact transaction or fund via [onDeepLink]
+ * (see MoneyMoveLogic), never just the tab.
  */
 @Composable
 fun HomeNoticesSection(
@@ -94,8 +93,7 @@ fun HomeNoticesSection(
     householdId: String,
     reloadTick: Int,
     hasDebt: Boolean,
-    onOpenFunds: () -> Unit,
-    onOpenTransactions: () -> Unit,
+    onDeepLink: (NoticeDeepLink) -> Unit,
     onChanged: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -294,14 +292,14 @@ fun HomeNoticesSection(
             busy = busy,
             onAction = { action ->
                 popupGroup = null
-                when (action) {
-                    // Debt card rules and Extra Spending rules both
-                    // live on Funds in the Android shell; a late
-                    // charge opens Transactions. (No jump-to-one-
-                    // transaction route exists in the shell yet.)
-                    MoneyMoveAction.LATE_CHARGE -> onOpenTransactions()
-                    else -> onOpenFunds()
-                }
+                // Exact landing: a late charge opens its own
+                // transaction; every other action opens the exact
+                // fund card that controls (or received) the move.
+                onDeepLink(group.deepLinkFor(action))
+            },
+            onOpenNotice = { notice ->
+                popupGroup = null
+                onDeepLink(notice.deepLink)
             },
             onDismissGroup = { dismissGroup(group) },
             onClose = { popupGroup = null },
@@ -319,6 +317,10 @@ fun HomeNoticesSection(
             busy = busy,
             error = popupError,
             onLinkTo = { purchase -> linkRefund(refund, purchase) },
+            onViewRefund = {
+                popupRefund = null
+                onDeepLink(refundDeepLink(refund))
+            },
             onDecideDestination = { option -> decideDestination(refund, option) },
             onLater = {
                 snooze(refund)
@@ -637,16 +639,18 @@ private fun NoticePopupButton(
 /**
  * The Money Moved popup: the week's moves, each naming its amount
  * and from → to, then one button per rule setting that controls
- * future occurrences, then Dismiss. Closing with the X keeps the
- * banner; Dismiss hides the week for good. Changing a rule
- * applies going forward — it never undoes a move that already
- * happened, and the popup says so.
+ * future occurrences, then Dismiss. Tapping a move (or its action
+ * button) lands on the exact transaction/fund. Closing with the X
+ * keeps the banner; Dismiss hides the week for good. Changing a
+ * rule applies going forward — it never undoes a move that
+ * already happened, and the popup says so.
  */
 @Composable
 private fun MoneyMovePopup(
     group: MoneyMoveGroup,
     busy: Boolean,
     onAction: (MoneyMoveAction) -> Unit,
+    onOpenNotice: (MoneyMoveNotice) -> Unit,
     onDismissGroup: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -674,6 +678,11 @@ private fun MoneyMovePopup(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable(enabled = !busy) { onOpenNotice(notice) }
+                        .semantics {
+                            contentDescription =
+                                "${notice.title}. ${notice.sentence} Tap to view."
+                        }
                         .padding(vertical = 10.dp),
                 ) {
                     Icon(
@@ -710,6 +719,12 @@ private fun MoneyMovePopup(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
                 if (index < group.notices.size - 1) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -745,11 +760,13 @@ private enum class RefundPopupView { MAIN, CHOOSE, LINK }
 
 /**
  * The unlinked-refund popup: what the refund is, what it is doing
- * to the week's numbers, and the three ways out — Link to
- * Purchase, Choose Where It Goes (Spending / Tzedaka / Extra
- * Spending / event fund / Pay Overspent (Past) when there is
- * debt), or Later (snooze a week; the Review card stays).
- * Buttons same size, adjacent colours always differ.
+ * to the week's numbers, and the ways out — Link to Purchase
+ * (searchable whole-history picker), Choose Where It Goes
+ * (Spending / Tzedaka / Extra Spending / event fund / Pay
+ * Overspent (Past) when there is debt), View Refund (the exact
+ * transaction, opened + highlighted), or Later (snooze a week;
+ * the Review card stays). Buttons same size, adjacent colours
+ * always differ.
  */
 @Composable
 private fun UnlinkedRefundPopup(
@@ -762,56 +779,13 @@ private fun UnlinkedRefundPopup(
     busy: Boolean,
     error: String?,
     onLinkTo: (Transaction) -> Unit,
+    onViewRefund: () -> Unit,
     onDecideDestination: (RefundDestinationOption) -> Unit,
     onLater: () -> Unit,
     onClose: () -> Unit,
 ) {
     var view by remember(refund.id) { mutableStateOf(RefundPopupView.MAIN) }
-    var candidates by remember(refund.id) { mutableStateOf<List<Transaction>>(emptyList()) }
-    var candidatesLoading by remember(refund.id) { mutableStateOf(false) }
-    var candidatesError by remember(refund.id) { mutableStateOf<String?>(null) }
     var confirmPurchase by remember(refund.id) { mutableStateOf<Transaction?>(null) }
-
-    LaunchedEffect(refund.id, view) {
-        if (view != RefundPopupView.LINK) return@LaunchedEffect
-        candidatesLoading = true
-        candidatesError = null
-        try {
-            // Same-merchant candidates first (stem = first word);
-            // fall back to any purchase of the same amount. The
-            // candidate rules themselves are the server query's
-            // (charge/fund/charity/expense, on/before the refund,
-            // never Trash/reversed) — no unrelated bigger-purchase
-            // fallback beyond the same-amount read.
-            val stem = refund.merchant.trim().split(Regex("\\s+")).firstOrNull()
-            var found = client.postgrest.refundLinkCandidates(
-                householdId = householdId,
-                refundDate = refund.date,
-                merchantStem = stem,
-                amountCents = abs(refund.amountCents),
-            )
-            if (found.isEmpty()) {
-                found = client.postgrest.refundLinkCandidates(
-                    householdId = householdId,
-                    refundDate = refund.date,
-                    merchantStem = stem,
-                )
-            }
-            if (found.isEmpty()) {
-                found = client.postgrest.refundLinkCandidates(
-                    householdId = householdId,
-                    refundDate = refund.date,
-                    merchantStem = null,
-                    amountCents = abs(refund.amountCents),
-                )
-            }
-            candidates = found.filterNot { it.isInTrash }
-        } catch (e: Exception) {
-            candidatesError = stageErrorMessage(e)
-        } finally {
-            candidatesLoading = false
-        }
-    }
 
     NoticeDialogShell(
         title = when (view) {
@@ -892,8 +866,13 @@ private fun UnlinkedRefundPopup(
                         enabled = !busy,
                     ) { view = RefundPopupView.CHOOSE }
                     NoticePopupButton(
-                        title = "Later",
+                        title = "View Refund",
                         index = 2,
+                        enabled = !busy,
+                    ) { onViewRefund() }
+                    NoticePopupButton(
+                        title = "Later",
+                        index = 3,
                         enabled = !busy,
                     ) { onLater() }
                 }
@@ -957,47 +936,15 @@ private fun UnlinkedRefundPopup(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(12.dp))
-                when {
-                    candidatesLoading -> Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(color = StageBrandBlue)
-                    }
-                    candidatesError != null -> Text(
-                        text = candidatesError!!,
-                        fontSize = 15.sp,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    candidates.isEmpty() -> Text(
-                        text = "No matching purchase found. You can " +
-                            "choose where this refund goes instead, " +
-                            "or leave it in Review.",
-                        fontSize = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    else -> Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        candidates.take(10).forEachIndexed { index, purchase ->
-                            NoticeChoiceRow(
-                                title = purchase.merchant.ifBlank { "Purchase" },
-                                note = "${stageMoney(purchase.amountCents)} · " +
-                                    formatNoticeDay(purchase.date) +
-                                    if (purchase.cardSuffix.isEmpty()) {
-                                        ""
-                                    } else {
-                                        " · ••${purchase.cardSuffix}"
-                                    },
-                                trailing = "Link",
-                                index = index,
-                                enabled = !busy,
-                            ) { confirmPurchase = purchase }
-                        }
-                    }
-                }
+                // Searchable whole history, paginated — opening
+                // fetches one suggested page, never everything.
+                RefundLinkPicker(
+                    client = client,
+                    householdId = householdId,
+                    refund = refund,
+                    busy = busy,
+                    onPick = { purchase -> confirmPurchase = purchase },
+                )
                 Spacer(Modifier.height(8.dp))
                 TextButton(
                     onClick = { view = RefundPopupView.MAIN },

@@ -377,6 +377,25 @@ class PostgrestClient internal constructor(
     suspend fun householdFundNames(householdId: String): Map<String, String> =
         householdColumn(householdId, "fund_names")?.stringMap("fund_names") ?: emptyMap()
 
+    /**
+     * Household name + custom fund names in ONE narrow query
+     * (name, fund_names) — the display-names cache's household
+     * half, so screens never fetch the full household row or two
+     * separate columns just to label things. Null = no row.
+     */
+    suspend fun householdDisplayInfo(
+        householdId: String,
+    ): Pair<String?, Map<String, String>>? {
+        val row = fetchOne(
+            PostgrestQuery(
+                table = "households",
+                columns = "name,fund_names",
+                filters = listOf(PostgrestFilter.householdRow(householdId)),
+            ),
+        ) { it } ?: return null
+        return row.optStringOrNull("name") to row.stringMap("fund_names")
+    }
+
     /** Custom fund icons (fund key → icon name); missing = default. */
     suspend fun householdFundIcons(householdId: String): Map<String, String> =
         householdColumn(householdId, "fund_icons")?.stringMap("fund_icons") ?: emptyMap()
@@ -623,8 +642,45 @@ class PostgrestClient internal constructor(
     }
 
     /**
+     * Exact transactions by id, chunked so a long id list never
+     * becomes an over-long URL. Empty in, empty out, no query —
+     * callers that only need the rows a queue references never
+     * pull the whole history to find them.
+     */
+    suspend fun transactionsByIds(
+        householdId: String,
+        ids: List<String>,
+    ): List<Transaction> {
+        val distinct = ids.filter { it.isNotBlank() }.distinct()
+        if (distinct.isEmpty()) return emptyList()
+        val rows = mutableListOf<Transaction>()
+        for (chunk in distinct.chunked(100)) {
+            rows += fetch(
+                PostgrestQuery(
+                    table = "transactions",
+                    columns = Transaction.SELECT_COLUMNS,
+                    filters = listOf(
+                        PostgrestFilter.householdId(householdId),
+                        PostgrestFilter.In("id", chunk),
+                    ),
+                ),
+                Transaction::fromJson,
+            )
+        }
+        return rows
+    }
+
+    /**
      * Purchase candidates a refund could link to. Returns the iOS
      * column subset — fields outside it parse as defaults.
+     *
+     * One paginated page only ([limit]/[offset]); eligibility is
+     * the server query's: charge/fund/charity/expense, positive
+     * amount, on/before the refund, never Trash/reversed.
+     * [searchText] (already sanitized by the picker) searches the
+     * WHOLE eligible history by merchant, amount, or date and
+     * overrides [merchantStem]/[amountCents]; with none of them
+     * set this is browse-all, newest first.
      */
     suspend fun refundLinkCandidates(
         householdId: String,
@@ -633,6 +689,9 @@ class PostgrestClient internal constructor(
         amountCents: Int? = null,
         limit: Int = 20,
         offset: Int = 0,
+        searchText: String? = null,
+        searchAmountCents: List<Int> = emptyList(),
+        searchDate: String? = null,
     ): List<Transaction> {
         val filters = mutableListOf(
             PostgrestFilter.householdId(householdId),
@@ -646,15 +705,37 @@ class PostgrestClient internal constructor(
                 ),
             ),
             PostgrestFilter.LessThanOrEqual("date", refundDate),
+            PostgrestFilter.GreaterThan("amount_cents", "0"),
             PostgrestFilter.NotEqual("excluded", "true"),
             PostgrestFilter.NotEqual("state", TransactionStates.EXCLUDED),
             PostgrestFilter.NotEqual("state", TransactionStates.REVERSED),
         )
-        if (!merchantStem.isNullOrEmpty()) {
-            filters += PostgrestFilter.ILike("merchant", "%$merchantStem%")
-        }
-        if (amountCents != null) {
-            filters += PostgrestFilter.Equal("amount_cents", amountCents.toString())
+        if (!searchText.isNullOrEmpty()) {
+            val operands = mutableListOf<PostgrestFilter>(
+                PostgrestFilter.ILike("merchant", "%$searchText%"),
+            )
+            // One eq per amount: an in.(…) list's commas would
+            // fight the or=(…) operand separators.
+            for (cents in searchAmountCents) {
+                operands += PostgrestFilter.Equal(
+                    "amount_cents",
+                    cents.toString(),
+                )
+            }
+            if (!searchDate.isNullOrEmpty()) {
+                operands += PostgrestFilter.Equal("date", searchDate)
+            }
+            filters += PostgrestFilter.Or(operands)
+        } else {
+            if (!merchantStem.isNullOrEmpty()) {
+                filters += PostgrestFilter.ILike("merchant", "%$merchantStem%")
+            }
+            if (amountCents != null) {
+                filters += PostgrestFilter.Equal(
+                    "amount_cents",
+                    amountCents.toString(),
+                )
+            }
         }
         return fetch(
             PostgrestQuery(

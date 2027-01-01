@@ -154,21 +154,21 @@ jobs:
             adb shell settings put global transition_animation_scale 0
             adb shell settings put global animator_duration_scale 0
             mkdir -p screenshots
-            adb shell am start -n com.getstag.app/.MainActivity
+            adb shell am start -W -n com.getstag.app/.MainActivity | tee screenshots/cold-start.txt
             sleep 10
             adb exec-out screencap -p > screenshots/01-sign-in.png
             # Seeded demo walkthrough steps (debug-only tour_step):
-            # 1=Home overview, 18=Transactions, 35=Funds overview.
+            # 1=Home overview, 8=Transactions, 16=Funds overview (real screens, demo transport).
             adb shell am force-stop com.getstag.app
             adb shell am start -n com.getstag.app/.MainActivity --ei tour_step 1
             sleep 15
             adb exec-out screencap -p > screenshots/02-tour-home.png
             adb shell am force-stop com.getstag.app
-            adb shell am start -n com.getstag.app/.MainActivity --ei tour_step 18
+            adb shell am start -n com.getstag.app/.MainActivity --ei tour_step 8
             sleep 15
             adb exec-out screencap -p > screenshots/03-tour-transactions.png
             adb shell am force-stop com.getstag.app
-            adb shell am start -n com.getstag.app/.MainActivity --ei tour_step 35
+            adb shell am start -n com.getstag.app/.MainActivity --ei tour_step 16
             sleep 15
             adb exec-out screencap -p > screenshots/04-tour-funds.png
             adb shell pidof com.getstag.app

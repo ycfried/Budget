@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -43,6 +44,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.getstag.app.data.FundKeys
+import com.getstag.app.data.HouseholdDisplayNames
+import com.getstag.app.data.HouseholdDisplayNamesCache
 import com.getstag.app.data.ManualTransactionInsert
 import com.getstag.app.data.PostgrestFilter
 import com.getstag.app.data.StageException
@@ -53,6 +57,7 @@ import com.getstag.app.export.ExportShare
 import com.getstag.app.export.ExportTransactionsDialog
 import com.getstag.app.ui.theme.StageBrandBlue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,15 +76,27 @@ private fun txnMoney(cents: Int): String {
     return if (cents < 0) "-$text" else text
 }
 
-private fun txnKindLabel(kind: String): String = when (kind) {
-    TransactionKinds.CHARGE -> "Spending"
+/**
+ * Kind label under the household's custom fund names
+ * (`households.fund_names`): a renamed Spending / Extra
+ * Spending / Tzedaka fund reads by its own name in rows,
+ * actions and messages. Defaults are the built-in names.
+ */
+private fun txnKindLabel(
+    kind: String,
+    displayNames: HouseholdDisplayNames = HouseholdDisplayNames.EMPTY,
+): String = when (kind) {
+    TransactionKinds.CHARGE ->
+        displayNames.fundName(FundKeys.SPENDING, "Spending")
     TransactionKinds.REFUND -> "Refund"
-    TransactionKinds.FUND_CHARGE -> "Extra Spending"
+    TransactionKinds.FUND_CHARGE ->
+        displayNames.fundName(FundKeys.FUND, "Extra Spending")
     TransactionKinds.PAYMENT -> "Payment"
     TransactionKinds.CASHBACK -> "Cashback"
     TransactionKinds.TRANSFER -> "Transfer"
     TransactionKinds.INCOME -> "Income"
-    TransactionKinds.CHARITY -> "Tzedaka"
+    TransactionKinds.CHARITY ->
+        displayNames.fundName(FundKeys.CHARITY, "Tzedaka")
     TransactionKinds.EXPENSE -> "Expense"
     else -> kind.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
@@ -135,9 +152,18 @@ private fun TxnSecondaryButton(
  * Excluded rows stay visible, marked Excluded; auto-merged email
  * shells never show. A closed-week refusal asks plainly, then
  * retries the same change confirmed.
+ *
+ * A banner deep link arrives as [focusedTransactionId]: that exact
+ * row is fetched by id (one row, never a history walk), opened,
+ * highlighted, and scrolled into view, then consumed once.
  */
 @Composable
-fun TransactionsScreen(client: SupabaseClient, householdId: String) {
+fun TransactionsScreen(
+    client: SupabaseClient,
+    householdId: String,
+    focusedTransactionId: String? = null,
+    onFocusedTransactionConsumed: () -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     var rows by remember(householdId) { mutableStateOf<List<Transaction>>(emptyList()) }
     // Server rows fetched so far (before hiding auto-merged shells) —
@@ -150,6 +176,13 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
     var message by remember(householdId) { mutableStateOf<String?>(null) }
     var query by remember(householdId) { mutableStateOf("") }
     var selected by remember(householdId) { mutableStateOf<Transaction?>(null) }
+    // Deep-link focus, captured once on entry (the shell clears
+    // its copy as soon as this screen consumes it).
+    val initialFocusId = remember(householdId) { focusedTransactionId }
+    var highlightedId by remember(householdId) { mutableStateOf<String?>(null) }
+    var focusedTxn by remember(householdId) { mutableStateOf<Transaction?>(null) }
+    var scrolledToFocus by remember(householdId) { mutableStateOf(false) }
+    val listState = rememberLazyListState()
     var showAdd by remember(householdId) { mutableStateOf(false) }
     // Export popup state: null rows = the full filtered set is
     // still loading (the list only holds 25-row pages, so export
@@ -162,6 +195,19 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
     var exportGenerating by remember(householdId) { mutableStateOf(false) }
     val context = LocalContext.current
     var busy by remember(householdId) { mutableStateOf(false) }
+    // Household name + custom fund names + merchant Show-as
+    // resolver, cached process-wide (small parallel queries,
+    // never a history load). Rows render with defaults until
+    // this lands, then rename in place.
+    var displayNames by remember(householdId) {
+        mutableStateOf(HouseholdDisplayNames.EMPTY)
+    }
+
+    suspend fun loadDisplayNames(forceRefresh: Boolean = false) {
+        displayNames = HouseholdDisplayNamesCache.load(
+            client, householdId, forceRefresh,
+        )
+    }
     // Set when the server refuses with the closed-week guard: the
     // confirm dialog re-runs this with confirmClosedWeek = true.
     var closedWeekRetry by remember(householdId) {
@@ -184,7 +230,18 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
                 offset = 0,
                 serverFilters = searchFilters(query),
             )
-            rows = page.rows.filterNot { it.isAutoMergedShell }
+            val pageRows = page.rows.filterNot { it.isAutoMergedShell }
+            // Keep the deep-linked row visible (highlighted) even
+            // when it is older than the first page; Load More
+            // dedupes it when its page arrives.
+            val focus = focusedTxn
+            rows = if (query.isBlank() && focus != null &&
+                pageRows.none { it.id == focus.id }
+            ) {
+                listOf(focus) + pageRows
+            } else {
+                pageRows
+            }
             fetchedCount = page.rows.size
             hasMore = page.hasMore
         } catch (e: Exception) {
@@ -218,6 +275,9 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
     suspend fun fetchAllForExport() {
         exportRows = null
         exportError = null
+        // Export needs the real household name + custom names;
+        // the cache makes this free after first load.
+        scope.launch { loadDisplayNames() }
         try {
             val all = mutableListOf<Transaction>()
             val seen = mutableSetOf<String>()
@@ -243,7 +303,47 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
 
     // First load, then debounced search reloads.
     var firstQuery by remember(householdId) { mutableStateOf(true) }
-    LaunchedEffect(householdId) { loadFirstPage() }
+    LaunchedEffect(householdId) {
+        launch { loadDisplayNames() }
+        val focusId = initialFocusId
+        if (focusId == null) {
+            loadFirstPage()
+        } else {
+            onFocusedTransactionConsumed()
+            // Exact row and first page in parallel; the focus row
+            // is merged in + opened once both land.
+            val exact = async {
+                runCatching {
+                    client.postgrest
+                        .transactionsByIds(householdId, listOf(focusId))
+                        .firstOrNull()
+                }
+            }
+            loadFirstPage()
+            val txn = exact.await().getOrNull()
+            if (txn == null || txn.isAutoMergedShell) {
+                error = "Could not open that transaction."
+            } else {
+                focusedTxn = txn
+                highlightedId = txn.id
+                if (rows.none { it.id == txn.id }) {
+                    rows = listOf(txn) + rows
+                }
+                selected = txn
+            }
+        }
+    }
+    // Land ON the deep-linked row: scroll it into view behind its
+    // opened actions, so closing them reveals the highlighted row.
+    LaunchedEffect(rows, highlightedId) {
+        val id = highlightedId ?: return@LaunchedEffect
+        if (scrolledToFocus) return@LaunchedEffect
+        val index = rows.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            scrolledToFocus = true
+            listState.animateScrollToItem(index)
+        }
+    }
     LaunchedEffect(query) {
         if (firstQuery) {
             firstQuery = false
@@ -260,6 +360,10 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
         scope.launch {
             try {
                 action(false)
+                if (selected?.id == highlightedId) {
+                    highlightedId = null
+                    focusedTxn = null
+                }
                 selected = null
                 message = successMessage
                 loadFirstPage()
@@ -293,7 +397,15 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = { scope.launch { loadFirstPage() } }, enabled = !loading) {
+            TextButton(
+                onClick = {
+                    scope.launch {
+                        launch { loadDisplayNames(forceRefresh = true) }
+                        loadFirstPage()
+                    }
+                },
+                enabled = !loading,
+            ) {
                 Text("Refresh")
             }
         }
@@ -353,11 +465,16 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
             }
 
             else -> LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(rows, key = { it.id }) { txn ->
-                    TransactionRow(txn) { selected = txn }
+                    TransactionRow(
+                        txn,
+                        displayNames,
+                        highlighted = txn.id == highlightedId,
+                    ) { selected = txn }
                 }
                 if (hasMore) {
                     item {
@@ -383,25 +500,33 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
             filterLine = query.trim().takeIf { it.isNotEmpty() }
                 ?.let { "Search: $it" },
             generating = exportGenerating,
-            onShare = { format ->
+            // The household's real name (cached load above);
+            // "Household" only if it truly could not be read.
+            householdName = displayNames.householdDisplayName,
+            fundNames = displayNames.fundNames,
+            merchants = displayNames.merchants,
+            onShare = { format, previewFile ->
                 val rowsToExport = exportRows.orEmpty()
                 if (!exportGenerating && rowsToExport.isNotEmpty()) {
                     exportGenerating = true
                     val filterLine = query.trim()
                         .takeIf { it.isNotEmpty() }
                         ?.let { "Search: $it" }
+                    val names = displayNames
                     scope.launch {
                         try {
-                            val file = withContext(Dispatchers.IO) {
+                            // PDF shares the exact previewed file
+                            // when the dialog already generated it.
+                            val file = previewFile ?: withContext(Dispatchers.IO) {
                                 ExportShare.writeExportFile(
                                     context = context,
                                     format = format,
                                     transactions = rowsToExport,
-                                    // The screen is not given the
-                                    // household name; iOS falls back
-                                    // to "Household" the same way.
-                                    householdName = "Household",
+                                    householdName =
+                                        names.householdDisplayName,
                                     filterLine = filterLine,
+                                    fundNames = names.fundNames,
+                                    merchants = names.merchants,
                                 )
                             }
                             ExportShare.shareExportFile(context, format, file)
@@ -420,15 +545,20 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
     selected?.let { txn ->
         TransactionActionsDialog(
             txn = txn,
+            displayNames = displayNames,
             busy = busy,
             onDismiss = { if (!busy) selected = null },
             onReclassify = { kind, reason ->
                 if (kind == TransactionKinds.CHARITY) {
-                    runAction("Marked as Tzedaka.") {
+                    runAction(
+                        "Marked as " +
+                            displayNames.fundName(FundKeys.CHARITY, "Tzedaka") +
+                            ".",
+                    ) {
                         client.rpcs.markTransactionCharity(txn.id)
                     }
                 } else {
-                    runAction("Changed to ${txnKindLabel(kind)}.") { confirm ->
+                    runAction("Changed to ${txnKindLabel(kind, displayNames)}.") { confirm ->
                         client.rpcs.reclassifyTransaction(txn.id, kind, reason, confirm)
                     }
                 }
@@ -528,14 +658,35 @@ fun TransactionsScreen(client: SupabaseClient, householdId: String) {
 }
 
 @Composable
-private fun TransactionRow(txn: Transaction, onClick: () -> Unit) {
+private fun TransactionRow(
+    txn: Transaction,
+    displayNames: HouseholdDisplayNames,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+) {
+    // Show-as name: merchant rule / alias tier, else readable.
+    val merchantName = displayNames.merchantName(txn)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (highlighted) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            .border(
+                if (highlighted) 2.dp else 1.dp,
+                if (highlighted) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outline
+                },
+                RoundedCornerShape(16.dp),
+            )
             .clickable { onClick() },
     ) {
         Row(
@@ -554,7 +705,7 @@ private fun TransactionRow(txn: Transaction, onClick: () -> Unit) {
                     ),
             ) {
                 Text(
-                    txn.merchant.trim().firstOrNull()?.uppercase() ?: "?",
+                    merchantName.trim().firstOrNull()?.uppercase() ?: "?",
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
@@ -562,13 +713,13 @@ private fun TransactionRow(txn: Transaction, onClick: () -> Unit) {
             Spacer(Modifier.size(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    txn.merchant,
+                    merchantName,
                     fontWeight = FontWeight.SemiBold,
                     color = if (txn.isInTrash) muted else MaterialTheme.colorScheme.onSurface,
                 )
                 val details = buildList {
                     add(txn.date)
-                    add(txnKindLabel(txn.kind))
+                    add(txnKindLabel(txn.kind, displayNames))
                     if (txn.cardSuffix.isNotBlank() && txn.cardSuffix != "0000") {
                         add("•• ${txn.cardSuffix}")
                     }
@@ -594,6 +745,7 @@ private fun TransactionRow(txn: Transaction, onClick: () -> Unit) {
 @Composable
 private fun TransactionActionsDialog(
     txn: Transaction,
+    displayNames: HouseholdDisplayNames,
     busy: Boolean,
     onDismiss: () -> Unit,
     onReclassify: (kind: String, reason: String) -> Unit,
@@ -607,11 +759,12 @@ private fun TransactionActionsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(txn.merchant) },
+        title = { Text(displayNames.merchantName(txn)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "${txnMoney(txn.amountCents)} · ${txn.date} · ${txnKindLabel(txn.kind)}" +
+                    "${txnMoney(txn.amountCents)} · ${txn.date} · " +
+                        txnKindLabel(txn.kind, displayNames) +
                         if (txn.isInTrash) " · Excluded" else "",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -641,7 +794,10 @@ private fun TransactionActionsDialog(
                         (TransactionKinds.RECLASSIFIABLE + TransactionKinds.CHARITY)
                             .filter { it != txn.kind }
                             .forEach { kind ->
-                                TxnSecondaryButton(txnKindLabel(kind), enabled = !busy) {
+                                TxnSecondaryButton(
+                                    txnKindLabel(kind, displayNames),
+                                    enabled = !busy,
+                                ) {
                                     onReclassify(kind, reason.trim())
                                 }
                             }

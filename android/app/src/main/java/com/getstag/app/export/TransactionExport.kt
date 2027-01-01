@@ -1,5 +1,7 @@
 package com.getstag.app.export
 
+import com.getstag.app.data.MerchantDisplayResolver
+import com.getstag.app.data.MerchantNameCleaning
 import com.getstag.app.data.Transaction
 import com.getstag.app.data.TransactionKinds
 import com.getstag.app.data.TransactionSources
@@ -235,12 +237,18 @@ object TransactionExport {
         return if (custom.isNullOrEmpty()) fallback else custom
     }
 
-    /** Merchant as the statement shows it: ALL CAPS, every kind —
-     * transfers included, never a derived "Transfer from" title.
-     * (Android v1 has no merchant-rule/alias maps yet; when they
-     * land, resolve through them here like iOS merchantDisplay.) */
-    fun merchantDisplay(transaction: Transaction): String =
-        transaction.merchant.trim().uppercase()
+    /** Merchant as the statement shows it: the household's
+     * Show-as name (merchant rule / alias tier) when a resolver
+     * is supplied, else the readable form — ALL CAPS, every
+     * kind, transfers included, never a derived "Transfer from"
+     * title (iOS merchantDisplay). */
+    fun merchantDisplay(
+        transaction: Transaction,
+        merchants: MerchantDisplayResolver? = null,
+    ): String =
+        (merchants?.displayName(transaction.merchant, transaction.cardSuffix)
+            ?: MerchantNameCleaning.readable(transaction.merchant))
+            .trim().uppercase()
 
     /** "••1005"; cash / no card ("0000") reads "Cash". */
     fun cardDisplay(transaction: Transaction): String =
@@ -260,6 +268,7 @@ object TransactionExport {
     fun xlsxBytes(
         transactions: List<Transaction>,
         fundNames: Map<String, String> = emptyMap(),
+        merchants: MerchantDisplayResolver? = null,
     ): ByteArray {
         val headers = listOf(
             "Date", "Merchant", "Amount", "Kind", "Source", "Fund", "Card",
@@ -267,7 +276,7 @@ object TransactionExport {
         val rows = transactions.map { transaction ->
             listOf(
                 transaction.date,
-                merchantDisplay(transaction),
+                merchantDisplay(transaction, merchants),
                 amountDecimalText(transaction),
                 kindName(transaction),
                 sourceName(transaction),
@@ -419,12 +428,16 @@ object TransactionExport {
         householdName: String,
         generatedDate: String = todayString(),
         filterLine: String? = null,
+        fundNames: Map<String, String> = emptyMap(),
+        merchants: MerchantDisplayResolver? = null,
     ): ByteArray {
         val statement = statement(
             transactions = transactions,
             householdName = householdName,
             generatedDate = generatedDate,
             filterLine = filterLine,
+            fundNames = fundNames,
+            merchants = merchants,
         )
         val parts = listOf(
             "[Content_Types].xml" to """
@@ -631,7 +644,11 @@ object TransactionExport {
      */
     fun charts(
         transactions: List<Transaction>,
+        fundNames: Map<String, String> = emptyMap(),
     ): List<TransactionExportChart> {
+        // The charity fund under its custom name when the
+        // household renamed it ("Tzedaka" is the chart default).
+        val charityName = displayFundName("charity", "Tzedaka", fundNames)
         val totals = totals(transactions)
         val result = mutableListOf<TransactionExportChart>()
 
@@ -671,7 +688,12 @@ object TransactionExport {
             .sortedByDescending { it.value }
             .map { (kind, cents) ->
                 TransactionExportChartSlice(
-                    kindNameForKind(kind), cents, chartColorHex(kind),
+                    if (kind == TransactionKinds.CHARITY) {
+                        charityName
+                    } else {
+                        kindNameForKind(kind)
+                    },
+                    cents, chartColorHex(kind),
                     formatCents(cents),
                 )
             }
@@ -684,10 +706,10 @@ object TransactionExport {
             val rest = totals.totalOutCents - charityCents
             if (rest > 0) {
                 result += TransactionExportChart(
-                    "Tzedaka Share",
+                    "$charityName Share",
                     listOf(
                         TransactionExportChartSlice(
-                            "Tzedaka", charityCents, PRIMARY_HEX,
+                            charityName, charityCents, PRIMARY_HEX,
                             formatCents(charityCents),
                         ),
                         TransactionExportChartSlice(
@@ -743,6 +765,8 @@ object TransactionExport {
         householdName: String,
         generatedDate: String = todayString(),
         filterLine: String? = null,
+        fundNames: Map<String, String> = emptyMap(),
+        merchants: MerchantDisplayResolver? = null,
     ): TransactionExportStatement {
         val totals = totals(transactions)
         return TransactionExportStatement(
@@ -753,7 +777,7 @@ object TransactionExport {
             rows = transactions.map { transaction ->
                 TransactionExportRow(
                     date = fmtLong(transaction.date),
-                    merchant = merchantDisplay(transaction),
+                    merchant = merchantDisplay(transaction, merchants),
                     amount = amountText(transaction),
                     kind = kindName(transaction),
                     colorHex = rowColorHex(transaction),
@@ -763,7 +787,7 @@ object TransactionExport {
             totalInText = formatCents(totals.totalInCents),
             totalOutText = formatCents(totals.totalOutCents),
             netText = signedNetText(totals.netCents),
-            charts = charts(transactions),
+            charts = charts(transactions, fundNames),
         )
     }
 

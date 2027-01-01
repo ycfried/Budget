@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import com.getstag.app.data.HouseholdMembership
 import com.getstag.app.data.StageException
 import com.getstag.app.data.SupabaseClient
+import com.getstag.app.ui.notices.NoticeDeepLink
 import com.getstag.app.ui.theme.StageBrandBlue
 import com.getstag.app.ui.theme.StageInk
 import com.getstag.app.ui.tour.WalkthroughOffer
@@ -504,6 +505,35 @@ private fun MemberShell(client: SupabaseClient, householdId: String) {
     // is set, Replay + off switch in Settings. See ui/tour/.
     val walkthrough = rememberWalkthrough(householdId)
     var page by remember(householdId) { mutableStateOf(StagePage.Home) }
+    // Banner deep-link focus: the exact transaction to open +
+    // highlight, or the exact fund card to scroll to + highlight.
+    // The destination screen consumes it once, so a later manual
+    // tab tap never reopens a stale target.
+    var focusedTransactionId by remember(householdId) {
+        mutableStateOf<String?>(null)
+    }
+    var focusedFundKey by remember(householdId) {
+        mutableStateOf<String?>(null)
+    }
+    fun openDeepLink(link: NoticeDeepLink) {
+        when (link) {
+            is NoticeDeepLink.Transaction -> {
+                focusedFundKey = null
+                focusedTransactionId = link.transactionId
+                page = StagePage.Transactions
+            }
+            is NoticeDeepLink.Fund -> {
+                focusedTransactionId = null
+                focusedFundKey = link.target.key
+                page = StagePage.Funds
+            }
+        }
+    }
+    fun openPageManually(target: StagePage) {
+        focusedTransactionId = null
+        focusedFundKey = null
+        page = target
+    }
     var profileOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val user = client.currentUser
@@ -662,19 +692,19 @@ private fun MemberShell(client: SupabaseClient, householdId: String) {
                     label = "Home",
                     icon = Icons.Filled.Home,
                     selected = page == StagePage.Home,
-                    onClick = { page = StagePage.Home },
+                    onClick = { openPageManually(StagePage.Home) },
                 )
                 StageTabItem(
                     label = "Transactions",
                     icon = Icons.Filled.List,
                     selected = page == StagePage.Transactions,
-                    onClick = { page = StagePage.Transactions },
+                    onClick = { openPageManually(StagePage.Transactions) },
                 )
                 StageTabItem(
                     label = "Funds",
                     icon = Icons.Filled.AccountBalanceWallet,
                     selected = page == StagePage.Funds,
-                    onClick = { page = StagePage.Funds },
+                    onClick = { openPageManually(StagePage.Funds) },
                 )
             }
         },
@@ -691,14 +721,21 @@ private fun MemberShell(client: SupabaseClient, householdId: String) {
                     onOpenTransactions = { page = StagePage.Transactions },
                     onOpenFunds = { page = StagePage.Funds },
                     onOpenReview = { page = StagePage.Review },
+                    onDeepLink = { link -> openDeepLink(link) },
                 )
                 StagePage.Transactions -> TransactionsScreen(
                     client = client,
                     householdId = householdId,
+                    focusedTransactionId = focusedTransactionId,
+                    onFocusedTransactionConsumed = {
+                        focusedTransactionId = null
+                    },
                 )
                 StagePage.Funds -> FundsScreen(
                     client = client,
                     householdId = householdId,
+                    focusedFundKey = focusedFundKey,
+                    onFocusedFundConsumed = { focusedFundKey = null },
                 )
                 StagePage.Review -> ReviewScreen(
                     client = client,

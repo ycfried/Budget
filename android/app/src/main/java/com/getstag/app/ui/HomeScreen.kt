@@ -52,6 +52,7 @@ import com.getstag.app.data.TransactionKinds
 import com.getstag.app.data.TransactionStates
 import com.getstag.app.data.WeekResult
 import com.getstag.app.ui.notices.HomeNoticesSection
+import com.getstag.app.ui.notices.NoticeDeepLink
 import com.getstag.app.ui.theme.StageBrandBlue
 import com.getstag.app.widget.StageWidgetProvider
 import java.time.LocalDate
@@ -68,6 +69,14 @@ private data class CharityFigures(
     val givenCents: Int,
     val pendingCents: Int,
 )
+
+/** Last good Home load per household: tab returns render instantly
+ * from cache while a fresh load runs behind it (skeleton only on a
+ * cold first load, never a freeze or a blank flash). */
+private object HomeCache {
+    @Volatile var householdId: String? = null
+    @Volatile var data: HomeData? = null
+}
 
 private data class HomeData(
     val week: WeekResult?,
@@ -94,8 +103,13 @@ fun HomeScreen(
     onOpenTransactions: () -> Unit = {},
     onOpenFunds: () -> Unit = {},
     onOpenReview: () -> Unit = {},
+    onDeepLink: (NoticeDeepLink) -> Unit = {},
 ) {
-    var data by remember(householdId) { mutableStateOf<HomeData?>(null) }
+    var data by remember(householdId) {
+        mutableStateOf(
+            if (HomeCache.householdId == householdId) HomeCache.data else null,
+        )
+    }
     var reloadTick by remember(householdId) { mutableIntStateOf(0) }
     var syncing by remember { mutableStateOf(false) }
     var syncMessage by remember { mutableStateOf<String?>(null) }
@@ -104,7 +118,15 @@ fun HomeScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(householdId, reloadTick) {
-        data = loadHome(client, householdId)
+        val fresh = loadHome(client, householdId)
+        // Only replace what is on screen with a load that actually
+        // got its core figures; a failed refresh keeps the cached
+        // numbers instead of blanking Home to error cards.
+        if (fresh.week != null || data == null) {
+            data = fresh
+            HomeCache.householdId = householdId
+            HomeCache.data = fresh
+        }
         val loaded = data
         if (loaded?.week != null && loaded.charity != null) {
             StageWidgetProvider.writeCache(
@@ -237,8 +259,7 @@ fun HomeScreen(
                 householdId = householdId,
                 reloadTick = reloadTick,
                 hasDebt = (data?.week?.carriedDebtCents ?: 0) > 0,
-                onOpenFunds = onOpenFunds,
-                onOpenTransactions = onOpenTransactions,
+                onDeepLink = onDeepLink,
                 onChanged = { reloadTick++ },
             )
 
@@ -889,55 +910,76 @@ private suspend fun loadCharityExtras(
     return CharityExtras(splitGiven, splitPending, refundCredit, surplusCredit)
 }
 
-/** Linked refunds against charity gifts reduce Given/Pending. Best effort. */
+/** Linked refunds against charity gifts reduce Given/Pending. Best effort.
+ * Narrow columns, both reads in parallel: this runs on every Home
+ * open and must never pull full rows for the whole history. */
 private suspend fun loadCharityRefundReductions(
     client: SupabaseClient,
     householdId: String,
 ): Pair<Int, Int> = try {
-    val gifts = client.postgrest.fetchAllPages(
-        PostgrestQuery(
-            table = "transactions",
-            columns = Transaction.SELECT_COLUMNS,
-            filters = listOf(
-                PostgrestFilter.householdId(householdId),
-                PostgrestFilter.Equal("kind", TransactionKinds.CHARITY),
-                PostgrestFilter.Equal("excluded", "false"),
-                PostgrestFilter.onOrAfterNov1(),
-            ),
-        ),
-        Transaction::fromJson,
-    )
-    val refunds = client.postgrest.fetchAllPages(
-        PostgrestQuery(
-            table = "transactions",
-            columns = Transaction.SELECT_COLUMNS,
-            filters = listOf(
-                PostgrestFilter.householdId(householdId),
-                PostgrestFilter.Equal("kind", TransactionKinds.REFUND),
-                PostgrestFilter.Equal("excluded", "false"),
-                PostgrestFilter.IsNull("original_purchase_id", false),
-            ),
-        ),
-        Transaction::fromJson,
-    )
-    val refundByPurchase = mutableMapOf<String, Int>()
-    for (row in refunds) {
-        if (row.excluded || row.state == TransactionStates.REVERSED) continue
-        val purchaseId = row.originalPurchaseId ?: continue
-        refundByPurchase[purchaseId] =
-            (refundByPurchase[purchaseId] ?: 0) + abs(row.amountCents)
-    }
-    var given = 0
-    var pending = 0
-    for (gift in gifts) {
-        if (gift.excluded || gift.date < "2026-11-01") continue
-        val back = minOf(refundByPurchase[gift.id] ?: 0, gift.amountCents)
-        when (gift.state) {
-            TransactionStates.VERIFIED -> given += back
-            TransactionStates.PROVISIONAL -> pending += back
+    coroutineScope {
+        val giftsDeferred = async {
+            client.postgrest.fetchAllPages(
+                PostgrestQuery(
+                    table = "transactions",
+                    columns = "id,date,amount_cents,state,excluded",
+                    filters = listOf(
+                        PostgrestFilter.householdId(householdId),
+                        PostgrestFilter.Equal("kind", TransactionKinds.CHARITY),
+                        PostgrestFilter.Equal("excluded", "false"),
+                        PostgrestFilter.onOrAfterNov1(),
+                    ),
+                ),
+            ) { it }
         }
+        val refundsDeferred = async {
+            client.postgrest.fetchAllPages(
+                PostgrestQuery(
+                    table = "transactions",
+                    columns = "amount_cents,state,excluded,original_purchase_id",
+                    filters = listOf(
+                        PostgrestFilter.householdId(householdId),
+                        PostgrestFilter.Equal("kind", TransactionKinds.REFUND),
+                        PostgrestFilter.Equal("excluded", "false"),
+                        PostgrestFilter.IsNull("original_purchase_id", false),
+                    ),
+                ),
+            ) { it }
+        }
+        val gifts = giftsDeferred.await()
+        val refunds = refundsDeferred.await()
+        val refundByPurchase = mutableMapOf<String, Int>()
+        for (row in refunds) {
+            if (row.optBoolean("excluded") ||
+                row.optString("state") == TransactionStates.REVERSED
+            ) {
+                continue
+            }
+            val purchaseId = row.optString("original_purchase_id")
+                .takeIf { it.isNotEmpty() && it != "null" } ?: continue
+            refundByPurchase[purchaseId] =
+                (refundByPurchase[purchaseId] ?: 0) +
+                abs(row.optInt("amount_cents"))
+        }
+        var given = 0
+        var pending = 0
+        for (gift in gifts) {
+            if (gift.optBoolean("excluded") ||
+                gift.optString("date") < "2026-11-01"
+            ) {
+                continue
+            }
+            val back = minOf(
+                refundByPurchase[gift.optString("id")] ?: 0,
+                gift.optInt("amount_cents"),
+            )
+            when (gift.optString("state")) {
+                TransactionStates.VERIFIED -> given += back
+                TransactionStates.PROVISIONAL -> pending += back
+            }
+        }
+        given to pending
     }
-    given to pending
 } catch (_: Exception) {
     0 to 0
 }

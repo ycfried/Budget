@@ -29,26 +29,28 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.getstag.app.ui.FundsScreen
+import com.getstag.app.ui.HomeScreen
+import com.getstag.app.ui.ReviewScreen
+import com.getstag.app.ui.SettingsScreen
 import com.getstag.app.ui.StageCard
+import com.getstag.app.ui.TransactionsScreen
 import com.getstag.app.ui.StageOutlineButton
 import com.getstag.app.ui.StagePrimaryButton
 import com.getstag.app.ui.theme.StageBrandBlue
 
-// The walkthrough UI. It renders its OWN seeded demo pages (see
-// DemoHousehold) full-screen, so it never reads or touches the real
-// household — the Android form of the iOS demo household. Whole-page
-// steps show the page bright; spotlight steps dim everything except
-// the highlighted element. Popups the tour walks through (Weekly
-// Allowance, Calculator, Add, Export, Actions, Settings) open
-// expanded full size. The demo is NOT tappable: every pointer event
-// over it is consumed, and demo cards contain no clickable controls
-// at all — only Back / Skip tour / Next (or Done) respond.
+// The walkthrough UI. It renders the REAL screens
+// (Home/Transactions/Review/Funds/Settings) unchanged, running on
+// the in-memory demo transport (DemoTransport), so the tour can
+// never depict a screen or control Android does not have, and the
+// real household is never read or touched. The demo is NOT
+// tappable: every pointer event over it is consumed — only
+// Back / Skip tour / Next (or Done) respond.
 
 /** Live walkthrough state for the shell, backed by SharedPreferences. */
 class WalkthroughHandle internal constructor(
@@ -225,7 +227,7 @@ fun WalkthroughSettingsCard(
     }
 }
 
-/** The tour itself: seeded demo page/popup + the step card. */
+/** The tour itself: the real screen for the step + the step card. */
 @Composable
 fun WalkthroughOverlay(
     progress: TourProgress,
@@ -234,6 +236,9 @@ fun WalkthroughOverlay(
     onSkip: () -> Unit,
 ) {
     val step = progress.currentStep
+    // One demo client for the whole tour: screens load instantly
+    // from the in-memory transport and keep their state per page.
+    val demo = remember { demoClient() }
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
@@ -245,7 +250,7 @@ fun WalkthroughOverlay(
                 .navigationBarsPadding(),
         ) {
             // Demo area: not tappable. All pointer events are
-            // consumed here, and nothing inside is clickable.
+            // consumed here so nothing on the real screen can fire.
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -258,121 +263,31 @@ fun WalkthroughOverlay(
                         }
                     },
             ) {
-                DemoPage(step)
+                when (step.page) {
+                    TourPage.Home -> HomeScreen(
+                        client = demo,
+                        householdId = DemoHouseholdIds.HOUSEHOLD_ID,
+                    )
+                    TourPage.Transactions -> TransactionsScreen(
+                        client = demo,
+                        householdId = DemoHouseholdIds.HOUSEHOLD_ID,
+                    )
+                    TourPage.Review -> ReviewScreen(
+                        client = demo,
+                        householdId = DemoHouseholdIds.HOUSEHOLD_ID,
+                    )
+                    TourPage.Funds -> FundsScreen(
+                        client = demo,
+                        householdId = DemoHouseholdIds.HOUSEHOLD_ID,
+                    )
+                    TourPage.Settings -> SettingsScreen(
+                        client = demo,
+                        householdId = DemoHouseholdIds.HOUSEHOLD_ID,
+                        onSignOut = {},
+                    )
+                }
             }
             TourStepCard(progress, onNext, onBack, onSkip)
-        }
-    }
-}
-
-@Composable
-private fun DemoPage(step: TourStep) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = when (step.page) {
-                    TourPage.Home -> "S.T.A.G.E."
-                    TourPage.Transactions -> "Transactions"
-                    TourPage.Funds -> "Funds"
-                    TourPage.Settings -> "Settings"
-                },
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (step.page == TourPage.Home) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onBackground
-                },
-                modifier = Modifier.weight(1f),
-            )
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-            ) {
-                Text(
-                    text = DemoHousehold.HOUSEHOLD_NAME,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        val sheetTitle = DemoLayout.sheetTitle(step.sheet)
-        if (sheetTitle == null) {
-            DemoElements(step)
-        } else {
-            // Full-size popup: fills the demo area, never clipped.
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = 6.dp,
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = sheetTitle,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    DemoElements(step)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DemoElements(step: TourStep) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        DemoLayout.visibleElements(step).forEach { element ->
-            val highlighted = element.key == step.highlight ||
-                element.key == step.secondaryHighlight
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (step.dimsBackground && !highlighted) 0.45f else 1f),
-                shape = RoundedCornerShape(16.dp),
-                color = if (highlighted) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surface
-                },
-                border = BorderStroke(
-                    width = if (highlighted) 3.dp else 1.dp,
-                    color = if (highlighted) {
-                        StageBrandBlue
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    },
-                ),
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text(
-                        text = element.title,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = element.body,
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
         }
     }
 }

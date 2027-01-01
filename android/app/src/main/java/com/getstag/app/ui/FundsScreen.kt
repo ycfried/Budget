@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -43,9 +44,13 @@ import com.getstag.app.data.DebtPayment
 import com.getstag.app.data.DebtRule
 import com.getstag.app.data.EventFund
 import com.getstag.app.data.FundLedgerEntry
+import com.getstag.app.data.FundKeys
 import com.getstag.app.data.FundRequest
+import com.getstag.app.data.HouseholdDisplayNames
+import com.getstag.app.data.HouseholdDisplayNamesCache
 import com.getstag.app.data.StageException
 import com.getstag.app.data.SupabaseClient
+import com.getstag.app.ui.notices.focusedFundCardIndex
 import com.getstag.app.ui.theme.StageBrandBlue
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
@@ -108,13 +113,31 @@ private fun FundsSecondaryButton(
 }
 
 @Composable
-private fun FundsCard(title: String, content: @Composable () -> Unit) {
+private fun FundsCard(
+    title: String,
+    highlighted: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (highlighted) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp)),
+            .border(
+                if (highlighted) 2.dp else 1.dp,
+                if (highlighted) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outline
+                },
+                RoundedCornerShape(16.dp),
+            ),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -157,15 +180,31 @@ private enum class FundsDialog { NONE, INCOME, CASH_GIFT, ADD_FUND, PAY_DEBT }
  * server recorded (charity income at its locked rate, gift rows,
  * the fund ledger, the debt-balance RPC) — nothing here recomputes
  * week math.
+ *
+ * A banner deep link arrives as [focusedFundKey]: that exact card
+ * is scrolled into view and highlighted, then consumed once.
  */
 @Composable
-fun FundsScreen(client: SupabaseClient, householdId: String) {
+fun FundsScreen(
+    client: SupabaseClient,
+    householdId: String,
+    focusedFundKey: String? = null,
+    onFocusedFundConsumed: () -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     var loading by remember(householdId) { mutableStateOf(true) }
     var error by remember(householdId) { mutableStateOf<String?>(null) }
     var message by remember(householdId) { mutableStateOf<String?>(null) }
     var busy by remember(householdId) { mutableStateOf(false) }
     var dialog by remember(householdId) { mutableStateOf(FundsDialog.NONE) }
+    // Deep-link focus, captured once on entry (the shell clears
+    // its copy as soon as this screen consumes it).
+    val initialFocusKey = remember(householdId) { focusedFundKey }
+    var highlightedFundKey by remember(householdId) {
+        mutableStateOf(initialFocusKey)
+    }
+    var scrolledToFocus by remember(householdId) { mutableStateOf(false) }
+    val listState = rememberLazyListState()
 
     // Tzedaka
     var charityRateBp by remember(householdId) { mutableStateOf(1000) }
@@ -182,14 +221,28 @@ fun FundsScreen(client: SupabaseClient, householdId: String) {
     var debtCents by remember(householdId) { mutableStateOf(0) }
     var debtRule by remember(householdId) { mutableStateOf<DebtRule?>(null) }
     var debtPayments by remember(householdId) { mutableStateOf<List<DebtPayment>>(emptyList()) }
+    // Custom fund names (households.fund_names), cached process-wide.
+    var displayNames by remember(householdId) {
+        mutableStateOf(HouseholdDisplayNames.EMPTY)
+    }
+    val charityName = displayNames.fundName(FundKeys.CHARITY, "Tzedaka")
+    val extraName = displayNames.fundName(FundKeys.FUND, "Extra Spending")
+    val debtName = displayNames.fundName(FundKeys.DEBT, "Debt")
     // Event funds: fund -> spent cents
     var eventFunds by remember(householdId) {
         mutableStateOf<List<Pair<EventFund, Int>>>(emptyList())
     }
 
-    suspend fun load() {
+    suspend fun load(forceNamesRefresh: Boolean = false) {
         loading = true
         error = null
+        // Names load alongside (cached; never blocks the figures
+        // and a name failure keeps the defaults — see the cache).
+        scope.launch {
+            displayNames = HouseholdDisplayNamesCache.load(
+                client, householdId, forceNamesRefresh,
+            )
+        }
         try {
             val settings = client.postgrest.charitySettings(householdId)
             charityRateBp = settings?.defaultRateBp ?: 1000
@@ -229,7 +282,27 @@ fun FundsScreen(client: SupabaseClient, householdId: String) {
         }
     }
 
-    LaunchedEffect(householdId) { load() }
+    LaunchedEffect(householdId) {
+        if (initialFocusKey != null) onFocusedFundConsumed()
+        load()
+    }
+    // Land ON the deep-linked fund card once its data is in.
+    LaunchedEffect(loading, eventFunds, fundRequests) {
+        val key = highlightedFundKey ?: return@LaunchedEffect
+        if (loading || scrolledToFocus || error != null) return@LaunchedEffect
+        val index = focusedFundCardIndex(
+            focusKey = key,
+            hasFundRequests = fundRequests.isNotEmpty(),
+            eventFundIds = eventFunds.map { it.first.id },
+        )
+        if (index == null) {
+            scrolledToFocus = true
+            message = "That fund is no longer here."
+        } else {
+            scrolledToFocus = true
+            listState.animateScrollToItem(index)
+        }
+    }
 
     fun run(successMessage: String, action: suspend () -> Unit) {
         if (busy) return
@@ -271,7 +344,10 @@ fun FundsScreen(client: SupabaseClient, householdId: String) {
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = { scope.launch { load() } }, enabled = !loading) {
+            TextButton(
+                onClick = { scope.launch { load(forceNamesRefresh = true) } },
+                enabled = !loading,
+            ) {
                 Text("Refresh")
             }
         }
@@ -295,11 +371,15 @@ fun FundsScreen(client: SupabaseClient, householdId: String) {
             }
         } else {
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                item {
-                    FundsCard("Tzedaka") {
+                item(key = "tzedaka") {
+                    FundsCard(
+                        charityName,
+                        highlighted = highlightedFundKey == "tzedaka",
+                    ) {
                         FundsFigure("Available to give", availableCents, big = true)
                         FundsFigure("Given", givenCents)
                         FundsFigure("Committed", committedCents)
@@ -323,8 +403,11 @@ fun FundsScreen(client: SupabaseClient, householdId: String) {
                     }
                 }
 
-                item {
-                    FundsCard("Extra Spending") {
+                item(key = "extra_spending") {
+                    FundsCard(
+                        extraName,
+                        highlighted = highlightedFundKey == "extra_spending",
+                    ) {
                         FundsFigure("Available", fundBalanceCents, big = true)
                         if (setAsideCents > 0) {
                             Text(
@@ -403,9 +486,12 @@ fun FundsScreen(client: SupabaseClient, householdId: String) {
                     }
                 }
 
-                item {
-                    FundsCard("Debt") {
-                        FundsFigure("Debt", debtCents, big = true)
+                item(key = "debt") {
+                    FundsCard(
+                        debtName,
+                        highlighted = highlightedFundKey == "debt",
+                    ) {
+                        FundsFigure(debtName, debtCents, big = true)
                         debtRule?.let { rule ->
                             Text(
                                 when (rule.mode) {
@@ -424,7 +510,7 @@ fun FundsScreen(client: SupabaseClient, householdId: String) {
                         }
                         if (debtCents > 0) {
                             FundsPrimaryButton(
-                                "Pay From Extra Spending",
+                                "Pay From $extraName",
                                 enabled = !busy,
                                 modifier = Modifier.fillMaxWidth(),
                             ) { dialog = FundsDialog.PAY_DEBT }
@@ -459,7 +545,11 @@ fun FundsScreen(client: SupabaseClient, householdId: String) {
                     }
                     items(eventFunds.size, key = { eventFunds[it].first.id }) { index ->
                         val (fund, spent) = eventFunds[index]
-                        FundsCard(fund.name) {
+                        FundsCard(
+                            fund.name,
+                            highlighted =
+                                highlightedFundKey == "event:${fund.id}",
+                        ) {
                             FundsFigure("Remaining", fund.amountCents - spent, big = true)
                             FundsFigure("Fund amount", fund.amountCents)
                             FundsFigure("Spent", spent)
@@ -518,13 +608,13 @@ fun FundsScreen(client: SupabaseClient, householdId: String) {
             }
         }
         FundsDialog.ADD_FUND -> FundsAmountDialog(
-            title = "Add Money to Extra Spending",
+            title = "Add Money to $extraName",
             labelField = "Note (optional)",
             confirmText = "Add",
             busy = busy,
             onDismiss = { dialog = FundsDialog.NONE },
         ) { label, cents ->
-            run("Money added to Extra Spending.") {
+            run("Money added to $extraName.") {
                 client.rpcs.addFundMoney(
                     householdId = householdId,
                     amountCents = cents,
@@ -535,13 +625,13 @@ fun FundsScreen(client: SupabaseClient, householdId: String) {
             }
         }
         FundsDialog.PAY_DEBT -> FundsAmountDialog(
-            title = "Pay Debt From Extra Spending",
+            title = "Pay $debtName From $extraName",
             labelField = "Note (optional)",
             confirmText = "Pay",
             busy = busy,
             onDismiss = { dialog = FundsDialog.NONE },
         ) { label, cents ->
-            run("Debt payment made.") {
+            run("$debtName payment made.") {
                 client.rpcs.payDebtFromFund(householdId, cents, label, null)
             }
         }

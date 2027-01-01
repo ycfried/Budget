@@ -3,6 +3,7 @@ package com.getstag.app.export
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.getstag.app.data.MerchantDisplayResolver
 import com.getstag.app.data.Transaction
 import java.io.File
 import java.io.FileOutputStream
@@ -26,6 +27,8 @@ object ExportShare {
         transactions: List<Transaction>,
         householdName: String,
         filterLine: String?,
+        fundNames: Map<String, String> = emptyMap(),
+        merchants: MerchantDisplayResolver? = null,
     ): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, format.fileName(transactions))
@@ -35,18 +38,26 @@ object ExportShare {
                     transactions = transactions,
                     householdName = householdName,
                     filterLine = filterLine,
+                    fundNames = fundNames,
+                    merchants = merchants,
                 )
                 FileOutputStream(file).use { out ->
                     TransactionExportPdf.write(statement, out)
                 }
             }
             TransactionExportFormat.EXCEL ->
-                file.writeBytes(TransactionExport.xlsxBytes(transactions))
+                file.writeBytes(
+                    TransactionExport.xlsxBytes(
+                        transactions, fundNames, merchants,
+                    ),
+                )
             TransactionExportFormat.WORD -> file.writeBytes(
                 TransactionExport.docxBytes(
                     transactions = transactions,
                     householdName = householdName,
                     filterLine = filterLine,
+                    fundNames = fundNames,
+                    merchants = merchants,
                 ),
             )
         }

@@ -46,6 +46,7 @@ import com.getstag.app.data.SplitRefundReviewItem
 import com.getstag.app.data.StageException
 import com.getstag.app.data.SupabaseClient
 import com.getstag.app.data.Transaction
+import com.getstag.app.ui.notices.RefundLinkPicker
 import com.getstag.app.ui.theme.StageBrandBlue
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
@@ -159,8 +160,19 @@ fun ReviewScreen(client: SupabaseClient, householdId: String) {
                 .filter { it.status == "held" || it.status == "pending" }
             splitRefunds = client.postgrest.pendingSplitRefundReviewItems(householdId)
             p2pItems = client.postgrest.pendingP2PReviewItems(householdId)
-            val purchases = client.postgrest.purchaseRowsForRefundReview(householdId)
-            txnById = (allRefunds + purchases).associateBy { it.id }
+            val referencedIds = buildList {
+                held.forEach { add(it.refundTransactionId) }
+                splitRefunds.forEach {
+                    add(it.refundTransactionId)
+                    add(it.splitTransactionId)
+                }
+                p2pItems.forEach { add(it.transactionId) }
+            }
+            val referenced = client.postgrest.transactionsByIds(
+                householdId,
+                referencedIds,
+            )
+            txnById = (allRefunds + referenced).associateBy { it.id }
         } catch (e: Exception) {
             error = StageException.displayMessageFor(e)
         } finally {
@@ -618,6 +630,12 @@ fun ReviewScreen(client: SupabaseClient, householdId: String) {
     }
 }
 
+/**
+ * Link a refund to its purchase: the shared searchable picker
+ * (whole eligible history on the server, paginated, debounced) —
+ * opening fetches one suggested page, never the full history and
+ * never a top-10 cut.
+ */
 @Composable
 private fun LinkRefundDialog(
     client: SupabaseClient,
@@ -626,72 +644,23 @@ private fun LinkRefundDialog(
     onDismiss: () -> Unit,
     onLink: (Transaction) -> Unit,
 ) {
-    var candidates by remember(refund.id) { mutableStateOf<List<Transaction>>(emptyList()) }
-    var loading by remember(refund.id) { mutableStateOf(true) }
-    var error by remember(refund.id) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(refund.id) {
-        try {
-            // Same-merchant candidates first (stem = first word);
-            // fall back to any purchase of the same amount.
-            val stem = refund.merchant.trim().split(Regex("\\s+")).firstOrNull()
-            var found = client.postgrest.refundLinkCandidates(
-                householdId = householdId,
-                refundDate = refund.date,
-                merchantStem = stem,
-                amountCents = abs(refund.amountCents),
-            )
-            if (found.isEmpty()) {
-                found = client.postgrest.refundLinkCandidates(
-                    householdId = householdId,
-                    refundDate = refund.date,
-                    merchantStem = stem,
-                )
-            }
-            if (found.isEmpty()) {
-                found = client.postgrest.refundLinkCandidates(
-                    householdId = householdId,
-                    refundDate = refund.date,
-                    merchantStem = null,
-                    amountCents = abs(refund.amountCents),
-                )
-            }
-            candidates = found.filterNot { it.isInTrash }
-        } catch (e: Exception) {
-            error = StageException.displayMessageFor(e)
-        } finally {
-            loading = false
-        }
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Link Refund") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "${refund.merchant} · ${reviewMoney(refund.amountCents)} · ${refund.date}",
+                    "${refund.merchant} · ${reviewMoney(refund.amountCents)}" +
+                        " · ${refund.date}",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                when {
-                    loading -> CircularProgressIndicator(color = StageBrandBlue)
-                    error != null -> Text(
-                        error!!,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    candidates.isEmpty() -> Text(
-                        "No matching purchase found. You can send this refund " +
-                            "to Spending, Tzedaka, Extra Spending or Debt instead.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    else -> candidates.take(10).forEach { purchase ->
-                        ReviewSecondaryButton(
-                            "${purchase.merchant} · ${reviewMoney(purchase.amountCents)}" +
-                                " · ${purchase.date}",
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { onLink(purchase) }
-                    }
-                }
+                RefundLinkPicker(
+                    client = client,
+                    householdId = householdId,
+                    refund = refund,
+                    busy = false,
+                    onPick = onLink,
+                )
             }
         },
         confirmButton = {},
