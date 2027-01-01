@@ -137,11 +137,12 @@ final class TellerConnectedAccountsTests: XCTestCase {
                 return Self.json(["connected": true, "enrollment_id": "enr_1"])
             }
             if path.hasSuffix("teller_enrollments_public") {
-                return Self.json((exchanged ? [[
+                let payload: Any = exchanged ? [[
                     "enrollment_id": "enr_1",
                     "institution_name": "Example Bank",
                     "status": "active",
-                ]] : [Any]()) as Any)
+                ]] : [Any]()
+                return Self.json(payload)
             }
             return Self.json([Any]())
         }
@@ -187,11 +188,12 @@ final class TellerConnectedAccountsTests: XCTestCase {
                 return Self.json(["disconnected": true, "enrollment_id": "enr_1"])
             }
             if path.hasSuffix("teller_enrollments_public") {
-                return Self.json((disconnected ? [Any]() : [[
+                let payload: Any = disconnected ? [Any]() : [[
                     "enrollment_id": "enr_1",
                     "institution_name": "Example Bank",
                     "status": "active",
-                ]]) as Any)
+                ]]
+                return Self.json(payload)
             }
             return Self.json([Any]())
         }
