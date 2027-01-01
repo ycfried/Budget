@@ -869,15 +869,6 @@ public struct AddDonationForm: View {
     /// TransactionsView).
     private var charityName: String { FundSectionID.charity.displayName(customNames: viewModel.fundNames) }
 
-    /// Detents per step (owner, Dec 31, 2026). Internal (not
-    /// private) so PopupSheetSizingTests can pin them.
-    static func detents(step: Step, isAdmin: Bool) -> Set<PresentationDetent> {
-        switch step {
-        case .options: return [.height(isAdmin ? 470 : 200)]
-        case .upload: return [.medium, .large]
-        case .purchase, .donation, .income: return [.large]
-        }
-    }
 
     public var body: some View {
         ScrollView {
