@@ -130,7 +130,7 @@ final class TellerConnectedAccountsTests: XCTestCase {
 
     func testConnectSuccessExchangesWithSessionNonce() async {
         var exchanged = false
-        let (viewModel, toast, transport) = makeViewModel { request in
+        let (viewModel, toast, transport) = makeViewModel { (request: URLRequest) -> (Data, Int) in
             let path = request.url?.path ?? ""
             if path.hasSuffix("teller-exchange") {
                 exchanged = true
@@ -181,7 +181,7 @@ final class TellerConnectedAccountsTests: XCTestCase {
 
     func testDisconnectGoesThroughConfirmState() async {
         var disconnected = false
-        let (viewModel, _, transport) = makeViewModel { request in
+        let (viewModel, _, transport) = makeViewModel { (request: URLRequest) -> (Data, Int) in
             let path = request.url?.path ?? ""
             if path.hasSuffix("teller-disconnect") {
                 disconnected = true
