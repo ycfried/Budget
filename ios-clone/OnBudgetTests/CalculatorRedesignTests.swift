@@ -46,7 +46,7 @@ final class CalculatorRedesignTests: XCTestCase {
         // 2027) and reconciles to income.
         XCTAssertEqual(b.neededMonthlyCents, 780_000)
         XCTAssertLessThanOrEqual(b.neededMonthlyCents, b.monthlyIncomeCents)
-        XCTAssertEqual(b.shortfallMonthlyCents, 1)
+        XCTAssertEqual(b.shortfallMonthlyCents, 0)
         XCTAssertEqual(b.charityPercentText, "10%")
     }
 
@@ -74,8 +74,8 @@ final class CalculatorRedesignTests: XCTestCase {
         ]
         for c in cases {
             let weeklyBefore = Int((Double(c.income - c.charity - c.charges) * 12.0 / 52.0).rounded())
-            let expected = Int((Double(weeklyBefore) * (1.0 - c.pct / 100.0)).rounded())
-                - c.setAside - c.savings
+            let expected = max(0, Int((Double(weeklyBefore) * (1.0 - c.pct / 100.0)).rounded())
+                - c.setAside - c.savings)
             let b = CalculatorBreakdown.make(
                 monthlyIncomeCents: c.income,
                 charityCents: c.charity,
@@ -151,10 +151,12 @@ final class CalculatorRedesignTests: XCTestCase {
             setAsideWeeklyCents: 7_500, savingsPlanWeeklyCents: 0,
             householdSize: 2
         )
-        XCTAssertLessThan(b.suggestedWeeklyCents, 0)
+        XCTAssertEqual(b.suggestedWeeklyCents, 0)
         XCTAssertEqual(b.monthlySpendingCents, 0)
-        // Needed capped at income; excess named shortfall.
-        XCTAssertEqual(b.neededMonthlyCents, 100_000)
+        // Fixed allocations exceed income: Needed > income
+        // (red problem), shortfall named, spending $0.
+        XCTAssertEqual(b.neededMonthlyCents, 242_500)
+        XCTAssertGreaterThan(b.neededMonthlyCents, b.monthlyIncomeCents)
         XCTAssertEqual(b.shortfallMonthlyCents, 142_500)
         XCTAssertEqual(b.keptBackWeeklyCents, 0)
     }

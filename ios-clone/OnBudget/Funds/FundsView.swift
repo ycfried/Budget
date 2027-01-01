@@ -4149,9 +4149,11 @@ struct CalculatorBreakdown: Equatable {
     let perPersonWeeklyCents: Int
     let monthlySpendingCents: Int
     let neededMonthlyCents: Int
-    /// Allocations beyond income (owner, Jan 1, 2027):
-    /// Needed never exceeds income; the excess is named
-    /// plainly as a shortfall instead.
+    /// Fixed allocations beyond income (owner refined,
+    /// Jan 1, 2027): Needed exceeds income ONLY when fixed
+    /// Tzedaka+bills+Extra+savings+kept back already exceed
+    /// it — then Needed is a red problem and this names how
+    /// far short. Affordable spending floors at $0.
     let shortfallMonthlyCents: Int
 
     static func make(
@@ -4167,7 +4169,9 @@ struct CalculatorBreakdown: Equatable {
         let leftoverWeekly = Int((Double(remainder) * 12.0 / 52.0).rounded())
         let afterHoldback = Int((Double(leftoverWeekly) * (1.0 - holdbackPercent / 100.0)).rounded())
         let keptBack = max(0, leftoverWeekly - afterHoldback)
-        let suggested = afterHoldback - setAsideWeeklyCents - savingsPlanWeeklyCents
+        // Affordable spending floors at $0 (owner, Jan 1,
+        // 2027) — never a negative suggested allowance.
+        let suggested = max(0, afterHoldback - setAsideWeeklyCents - savingsPlanWeeklyCents)
         let perPerson = householdSize > 0
             ? Int((Double(suggested) / Double(householdSize)).rounded())
             : suggested
@@ -4179,10 +4183,12 @@ struct CalculatorBreakdown: Equatable {
             + monthlyFromWeekly(setAsideWeeklyCents)
             + monthlyFromWeekly(savingsPlanWeeklyCents)
             + monthlyFromWeekly(keptBack)
-        // Needed never greater than income (owner, Jan 1,
-        // 2027): cap at income, excess = shortfall.
-        let needed = min(allocations, max(0, monthlyIncomeCents))
-        let shortfall = max(0, allocations - max(0, monthlyIncomeCents))
+        // Needed > income only when FIXED allocations exceed
+        // income (spending already floored at $0). A <=$1
+        // excess is weekly/monthly rounding, not a problem.
+        let excess = allocations - max(0, monthlyIncomeCents)
+        let needed = excess > 100 ? allocations : min(allocations, max(0, monthlyIncomeCents))
+        let shortfall = excess > 100 ? excess : 0
         return CalculatorBreakdown(
             monthlyIncomeCents: monthlyIncomeCents,
             charityCents: charityCents,
@@ -5193,7 +5199,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                 }
                 Text(CalculatorBreakdown.wholeDollars(neededMonthlyCents))
                     .font(.system(size: 36, weight: .bold))
-                    .foregroundStyle(DesignTokens.ink)
+                    .foregroundStyle(breakdown.shortfallMonthlyCents > 0 ? DesignTokens.errorText : DesignTokens.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 if breakdown.shortfallMonthlyCents > 0 {
