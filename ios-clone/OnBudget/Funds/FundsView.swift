@@ -5175,7 +5175,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                     infoButton(label: "How the suggestion is worked out") {
                         showFormulaInfo = true
                     }
-                    Text("Where your income goes")
+                    Text("Needed each month")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.muted)
                         .lineLimit(1)
