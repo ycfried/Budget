@@ -5161,9 +5161,11 @@ public struct WeeklyBudgetCalculatorContent: View {
         }
     }
 
-    /// Needed each month: ALL allocations (spending, bills,
-    /// Tzedaka, Extra, savings, kept back) — reconciles to
-    /// income (owner, Jan 1, 2027).
+    /// Where your income goes (owner, Jan 1, 2027): NOT an
+    /// independent "need" — spending is what you can afford
+    /// (residual), so this total is simply income allocated:
+    /// Tzedaka + bills + Extra + savings + kept back +
+    /// affordable spending.
     private var neededCard: some View {
         SettingsCard(title: nil) {
             VStack(alignment: .leading, spacing: 6) {
@@ -5173,7 +5175,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                     infoButton(label: "How the suggestion is worked out") {
                         showFormulaInfo = true
                     }
-                    Text("Needed each month")
+                    Text("Where your income goes")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.muted)
                         .lineLimit(1)
@@ -5185,7 +5187,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                Text("Spending + bills + \(charityName) + \(fundName) + savings + kept back")
+                Text("\(charityName) + bills + \(fundName) + savings + kept back + spending you can afford = your income")
                     .font(.system(size: 15))
                     .foregroundStyle(DesignTokens.muted)
                     .lineLimit(1)
@@ -5233,12 +5235,6 @@ public struct WeeklyBudgetCalculatorContent: View {
                     explanation: "Your recurring bills each month, split into weeks."
                 ))
                 breakdownRow(CalculatorBreakdownDetail(
-                    label: "Left for spending",
-                    weeklyCents: breakdown.leftoverWeeklyCents,
-                    monthlyCents: breakdown.monthlyRemainderCents,
-                    explanation: "Left after \(charityName), minus recurring bills, split into weeks. \(fundName), savings and kept back come off this next."
-                ))
-                breakdownRow(CalculatorBreakdownDetail(
                     label: "\(fundName) set aside",
                     weeklyCents: -breakdown.setAsideWeeklyCents,
                     monthlyCents: -CalculatorBreakdown.monthlyFromWeekly(breakdown.setAsideWeeklyCents),
@@ -5259,14 +5255,14 @@ public struct WeeklyBudgetCalculatorContent: View {
                 Divider()
                 Button {
                     breakdownDetail = CalculatorBreakdownDetail(
-                        label: "Suggested allowance",
+                        label: "Spending you can afford",
                         weeklyCents: breakdown.suggestedWeeklyCents,
                         monthlyCents: CalculatorBreakdown.monthlyFromWeekly(breakdown.suggestedWeeklyCents),
-                        explanation: "What is left for the week after everything above. This only suggests an amount — your allowance does not change."
+                        explanation: "Income, minus \(charityName), bills, \(fundName), savings and kept back — what is left is the spending you can afford. This only suggests an amount — your allowance does not change."
                     )
                 } label: {
                     HStack {
-                        Text("Suggested allowance")
+                        Text("Spending you can afford")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(DesignTokens.ink)
                             .lineLimit(1)
@@ -5282,7 +5278,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Suggested allowance, \(signedCents(breakdown.suggestedWeeklyCents)) a week. Monthly detail")
+                .accessibilityLabel("Spending you can afford, \(signedCents(breakdown.suggestedWeeklyCents)) a week. Monthly detail")
             }
         }
     }
