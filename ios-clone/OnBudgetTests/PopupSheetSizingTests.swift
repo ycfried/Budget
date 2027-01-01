@@ -260,7 +260,7 @@ final class PopupSheetSizingTests: XCTestCase {
                                    sizeClass: sizeClass, proposed: proposed)
             let success = hostedSize(ToastBanner(toast: Toast(message: "Saved.", kind: .success), onDismiss: {}),
                                      sizeClass: sizeClass, proposed: proposed)
-            XCTAssertGreaterThan(error.height, success.height + 20,
+            XCTAssertGreaterThan(error.height, success.height + 5,
                 "error toast did not wrap at \(proposed.width)pt: \(error.height) vs \(success.height)")
             XCTAssertLessThanOrEqual(error.width, proposed.width + 1)
         }

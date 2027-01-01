@@ -104,7 +104,7 @@ final class SurplusDestinationAppTests: XCTestCase {
         viewModel.eventFunds = [
             EventFund(id: fundId, householdId: UUID(), name: "Chanuka",
                       amountCents: 50000, durationType: "dates",
-                      startsOn: "2026-12-01", endsOn: "2026-12-31"),
+                      startsOn: "2026-12-01", endsOn: "2027-12-31"),
         ]
         await viewModel.setSurplusDestination(.eventFund, fundId: fundId)
         XCTAssertEqual(viewModel.surplusDestination, .eventFund)
