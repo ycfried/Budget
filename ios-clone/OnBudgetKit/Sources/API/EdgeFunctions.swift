@@ -574,6 +574,65 @@ public struct EdgeFunctionsClient {
         ])
     }
 
+    // MARK: - Teller (bank, test alternative to Plaid)
+
+    /// `teller-connect-config` — the server-issued Teller Connect
+    /// config (`application_id`, `environment`, `nonce`). The
+    /// application id and nonce ONLY ever come from here; the app
+    /// hardcodes neither. A 503 means Teller is not configured on
+    /// the server yet and throws `TellerNotConfiguredError` so the
+    /// UI can show the plain not-set-up state instead of a raw
+    /// server error. `enrollmentId` is for reconnect/repair: the
+    /// config is still fetched fresh (new nonce), and the
+    /// enrollment id rides into Connect's update mode client-side.
+    public func tellerConnectConfig(householdId: UUID) async throws -> TellerConnectConfig {
+        let (data, response) = try await invokeData(name: "teller-connect-config", body: [
+            "household_id": householdId.uuidString,
+        ])
+        if response.statusCode == 503 {
+            throw TellerNotConfiguredError()
+        }
+        guard (200...299).contains(response.statusCode) else {
+            throw OnBudgetError.fromHTTPResponse(status: response.statusCode, data: data)
+        }
+        do {
+            return try JSONDecoder().decode(TellerConnectConfig.self, from: data)
+        } catch {
+            throw OnBudgetError.decodingError("Could not read the result of teller-connect-config.")
+        }
+    }
+
+    /// `teller-exchange` — finish a Connect flow: hand the server
+    /// the enrollment object (access token, enrollment/user ids,
+    /// institution, the session nonce + signatures for server-side
+    /// verification). The token is never stored on device.
+    public func tellerExchange(
+        householdId: UUID,
+        authorization: TellerEnrollmentAuthorization,
+        nonce: String
+    ) async throws -> TellerExchangeResult {
+        try await invoke(
+            name: "teller-exchange",
+            body: authorization.exchangeBody(householdId: householdId, nonce: nonce)
+        )
+    }
+
+    /// `teller-sync` — pull transactions for every Teller
+    /// enrollment in the household. One sync at a time — the
+    /// caller guards repeat taps, like Plaid sync.
+    public func tellerSync(householdId: UUID) async throws -> TellerSyncResult {
+        try await invoke(name: "teller-sync", body: ["household_id": householdId.uuidString])
+    }
+
+    /// `teller-disconnect` — remove one Teller enrollment. Past
+    /// transactions stay in the list.
+    public func tellerDisconnect(householdId: UUID, enrollmentId: String) async throws -> TellerDisconnectResult {
+        try await invoke(name: "teller-disconnect", body: [
+            "household_id": householdId.uuidString,
+            "enrollment_id": enrollmentId,
+        ])
+    }
+
     // MARK: - Gmail (email alerts)
 
     /// `gmail-oauth-start` — begin the Google OAuth flow
