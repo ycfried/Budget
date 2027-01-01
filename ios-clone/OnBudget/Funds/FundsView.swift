@@ -4149,6 +4149,10 @@ struct CalculatorBreakdown: Equatable {
     let perPersonWeeklyCents: Int
     let monthlySpendingCents: Int
     let neededMonthlyCents: Int
+    /// Allocations beyond income (owner, Jan 1, 2027):
+    /// Needed never exceeds income; the excess is named
+    /// plainly as a shortfall instead.
+    let shortfallMonthlyCents: Int
 
     static func make(
         monthlyIncomeCents: Int,
@@ -4171,10 +4175,14 @@ struct CalculatorBreakdown: Equatable {
         // Needed = every allocation, monthly (Jan 1, 2027):
         // spending + bills + charity + Extra (set-aside) +
         // savings plan + kept back. Sums to ~income.
-        let needed = monthlySpending + monthlyChargesCents + charityCents
+        let allocations = monthlySpending + monthlyChargesCents + charityCents
             + monthlyFromWeekly(setAsideWeeklyCents)
             + monthlyFromWeekly(savingsPlanWeeklyCents)
             + monthlyFromWeekly(keptBack)
+        // Needed never greater than income (owner, Jan 1,
+        // 2027): cap at income, excess = shortfall.
+        let needed = min(allocations, max(0, monthlyIncomeCents))
+        let shortfall = max(0, allocations - max(0, monthlyIncomeCents))
         return CalculatorBreakdown(
             monthlyIncomeCents: monthlyIncomeCents,
             charityCents: charityCents,
@@ -4188,7 +4196,8 @@ struct CalculatorBreakdown: Equatable {
             suggestedWeeklyCents: suggested,
             perPersonWeeklyCents: perPerson,
             monthlySpendingCents: monthlySpending,
-            neededMonthlyCents: needed
+            neededMonthlyCents: needed,
+            shortfallMonthlyCents: shortfall
         )
     }
 
@@ -5187,11 +5196,18 @@ public struct WeeklyBudgetCalculatorContent: View {
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                Text("\(charityName) + bills + \(fundName) + savings + kept back + spending you can afford = your income")
-                    .font(.system(size: 15))
-                    .foregroundStyle(DesignTokens.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                if breakdown.shortfallMonthlyCents > 0 {
+                    Text("Short by \(CalculatorBreakdown.wholeDollars(breakdown.shortfallMonthlyCents)) a month — \(charityName), bills, \(fundName), savings and kept back are more than your income, so spending shrinks first.")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DesignTokens.errorText)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("\(charityName) + bills + \(fundName) + savings + kept back + spending you can afford = your income")
+                        .font(.system(size: 15))
+                        .foregroundStyle(DesignTokens.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }

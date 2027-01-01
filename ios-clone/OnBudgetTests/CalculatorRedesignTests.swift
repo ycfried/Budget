@@ -44,8 +44,9 @@ final class CalculatorRedesignTests: XCTestCase {
         XCTAssertEqual(b.monthlySpendingCents, 243_468)
         // Needed includes ALL allocations (owner, Jan 1,
         // 2027) and reconciles to income.
-        XCTAssertEqual(b.neededMonthlyCents, 780_001)
-        XCTAssertEqual(b.neededMonthlyCents, b.monthlyIncomeCents + 1)
+        XCTAssertEqual(b.neededMonthlyCents, 780_000)
+        XCTAssertLessThanOrEqual(b.neededMonthlyCents, b.monthlyIncomeCents)
+        XCTAssertEqual(b.shortfallMonthlyCents, 1)
         XCTAssertEqual(b.charityPercentText, "10%")
     }
 
@@ -152,7 +153,9 @@ final class CalculatorRedesignTests: XCTestCase {
         )
         XCTAssertLessThan(b.suggestedWeeklyCents, 0)
         XCTAssertEqual(b.monthlySpendingCents, 0)
-        XCTAssertEqual(b.neededMonthlyCents, 242_500)
+        // Needed capped at income; excess named shortfall.
+        XCTAssertEqual(b.neededMonthlyCents, 100_000)
+        XCTAssertEqual(b.shortfallMonthlyCents, 142_500)
         XCTAssertEqual(b.keptBackWeeklyCents, 0)
     }
 
