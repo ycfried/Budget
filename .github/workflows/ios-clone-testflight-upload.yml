@@ -306,7 +306,19 @@ jobs:
           IPA=$(ls Export/*.ipa | head -1)
           test -n "$IPA" || { echo "FAIL: no .ipa in Export/"; exit 1; }
           echo "Uploading $IPA ..."
-          xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          # altool exits 0 even when App Store Connect rejects the upload
+          # (Jan 1 2027: build 194, 1.0.1 train closed, run still green).
+          # Fail the run unless the output proves delivery.
+          set +e
+          OUT=$(xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1)
+          RC=$?
+          set -e
+          echo "$OUT"
+          if [ $RC -ne 0 ] || echo "$OUT" | grep -qiE "validation failed|failed to upload|error:"; then
+            echo "FAIL: App Store Connect did not accept the upload"
+            exit 1
+          fi
+          echo "$OUT" | grep -qiE "no errors uploading|successfully uploaded|delivery uuid" || { echo "FAIL: no upload success marker in altool output"; exit 1; }
       - name: Delete API key file
         if: always()
         run: rm -f "$RUNNER_TEMP/AuthKey.p8" ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
