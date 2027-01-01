@@ -29,6 +29,8 @@ final class CalculatorRedesignTests: XCTestCase {
     func testOwnersFiguresReconcile() {
         let b = ownersBreakdown()
         XCTAssertEqual(b.monthlyRemainderCents, 336_105)
+        // Tzedaka off first (owner voice, Jan 1, 2027).
+        XCTAssertEqual(b.afterCharityMonthlyCents, 780_000 - 78_000)
         XCTAssertEqual(b.leftoverWeeklyCents, 77_563)
         XCTAssertEqual(b.keptBackWeeklyCents, 3_878)
         XCTAssertEqual(b.suggestedWeeklyCents, 56_185)

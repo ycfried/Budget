@@ -4138,6 +4138,9 @@ struct CalculatorBreakdown: Equatable {
     let charityCents: Int
     let monthlyChargesCents: Int
     let monthlyRemainderCents: Int
+    /// Income minus Tzedaka, before bills/spending (owner
+    /// voice, Jan 1, 2027 — Tzedaka comes off FIRST).
+    let afterCharityMonthlyCents: Int
     let leftoverWeeklyCents: Int
     let setAsideWeeklyCents: Int
     let savingsPlanWeeklyCents: Int
@@ -4177,6 +4180,7 @@ struct CalculatorBreakdown: Equatable {
             charityCents: charityCents,
             monthlyChargesCents: monthlyChargesCents,
             monthlyRemainderCents: remainder,
+            afterCharityMonthlyCents: monthlyIncomeCents - charityCents,
             leftoverWeeklyCents: leftoverWeekly,
             setAsideWeeklyCents: setAsideWeeklyCents,
             savingsPlanWeeklyCents: savingsPlanWeeklyCents,
@@ -5214,6 +5218,14 @@ public struct WeeklyBudgetCalculatorContent: View {
                     explanation: "Your expected income each month, split into weeks."
                 ))
                 breakdownRow(breakdown.charityBreakdownDetail(name: charityName))
+                Divider()
+                breakdownRow(CalculatorBreakdownDetail(
+                    label: "Left after \(charityName)",
+                    weeklyCents: CalculatorBreakdown.weeklyFromMonthly(breakdown.afterCharityMonthlyCents),
+                    monthlyCents: breakdown.afterCharityMonthlyCents,
+                    explanation: "Income minus \(charityName) — \(charityName) comes off first. Bills and spending come out of what is left."
+                ))
+                Divider()
                 breakdownRow(CalculatorBreakdownDetail(
                     label: "Recurring bills",
                     weeklyCents: -breakdown.chargesWeeklyCents,
@@ -5221,10 +5233,10 @@ public struct WeeklyBudgetCalculatorContent: View {
                     explanation: "Your recurring bills each month, split into weeks."
                 ))
                 breakdownRow(CalculatorBreakdownDetail(
-                    label: "Left over",
+                    label: "Left for spending",
                     weeklyCents: breakdown.leftoverWeeklyCents,
                     monthlyCents: breakdown.monthlyRemainderCents,
-                    explanation: "Income, minus \(charityName) and recurring bills, split into weeks."
+                    explanation: "Left after \(charityName), minus recurring bills, split into weeks. \(fundName), savings and kept back come off this next."
                 ))
                 breakdownRow(CalculatorBreakdownDetail(
                     label: "\(fundName) set aside",
