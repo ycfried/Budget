@@ -137,11 +137,11 @@ final class TellerConnectedAccountsTests: XCTestCase {
                 return Self.json(["connected": true, "enrollment_id": "enr_1"])
             }
             if path.hasSuffix("teller_enrollments_public") {
-                return Self.json(exchanged ? [[
+                return Self.json((exchanged ? [[
                     "enrollment_id": "enr_1",
                     "institution_name": "Example Bank",
                     "status": "active",
-                ]] : [Any]())
+                ]] : [Any]()) as Any)
             }
             return Self.json([Any]())
         }
@@ -150,7 +150,7 @@ final class TellerConnectedAccountsTests: XCTestCase {
         ))
         viewModel.tellerSession = session
         await viewModel.tellerConnectOutcome(
-            .success(TellerEnrollmentAuthorization(
+            TellerConnectOutcome.success(TellerEnrollmentAuthorization(
                 accessToken: "token_test", enrollmentId: "enr_1",
                 userId: "usr_1", institutionName: "Example Bank",
                 signatures: ["sig-a"]
@@ -187,11 +187,11 @@ final class TellerConnectedAccountsTests: XCTestCase {
                 return Self.json(["disconnected": true, "enrollment_id": "enr_1"])
             }
             if path.hasSuffix("teller_enrollments_public") {
-                return Self.json(disconnected ? [Any]() : [[
+                return Self.json((disconnected ? [Any]() : [[
                     "enrollment_id": "enr_1",
                     "institution_name": "Example Bank",
                     "status": "active",
-                ]])
+                ]]) as Any)
             }
             return Self.json([Any]())
         }
