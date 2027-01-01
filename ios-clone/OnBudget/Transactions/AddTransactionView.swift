@@ -127,7 +127,7 @@ public struct AddTransactionView: View {
 
     /// Detents per step (owner, Dec 31, 2026). Internal (not
     /// private) so PopupSheetSizingTests can pin them.
-    static func detents(step: Step, isAdmin: Bool) -> Set<PresentationDetent> {
+    static func detents(step: AddTransactionView.Step, isAdmin: Bool) -> Set<PresentationDetent> {
         switch step {
         case .options: return [.height(isAdmin ? 470 : 200)]
         case .upload: return [.medium, .large]
@@ -871,7 +871,7 @@ public struct AddDonationForm: View {
 
     /// Detents per step (owner, Dec 31, 2026). Internal (not
     /// private) so PopupSheetSizingTests can pin them.
-    static func detents(step: Step, isAdmin: Bool) -> Set<PresentationDetent> {
+    static func detents(step: AddTransactionView.Step, isAdmin: Bool) -> Set<PresentationDetent> {
         switch step {
         case .options: return [.height(isAdmin ? 470 : 200)]
         case .upload: return [.medium, .large]
