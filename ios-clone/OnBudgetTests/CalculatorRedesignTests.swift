@@ -40,11 +40,10 @@ final class CalculatorRedesignTests: XCTestCase {
         )
         XCTAssertEqual(b.perPersonWeeklyCents, 18_728)
         XCTAssertEqual(b.monthlySpendingCents, 243_468)
-        XCTAssertEqual(b.neededMonthlyCents, 609_363)
-        XCTAssertEqual(
-            b.monthlySpendingCents + b.monthlyChargesCents,
-            b.neededMonthlyCents
-        )
+        // Needed includes ALL allocations (owner, Jan 1,
+        // 2027) and reconciles to income.
+        XCTAssertEqual(b.neededMonthlyCents, 780_001)
+        XCTAssertEqual(b.neededMonthlyCents, b.monthlyIncomeCents + 1)
         XCTAssertEqual(b.charityPercentText, "10%")
     }
 
@@ -52,7 +51,7 @@ final class CalculatorRedesignTests: XCTestCase {
         let b = ownersBreakdown()
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.suggestedWeeklyCents), "$562")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.perPersonWeeklyCents), "$187")
-        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.neededMonthlyCents), "$6,094")
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.neededMonthlyCents), "$7,800")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.monthlySpendingCents), "$2,435")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.monthlyChargesCents), "$3,659")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(0), "$0")
@@ -151,7 +150,7 @@ final class CalculatorRedesignTests: XCTestCase {
         )
         XCTAssertLessThan(b.suggestedWeeklyCents, 0)
         XCTAssertEqual(b.monthlySpendingCents, 0)
-        XCTAssertEqual(b.neededMonthlyCents, 200_000)
+        XCTAssertEqual(b.neededMonthlyCents, 242_500)
         XCTAssertEqual(b.keptBackWeeklyCents, 0)
     }
 
@@ -209,5 +208,18 @@ final class CalculatorRedesignTests: XCTestCase {
         XCTAssertEqual(CalculatorBreakdown.monthlyFromWeekly(b.suggestedWeeklyCents), 243_468)
         XCTAssertEqual(CalculatorBreakdown.weeklyFromMonthly(336_105), 77_563)
         XCTAssertEqual(CalculatorBreakdown.monthlyFromWeekly(7_500), 32_500)
+    }
+
+    /// Removing Tzedaka must not raise Needed (owner, Jan 1,
+    /// 2027): it moves to spending, total stays ~income.
+    func testRemovingCharityDoesNotRaiseNeeded() {
+        let with = ownersBreakdown()
+        let without = CalculatorBreakdown.make(
+            monthlyIncomeCents: 780_000, charityCents: 0,
+            monthlyChargesCents: 365_895, holdbackPercent: 5,
+            setAsideWeeklyCents: 7_500, savingsPlanWeeklyCents: 10_000,
+            householdSize: 3)
+        XCTAssertLessThanOrEqual(abs(without.neededMonthlyCents - with.neededMonthlyCents), 5)
+        XCTAssertGreaterThan(without.suggestedWeeklyCents, with.suggestedWeeklyCents)
     }
 }

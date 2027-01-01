@@ -604,6 +604,7 @@ final class TransactionIconLookupTests: XCTestCase {
     /// Hi-res site icons (owner, Jan 1, 2027 — KSCVK blurry):
     /// homepage icon links + manifest are found for the
     /// largest-icon upgrade; tiny favicons fail the gate.
+    @MainActor
     func testHiResIconLinkParsingAndQualityGate() {
         let html = """
         <link rel="apple-touch-icon" sizes="180x180" href="/touch.png">

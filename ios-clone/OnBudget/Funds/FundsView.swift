@@ -4127,7 +4127,10 @@ enum CalculatorCompactBar {
 /// the kept-back percent, minus the set-aside (when on), minus
 /// the Savings plan. The rows reconcile top-to-bottom:
 /// leftover − set-aside − savings − kept back = suggested, and
-/// needed each month = monthly spending + recurring bills.
+/// needed each month = spending + bills + Tzedaka + Extra
+/// Spending + savings + kept back (owner, Jan 1, 2027 — it
+/// used to count only spending + bills, so removing Tzedaka
+/// RAISED "Needed", which misled; now it reconciles to income).
 /// Pure math, no view state — pinned by
 /// CalculatorRedesignTests with the owner's figures.
 struct CalculatorBreakdown: Equatable {
@@ -4162,6 +4165,13 @@ struct CalculatorBreakdown: Equatable {
             ? Int((Double(suggested) / Double(householdSize)).rounded())
             : suggested
         let monthlySpending = Int((Double(max(0, suggested)) * 52.0 / 12.0).rounded())
+        // Needed = every allocation, monthly (Jan 1, 2027):
+        // spending + bills + charity + Extra (set-aside) +
+        // savings plan + kept back. Sums to ~income.
+        let needed = monthlySpending + monthlyChargesCents + charityCents
+            + monthlyFromWeekly(setAsideWeeklyCents)
+            + monthlyFromWeekly(savingsPlanWeeklyCents)
+            + monthlyFromWeekly(keptBack)
         return CalculatorBreakdown(
             monthlyIncomeCents: monthlyIncomeCents,
             charityCents: charityCents,
@@ -4174,7 +4184,7 @@ struct CalculatorBreakdown: Equatable {
             suggestedWeeklyCents: suggested,
             perPersonWeeklyCents: perPerson,
             monthlySpendingCents: monthlySpending,
-            neededMonthlyCents: monthlySpending + monthlyChargesCents
+            neededMonthlyCents: needed
         )
     }
 
@@ -4870,7 +4880,15 @@ public struct WeeklyBudgetCalculatorContent: View {
     }
 
     private var charityCents: Int {
-        MoneyFormat.parseDollarsStrict(charityText) ?? 0
+        // Expected Tzedaka defaults to the household charity
+        // rate (owner, Jan 1, 2027) when never set — empty
+        // means "use my rate" (10% unless changed), an explicit
+        // typed 0 still means $0.
+        if charityText.trimmingCharacters(in: .whitespaces).isEmpty {
+            let rateBp = viewModel.charitySettings?.defaultRateBp ?? 1000
+            return Int((Double(monthlyIncomeCents) * Double(rateBp) / 10000.0).rounded())
+        }
+        return MoneyFormat.parseDollarsStrict(charityText) ?? 0
     }
 
     /// The holdback in effect (build 68, item 12): the picked
@@ -5139,8 +5157,9 @@ public struct WeeklyBudgetCalculatorContent: View {
         }
     }
 
-    /// Needed each month: monthly spending plus recurring
-    /// bills, in plain words.
+    /// Needed each month: ALL allocations (spending, bills,
+    /// Tzedaka, Extra, savings, kept back) — reconciles to
+    /// income (owner, Jan 1, 2027).
     private var neededCard: some View {
         SettingsCard(title: nil) {
             VStack(alignment: .leading, spacing: 6) {
@@ -5162,7 +5181,7 @@ public struct WeeklyBudgetCalculatorContent: View {
                     .foregroundStyle(DesignTokens.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                Text("Covers spending \(CalculatorBreakdown.wholeDollars(monthlyEquivalentCents)) + bills \(CalculatorBreakdown.wholeDollars(monthlyChargesCents))")
+                Text("Spending + bills + \(charityName) + \(fundName) + savings + kept back")
                     .font(.system(size: 15))
                     .foregroundStyle(DesignTokens.muted)
                     .lineLimit(1)
