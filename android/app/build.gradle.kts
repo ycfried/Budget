@@ -20,12 +20,12 @@ val hasReleaseSigning = keystorePath != null &&
 
 android {
     namespace = "com.getstag.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.getstag.app"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         // CI sets ANDROID_VERSION_CODE to the workflow run number so Play
         // uploads are monotonic; local builds default to 1.
         versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1
@@ -105,10 +105,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // Plaid Link. 6.x requires compileSdk 36; 5.1.1 is the newest line
-    // that resolves against compileSdk 35 (targetSdk stays 35 either way).
-    // Bump together with compileSdk/AGP when the project moves to 36.
-    implementation("com.plaid.link:sdk-core:5.1.1")
+    // Plaid Link 5.5.6: same 5.x API, includes the Android 16
+    // predictive-back fix needed when targeting API 36. (6.x is a
+    // session-API rewrite; migrate separately, not for a Play deadline.)
+    implementation("com.plaid.link:sdk-core:5.5.6")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
