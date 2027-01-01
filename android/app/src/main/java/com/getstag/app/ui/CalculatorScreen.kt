@@ -444,14 +444,13 @@ fun CalculatorScreen(
                         },
                     )
                     CalcMuted(
-                        "$charityName + bills + $extraName + savings + kept back + " +
-                            "spending you can afford = your income",
+                        "$charityName + bills + $extraName + savings + spending",
                     )
                     if (breakdown.shortfallMonthlyCents > 0) {
                         Text(
                             "Short by ${calcMoney(breakdown.shortfallMonthlyCents)} a month — " +
-                                "$charityName, bills, $extraName, savings and kept back are " +
-                                "more than your income, so spending shrinks first.",
+                                "$charityName, bills, $extraName and savings are " +
+                                "more than your income, so spending is $0.",
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.error,
                         )

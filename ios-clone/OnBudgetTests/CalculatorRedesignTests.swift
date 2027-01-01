@@ -42,9 +42,11 @@ final class CalculatorRedesignTests: XCTestCase {
         )
         XCTAssertEqual(b.perPersonWeeklyCents, 18_728)
         XCTAssertEqual(b.monthlySpendingCents, 243_468)
-        // Needed includes ALL allocations (owner, Jan 1,
-        // 2027) and reconciles to income.
-        XCTAssertEqual(b.neededMonthlyCents, 780_000)
+        // Needed = Tzedaka + bills + Extra + savings +
+        // affordable spending. Kept back is NOT needed
+        // (owner, Jan 1, 2027), so Needed sits below income
+        // by the monthly kept-back amount.
+        XCTAssertEqual(b.neededMonthlyCents, 763_196)
         XCTAssertLessThanOrEqual(b.neededMonthlyCents, b.monthlyIncomeCents)
         XCTAssertEqual(b.shortfallMonthlyCents, 0)
         XCTAssertEqual(b.charityPercentText, "10%")
@@ -54,7 +56,7 @@ final class CalculatorRedesignTests: XCTestCase {
         let b = ownersBreakdown()
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.suggestedWeeklyCents), "$562")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.perPersonWeeklyCents), "$187")
-        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.neededMonthlyCents), "$7,800")
+        XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.neededMonthlyCents), "$7,632")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.monthlySpendingCents), "$2,435")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(b.monthlyChargesCents), "$3,659")
         XCTAssertEqual(CalculatorBreakdown.wholeDollars(0), "$0")
@@ -218,7 +220,8 @@ final class CalculatorRedesignTests: XCTestCase {
     }
 
     /// Removing Tzedaka must not raise Needed (owner, Jan 1,
-    /// 2027): it moves to spending, total stays ~income.
+    /// 2027): it moves to spending (and a little more is
+    /// kept back), so Needed holds or falls.
     func testRemovingCharityDoesNotRaiseNeeded() {
         let with = ownersBreakdown()
         let without = CalculatorBreakdown.make(
@@ -226,7 +229,25 @@ final class CalculatorRedesignTests: XCTestCase {
             monthlyChargesCents: 365_895, holdbackPercent: 5,
             setAsideWeeklyCents: 7_500, savingsPlanWeeklyCents: 10_000,
             householdSize: 3)
-        XCTAssertLessThanOrEqual(abs(without.neededMonthlyCents - with.neededMonthlyCents), 5)
+        XCTAssertLessThanOrEqual(without.neededMonthlyCents, with.neededMonthlyCents)
         XCTAssertGreaterThan(without.suggestedWeeklyCents, with.suggestedWeeklyCents)
+    }
+
+    /// Holding back more lowers spending AND Needed (owner,
+    /// Jan 1, 2027 — "the holdback isn't needed on your
+    /// account"): Regular 5% → Custom 20% on his figures.
+    func testMoreHoldbackLowersSpendingAndNeeded() {
+        let regular = ownersBreakdown()
+        let custom = CalculatorBreakdown.make(
+            monthlyIncomeCents: 780_000, charityCents: 78_000,
+            monthlyChargesCents: 365_895, holdbackPercent: 20,
+            setAsideWeeklyCents: 7_500, savingsPlanWeeklyCents: 10_000,
+            householdSize: 3)
+        XCTAssertEqual(custom.keptBackWeeklyCents, 15_513)
+        XCTAssertEqual(custom.suggestedWeeklyCents, 44_550)
+        XCTAssertEqual(custom.neededMonthlyCents, 712_778)
+        XCTAssertLessThan(custom.suggestedWeeklyCents, regular.suggestedWeeklyCents)
+        XCTAssertLessThan(custom.neededMonthlyCents, regular.neededMonthlyCents)
+        XCTAssertEqual(custom.shortfallMonthlyCents, 0)
     }
 }

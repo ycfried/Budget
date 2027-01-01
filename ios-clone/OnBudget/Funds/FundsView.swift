@@ -4127,10 +4127,10 @@ enum CalculatorCompactBar {
 /// the kept-back percent, minus the set-aside (when on), minus
 /// the Savings plan. The rows reconcile top-to-bottom:
 /// leftover − set-aside − savings − kept back = suggested, and
-/// needed each month = spending + bills + Tzedaka + Extra
-/// Spending + savings + kept back (owner, Jan 1, 2027 — it
-/// used to count only spending + bills, so removing Tzedaka
-/// RAISED "Needed", which misled; now it reconciles to income).
+/// needed each month = Tzedaka + bills + Extra Spending +
+/// savings + affordable spending. Kept back is NOT needed
+/// (owner, Jan 1, 2027 — "the holdback isn't needed on your
+/// account"): holding back more lowers spending AND Needed.
 /// Pure math, no view state — pinned by
 /// CalculatorRedesignTests with the owner's figures.
 struct CalculatorBreakdown: Equatable {
@@ -4151,7 +4151,7 @@ struct CalculatorBreakdown: Equatable {
     let neededMonthlyCents: Int
     /// Fixed allocations beyond income (owner refined,
     /// Jan 1, 2027): Needed exceeds income ONLY when fixed
-    /// Tzedaka+bills+Extra+savings+kept back already exceed
+    /// Tzedaka+bills+Extra+savings already exceed
     /// it — then Needed is a red problem and this names how
     /// far short. Affordable spending floors at $0.
     let shortfallMonthlyCents: Int
@@ -4176,13 +4176,14 @@ struct CalculatorBreakdown: Equatable {
             ? Int((Double(suggested) / Double(householdSize)).rounded())
             : suggested
         let monthlySpending = Int((Double(max(0, suggested)) * 52.0 / 12.0).rounded())
-        // Needed = every allocation, monthly (Jan 1, 2027):
-        // spending + bills + charity + Extra (set-aside) +
-        // savings plan + kept back. Sums to ~income.
+        // Needed = what the month actually needs, monthly
+        // (Jan 1, 2027): charity + bills + Extra (set-aside) +
+        // savings plan + affordable spending. Kept back is
+        // excluded — it is not needed, so a bigger holdback
+        // lowers spending and lowers Needed with it.
         let allocations = monthlySpending + monthlyChargesCents + charityCents
             + monthlyFromWeekly(setAsideWeeklyCents)
             + monthlyFromWeekly(savingsPlanWeeklyCents)
-            + monthlyFromWeekly(keptBack)
         // Needed > income only when FIXED allocations exceed
         // income (spending already floored at $0). A <=$1
         // excess is weekly/monthly rounding, not a problem.
@@ -5176,11 +5177,9 @@ public struct WeeklyBudgetCalculatorContent: View {
         }
     }
 
-    /// Where your income goes (owner, Jan 1, 2027): NOT an
-    /// independent "need" — spending is what you can afford
-    /// (residual), so this total is simply income allocated:
-    /// Tzedaka + bills + Extra + savings + kept back +
-    /// affordable spending.
+    /// What the month needs (owner, Jan 1, 2027): Tzedaka +
+    /// bills + Extra + savings + affordable spending. Kept
+    /// back is not needed, so it is not counted here.
     private var neededCard: some View {
         SettingsCard(title: nil) {
             VStack(alignment: .leading, spacing: 6) {
@@ -5203,16 +5202,15 @@ public struct WeeklyBudgetCalculatorContent: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 if breakdown.shortfallMonthlyCents > 0 {
-                    Text("Short by \(CalculatorBreakdown.wholeDollars(breakdown.shortfallMonthlyCents)) a month — \(charityName), bills, \(fundName), savings and kept back are more than your income, so spending shrinks first.")
+                    Text("Short by \(CalculatorBreakdown.wholeDollars(breakdown.shortfallMonthlyCents)) a month — \(charityName), bills, \(fundName), savings are more than your income, so spending is $0.")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(DesignTokens.errorText)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("\(charityName) + bills + \(fundName) + savings + kept back + spending you can afford = your income")
+                    Text("\(charityName) + bills + \(fundName) + savings + spending")
                         .font(.system(size: 15))
                         .foregroundStyle(DesignTokens.muted)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

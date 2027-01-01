@@ -16,14 +16,14 @@ import kotlin.math.roundToInt
  *          − kept back (Spending Style)
  *          = spending you can afford
  *
- * "Needed each month" is every allocation together (Tzedaka +
- * bills + Extra + savings + kept back + affordable spending),
- * so it reconciles to income: removing Tzedaka moves that money
- * into spending, it never RAISES Needed. And Needed is NEVER
- * greater than income (owner, Jan 1, 2027): when the allocations
- * before spending already exceed income, affordable spending
- * shrinks (it can go negative in the breakdown), Needed is
- * capped at income, and the excess is named as a shortfall.
+ * "Needed each month" is Tzedaka + bills + Extra + savings +
+ * affordable spending. Kept back is NOT needed (owner, Jan 1,
+ * 2027 — "the holdback isn't needed on your account"), so
+ * holding back more lowers spending AND Needed. Removing
+ * Tzedaka moves that money into spending, it never RAISES
+ * Needed. Needed exceeds income ONLY when the fixed
+ * allocations already exceed it — then it is a red problem,
+ * the excess is named as a shortfall, and spending is $0.
  *
  * Weekly = monthly × 12/52, monthly = weekly × 52/12 — the one
  * month length the Calculator uses everywhere (not 4.33).
@@ -167,9 +167,9 @@ data class CalculatorBreakdown(
     val perPersonWeeklyCents: Int,
     val monthlySpendingCents: Int,
     /**
-     * Every allocation monthly — Tzedaka + bills + Extra +
-     * savings + kept back + affordable spending — capped at
-     * income, never above it.
+     * What the month needs — Tzedaka + bills + Extra +
+     * savings + affordable spending. Kept back excluded:
+     * it is not needed.
      */
     val neededMonthlyCents: Int,
     /**
@@ -228,14 +228,14 @@ data class CalculatorBreakdown(
                 suggested
             }
             val monthlySpending = monthlyFromWeekly(maxOf(0, suggested))
-            // Needed = every allocation, monthly: spending +
-            // bills + Tzedaka + Extra (set-aside) + savings
-            // plan + kept back. Sums to ~income.
+            // Needed = what the month actually needs: Tzedaka
+            // + bills + Extra (set-aside) + savings plan +
+            // affordable spending. Kept back excluded — a
+            // bigger holdback lowers spending and Needed.
             val allocationsMonthly = monthlySpending + monthlyChargesCents +
                 charityCents +
                 monthlyFromWeekly(setAsideWeeklyCents) +
-                monthlyFromWeekly(savingsPlanWeeklyCents) +
-                monthlyFromWeekly(keptBack)
+                monthlyFromWeekly(savingsPlanWeeklyCents)
             // Needed > income ONLY when fixed allocations
             // exceed income (spending floored at $0) — then it
             // is a red problem, shortfall named. <=$1 excess

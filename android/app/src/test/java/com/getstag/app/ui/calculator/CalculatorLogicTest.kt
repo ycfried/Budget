@@ -9,11 +9,12 @@ import org.junit.Test
  * Weekly Allowance Calculator math (owner, Jan 1, 2027 —
  * Android parity with iOS CalculatorBreakdown): Tzedaka comes
  * off FIRST, spending is the residual you can afford, "Needed
- * each month" includes Tzedaka + bills + Extra + savings +
- * kept back + affordable spending so it reconciles to income,
- * removing Tzedaka never raises Needed, and Needed is NEVER
- * greater than income — over-allocation shrinks spending and
- * is named as a shortfall instead. Pure logic, no network.
+ * each month" is Tzedaka + bills + Extra + savings + affordable
+ * spending — kept back is NOT needed, so holding back more
+ * lowers spending AND Needed. Removing Tzedaka never raises
+ * Needed. Needed exceeds income only when fixed allocations
+ * already exceed it (red, shortfall named, spending $0).
+ * Pure logic, no network.
  */
 class CalculatorLogicTest {
 
@@ -30,16 +31,17 @@ class CalculatorLogicTest {
     )
 
     @Test
-    fun `needed reconciles to income and never exceeds it`() {
+    fun `needed excludes kept back and stays under income`() {
         val result = breakdown(charityCents = 100_000) // 10% of income
         assertEquals(900_000, result.afterCharityMonthlyCents)
         assertEquals(119_039, result.suggestedWeeklyCents)
         assertEquals(515_836, result.monthlySpendingCents)
-        // Every allocation together is the income (within the
-        // few cents weekly/monthly rounding can add), and the
-        // cap keeps Needed at income, never above it.
-        assertTrue(result.neededMonthlyCents <= 1_000_000)
-        assertTrue(result.neededMonthlyCents >= 1_000_000 - 10)
+        // Needed = Tzedaka + bills + Extra + savings +
+        // spending; the $69.23/wk kept back is not needed,
+        // so Needed sits ~$300/mo below income.
+        assertEquals(6_923, result.keptBackWeeklyCents)
+        assertEquals(970_003, result.neededMonthlyCents)
+        assertTrue(result.neededMonthlyCents < 1_000_000)
         assertEquals(0, result.shortfallMonthlyCents)
     }
 
@@ -51,7 +53,7 @@ class CalculatorLogicTest {
         assertTrue(
             withoutCharity.suggestedWeeklyCents > withCharity.suggestedWeeklyCents,
         )
-        // …so Needed stays at income instead of rising above it.
+        // …so Needed holds or falls instead of rising.
         assertTrue(withoutCharity.neededMonthlyCents <= withCharity.neededMonthlyCents)
         assertTrue(withoutCharity.neededMonthlyCents <= 1_000_000)
     }
@@ -160,5 +162,25 @@ class CalculatorLogicTest {
         )
         assertNull(noIncome.charityPercentText)
         assertEquals(0, noIncome.neededMonthlyCents)
+    }
+
+    @Test
+    fun `more holdback lowers spending and needed`() {
+        // Owner, Jan 1, 2027: "the holdback isn't needed on
+        // your account" — Regular 5% -> Custom 20%.
+        val regular = breakdown(charityCents = 100_000)
+        val custom = CalculatorBreakdown.make(
+            monthlyIncomeCents = 1_000_000,
+            charityCents = 100_000,
+            monthlyChargesCents = 300_000,
+            holdbackPercent = 20.0,
+            setAsideWeeklyCents = 7_500,
+            savingsPlanWeeklyCents = 5_000,
+            householdSize = 2,
+        )
+        assertTrue(custom.keptBackWeeklyCents > regular.keptBackWeeklyCents)
+        assertTrue(custom.suggestedWeeklyCents < regular.suggestedWeeklyCents)
+        assertTrue(custom.neededMonthlyCents < regular.neededMonthlyCents)
+        assertEquals(0, custom.shortfallMonthlyCents)
     }
 }
