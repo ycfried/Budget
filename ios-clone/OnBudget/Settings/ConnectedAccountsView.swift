@@ -28,6 +28,19 @@
 // - Connect: `plaid-link` -> link token, then Plaid Link, then
 //   `plaid-exchange` (public token + institution name).
 //
+// TELLER (test, Jan 1, 2027): an alternative connection kind
+// below the Plaid list, in the same card. "Connect with Teller
+// (test)" (pale — distinct from Plaid's solid primaryFill
+// Connect) fetches `teller-connect-config`, presents Teller's
+// hosted Connect UI (`TellerConnectView`), then
+// `teller-exchange`. Enrollments list from
+// `teller_enrollments_public` (institution, status, last
+// synced) with Sync now (`teller-sync`), Disconnect (confirm
+// dialog, `teller-disconnect`), and Reconnect for disconnected
+// enrollments (Connect update mode with the enrollment id).
+// A 503 from the server is the plain not-set-up state, never a
+// crash or a raw error. See docs/TELLER_INTEGRATION.md.
+//
 // PLAID LINK INTEGRATION POINT: the official Plaid iOS SDK
 // (LinkKit 7.x) IS linked in this build — see
 // `OnBudget/Settings/PlaidLinkKitLauncher.swift` (the real
@@ -173,6 +186,8 @@ final class ConnectedAccountsViewModel: ObservableObject {
         case disconnect(ConnectedAccountRow)
         case disconnectFailed
         case nicknameFailed
+        case tellerDisconnect(TellerEnrollmentPublic)
+        case tellerDisconnectFailed
 
         var id: String {
             switch self {
@@ -180,6 +195,8 @@ final class ConnectedAccountsViewModel: ObservableObject {
             case .disconnect(let row): return "disconnect-\(row.id)"
             case .disconnectFailed: return "disconnectFailed"
             case .nicknameFailed: return "nicknameFailed"
+            case .tellerDisconnect(let row): return "tellerDisconnect-\(row.enrollmentId)"
+            case .tellerDisconnectFailed: return "tellerDisconnectFailed"
             }
         }
     }
@@ -191,6 +208,31 @@ final class ConnectedAccountsViewModel: ObservableObject {
     /// one tap, no date to pick.
     @Published var showingHistoryChoice = false
     @Published var historyPreset: HistoryRangePreset = .default
+
+    // MARK: - Teller state (test alternative to Plaid)
+
+    /// Rows from `teller_enrollments_public`, newest first.
+    @Published var tellerRows: [TellerEnrollmentPublic] = []
+    /// True once the first Teller load resolves (success or
+    /// failure) — the section shows a skeleton until then, never
+    /// a false "None.".
+    @Published var tellerHasLoaded = false
+    /// The server says Teller is not set up yet (503 from
+    /// teller-connect-config, or the public view does not exist
+    /// yet). Plain state, shown as one muted line; the Connect
+    /// button stays enabled so a later server setup just works.
+    @Published var tellerNotConfigured = false
+    /// A Teller list load failed for another reason (offline…).
+    /// Stale rows keep rendering underneath.
+    @Published var tellerLoadFailed = false
+    /// Config fetch or exchange in flight (the Connect cover
+    /// itself is `tellerSession`).
+    @Published var isConnectingTeller = false
+    @Published var isSyncingTeller = false
+    /// The Connect session being presented, if any.
+    @Published var tellerSession: TellerConnectSession?
+    private var tellerLoadInFlight = false
+    private var lastTellerLoadedAt: Date?
 
     private let context: SettingsContext
     private let toast: ToastState
@@ -599,6 +641,193 @@ final class ConnectedAccountsViewModel: ObservableObject {
             alert = .disconnectFailed
         }
     }
+
+    // MARK: - Teller (test alternative to Plaid)
+
+    /// Plain words for a Teller failure. A 503 anywhere in the
+    /// Teller functions is the not-set-up state; everything else
+    /// goes through the shared settings mapping (never raw
+    /// server text).
+    private func tellerErrorMessage(_ error: Error) -> String {
+        if error is TellerNotConfiguredError {
+            return "Teller is not set up yet. Try again later."
+        }
+        if let budgetError = error as? OnBudgetError,
+           case .serverError(let status, _) = budgetError, status == 503 {
+            return "Teller is not set up yet. Try again later."
+        }
+        return settingsErrorMessage(error)
+    }
+
+    private func noteTellerError(_ error: Error) {
+        if error is TellerNotConfiguredError {
+            tellerNotConfigured = true
+        } else if let budgetError = error as? OnBudgetError,
+                  case .serverError(let status, _) = budgetError, status == 503 {
+            tellerNotConfigured = true
+        }
+    }
+
+    func loadTellerIfStale(maxAge: TimeInterval = 30) async {
+        if tellerHasLoaded, let lastTellerLoadedAt,
+           Date().timeIntervalSince(lastTellerLoadedAt) < maxAge {
+            return
+        }
+        await loadTeller()
+    }
+
+    /// Load the enrollment list independently of the Plaid load:
+    /// a missing view / unconfigured server must never break the
+    /// Plaid card above it, and a Plaid failure must not hide
+    /// Teller rows.
+    func loadTeller() async {
+        guard !tellerLoadInFlight else { return }
+        tellerLoadInFlight = true
+        defer { tellerLoadInFlight = false }
+        do {
+            tellerRows = try await context.client.postgrest.tellerEnrollments(
+                householdId: context.householdId
+            )
+            tellerNotConfigured = false
+            tellerLoadFailed = false
+            lastTellerLoadedAt = Date()
+        } catch {
+            // The public view not existing yet (server workstream
+            // still landing) is the not-set-up state, not an
+            // error the user can act on.
+            if let budgetError = error as? OnBudgetError,
+               case .notFound = budgetError {
+                tellerNotConfigured = true
+                tellerLoadFailed = false
+            } else if let budgetError = error as? OnBudgetError,
+                      case .serverError(let status, _) = budgetError, status == 404 {
+                tellerNotConfigured = true
+                tellerLoadFailed = false
+            } else {
+                tellerLoadFailed = true
+            }
+        }
+        tellerHasLoaded = true
+    }
+
+    /// "Connect with Teller (test)", or Reconnect on a
+    /// disconnected row (`reconnecting` carries its enrollment
+    /// id into Connect update mode). Either way a FRESH config
+    /// (new server nonce) is fetched first.
+    func connectTellerTapped(reconnecting enrollment: TellerEnrollmentPublic? = nil) async {
+        guard isAdmin, !isConnectingTeller, tellerSession == nil else { return }
+        isConnectingTeller = true
+        defer { isConnectingTeller = false }
+        toast.show("Getting a secure bank connection…")
+        do {
+            let config = try await context.client.functions.tellerConnectConfig(
+                householdId: context.householdId
+            )
+            tellerNotConfigured = false
+            tellerSession = TellerConnectSession(
+                config: config, enrollmentId: enrollment?.enrollmentId
+            )
+        } catch {
+            noteTellerError(error)
+            toast.showError(tellerErrorMessage(error))
+        }
+    }
+
+    /// Terminal outcome from the Connect cover. The session is
+    /// captured by the cover's closure (the item binding nils on
+    /// dismissal, same pitfall as disconnect above), and its
+    /// nonce is what the exchange verifies signatures against.
+    func tellerConnectOutcome(_ outcome: TellerConnectOutcome, session: TellerConnectSession) async {
+        tellerSession = nil
+        switch outcome {
+        case .ready:
+            return
+        case .exited:
+            // Plain user cancel: show nothing.
+            return
+        case .failed:
+            toast.showError("The bank connection didn't finish. Try again.")
+        case .success(let authorization):
+            guard !isConnectingTeller else { return }
+            isConnectingTeller = true
+            defer { isConnectingTeller = false }
+            toast.show("Bank approved — finishing the secure connection…")
+            do {
+                let exchanged = try await context.client.functions.tellerExchange(
+                    householdId: context.householdId,
+                    authorization: authorization,
+                    nonce: session.config.nonce
+                )
+                if exchanged.connected {
+                    toast.show(
+                        session.isReconnect
+                            ? "Reconnected. Tap \"Sync now\" to pull transactions."
+                            : "Connected. Tap \"Sync now\" to pull transactions.",
+                        kind: .success
+                    )
+                    TransactionHistoryCache.shared.invalidate()
+                    await loadTeller()
+                    await load()
+                } else if exchanged.duplicate {
+                    toast.show("This bank is already connected.")
+                    await loadTeller()
+                } else {
+                    toast.showError("Connection could not be finished. Try again.")
+                }
+            } catch {
+                noteTellerError(error)
+                toast.showError("Connection could not be finished: \(tellerErrorMessage(error))")
+            }
+        }
+    }
+
+    func tellerConnectTimedOut() {
+        tellerSession = nil
+        toast.showError("The bank connection timed out. Try again.")
+    }
+
+    func syncTellerTapped() async {
+        guard isAdmin, !isSyncingTeller else { return }
+        isSyncingTeller = true
+        defer { isSyncingTeller = false }
+        toast.show("Syncing bank transactions…")
+        do {
+            let result = try await context.client.functions.tellerSync(
+                householdId: context.householdId
+            )
+            tellerNotConfigured = false
+            toast.show(result.plainSummary, kind: .success)
+            TransactionHistoryCache.shared.invalidate()
+            await loadTeller()
+            await load()
+        } catch {
+            noteTellerError(error)
+            toast.showError("Sync failed: \(tellerErrorMessage(error))")
+        }
+    }
+
+    func confirmTellerDisconnect(_ row: TellerEnrollmentPublic) {
+        alert = .tellerDisconnect(row)
+    }
+
+    /// Row captured by the dialog's button, like Plaid disconnect.
+    func tellerDisconnectConfirmed(_ row: TellerEnrollmentPublic) async {
+        alert = nil
+        do {
+            let result = try await context.client.functions.tellerDisconnect(
+                householdId: context.householdId,
+                enrollmentId: row.enrollmentId
+            )
+            guard result.disconnected else {
+                alert = .tellerDisconnectFailed
+                return
+            }
+            await loadTeller()
+        } catch {
+            noteTellerError(error)
+            alert = .tellerDisconnectFailed
+        }
+    }
 }
 
 // MARK: - View
@@ -715,9 +944,17 @@ struct ConnectedAccountsView: View {
             } else if !viewModel.loadFailed {
                 MutedLine(text: "None.")
             }
+
+            tellerSection
             }
         }
-        .task { await viewModel.loadIfStale() }
+        .task {
+            // Plaid and Teller loads are independent: neither
+            // waits on (or fails with) the other.
+            async let plaidLoad: Void = viewModel.loadIfStale()
+            async let tellerLoad: Void = viewModel.loadTellerIfStale()
+            _ = await (plaidLoad, tellerLoad)
+        }
         // ONE dialog for the whole screen (build 30 — same stacked
         // `.alert` collapse as the Members screen: only one of the
         // four stacked modifiers ever fired; build 74: the
@@ -765,7 +1002,38 @@ struct ConnectedAccountsView: View {
                     secondaryTitle: nil,
                     onPrimary: {}
                 )
+            case .tellerDisconnect(let row):
+                // Two options, different colours (standing popup
+                // rule): Disconnect is the destructive soft-red
+                // primary, Cancel the grey secondary.
+                return AppConfirmDialog.Config(
+                    title: "Disconnect Bank",
+                    message: "Disconnect \(row.displayName) from Teller? The app will stop syncing this connection. Past transactions stay in the list.",
+                    primaryTitle: "Disconnect",
+                    tone: .destructive,
+                    onPrimary: { Task { await viewModel.tellerDisconnectConfirmed(row) } }
+                )
+            case .tellerDisconnectFailed:
+                return AppConfirmDialog.Config(
+                    title: "Could Not Disconnect",
+                    message: "Could not disconnect this bank. Try again.",
+                    primaryTitle: "Close",
+                    secondaryTitle: nil,
+                    onPrimary: {}
+                )
             }
+        }
+        // Teller Connect: full-screen cover, never a fitted sheet
+        // (standing popup rule). The session is captured by the
+        // outcome closure — dismissal nils the item binding.
+        .fullScreenCover(item: $viewModel.tellerSession) { session in
+            TellerConnectView(
+                session: session,
+                onOutcome: { outcome in
+                    Task { await viewModel.tellerConnectOutcome(outcome, session: session) }
+                },
+                onTimeout: { viewModel.tellerConnectTimedOut() }
+            )
         }
         // Build 43 (owner, Nov 17, 2026 — item 17): full-screen
         // cover, not a detent sheet — popups are always full size.
@@ -784,6 +1052,106 @@ struct ConnectedAccountsView: View {
                 // iPad width (owner, Nov 12, 2026): same treatment
                 // as the Weekly Budget sheet — 600pt width in the
                 // regular size class, in a full-screen cover.
+        }
+    }
+
+    // MARK: - Teller section (test alternative to Plaid)
+
+    /// Below the Plaid list, same card. Colours: Connect is pale
+    /// (distinct from Plaid's solid primaryFill Connect above)
+    /// and Sync now is grey tertiary — adjacent buttons never
+    /// share a colour.
+    private var tellerSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Divider()
+                .padding(.top, 4)
+            Text("Teller (Test)")
+                .font(.headline)
+            MutedLine(text: "Another way to connect a bank.")
+            if viewModel.isAdmin {
+                HStack(spacing: 12) {
+                    Button(viewModel.isConnectingTeller ? "Connecting…" : "Connect with Teller (test)") {
+                        Task { await viewModel.connectTellerTapped() }
+                    }
+                    .buttonStyle(PaleButtonStyle())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityIdentifier("bank.teller.connect")
+                    .disabled(viewModel.isConnectingTeller || viewModel.tellerSession != nil)
+                    Button(viewModel.isSyncingTeller ? "Syncing…" : "Sync now") {
+                        Task { await viewModel.syncTellerTapped() }
+                    }
+                    .buttonStyle(TertiaryButtonStyle())
+                    .lineLimit(1)
+                    .accessibilityIdentifier("bank.teller.sync")
+                    .disabled(viewModel.isSyncingTeller)
+                }
+            }
+            if viewModel.tellerNotConfigured {
+                MutedLine(text: "Teller is not set up yet.")
+            }
+            if !viewModel.tellerHasLoaded {
+                SkeletonTextBar(fraction: 0.62, height: 18)
+            } else if viewModel.tellerLoadFailed && viewModel.tellerRows.isEmpty {
+                ErrorBox("Could not load Teller connections.")
+                Button("Retry") {
+                    Task { await viewModel.loadTeller() }
+                }
+                .buttonStyle(TertiaryButtonStyle())
+            } else if !viewModel.tellerRows.isEmpty {
+                ForEach(viewModel.tellerRows) { row in
+                    tellerRow(row)
+                }
+            } else if !viewModel.tellerNotConfigured {
+                MutedLine(text: "None.")
+            }
+        }
+    }
+
+    private func tellerRow(_ row: TellerEnrollmentPublic) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            BankLogoView(institutionName: row.institutionName)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.displayName)
+                    .font(.subheadline)
+                    .fontWeight(.bold)
+                    .lineLimit(1)
+                Text("\(row.plainStatus) · Teller")
+                    .font(.subheadline)
+                    .fontWeight(row.needsReconnect ? .semibold : .regular)
+                    .foregroundStyle(row.needsReconnect ? DesignTokens.errorText : DesignTokens.muted)
+                    .lineLimit(1)
+                Text(row.lastSyncAt.map {
+                    "Last synced \(OnBudgetKit.MoneyFormat.fmtDateTime($0))"
+                } ?? "Not synced yet.")
+                    .font(.subheadline)
+                    .foregroundStyle(DesignTokens.muted)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if viewModel.isAdmin {
+                // Reconnect (soft blue) over Disconnect (soft
+                // red): adjacent, never the same colour.
+                VStack(alignment: .trailing, spacing: 8) {
+                    if row.needsReconnect {
+                        Button("Reconnect") {
+                            Task { await viewModel.connectTellerTapped(reconnecting: row) }
+                        }
+                        .buttonStyle(SmallSoftButtonStyle())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("Reconnect \(row.displayName)")
+                        .disabled(viewModel.isConnectingTeller || viewModel.tellerSession != nil)
+                    }
+                    Button("Disconnect") {
+                        viewModel.confirmTellerDisconnect(row)
+                    }
+                    .buttonStyle(SmallDangerButtonStyle())
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("Disconnect \(row.displayName) from Teller")
+                }
+            }
         }
     }
 

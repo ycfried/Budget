@@ -537,7 +537,18 @@ public final class DemoTransport: HTTPTransport, @unchecked Sendable {
         var headers = ["Content-Type": "application/json"]
 
         if path.contains("/functions/v1/") {
-            body = functionBody(name: path.components(separatedBy: "/").last ?? "")
+            let functionName = path.components(separatedBy: "/").last ?? ""
+            if functionName.hasPrefix("teller-") {
+                // Teller (test, Jan 1, 2027): the demo is never
+                // configured for a real bank flow — answer the
+                // server's not-configured 503 so Connect shows
+                // the plain not-set-up state and can never open
+                // Teller Connect from the tour.
+                body = Self.json(["error": "Teller is not configured"])
+                status = 503
+            } else {
+                body = functionBody(name: functionName)
+            }
         } else if path.contains("/rest/v1/rpc/") {
             body = rpcBody(name: path.components(separatedBy: "/").last ?? "")
         } else if path.contains("/rest/v1/") {

@@ -1314,6 +1314,25 @@ public struct PostgrestClient: Sendable {
         return rows.map { ($0.plaidItemId, $0.mask) }
     }
 
+    /// Teller enrollments via the public view (institution,
+    /// status, last synced — never the access token). The view
+    /// is server-owned and still landing, so the select is `*`
+    /// and `TellerEnrollmentPublic` decodes tolerantly: naming
+    /// columns here would 400 the whole list if the view spells
+    /// one differently. A missing view (server not deployed yet)
+    /// throws — the caller shows the plain not-set-up state and
+    /// the Plaid card above is unaffected.
+    public func tellerEnrollments(householdId: UUID) async throws -> [TellerEnrollmentPublic] {
+        // No server order either (same reason): newest first is
+        // applied client-side when the view carries created_at.
+        let rows: [TellerEnrollmentPublic] = try await fetch(PostgrestQuery(
+            table: "teller_enrollments_public",
+            columns: "*",
+            filters: [.householdId(householdId)]
+        ))
+        return rows.sorted { ($0.createdAt ?? "") > ($1.createdAt ?? "") }
+    }
+
     /// Email connections via the public view (live.js:1551-1552).
     /// The select must include `household_id`: the model declares it
     /// non-optional, and a missing key is a decoding error, not a
