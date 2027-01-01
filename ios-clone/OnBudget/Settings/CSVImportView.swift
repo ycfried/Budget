@@ -64,6 +64,12 @@ final class CSVImportViewModel: ObservableObject {
     }
 
     var duplicateCount: Int { previewRows.filter { $0.isDuplicate }.count }
+    /// Confirm Import is only shown when it can actually import
+    /// (owner, Dec 31, 2026): no file / still reading / nothing
+    /// new = no button at all, never a blue button that looks
+    /// ready and only answers with an error toast.
+    var canConfirmImport: Bool { !newRows.isEmpty && !isReading }
+    var hasFile: Bool { fileName != "No file selected" }
     var hasPreview: Bool { !previewRows.isEmpty || !parseErrors.isEmpty }
 
     private let context: SettingsContext
@@ -287,6 +293,11 @@ struct CSVImportView: View {
     }
 
     var body: some View {
+        // ScrollView + top anchor (owner, Dec 31, 2026): the
+        // content floated centred in a huge empty cover; a long
+        // preview also needs somewhere to scroll in the
+        // medium detent.
+        ScrollView {
         VStack(alignment: .leading, spacing: 12) {
             InfoFirstLabel(glyphSize: 16,
                            action: { showingFormatInfo = true },
@@ -301,15 +312,27 @@ struct CSVImportView: View {
                 Text("Expected columns: Date, Description, Amount, Card Ending. Preview first — nothing is added until you confirm.")
             }
 
-            HStack(spacing: 12) {
-                Button("Choose File") {
-                    viewModel.showPicker = true
-                }
-                .buttonStyle(PrimaryButtonStyle())
+            // Filename on its own clear line, then Choose File
+            // full-width grey (owner, Dec 31, 2026): Choose and
+            // Confirm were both solid blue, and the filename was
+            // squeezed beside a full-width button.
+            HStack(spacing: 8) {
+                Image(systemName: "doc.text")
+                    .foregroundStyle(DesignTokens.muted)
                 Text(viewModel.fileName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(viewModel.hasFile ? DesignTokens.ink : DesignTokens.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Button(viewModel.hasFile ? "Choose a Different File" : "Choose File") {
+                viewModel.showPicker = true
+            }
+            .buttonStyle(TertiaryButtonStyle())
+            if !viewModel.hasFile && !viewModel.isReading {
+                Text("Choose a CSV file to preview it. Nothing is added until you confirm.")
                     .font(.subheadline)
                     .foregroundStyle(DesignTokens.muted)
-                    .lineLimit(1)
             }
 
             if viewModel.isReading {
@@ -368,19 +391,26 @@ struct CSVImportView: View {
                 }
             }
 
-            HStack(spacing: 12) {
+            // Confirm only exists when there is something new
+            // to import (owner, Dec 31, 2026) — solid blue,
+            // same full-width size as Choose File above it,
+            // clearly a different colour. While importing it
+            // stays and answers taps with a toast (never a
+            // greyed-out dead button).
+            if viewModel.canConfirmImport {
                 Button(viewModel.isImporting ? "Importing…" : "Confirm Import") {
                     Task { await viewModel.confirmImport() }
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                // Audit, Dec 1, 2026: NEVER disabled (standing
-                // rule — no greyed-out buttons, only buttons that
-                // work). With no new rows the tap answers with a
-                // red "Nothing new to import." toast instead of a
-                // dead button; while importing it answers that an
-                // import is already in progress.
+            } else if viewModel.hasPreview && !viewModel.isReading {
+                Text("Nothing new to import from this file.")
+                    .font(.subheadline)
+                    .foregroundStyle(DesignTokens.muted)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .scrollIndicators(.hidden)
         .sheet(isPresented: $viewModel.showPicker) {
             CSVDocumentPicker { url in
                 viewModel.showPicker = false

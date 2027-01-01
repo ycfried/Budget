@@ -167,6 +167,37 @@ public enum BankSyncToast {
     }
 }
 
+/// Bank-sync failure toast (Dec 31, 2026 — first-open sync
+/// timeout): name the half that failed and where it failed. A
+/// timeout means the server/Plaid did not answer in time — the
+/// old text ("The request timed out. Check your connection")
+/// blamed the user's connection for a server-side stall (that
+/// morning plaid-sync answered 200 in 0.5s while compute-week
+/// took 28.2s under load). Only a real offline error mentions
+/// the connection. The email half has its own line
+/// (`EmailCheckMessage` / the capped-wait text in Home), so a
+/// Gmail failure never reads as a bank failure or vice versa.
+public enum BankSyncFailureMessage {
+    public static func text(for error: OnBudgetError) -> String {
+        switch error {
+        case .timedOut:
+            return "Bank sync timed out — the bank took too long to answer. It may still finish; try Sync again in a minute."
+        case .networkOffline:
+            return "Bank sync failed — you're offline. Check your connection and try again."
+        case .serverError:
+            return "Bank sync failed — the server ran into a problem. Try again in a minute."
+        default:
+            return "Bank sync failed: \(error.displayMessage)"
+        }
+    }
+
+    /// The email half outlived its capped wait (Home sync): the
+    /// bank half finished and must say so; the email check keeps
+    /// running server-side and the 5-minute poll is the backstop.
+    public static let emailTimedOut =
+        "Email check is taking too long — bank sync still finished. Email alerts will catch up on their own."
+}
+
 /// Email-check result message from a `gmail-poll` response
 /// (filterState.mjs `emailCheckMessage`). Per-connection failures in
 /// `errors[]` used to be surfaced verbatim — a top-level-only read

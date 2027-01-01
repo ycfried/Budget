@@ -382,8 +382,9 @@ public struct EdgeFunctionsClient {
     /// failure (cold start / brief 5xx / network blip), not a data
     /// bug (compute-week code is unchanged since build 64, and no
     /// 'expense' rows existed yet when it happened). compute-week is
-    /// a pure read, so a single automatic retry on transient errors
-    /// (network / timeout / 5xx) means one blip never surfaces as an
+    /// a pure read, so a single automatic retry on fast transient
+    /// errors (transport reset / 5xx — never a 30s timeout, Dec 31,
+    /// 2026) means one blip never surfaces as an
     /// error card. Auth, validation, decoding and 4xx errors are NOT
     /// retried — retrying those would only repeat the same failure.
     public func computeWeek(householdId: UUID, weekStart: String? = nil) async throws -> WeekResult {
@@ -403,7 +404,14 @@ public struct EdgeFunctionsClient {
     /// surface at once.
     private static func isTransient(_ error: OnBudgetError) -> Bool {
         switch error {
-        case .networkOffline, .networkError, .timedOut:
+        // Dec 31, 2026 (first-open slow load): a timeout is NOT
+        // retried. The request already burned the full 30s client
+        // timeout (server compute-week took 28.2s that morning);
+        // an immediate second attempt doubled the skeleton wait
+        // to ~60s and added load to the already-saturated server.
+        // Offline is not retried either — it cannot heal in 0.5s.
+        // Fast failures (transport reset, 5xx) still retry once.
+        case .networkError:
             return true
         case .serverError(let status, _):
             return status >= 500

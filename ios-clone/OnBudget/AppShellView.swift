@@ -301,6 +301,14 @@ public struct AppShellView: View {
         // and back to the hub otherwise. Best-effort on the step
         // change too — the tourSheet change is the one that
         // always fires (it is a @Published on AppViewModel).
+        .onChange(of: appState.pendingSettingsSection) { _, section in
+            // Banner deep-link (Dec 31, 2026): land inside the
+            // named section, then clear so the next manual open
+            // starts at the hub (onDismiss resets the section).
+            guard let section else { return }
+            settingsSection = section
+            appState.pendingSettingsSection = nil
+        }
         .onChange(of: appState.tourSheet) { _, _ in syncSettingsSectionForTour() }
         .onChange(of: appState.tour.stepIndex) { _, _ in
             syncSettingsSectionForTour()

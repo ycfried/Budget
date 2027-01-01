@@ -59,6 +59,10 @@ final class FaviconImageLoader: ObservableObject {
     private var storageSeededDomains: Set<String> = []
     /// Domains with a seed check/upload currently running.
     private var storageSeedInFlight: Set<String> = []
+    /// Domains already tried for a hi-res site icon this session
+    /// (owner, Jan 1, 2027 — KSCVK blurry favicon): one attempt
+    /// per domain per session, never a homepage fetch per row.
+    private var hiResAttemptedDomains: Set<String> = []
 
     func image(for url: URL) -> UIImage? { images[url] }
 
@@ -100,26 +104,145 @@ final class FaviconImageLoader: ObservableObject {
     /// The four layers, first hit wins. A disk or Storage hit needs
     /// nothing further (disk already has it / Storage already has
     /// it); a Google hit saves to disk and seeds Storage.
+    /// Pixel size of the smaller side (quality gate).
+    static func minPixelDimension(_ image: UIImage) -> Int {
+        guard let cg = image.cgImage else { return 0 }
+        return min(cg.width, cg.height)
+    }
+    /// Below this a favicon is a blurry smear at tile size —
+    /// worse than the monogram (owner, Jan 1, 2027).
+    static let minimumIconPixels = 32
+    /// At/above this a cached icon needs no upgrade attempt.
+    static let goodIconPixels = 96
+
     private func resolve(url: URL, domain: String?) async -> UIImage? {
+        var cached: (image: UIImage, data: Data)?
         // Layer 2 (phone): the disk cache — survives restarts, works offline.
         if let data = await Task.detached { Self.readDiskData(for: url) }.value,
            let image = UIImage(data: data) {
-            if let domain { ensureInStorage(data, domain: domain) }
-            return image
-        }
-        // Layer 3 (platform): Supabase Storage, keyed by curated domain.
-        if let domain,
-           let data = await Self.fetchStorageData(forDomain: domain),
-           let image = UIImage(data: data) {
+            cached = (image, data)
+        } else if let domain,
+                  let data = await Self.fetchStorageData(forDomain: domain),
+                  let image = UIImage(data: data) {
+            // Layer 3 (platform): Supabase Storage, keyed by domain.
             storageSeededDomains.insert(domain)
             await Self.saveToDisk(data, for: url)
-            return image
+            cached = (image, data)
+        }
+        if let cached, Self.minPixelDimension(cached.image) >= Self.goodIconPixels {
+            return cached.image
+        }
+        // Hi-res upgrade (owner, Jan 1, 2027 — KSCVK's seeded
+        // low-res favicon won forever): a small cached/Google
+        // icon triggers ONE attempt at the site's own
+        // apple-touch-icon / manifest / homepage icon links,
+        // largest first. A bigger find replaces disk + Storage.
+        if let domain, !hiResAttemptedDomains.contains(domain) {
+            hiResAttemptedDomains.insert(domain)
+            if let hi = await Self.fetchHiResSiteIcon(domain: domain),
+               Self.minPixelDimension(hi.image) > (cached.map { Self.minPixelDimension($0.image) } ?? 0) {
+                await Self.saveToDisk(hi.data, for: url)
+                storageSeededDomains.remove(domain)
+                Task { _ = await Self.uploadToStorage(hi.data, domain: domain, tokenProvider: tokenProvider) }
+                return hi.image
+            }
+        }
+        if let cached {
+            // Quality gate: a tiny cached icon is worse than the
+            // monogram — do not render (or re-seed) it.
+            guard Self.minPixelDimension(cached.image) >= Self.minimumIconPixels else { return nil }
+            if let domain { ensureInStorage(cached.data, domain: domain) }
+            return cached.image
         }
         // Layer 4 (last resort): Google's favicon service, as before.
-        guard let result = await Self.fetch(url, retries: 1) else { return nil }
+        guard let result = await Self.fetch(url, retries: 1),
+              Self.minPixelDimension(result.image) >= Self.minimumIconPixels else { return nil }
         await Self.saveToDisk(result.data, for: url)
         if let domain { ensureInStorage(result.data, domain: domain) }
         return result.image
+    }
+
+    /// The site's own highest-resolution icon: apple-touch-icon
+    /// (usually 180px), then homepage <link rel=icon> hrefs and
+    /// manifest icons, largest decodable near-square image wins.
+    /// og:image only when near-square (banners are not logos).
+    private static func fetchHiResSiteIcon(domain: String) async -> (image: UIImage, data: Data)? {
+        var candidates: [URL] = []
+        for host in [domain, "www.\(domain)"] {
+            if let u = URL(string: "https://\(host)/apple-touch-icon.png") { candidates.append(u) }
+            if let u = URL(string: "https://\(host)/apple-touch-icon-precomposed.png") { candidates.append(u) }
+        }
+        if let home = URL(string: "https://\(domain)/"),
+           let (data, response) = try? await URLSession.shared.data(from: home),
+           let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+           let html = String(data: data.prefix(300_000), encoding: .utf8) {
+            candidates += Self.iconLinkURLs(inHTML: html, base: http.url ?? home)
+            if let manifest = Self.manifestURL(inHTML: html, base: http.url ?? home),
+               let (mdata, _) = try? await URLSession.shared.data(from: manifest),
+               let json = try? JSONSerialization.jsonObject(with: mdata) as? [String: Any],
+               let icons = json["icons"] as? [[String: Any]] {
+                for icon in icons {
+                    if let src = icon["src"] as? String,
+                       let u = URL(string: src, relativeTo: manifest)?.absoluteURL {
+                        candidates.append(u)
+                    }
+                }
+            }
+        }
+        var best: (image: UIImage, data: Data)?
+        var seen: Set<String> = []
+        for candidate in candidates where seen.insert(candidate.absoluteString).inserted {
+            guard let result = await fetch(candidate, retries: 0) else { continue }
+            guard let cg = result.image.cgImage else { continue }
+            let aspect = Double(cg.width) / Double(max(cg.height, 1))
+            guard aspect >= 0.5, aspect <= 2.0 else { continue }
+            if best == nil || minPixelDimension(result.image) > minPixelDimension(best!.image) {
+                best = result
+            }
+            if let best, minPixelDimension(best.image) >= 180 { break }
+        }
+        return best
+    }
+
+    static func iconLinkURLs(inHTML html: String, base: URL) -> [URL] {
+        var urls: [URL] = []
+        let pattern = #"<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]*>"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
+        for match in regex.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
+            guard let range = Range(match.range, in: html) else { continue }
+            let tag = String(html[range])
+            if let href = attribute("href", in: tag),
+               let url = URL(string: href, relativeTo: base)?.absoluteURL {
+                urls.append(url)
+            }
+        }
+        // og:image, only kept later if near-square.
+        if let og = html.range(of: #"property=["']og:image["'][^>]*content=["']([^"']+)["']"#,
+                               options: [.regularExpression, .caseInsensitive]) {
+            let tag = String(html[og])
+            if let content = attribute("content", in: tag),
+               let url = URL(string: content, relativeTo: base)?.absoluteURL {
+                urls.append(url)
+            }
+        }
+        return urls
+    }
+
+    static func manifestURL(inHTML html: String, base: URL) -> URL? {
+        let pattern = #"<link[^>]+rel=["']manifest["'][^>]*>"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+              let range = Range(match.range, in: html),
+              let href = attribute("href", in: String(html[range])) else { return nil }
+        return URL(string: href, relativeTo: base)?.absoluteURL
+    }
+
+    private static func attribute(_ name: String, in tag: String) -> String? {
+        let pattern = "\(name)=[\"']([^\"']+)[\"']"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)),
+              let range = Range(match.range(at: 1), in: tag) else { return nil }
+        return String(tag[range])
     }
 
     // MARK: - Disk cache (phone layer)

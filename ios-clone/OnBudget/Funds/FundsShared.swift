@@ -1754,9 +1754,9 @@ public struct FundsToastOverlay: ViewModifier {
             }
             .onChange(of: toast) { _, newValue in
                 dismissTask?.cancel()
-                guard newValue != nil else { return }
+                guard let newValue else { return }
                 dismissTask = Task {
-                    try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds))
+                    try? await Task.sleep(for: .seconds(ToastStyle.autoDismissSeconds(kind: newValue.kind, message: newValue.message)))
                     guard !Task.isCancelled else { return }
                     await MainActor.run { toast = nil }
                 }

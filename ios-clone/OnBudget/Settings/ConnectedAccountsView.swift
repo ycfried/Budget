@@ -472,12 +472,19 @@ final class ConnectedAccountsViewModel: ObservableObject {
                 )
             }
             toast.show(text, kind: isError ? .error : .success)
+            // Spinner off before the reload (Dec 31, 2026):
+            // the sync itself has settled.
+            isSyncing = false
             // Bank rows may have landed: drop the shared
             // whole-history cache (speed, Dec 15, 2026).
             TransactionHistoryCache.shared.invalidate()
             await load()
+        } catch let error as OnBudgetError {
+            // Specific half/cause (Dec 31, 2026): a bank timeout
+            // names the bank/server, never the user's connection.
+            toast.showError(BankSyncFailureMessage.text(for: error))
         } catch {
-            toast.showError("Sync failed: \(settingsErrorMessage(error))")
+            toast.showError("Bank sync failed — the server did not answer. Try again in a minute.")
         }
     }
 

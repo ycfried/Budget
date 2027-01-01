@@ -125,6 +125,16 @@ public struct AddTransactionView: View {
     /// AddDonationForm's below.
     private var charityName: String { FundSectionID.charity.displayName(customNames: viewModel.fundNames) }
 
+    /// Detents per step (owner, Dec 31, 2026). Internal (not
+    /// private) so PopupSheetSizingTests can pin them.
+    static func detents(step: Step, isAdmin: Bool) -> Set<PresentationDetent> {
+        switch step {
+        case .options: return [.height(isAdmin ? 470 : 200)]
+        case .upload: return [.medium, .large]
+        case .purchase, .donation, .income: return [.large]
+        }
+    }
+
     public var body: some View {
         // No NavigationStack root (owner, Nov 14, 2026): the
         // toolbar "Cancel" truncated to "Ca…", and a NavigationStack
@@ -173,6 +183,16 @@ public struct AddTransactionView: View {
             }
         }
         .padding()
+        // Top-anchored in its detent (owner, Dec 31, 2026): the
+        // CSV step used to float centred in a huge empty cover
+        // because this VStack reported only its content height.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Small fitted popup for the chooser, medium/large for
+        // CSV (preview can grow), large for the forms. Explicit
+        // heights, not .presentationSizing(.fitted): the form
+        // steps are ScrollView-rooted and fitted sizing measures
+        // a ScrollView's near-zero ideal (Dec 16 strip class).
+        .presentationDetents(Self.detents(step: step, isAdmin: viewModel.isAdmin))
         // iPad width (owner, Nov 12, 2026): 600pt in the regular
         // size class, full-width on iPhone — same treatment as the
         // Weekly Budget sheet. The trailing Spacer is gone: it
@@ -290,14 +310,13 @@ public struct AddTransactionView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(DesignTokens.ink)
+                // Same height/padding as the three buttons above
+                // (adjacent buttons same size); plain/no-fill is
+                // its distinct treatment.
+                .padding(.vertical, 13)
+                .padding(.horizontal, 18)
+                .frame(maxWidth: .infinity, minHeight: DesignTokens.primaryButtonHeight)
             }
-            // Build 43 (owner, Nov 17, 2026 — item 18): the
-            // trailing Spacer top-anchors the options in the
-            // full-screen cover — without it the two buttons
-            // centre themselves vertically in the full screen.
-            // (The purchase / donation steps are ScrollViews, so
-            // they start at the top without one.)
-            Spacer()
         }
     }
 
@@ -849,6 +868,16 @@ public struct AddDonationForm: View {
     /// carries the household's fund names (synced by
     /// TransactionsView).
     private var charityName: String { FundSectionID.charity.displayName(customNames: viewModel.fundNames) }
+
+    /// Detents per step (owner, Dec 31, 2026). Internal (not
+    /// private) so PopupSheetSizingTests can pin them.
+    static func detents(step: Step, isAdmin: Bool) -> Set<PresentationDetent> {
+        switch step {
+        case .options: return [.height(isAdmin ? 470 : 200)]
+        case .upload: return [.medium, .large]
+        case .purchase, .donation, .income: return [.large]
+        }
+    }
 
     public var body: some View {
         ScrollView {

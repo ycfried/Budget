@@ -109,6 +109,17 @@ public enum ToastStyle {
     /// 4s per CLONE_SPEC §2.3 — the single shared value; the SwiftUI
     /// overlay sleeps on this, never on its own literal.
     public static let autoDismissSeconds = 4.0
+
+    /// Error toasts wrap to their full message (owner, Dec 31,
+    /// 2026 — a truncated sync error could not be read), so they
+    /// also stay up long enough to read it: ~2.5 words/second,
+    /// at least the standard 4s, capped at 12s. Success/info
+    /// stay one-line and keep 4s.
+    public static func autoDismissSeconds(kind: Kind, message: String) -> Double {
+        guard kind == .error else { return autoDismissSeconds }
+        let words = Double(message.split(whereSeparator: { $0.isWhitespace }).count)
+        return min(12.0, max(autoDismissSeconds, words / 2.5))
+    }
 }
 
 /// A toast message, as produced by app actions and shown per `ToastStyle`.
