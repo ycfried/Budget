@@ -1,0 +1,164 @@
+package com.getstag.app.ui.calculator
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Weekly Allowance Calculator math (owner, Jan 1, 2027 —
+ * Android parity with iOS CalculatorBreakdown): Tzedaka comes
+ * off FIRST, spending is the residual you can afford, "Needed
+ * each month" includes Tzedaka + bills + Extra + savings +
+ * kept back + affordable spending so it reconciles to income,
+ * removing Tzedaka never raises Needed, and Needed is NEVER
+ * greater than income — over-allocation shrinks spending and
+ * is named as a shortfall instead. Pure logic, no network.
+ */
+class CalculatorLogicTest {
+
+    // $10,000/mo income, $3,000 bills, $75/wk set-aside,
+    // $50/wk savings, Regular (5% kept back), 2 people.
+    private fun breakdown(charityCents: Int) = CalculatorBreakdown.make(
+        monthlyIncomeCents = 1_000_000,
+        charityCents = charityCents,
+        monthlyChargesCents = 300_000,
+        holdbackPercent = 5.0,
+        setAsideWeeklyCents = 7_500,
+        savingsPlanWeeklyCents = 5_000,
+        householdSize = 2,
+    )
+
+    @Test
+    fun `needed reconciles to income and never exceeds it`() {
+        val result = breakdown(charityCents = 100_000) // 10% of income
+        assertEquals(900_000, result.afterCharityMonthlyCents)
+        assertEquals(119_039, result.suggestedWeeklyCents)
+        assertEquals(515_836, result.monthlySpendingCents)
+        // Every allocation together is the income (within the
+        // few cents weekly/monthly rounding can add), and the
+        // cap keeps Needed at income, never above it.
+        assertTrue(result.neededMonthlyCents <= 1_000_000)
+        assertTrue(result.neededMonthlyCents >= 1_000_000 - 10)
+        assertEquals(0, result.shortfallMonthlyCents)
+    }
+
+    @Test
+    fun `removing tzedaka does not raise needed`() {
+        val withCharity = breakdown(charityCents = 100_000)
+        val withoutCharity = breakdown(charityCents = 0)
+        // The Tzedaka money moves into affordable spending…
+        assertTrue(
+            withoutCharity.suggestedWeeklyCents > withCharity.suggestedWeeklyCents,
+        )
+        // …so Needed stays at income instead of rising above it.
+        assertTrue(withoutCharity.neededMonthlyCents <= withCharity.neededMonthlyCents)
+        assertTrue(withoutCharity.neededMonthlyCents <= 1_000_000)
+    }
+
+    @Test
+    fun `needed over income only when fixed allocations exceed it`() {
+        // $2,000 income against $2,500 bills + $200 Tzedaka +
+        // $75/wk Extra + $50/wk savings: spending shrinks below
+        // zero, Needed stops at income, shortfall is named.
+        val result = CalculatorBreakdown.make(
+            monthlyIncomeCents = 200_000,
+            charityCents = 20_000,
+            monthlyChargesCents = 250_000,
+            holdbackPercent = 5.0,
+            setAsideWeeklyCents = 7_500,
+            savingsPlanWeeklyCents = 5_000,
+            householdSize = 1,
+        )
+        assertEquals(324_167, result.neededMonthlyCents)
+        assertEquals(0, result.suggestedWeeklyCents)
+        assertEquals(0, result.monthlySpendingCents)
+        assertEquals(124_167, result.shortfallMonthlyCents)
+        // Nothing to keep back from a negative remainder.
+        assertEquals(0, result.keptBackWeeklyCents)
+    }
+
+    @Test
+    fun `spending never negative and shortfall only over income`() {
+        val cases = listOf(
+            // income, charity, bills, holdback%, set-aside/wk, savings/wk
+            listOf(0, 0, 100_000, 5, 0, 0),
+            listOf(100_000, 10_000, 90_000, 10, 7_500, 5_000),
+            listOf(500_000, 50_000, 100_000, 0, 0, 0),
+            listOf(333_333, 33_333, 111_111, 7, 3_333, 2_222),
+            listOf(1_000_000, 1_000_000, 0, 5, 0, 0),
+        )
+        for (case in cases) {
+            val income = case[0]
+            val result = CalculatorBreakdown.make(
+                monthlyIncomeCents = income,
+                charityCents = case[1],
+                monthlyChargesCents = case[2],
+                holdbackPercent = case[3].toDouble(),
+                setAsideWeeklyCents = case[4],
+                savingsPlanWeeklyCents = case[5],
+                householdSize = 3,
+            )
+            assertTrue(result.suggestedWeeklyCents >= 0)
+            if (result.neededMonthlyCents > maxOf(0, income) + 100) {
+                assertTrue(result.shortfallMonthlyCents > 0)
+                assertEquals(0, result.suggestedWeeklyCents)
+            }
+        }
+    }
+
+    @Test
+    fun `charity defaults to household rate and explicit zero stays zero`() {
+        // Blank = the household rate (10% when never set).
+        assertEquals(100_000, charityCents(1_000_000, "", rateBp = null))
+        assertEquals(100_000, charityCents(1_000_000, "  ", rateBp = 1000))
+        assertEquals(150_000, charityCents(1_000_000, "", rateBp = 1500))
+        // An explicit typed 0 means $0, never the rate.
+        assertEquals(0, charityCents(1_000_000, "0", rateBp = 1000))
+        assertEquals(0, charityCents(1_000_000, "0.00", rateBp = null))
+        // A typed amount wins over the rate.
+        assertEquals(50_000, charityCents(1_000_000, "500", rateBp = 1000))
+    }
+
+    @Test
+    fun `weekly and monthly convert by 12 over 52`() {
+        assertEquals(23_077, CalculatorBreakdown.weeklyFromMonthly(100_000))
+        assertEquals(100_000, CalculatorBreakdown.monthlyFromWeekly(23_077))
+        // $160/wk is $693.33/mo, not the 4.33 approximation.
+        assertEquals(69_333, monthlyCents(16_000, CalculatorFrequency.WEEKLY))
+        assertEquals(30_000, monthlyCents(90_000, CalculatorFrequency.QUARTERLY))
+        assertEquals(10_000, monthlyCents(120_000, CalculatorFrequency.YEARLY))
+        assertEquals(0, monthlyCents(50_000, CalculatorFrequency.ONE_TIME))
+        assertEquals(25_000, monthlyCents(25_000, "monthly"))
+    }
+
+    @Test
+    fun `spending style holdback presets and custom fallback`() {
+        assertEquals(10.0, holdbackPercent(SpendingStyle.CAREFUL, ""), 0.0)
+        assertEquals(5.0, holdbackPercent(SpendingStyle.REGULAR, ""), 0.0)
+        assertEquals(0.0, holdbackPercent(SpendingStyle.BIG_SPENDER, ""), 0.0)
+        assertEquals(7.5, holdbackPercent(SpendingStyle.CUSTOM, "7.5"), 0.0)
+        // Custom with nothing valid typed falls back to Regular.
+        assertEquals(5.0, holdbackPercent(SpendingStyle.CUSTOM, ""), 0.0)
+        assertEquals(5.0, holdbackPercent(SpendingStyle.CUSTOM, "abc"), 0.0)
+        assertEquals("Regular · 5%", SpendingStyle.REGULAR.shortLabel(5.0))
+    }
+
+    @Test
+    fun `per person splits the affordable spending`() {
+        val result = breakdown(charityCents = 100_000)
+        assertEquals(59_520, result.perPersonWeeklyCents)
+        assertEquals("10%", result.charityPercentText)
+        val noIncome = CalculatorBreakdown.make(
+            monthlyIncomeCents = 0,
+            charityCents = 0,
+            monthlyChargesCents = 0,
+            holdbackPercent = 5.0,
+            setAsideWeeklyCents = 0,
+            savingsPlanWeeklyCents = 0,
+            householdSize = 1,
+        )
+        assertNull(noIncome.charityPercentText)
+        assertEquals(0, noIncome.neededMonthlyCents)
+    }
+}

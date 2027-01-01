@@ -197,6 +197,7 @@ fun FundsScreen(
     var message by remember(householdId) { mutableStateOf<String?>(null) }
     var busy by remember(householdId) { mutableStateOf(false) }
     var dialog by remember(householdId) { mutableStateOf(FundsDialog.NONE) }
+    var showCalculator by remember(householdId) { mutableStateOf(false) }
     // Deep-link focus, captured once on entry (the shell clears
     // its copy as soon as this screen consumes it).
     val initialFocusKey = remember(householdId) { focusedFundKey }
@@ -322,6 +323,22 @@ fun FundsScreen(
         }
     }
 
+    // The Weekly Allowance Calculator opens over Funds, like the
+    // iOS sheet; closing reloads so a set-aside changed there
+    // shows here at once.
+    if (showCalculator) {
+        CalculatorScreen(
+            client = client,
+            householdId = householdId,
+            charityName = charityName,
+            extraName = extraName,
+        ) {
+            showCalculator = false
+            scope.launch { load() }
+        }
+        return
+    }
+
     val availableCents = committedCents - givenCents
     val percentGiven = if (committedCents > 0) {
         (givenCents.toDouble() / committedCents * 100).roundToInt()
@@ -363,6 +380,11 @@ fun FundsScreen(
                 scope.launch { load() }
             }
         }
+        Spacer(Modifier.height(12.dp))
+        FundsPrimaryButton(
+            "Weekly Allowance Calculator",
+            modifier = Modifier.fillMaxWidth(),
+        ) { showCalculator = true }
         Spacer(Modifier.height(12.dp))
 
         if (loading && committedCents == 0 && fundBalanceCents == 0 && debtCents == 0) {
